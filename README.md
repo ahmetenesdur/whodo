@@ -58,9 +58,15 @@ git clone https://github.com/ahmetenesdur/whodo && python3 whodo/docs/demo.py
 | `?` | every key, and what the words and colors mean |
 | `q` | quit |
 
-| Details | Overview |
-|---|---|
-| ![Details of one agent](docs/details.svg) | ![Overview with cost by hour](docs/overview.svg) |
+## Screenshots
+
+`Enter` shows the details of one agent:
+
+![Details of one agent](docs/details.svg)
+
+`o` shows the overview:
+
+![Overview with cost by hour](docs/overview.svg)
 
 Light terminals get [their own colors](docs/light.svg).
 
