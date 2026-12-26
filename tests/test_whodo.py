@@ -1,5 +1,5 @@
 """What whodo tells its user must be true: states, costs, load, and who a message goes to."""
-import ast, datetime, fcntl, json, os, re, subprocess, sys, tempfile, termios, threading, time, types, unittest
+import ast, datetime, fcntl, json, os, re, shutil, subprocess, sys, tempfile, termios, threading, time, types, unittest
 from unittest import mock
 
 FOLDER = tempfile.mkdtemp()
@@ -776,9 +776,8 @@ class Machines(unittest.TestCase):
     """The real far end, in a process of its own, behind a stand-in for ssh."""
 
     def setUp(self):
-        folder = tempfile.TemporaryDirectory()
-        self.addCleanup(folder.cleanup)
-        self.folder = folder.name
+        self.folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.folder, ignore_errors=True)  # the far end may still be writing its last line
         for name, text in (("ssh", SSH), ("paseo", PASEO % dict(folder=self.folder)), ("omp", "#!/bin/sh\nexit 1\n")):
             with open(os.path.join(self.folder, name), "w") as f:
                 f.write(text)
