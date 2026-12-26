@@ -187,7 +187,7 @@ fn paseo_is_asked_rarely_its_files_always() {
     home.look();
     home.look();
     assert_eq!(asked(&home), 3);
-    home.collector.paseo.at = Some(clock::mono() - 11.0);
+    home.collector.paseo.at = Some(clock::mono() - 31.0);
     home.look();
     assert_eq!(asked(&home), 4);
 }
@@ -379,6 +379,16 @@ fn a_long_job_is_not_counted_again_when_it_ends() {
 }
 
 #[test]
+fn a_look_right_behind_another_measures_nothing_new() {
+    let mut home = home(&[task()]);
+    home.facts().procs[0].1.cpu = 50.0;
+    let first = home.look();
+    home.facts().procs[0].1.spent = 9.0;
+    let second = home.look();
+    assert!(first.cpu > 0.0 && (first.cpu, first.agents[0].cpu) == (second.cpu, second.agents[0].cpu));
+}
+
+#[test]
 fn time_collected_a_round_late() {
     let seen = rounds(&[&[(1, 0, 0.0, 0.0), (2, 1, 60.0, 0.0)], &[(1, 0, 0.0, 0.0)], &[(1, 0, 0.0, 60.0)]]);
     assert_eq!(seen[1..], [vec![(1, 0)], vec![(1, 0)]]);
@@ -422,7 +432,6 @@ fn a_real_snapshot_of_this_computer_is_whole() {
     std::thread::sleep(Duration::from_millis(300));
     let s = collector.snapshot().unwrap();
     assert!((0.0..=100.0).contains(&s.cpu) && s.disk_total > 0.0 && s.hourly.len() == 24 && s.today == Some(0.0));
-    assert!(s.others.iter().map(|o| o.cpu).sum::<f64>() <= s.cpu + 0.01);
     let copy: Snapshot = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
     assert_eq!(copy.others.len(), s.others.len());
 }

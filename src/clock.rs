@@ -43,7 +43,7 @@ pub struct Civil {
 
 fn tm(t: i64) -> libc::tm {
     let mut out = unsafe { std::mem::zeroed::<libc::tm>() };
-    let t = t as libc::time_t;
+    let t = t as _;
     // SAFETY: both pointers are to locals that outlive the call.
     unsafe { libc::localtime_r(&t, &mut out) };
     out

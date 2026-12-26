@@ -44,7 +44,7 @@ fn one(pid: i32, tick: f64, page: f64, uptime: f64) -> Option<Proc> {
     }
     Some(Proc {
         ppid: v[1].parse().ok()?,
-        cpu: 100.0 * spent / age,
+        cpu: 100.0 * spent / age.max(1.0), // one that has just begun has no average yet
         spent,
         age,
         reaped,

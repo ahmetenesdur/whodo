@@ -32,7 +32,7 @@ Host key verification failed." >&2; exit 255; }
 [ "$target" = typo ] && { echo "ssh: Could not resolve hostname typo: Name or service not known" >&2; exit 255; }
 echo "Welcome to $target"
 export MACHINE=$target HOME="$FOLDER/home-$target"; unset XDG_CACHE_HOME; mkdir -p "$HOME"
-[ "$target" = readonly ] && chmod 500 "$HOME"
+[ "$target" = readonly ] && echo x > "$HOME/.cache"
 [ "$target" = noexec ] && { mkdir -p "$HOME/.cache/whodo"; far=$(echo "$far" | sed 's/chmod 700/chmod 600/'); }
 exec sh -c "$far"
 "#;
@@ -134,7 +134,6 @@ fn problems_are_told_apart() {
         let seen = m.look();
         assert!(seen.problem.contains(expected) && seen.look.is_none(), "{name}: {}", seen.problem);
     }
-    let _ = fs::set_permissions(folder().join("home-readonly"), fs::Permissions::from_mode(0o700));
 }
 
 /// (exit code, what it said, the configuration afterwards) of `whodo --add-machine`.

@@ -36,3 +36,9 @@ lto = "fat"
 codegen-units = 1
 strip = true
 panic = "unwind"
+
+# The parts for other machines: small before fast.
+[profile.far]
+inherits = "release"
+opt-level = "z"
+panic = "abort"

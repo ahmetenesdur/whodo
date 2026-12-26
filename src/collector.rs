@@ -149,6 +149,8 @@ pub struct Collector {
     /// Reading old logs takes a moment: 0 skips costs, 1 has the listed agents', 2 the whole day's.
     pub costed: u8,
     before: Option<Before>,
+    /// What the last round measured: the machine, and every process.
+    measured: (f64, HashMap<i32, f64>),
     /// Seconds shown for ended children that the parent's counter has not collected yet.
     owed: HashMap<i32, f64>,
 }
@@ -185,6 +187,7 @@ impl Collector {
             questions_at: None,
             costed: 0,
             before: None,
+            measured: (0.0, HashMap::new()),
             owed: HashMap::new(),
         }
     }
@@ -193,6 +196,19 @@ impl Collector {
     /// counters over the same interval, so the rows add up to the total.
     fn measure(&mut self, procs: &mut Procs) -> f64 {
         let (now, ticks) = (clock::mono(), self.world.cpu_ticks());
+        if self.before.as_ref().is_some_and(|(at, _, _)| now - at < 0.2) {
+            // The counters have hardly moved: what was measured last still holds.
+            for (pid, p) in procs.iter_mut() {
+                p.cpu = self.measured.1.get(pid).copied().unwrap_or(0.0);
+            }
+            return self.measured.0;
+        }
+        let total = self.compare(procs, now, ticks);
+        self.measured = (total, procs.iter().map(|(pid, p)| (*pid, p.cpu)).collect());
+        total
+    }
+
+    fn compare(&mut self, procs: &mut Procs, now: f64, ticks: [u64; 4]) -> f64 {
         let counters = procs.iter().map(|(pid, p)| (*pid, (p.ppid, p.spent, p.reaped))).collect();
         let Some((at, old_ticks, old)) = self.before.replace((now, ticks, counters)) else {
             // Nothing to compare with yet: the system's own recent average.
@@ -264,7 +280,7 @@ impl Collector {
         let folders = crate::paths::entries(self.folders.paseo.join("agents"));
         let files: HashSet<PathBuf> = folders.iter().flat_map(crate::paths::entries).collect();
         let now = clock::mono();
-        let patience = if self.paseo.off == Off::No { 10.0 } else { 4.0 };
+        let patience = if self.paseo.off == Off::No { 30.0 } else { 5.0 };
         let asked = self.look_again.swap(false, Ordering::AcqRel); // before asking: another wish may come meanwhile
         if asked || self.paseo.at.is_none_or(|at| now - at > patience) || !files.is_subset(&self.paseo.files) {
             self.paseo.at = None; // stays so if Paseo does not answer
