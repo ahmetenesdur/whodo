@@ -26,7 +26,7 @@ NO_COLOR=1 turns colors off.
 import collections, configparser, ctypes, curses, datetime, glob, json, locale, os, re, resource, select, shlex, shutil, sqlite3, subprocess, sys, tempfile, termios, textwrap, threading, time, unicodedata, urllib.parse
 from concurrent.futures import ThreadPoolExecutor, wait
 
-__version__ = "0.9.0"
+__version__ = "0.9.1"
 HOME = os.path.expanduser("~")
 DB = HOME + "/.omp/run/daemon/daemon.db"
 PASEO = os.environ.get("PASEO_HOME") or HOME + "/.paseo"
@@ -96,6 +96,7 @@ TURKISH = {
     "In front now: %s": "Öne getirildi: %s",
     "It runs in %s": "Çalıştığı yer: %s",
     "terminal %s": "terminal %s",
+    "Rex, session %s": "Rex, %s oturumu",
     "another program": "başka bir program",
     "a terminal that is closed": "kapanmış bir terminal",
     "Paseo is off, data %s": "Paseo kapalı, bilgi %s",
@@ -1625,6 +1626,74 @@ class Collector:
                     history=list(history), jobs=jobs(pids, procs))
 
 
+# Asks Terminal or iTerm2 for the tab with this terminal; macOS lets the user agree to that once.
+TABS = {
+    "Terminal": """on run a
+tell application "Terminal"
+repeat with w in windows
+repeat with t in tabs of w
+if tty of t is item 1 of a then
+set selected of t to true
+set index of w to 1
+activate
+return "found"
+end if
+end repeat
+end repeat
+end tell
+end run""",
+    "iTerm": """on run a
+tell application "iTerm2"
+repeat with w in windows
+repeat with t in tabs of w
+repeat with s in sessions of t
+if tty of s is item 1 of a then
+select w
+tell t to select
+tell s to select
+activate
+return "found"
+end if
+end repeat
+end repeat
+end repeat
+end tell
+end run"""}
+
+
+def variable(pid, name):
+    """An environment variable of a process of this user, or nothing."""
+    if MAC:
+        found = re.findall(r"\s%s=(\S+)" % name, run("/bin/ps", "-Ewwo", "command=", "-p", str(pid)))
+        return found[-1] if found else ""
+    try:
+        with open("/proc/%d/environ" % pid, "rb") as f:
+            m = re.search(rb"(?:^|\0)%s=([^\0]+)" % name.encode(), f.read())
+        return m[1].decode("utf-8", "replace") if m else ""
+    except OSError:
+        return ""
+
+
+def go_to_rex(block):
+    """Focus a pane of the Rex terminal: (is it in sight now, where it is), or None without Rex."""
+    folder = "/Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS"
+    rex = next(filter(None, (shutil.which("rex", path=p) for p in (os.environ.get("PATH"), os.environ.get("REX_BIN_DIR"), HOME + folder) if p)), None)
+    if not rex or not re.fullmatch(r"block:%s" % UUID.pattern, block):
+        return None
+    ask = lambda *args: subprocess.run([rex, "--timeout", "5s"] + list(args), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                       stderr=subprocess.DEVNULL, timeout=8)
+    session = lambda pane: json.loads(ask("session", "inspect", pane, "--json").stdout or b"{}")
+    if ask("focus", block, "-s", block).returncode:
+        return None
+    its, mine = session(block), os.environ.get("REX_BLOCK", "")
+    there = bool(mine) and session(mine).get("session_id") == its.get("session_id")
+    if not there:  # another session; Rex shows it only if its user turned on Remote Control
+        for client in json.loads(ask("client", "ls", "--json").stdout or b"{}").get("clients", ()):
+            if (client.get("info") or {}).get("kind") == "app":
+                there = not ask("-C", client["client_id"], "do", "session.select", "session_id=" + str(its.get("session_id"))).returncode or there
+    return there, tx("Rex, session %s") % its.get("label", "?")
+
+
 def go_to(pid):
     """Bring the terminal of a process to the front: (did it work, where the process is, in words)."""
     try:
@@ -1646,16 +1715,27 @@ def go_to(pid):
                     inside = [int(c) for c in run("tmux", "list-clients", "-t", session, "-F", "#{client_pid}").split()]
                     there, place = bool(inside or os.environ.get("TMUX")), "tmux " + name
                     break
+        for p in inside:
+            block = variable(p, "REX_BLOCK")
+            found = go_to_rex(block) if block else None
+            if found:
+                if found[0] and MAC:
+                    run("open", "-a", "Rex")
+                return found
         for p in inside if MAC else ():
+            device = rows[p][1] if p in rows else ""
             while p in rows:
                 app = re.match(r"((?!.*/Library/).*?/([^/]+)\.app)/", rows[p][2])  # not a helper without windows
                 if app:
+                    tabs = TABS.get(re.sub(r"\d+$", "", app[2]))
+                    if tabs and run("osascript", "-e", tabs, "/dev/" + device).strip() == "found":
+                        return True, "%s, %s" % (app[2], place)
                     there = subprocess.run(["open", app[1]], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                            stderr=subprocess.DEVNULL, timeout=10).returncode == 0
                     return there, "%s, %s" % (app[2], place)
                 p = rows[p][0]
         return there, place
-    except (OSError, KeyError, ValueError, subprocess.TimeoutExpired):  # it has just ended
+    except (OSError, KeyError, ValueError, AttributeError, subprocess.TimeoutExpired):  # it has just ended
         return False, tx("a terminal that is closed")
 
 
@@ -2305,8 +2385,13 @@ def columns(values, height):
     return [" ".join(2 * " ▁▂▃▄▅▆▇█"[max(0, min(8, level - 8 * row))] for level in levels) for row in reversed(range(height))]
 
 
+# Parts of an emoji on which terminals and curses disagree how wide they are: one such sign would shift the rest of its row.
+UNSTEADY = re.compile("[\u20e3\ufe00-\ufe0f\U0001f1e6-\U0001f1ff\U0001f3fb-\U0001f3ff]")
+
+
 def cells(text):
-    return len(text) if text.isascii() else sum(2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in text)
+    return len(text) if text.isascii() else sum(0 if UNSTEADY.match(c) or unicodedata.category(c) in ("Mn", "Me", "Cf") else
+                                                2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in text)
 
 
 def clip(text, room):
@@ -2489,7 +2574,7 @@ class Screen:
         room = min((self.edge or w) - x - 1, width if width is not None else w)
         if not 0 <= y < h or room <= 0:
             return
-        text = clip("".join(c for c in text if c.isprintable()), room)
+        text = clip(UNSTEADY.sub("", "".join(c for c in text if c.isprintable())), room)
         if self.lit:
             attr |= curses.color_pair(LIT + color) if self.shades else curses.A_REVERSE
         elif color in (DIM, LINE) and not self.gray:

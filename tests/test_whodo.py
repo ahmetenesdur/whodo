@@ -269,6 +269,11 @@ class WithoutPaseo(Files):
     def test_a_word_about_paseo_hides_nobody(self):
         self.assertEqual(len(self.look([TASK], processes={10: ("omp review the paseo integration", 1)})["agents"]), 1)
 
+    def test_emoji_do_not_shift_a_row(self):
+        for text, width in (("🖥️ Mac", 5), ("🎉 done", 7), ("e\u0301te", 3), ("👍🏽", 2), ("店舗", 4), ("🇹🇷 tr", 3)):
+            self.assertEqual(whodo.cells(text), width, text)
+            self.assertEqual(whodo.cells(whodo.UNSTEADY.sub("", text)), width, text)  # what is drawn takes as much
+
     def test_passwords_stay_out_of_the_steps(self):
         for command, shown in (("curl -H 'Authorization: Bearer abc123def456' x", "curl -H 'Authorization: Bearer •••' x"), ("API_KEY=abcdef123 run", "API_KEY=••• run"),
                                ("gh auth ghp_abcdefghijklmnop123", "gh auth •••"), ("TOKEN=$TOKEN run", "TOKEN=$TOKEN run"), ("npm test tokenizer", "npm test tokenizer")):

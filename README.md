@@ -97,7 +97,7 @@ Agents that run inside a container on the server are not found yet.
 | `a` | allow or deny what it asks for (in Paseo) |
 | `m` | write it a message (in Paseo) |
 | `x` | stop it (in Paseo) |
-| `p` | go to it, to read all of it or to answer its question: opens the Paseo app, or brings its terminal to the front. In tmux it selects the very pane; elsewhere it names the terminal |
+| `p` | go to it, to read all of it or to answer its question: opens the Paseo app, or brings its terminal to the front. The very tab or pane in tmux, Rex, Terminal and iTerm2; elsewhere the app, with the name of the terminal |
 | `o` | overview: what happened since you last looked, today's cost by hour, and your subscription limits by account |
 | `/` | search |
 | `s` | change the sorting |
