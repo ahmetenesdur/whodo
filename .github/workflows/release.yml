@@ -4,7 +4,6 @@ name: Release
 on:
   push:
     tags: ["v*"]
-    branches: [rust] # until the first release
   workflow_dispatch: # builds without a release
 
 permissions:

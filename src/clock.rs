@@ -1,32 +1,17 @@
 //! Time: now, civil dates and the times that logs carry.
 
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{LazyLock, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use regex::Regex;
 
-static FIXED: AtomicU64 = AtomicU64::new(0);
-
-/// Let the clock stand still, for the demo's screenshots and for tests.
-pub fn fix(at: f64) {
-    FIXED.store(at.to_bits(), Ordering::Relaxed);
-}
-
 /// Seconds since 1970.
 pub fn now() -> f64 {
-    match FIXED.load(Ordering::Relaxed) {
-        0 => SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or(Duration::ZERO).as_secs_f64(),
-        bits => f64::from_bits(bits),
-    }
+    SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or(Duration::ZERO).as_secs_f64()
 }
 
 /// Seconds since this program started. They never jump, whatever happens to the computer's clock.
 pub fn mono() -> f64 {
-    let bits = FIXED.load(Ordering::Relaxed);
-    if bits != 0 {
-        return f64::from_bits(bits);
-    }
     static START: OnceLock<Instant> = OnceLock::new();
     START.get_or_init(Instant::now).elapsed().as_secs_f64()
 }

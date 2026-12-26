@@ -1,6 +1,6 @@
 [package]
 name = "whodo"
-version = "1.0.0-dev"
+version = "1.0.0"
 edition = "2024"
 rust-version = "1.89"
 description = "Terminal dashboard for omp and Paseo agents: who needs you, what they do and what they cost"
@@ -9,7 +9,7 @@ repository = "https://github.com/ahmetenesdur/whodo"
 readme = "README.md"
 keywords = ["tui", "dashboard", "agents", "omp", "paseo"]
 categories = ["command-line-utilities", "development-tools"]
-exclude = ["docs/*.svg", ".github", "tests/parity"]
+exclude = ["docs/*.svg", ".github"]
 
 [dependencies]
 crossterm = { version = "0.29", default-features = false, features = ["events", "bracketed-paste"] }
