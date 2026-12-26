@@ -166,6 +166,51 @@ class Load(unittest.TestCase):
         self.assertEqual(self.rounds({1: (0, 0, 0), 2: (1, 60, 0)}, {1: (0, 0, 0)}, {1: (0, 0, 60)})[1:], [{1: 0}, {1: 0}])
 
 
+class Limits(unittest.TestCase):
+    def report(self, *accounts, provider="anthropic"):
+        """`accounts`: per account its limits, (hours, share used, hours until it renews[, tier])."""
+        limit = lambda hours, used, left, tier=None: dict(
+            window=dict(durationMs=hours * 3600000, resetsAt=(1000 + left * 3600) * 1000), amount=dict(usedFraction=used), scope=dict(tier=tier))
+        return dict(reports=[dict(provider=provider, metadata=dict(email="a%d*" % i, subscriptionPlan="Pro"), limits=[limit(*one) for one in limits])
+                             for i, limits in enumerate(accounts)])
+
+    def test_accounts_count_together(self):
+        limits = whodo.limits_of(self.report([(5, .9, 1), (168, 1.2, 30), (168, .2, 30, "fable")], [(5, .1, 2), (168, 1, 9)]), 1000)
+        self.assertEqual([p["name"] for p in limits], ["Claude"])
+        self.assertEqual([(key // 3600, tier, round(used), renews) for key, tier, used, renews in whodo.used_together(limits[0])],
+                         [(5, "", 50, 1000 + 3600), (168, "", 100, 1000 + 9 * 3600), (168, "fable", 20, 0)])
+
+    def test_providers_keep_their_order(self):
+        reports = [r for name in ("venice", "openai-codex", "anthropic") for r in self.report([(5, .1, 1)], provider=name)["reports"]]
+        self.assertEqual([p["name"] for p in whodo.limits_of(dict(reports=reports), 0)], ["Claude", "Codex", "Venice"])
+
+    def test_a_window_that_renewed_since_is_empty(self):
+        limits = whodo.limits_of(self.report([(5, .9, 1)]), 1000 + 2 * 3600)
+        self.assertEqual(limits[0]["accounts"][0]["windows"][0]["used"], 0)
+
+    def test_what_is_no_limit_is_left_out(self):
+        balance = dict(provider="venice", limits=[dict(window=None, amount=dict(remaining=1.2, unit="usd")), dict(amount=None)], metadata=None)
+        self.assertEqual(whodo.limits_of(dict(reports=[balance, dict(provider="x")]), 0), [])
+        self.assertEqual(whodo.limits_of({}, 0), [])
+
+    def test_the_user_hears_of_it_only_when_all_accounts_are_nearly_used_up(self):
+        look = lambda *accounts: dict(agents=[], others=[], mem_free=90, disk_free=500, disk_total=900,
+                                      limits=whodo.limits_of(self.report(*accounts), 1000))
+        self.assertEqual(whodo.notices(look([(5, 1, 1)], [(5, .1, 1)])), [])
+        with mock.patch.object(whodo.time, "time", lambda: 1000):
+            self.assertEqual(whodo.notices(look([(5, 1, 3)], [(5, .9, 2)])),
+                             [(True, "Claude limit almost used up", "95% of 5 h, some renews in 2 h")])
+
+    def test_a_missing_omp_is_no_problem(self):
+        collector = whodo.Collector()
+        for answer in (FileNotFoundError(), "", "[1]", "oops", '{"reports": [1]}'):
+            collector.asked = 0
+            with mock.patch.object(whodo, "run", side_effect=[answer]):
+                collector.ask_limits()
+                whodo.wait([collector.asking])
+                self.assertEqual(collector.ask_limits(), [])
+
+
 class System(unittest.TestCase):
     """Against the real system the tests run on."""
 
@@ -469,7 +514,7 @@ class Machines(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.folder = folder.name
-        for name, text in (("ssh", SSH), ("paseo", PASEO % dict(folder=self.folder))):
+        for name, text in (("ssh", SSH), ("paseo", PASEO % dict(folder=self.folder)), ("omp", "#!/bin/sh\nexit 1\n")):
             with open(os.path.join(self.folder, name), "w") as f:
                 f.write(text)
             os.chmod(f.name, 0o755)
@@ -522,6 +567,19 @@ class Machines(unittest.TestCase):
         with mock.patch.object(whodo.time, "monotonic", lambda: first + 100):
             self.assertIsNone(one.look()[0])
         self.until(lambda: not one.problem and one.at > first)
+
+    def test_limits_arrive_once_and_stay(self):
+        with open(self.folder + "/omp", "w") as f:
+            f.write("""#!/bin/sh
+echo '{"reports":[{"provider":"anthropic","limits":[{"window":{"durationMs":18000000},"amount":{"usedFraction":0.4}}]}]}'
+""")
+        os.chmod(f.name, 0o755)
+        one = self.machine("one")
+        self.until(lambda: one.data and one.data["limits"])
+        first = one.at
+        self.until(lambda: one.at > first + .5)
+        view = whodo.merged([("here", None, "Paseo is not running"), ("one",) + one.look()])
+        self.assertEqual([(p["name"], p["accounts"][0]["windows"][0]["used"]) for p in view["limits"]], [("Claude", 40)])
 
     def test_problems_are_told_apart(self):
         open(self.folder + "/closed-one", "w").close()

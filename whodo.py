@@ -24,9 +24,9 @@ Language: English or Turkish, from the system's settings. The l key switches it;
 NO_COLOR=1 turns colors off.
 """
 import collections, configparser, ctypes, curses, datetime, glob, json, locale, os, re, resource, select, shlex, shutil, sqlite3, subprocess, sys, tempfile, termios, textwrap, threading, time, unicodedata
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 
-__version__ = "0.6.0"
+__version__ = "0.7.0"
 HOME = os.path.expanduser("~")
 DB = HOME + "/.omp/run/daemon/daemon.db"
 
@@ -312,6 +312,17 @@ TURKISH = {
     "cancel, keep my text": "vazgeç, yazdığım dursun",
     "▲ %d waiting for you · whodo": "▲ %d seni bekliyor · whodo",
     "Window too small: %d×%d": "Pencere küçük: %d×%d",
+    "Limits": "Limitler",
+    "LIMITS": "LİMİTLER",
+    "used, and time until it renews": "dolan kısım ve yenilenmesine kalan süre",
+    "%d accounts": "%d hesap",
+    "used, renews in": "dolan, yenilenmesi",
+    "%dh": "%dsa",
+    "%dd": "%dgn",
+    "%s limit almost used up": "%s limiti dolmak üzere",
+    "%s of %s, some renews in %s": "%s, süre %s; ilk yenilenme %s sonra",
+    "How much of your subscriptions is used, all accounts of a provider together: of 5 hours and of 7 days. Each account is in the overview (o).":
+        "Aboneliklerinin ne kadarı doldu; bir sağlayıcıdaki bütün hesapların ortalaması, 5 saatlik ve 7 günlük. Hesap hesap görmek için özet (o).",
     "Needs at least 32×12": "En az 32×12 gerekli",
     "Space": "Boşluk",
     "more": "devamı",
@@ -886,13 +897,55 @@ def at_work(path):
     return True
 
 
+PROVIDERS = {"anthropic": "Claude", "openai-codex": "Codex"}
+
+
+def limits_of(report, now):
+    """[dict(name, accounts)] from omp's usage report. An account has windows: dict(key, tier, used, resets), where
+    key is the length in seconds. Balances and other limits without a share or a length are left out."""
+    found = {}
+    for r in report.get("reports") or []:
+        windows = []
+        for limit in r.get("limits") or []:
+            window, used = limit.get("window") or {}, (limit.get("amount") or {}).get("usedFraction")
+            if used is None or not window.get("durationMs"):
+                continue
+            resets = (window.get("resetsAt") or 0) / 1000
+            windows.append(dict(key=window["durationMs"] // 1000, tier=(limit.get("scope") or {}).get("tier") or "",
+                                used=0 if 0 < resets <= now else 100 * used, resets=resets))
+        if windows:
+            facts = r.get("metadata") or {}
+            name = PROVIDERS.get(r["provider"]) or r["provider"].replace("-", " ").title()
+            found.setdefault(name, []).append(dict(name=str(facts.get("email") or facts.get("accountId") or "").partition("@")[0],
+                                                   plan=str(facts.get("subscriptionPlan") or facts.get("planType") or ""), windows=windows))
+    known = list(PROVIDERS.values())
+    return [dict(name=name, accounts=found[name]) for name in sorted(found, key=lambda n: (known.index(n) if n in known else len(known), n))]
+
+
+def used_together(provider):
+    """[(key, tier, percent used of all accounts together, next time one of the fullest renews)], short windows first."""
+    kinds = sorted({(w["key"], w["tier"]) for a in provider["accounts"] for w in a["windows"]})
+    out = []
+    for kind in kinds:
+        same = [w for a in provider["accounts"] for w in a["windows"] if (w["key"], w["tier"]) == kind]
+        full = [w["resets"] for w in same if w["resets"] and w["used"] >= 90]
+        out.append(kind + (sum(min(100, w["used"]) for w in same) / len(same), min(full) if full else 0))
+    return out
+
+
+def span(seconds):
+    """'5 h', '7 d': the length of a limit's window."""
+    return tx("%d d") % (seconds // 86400) if seconds >= 86400 else tx("%d h") % (seconds // 3600)
+
+
 class Closed(RuntimeError):
     """Paseo is not running: the user's choice, not a fault."""
 
 
 class Collector:
     def __init__(self):
-        self.pool = ThreadPoolExecutor(2)
+        self.pool = ThreadPoolExecutor(3)
+        self.limits, self.asking, self.asked = [], None, 0  # subscriptions, the running question about them, when it began
         self.meta, self.sessions, self.costs = {}, {}, {}
         self.history = collections.defaultdict(lambda: collections.deque(maxlen=240))
         self.owners, self.known, self.owners_at = {}, set(), 0
@@ -980,6 +1033,20 @@ class Collector:
                     self.spent([path] + child_logs(path[:-6]), since)
         return sum(usd for hour, usd in self.ledger.hours.items() if hour >= since)
 
+    def ask_limits(self):
+        """Keep self.limits fresh without waiting for it. omp answers from its own cache and asks the providers rarely."""
+        if self.asking and self.asking.done():
+            try:
+                self.limits = limits_of(json.loads(self.asking.result() or "{}"), time.time())
+            except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.TimeoutExpired):
+                pass  # no omp here, or a report this program does not know
+            self.asking = None
+        if not self.asking and (not self.asked or time.monotonic() - self.asked > 120):
+            self.asked = time.monotonic()
+            # --redact: account names never get here in full.
+            self.asking = self.pool.submit(run, "omp", "usage", "--json", "--redact", "--no-extensions")
+        return self.limits
+
     def questions(self):
         """agent id -> what it asks the user, in Paseo's words: a list of dict(id, tool, text), oldest first."""
         found = collections.defaultdict(list)
@@ -1066,7 +1133,7 @@ class Collector:
             others.append(self.other(tx("Kernel and small jobs"), small,
                                      [p for n in rest if n not in big for p in rest[n]], procs))
         self.history["total"].append(total)
-        return dict(time=time.strftime("%H:%M:%S"), cpu=total, history=list(self.history["total"]),
+        return dict(time=time.strftime("%H:%M:%S"), cpu=total, history=list(self.history["total"]), limits=self.ask_limits(),
                     today=self.spent_by_all(midnight.timestamp(), today) if self.costed > 1 else None,
                     hourly=[self.ledger.hours[(midnight + datetime.timedelta(hours=i)).strftime("%Y-%m-%dT%H")]
                             for i in range(24)] if self.costed > 1 else [],
@@ -1132,7 +1199,7 @@ def serve(orders):
         os._exit(0)
 
     threading.Thread(target=listen, daemon=True).start()
-    collector, sent = Collector(), {}
+    collector, sent, limits = Collector(), {}, None
     while time.monotonic() - heard[0] < SILENCE:
         wake.clear()
         before = resource.getrusage(resource.RUSAGE_CHILDREN)
@@ -1141,6 +1208,10 @@ def serve(orders):
             rows = {a["id"]: {k: v for k, v in a.items() if k != "history"} for a in s["agents"]}
             changed = [{k: v for k, v in a.items() if k == "id" or k not in sent.get(i, {}) or sent[i][k] != v} for i, a in rows.items()]
             others = [{k: v for k, v in o.items() if k != "history"} for o in s["others"]]
+            if s["limits"] == limits:
+                del s["limits"]
+            else:
+                limits = s["limits"]
             send(look=dict(s, agents=changed, others=others, history=[]))
             sent = rows
             if collector.costed < 2:
@@ -1175,6 +1246,7 @@ class Machine:
         self.name, self.ssh = name, ssh
         self.data, self.at, self.problem = None, 0, tx("connecting…")
         self.rows, self.history = {}, collections.defaultdict(lambda: collections.deque(maxlen=240))
+        self.limits = []
         self.pipe, self.lock, self.orders, self.count = None, threading.Lock(), {}, 0
         self.retry = threading.Event()
 
@@ -1255,7 +1327,8 @@ class Machine:
         elif "look" in kinds:
             s = message["look"]
             self.rows = {a["id"]: {**self.rows.get(a["id"], {}), **a} for a in s["agents"]}
-            self.data, self.at, self.problem = dict(s, agents=list(self.rows.values())), time.monotonic(), ""
+            self.limits = s.get("limits", self.limits)
+            self.data, self.at, self.problem = dict(s, agents=list(self.rows.values()), limits=self.limits), time.monotonic(), ""
         if "done" not in kinds:
             with self.lock:
                 try:
@@ -1363,6 +1436,7 @@ def merged(looks):
     seen = [m["look"] for m in machines if m["look"]]
     today = [s["today"] for s in seen if s["today"] is not None]
     return dict(time=time.strftime("%H:%M:%S"), machines=machines, agents=agents, others=sorted(others, key=lambda o: -o["cpu"]),
+                limits=next((s["limits"] for s in seen if s.get("limits")), []),  # usually the same accounts everywhere
                 today=sum(today) if today else None, hourly=[sum(hour) for hour in zip(*(s["hourly"] for s in seen if s["hourly"]))])
 
 
@@ -1595,6 +1669,12 @@ def notices(s):
             out.append((True, tx("Memory is low") + where, tx("The computer may slow down")))
         if look["disk_free"] < min(30, look["disk_total"] / 10):
             out.append((True, tx("Disk space is low") + where, tx("%.0f GB left") % look["disk_free"]))
+    for p in s.get("limits", ()):
+        for key, tier, used, renews in used_together(p):
+            if used >= 90:
+                left = lasted(max(60, int(renews - time.time()))) if renews else "?"
+                out.append((True, tx("%s limit almost used up") % (p["name"] + (" " + tier.title() if tier else "")),
+                            tx("%s of %s, some renews in %s") % (tx("%.0f%%") % used, span(key), left)))
     top = max(s["agents"] + s["others"], key=lambda a: a["cpu"], default=None)
     if top and top["cpu"] >= 20:
         out.append((False, top["name"] + at_machine(top), tx("Loads the computer most, %.0f%%") % top["cpu"]))
@@ -1641,6 +1721,7 @@ HELP = (
     (tx("Memory"), tx("RAM in use")),
     (tx("Cost"), tx("Since the session began, subagents included. An estimate at API prices; a subscription is billed differently.")),
     (tx("Today"), tx("Cost of every omp session of a computer since midnight, archived and closed ones included")),
+    (tx("Limits"), tx("How much of your subscriptions is used, all accounts of a provider together: of 5 hours and of 7 days. Each account is in the overview (o).")),
 )
 ABOUT = {
     tx("macOS file indexing (Spotlight)"): tx("macOS makes new files searchable. Grows when agents write many files, and ends by itself."),
@@ -2024,6 +2105,59 @@ class Screen:
                 x += len(label) + len(value) + 3
         return 3
 
+    def limits_line(self, y, w, x=0):
+        """How much of the subscriptions is used, on line y if there are any; returns the line after it."""
+        limits = self.view.get("limits")
+        if not limits:
+            return y
+        phone = w < PHONE
+        if not phone:
+            self.put(y, 2, tx("Limits"), DIM)
+        x = start = 2 if phone else max(x, 4 + cells(tx("Limits")))
+        gap = 1 if phone else 2
+        for p in limits:
+            shares = [(tx("%.0f%%") % used, "/" + (tx("%dd") % (key // 86400) if key >= 86400 else tx("%dh") % (key // 3600)),
+                       BAD if used >= 90 else WAIT if used >= 70 else 0) for key, tier, used, _ in used_together(p) if not tier]
+            if not shares:
+                continue
+            if x > start and x + cells(p["name"]) + sum(gap + cells(a + b) for a, b, _ in shares) > w - 1:
+                self.zones.append((y, 0, w, "o"))
+                y, x = y + 1, start
+            self.put(y, x, p["name"], DIM if phone else 0)
+            x += cells(p["name"]) + 1
+            for number, window, color in shares:
+                self.put(y, x, number, color, curses.A_BOLD)
+                self.put(y, x + cells(number), window, DIM)
+                x += cells(number + window) + gap
+            x += 1 if phone else 3
+        self.zones.append((y, 0, w, "o"))
+        return y + 1
+
+    def limit_lines(self, w):
+        """The overview's table: one line per account."""
+        lines = []
+        first, column = (9, 13) if w < PHONE else (26, 18)
+        for p in self.view.get("limits") or ():
+            together = used_together(p)
+            many = len(p["accounts"]) > 1
+            lines.append([(2, p["name"], 0, curses.A_BOLD)] + ([(4 + cells(p["name"]), tx("%d accounts") % len(p["accounts"]), DIM, 0)] if many and w >= PHONE else []) +
+                         [(first + i * column, span(key) + (" " + tier.title() if tier else ""), DIM, 0) for i, (key, tier, _, _) in enumerate(together)])
+            for a in p["accounts"]:
+                own = {(v["key"], v["tier"]): v for v in a["windows"]}
+                parts = [(4, clip(a["name"] or "–", first - 5), 0 if many else DIM, 0)]
+                if w >= PHONE and a["plan"]:
+                    parts.append((5 + cells(a["name"] or "–"), clip(a["plan"], first - 6 - cells(a["name"] or "–")), DIM, 0))
+                for i, (key, tier, _, _) in enumerate(together):
+                    v = own.get((key, tier))
+                    if v:
+                        number = tx("%.0f%%") % v["used"]
+                        parts.append((first + i * column + 4 - cells(number), number, BAD if v["used"] >= 90 else WAIT if v["used"] >= 70 else 0, curses.A_BOLD))
+                        if v["resets"] and v["used"]:
+                            parts.append((first + i * column + 6, lasted(max(60, int(v["resets"] - time.time()))), DIM, 0))
+                lines.append(parts)
+        more = tx("used, renews in") if w < PHONE else tx("used, and time until it renews")
+        return [[], self.heading(tx("LIMITS"), HEAD, more, w)] + lines if lines else []
+
     def phone_line(self, y, x, s):
         """The state of one computer in as many words as fit; returns the line."""
         w = self.win.getmaxyx()[1]
@@ -2083,7 +2217,7 @@ class Screen:
     def card_view(self):
         """The list on a phone: two lines per agent instead of a table."""
         h, w = self.size()
-        y = self.header(w, False) + 1
+        y = self.limits_line(self.header(w, False), w) + 1
         first, rows = y, []  # rows: (agent or None, parts)
         named = {a["name"] + at_machine(a) for a in self.view["agents"] + self.view["others"]}
         for _, what, text in [n for n in notices(self.view) if n[0] and n[1] not in named][:2]:  # the agents' own are on their cards
@@ -2153,7 +2287,10 @@ class Screen:
     def list_view(self):
         h, w = self.win.getmaxyx()
         w = min(w, 150)  # wider rows are hard to follow with the eye
-        first = y = self.header(w, w >= 104 and h >= 30) + 1
+        tall = w >= 104 and h >= 30
+        names = [m["name"] for m in self.view.get("machines", ())]
+        beside = 4 + min(20, max(map(cells, names))) if names else 11 if tall else 0  # in line with what is above
+        first = y = self.limits_line(self.header(w, tall), w, beside) + 1
         notes = notices(self.view)
         limit = 3 if h >= 24 else 1 if h >= 14 else 0
         for i, (urgent, what, text) in enumerate(notes[:limit]):
@@ -2177,7 +2314,6 @@ class Screen:
         shown, lines = self.agents(), []
         peak = max([25] + [v for a in shown + self.view["others"] for v in a["history"][-10:]])  # one scale for all rows
         # With several machines, which one matters more than the project, and in a narrow window more than the memory.
-        names = [m["name"] for m in self.view.get("machines", ())]
         wide, cost = w >= 100, w >= 112
         memory = not names or w >= 90
         memory_end = w - (12 if cost else 2)
@@ -2447,6 +2583,7 @@ class Screen:
             lines[-1] += [(2 + 3 * i, "▁▁", LINE, 0) for i, usd in enumerate(hourly) if line[3 * i] == " "]
             lines.append([(2 + 3 * i, "%02d" % i, DIM, 0) for i in range(0, 24, 3)] +
                          ([(77, tx("highest %s at %02d:00") % (money(hourly[top]), top), DIM, 0)] if w >= 106 else []))
+        lines += self.limit_lines(w)
         for label, color, rows in ((tx("▲ NEEDS YOU"), BAD, needs), (tx("! MAY BE STUCK"), WAIT, stuck), (tx("○ FINISHED"), OK, ended)):
             if not rows:
                 continue
@@ -2858,6 +2995,7 @@ def main():
         try:
             collector.snapshot()
             collector.costed = 2
+            wait([collector.asking], timeout=15)  # the subscriptions
             s = collector.snapshot()
         except Closed:
             print("%s. %s" % (tx("Paseo is not running"), tx("Open the Paseo app, or run: paseo start")), file=sys.stderr)

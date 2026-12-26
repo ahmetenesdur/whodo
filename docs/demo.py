@@ -51,6 +51,15 @@ CHECKOUT = dict(
     jobs=((tx("Tests") + " · node vitest checkout", 9.4, 0.9, 8), ("node pnpm test checkout", 0.3, 0.1, 9)))
 
 
+def account(name, plan, *used):
+    """`used`: (hours of the window, percent, hours until it renews)."""
+    return dict(name=name, plan=plan, windows=[dict(key=3600 * key, tier="", used=share, resets=time.time() + 3600 * left + 60) for key, share, left in used])
+
+
+LIMITS = [dict(name="Claude", accounts=[account("wo*", "Max 20x", (5, 62, 2), (168, 81, 9)), account("ho*", "Pro", (5, 18, 4), (168, 35, 75))]),
+          dict(name="Codex", accounts=[account("wo*", "plus", (5, 12, 3), (168, 24, 130))])]
+
+
 def snapshot(self):
     agents = [
         agent(1, "Release notes for 2.4", "Shop", "needs", tx("Needs your permission"), usd=.84, quiet=95,
@@ -79,7 +88,7 @@ def snapshot(self):
     total = sum(x["cpu"] for x in agents + others)
     hours, now = [2.1, 0, 0, 0, 0, 0, 0, 0, 1.4, 6.8, 9.9, 7.2, 3.1, 8.4, 11.6, 9.3, 5.2, 6.1, 3.3, 1.2, 0, 0, 0, 0], time.localtime().tm_hour
     hourly = [usd if i <= now else 0 for i, usd in enumerate(hours)]
-    return dict(time=time.strftime("%H:%M:%S"), cpu=total, history=wave(total, 14, 11), today=sum(hourly), hourly=hourly,
+    return dict(time=time.strftime("%H:%M:%S"), cpu=total, history=wave(total, 14, 11), today=sum(hourly), hourly=hourly, limits=LIMITS,
                 mem_free=48, disk_free=212.0, disk_total=994.0, agents=agents, others=others)
 
 

@@ -14,6 +14,8 @@ One calm terminal screen for the agents you run with [Paseo](https://paseo.sh) a
 - **What each one does**, in plain words: "Running tests", "Waiting for its subagents".
 - **What each one uses.** CPU, memory and dollars, including its subagents and the jobs it started. Dollars are an estimate
   at API prices; a subscription is billed differently.
+- **What is left of your subscriptions.** One line for all accounts together, and in the overview every account with the
+  time until it renews.
 
 > [!IMPORTANT]
 > whodo works on **macOS** and **Linux**, with agents that run in **Paseo** on the **omp** provider. Agents of other
@@ -81,7 +83,7 @@ Agents that run inside a container on the server are not found yet.
 | `a` | allow or deny what it asks for |
 | `m` | write it a message |
 | `x` | stop it |
-| `o` | overview: what happened since you last looked, and today's cost by hour |
+| `o` | overview: what happened since you last looked, today's cost by hour, and your subscription limits by account |
 | `/` | search |
 | `s` | change the sorting |
 | `i` | show or hide idle agents |
@@ -116,9 +118,12 @@ Light terminals get [their own colors](docs/light.svg).
 ## What it touches
 
 whodo has no telemetry and makes no network connections, except over SSH to machines you add yourself. It reads local
-session logs and process information, and asks the `paseo` command for the list of agents. It acts on an agent only when you
-press `a`, `m` or `x` **and** then confirm. A permission request that does not fit on the screen cannot be allowed before you
-have scrolled to its end, and one that omp cut short and whodo cannot complete cannot be allowed at all.
+session logs and process information, and asks the `paseo` command for the list of agents. Subscription limits come from
+`omp usage`, which asks your providers with the accounts you gave omp; account names reach whodo shortened.
+
+It acts on an agent only when you press `a`, `m` or `x` **and** then confirm. A permission request that does not fit on the
+screen cannot be allowed before you have scrolled to its end, and one that omp cut short and whodo cannot complete cannot be
+allowed at all.
 
 ## Scripts
 
