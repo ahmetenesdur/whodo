@@ -2,13 +2,14 @@
 
 **See what every one of your AI coding agents is doing, and which one needs you.**
 
-![whodo listing ten agents: one needs permission, four work, two wait](docs/main.svg)
+![whodo listing ten agents, with the details of the selected one beside the list](docs/main.svg)
 
 One calm terminal screen for the agents you run with [Paseo](https://paseo.sh) and [omp](https://omp.sh):
 
 - **Who needs you.** Permission requests, questions and failures come first. Allow or deny a request on the spot, with the
   whole command in front of you.
 - **Who is stuck.** An agent that waits for a running job is told apart from one that waits for nothing.
+- **What came out.** The latest results you have not viewed stay on the list, and `p` opens the agent in the Paseo app.
 - **On which machine.** Agents on your servers join the same list, [over SSH](#several-machines).
 - **From your phone.** A narrow terminal gets [its own layout](#on-a-phone).
 - **What each one does**, in plain words: "Running tests", "Waiting for its subagents".
@@ -83,14 +84,17 @@ Agents that run inside a container on the server are not found yet.
 | `a` | allow or deny what it asks for |
 | `m` | write it a message |
 | `x` | stop it |
+| `p` | open it in the Paseo app, to read all of it or to answer its question |
 | `o` | overview: what happened since you last looked, today's cost by hour, and your subscription limits by account |
 | `/` | search |
 | `s` | change the sorting |
-| `i` | show or hide idle agents |
+| `i` | show all idle agents, or only the latest results you have not viewed |
 | `n` | notifications on or off; a Linux machine without a desktop rings the terminal's bell instead |
 | `l` | English or Turkish |
 | `?` | every key, and what the words and colors mean |
 | `q` | quit |
+
+From 140 columns on, the details of the selected agent stand beside the list.
 
 ## On a phone
 

@@ -288,6 +288,7 @@ class Actions(unittest.TestCase):
         s.view = s.data = dict(agents=agents, others=[])
         s.detail = s.ask = s.draft = s.summary = s.away = None
         s.help, s.typing, s.answered, s.machines = False, False, set(), {}
+        s.groups, s.fresh, s.welcome = {}, {}, False
         s.query, s.selected, s.moved, s.scroll, s.said_until = "", "b", True, 0, 0
         s.kept, s.wake = dict(sort=0, idle=True, alerts=False, last=time.time(), lang=""), threading.Event()
         s.win = types.SimpleNamespace(getmaxyx=lambda: (40, 120))
@@ -432,13 +433,46 @@ class Actions(unittest.TestCase):
 
     def test_hidden_results_are_counted(self):
         s = self.screen
-        s.view["agents"] += [dict(s.view["agents"][2], id=i, new=new) for i, new in (("d", True), ("e", True))]
+        s.view["agents"] += [dict(s.view["agents"][2], id=i, new=True, quiet=n) for n, i in enumerate("jihgfed")]
         title = lambda w: "".join(part[1] for part in s.group_heading("idle", "IDLE", s.agents(), w)).rstrip("─")
-        self.assertEqual(title(100), "○ IDLE3")  # all of them are shown
+        self.assertEqual(title(100), "○ IDLE8")  # all of them are shown
         s.kept["idle"] = False
-        self.assertEqual(title(100), "○ IDLE3  3 hidden, 2 not viewed, i to show")
-        self.assertEqual(title(48), "○ IDLE3  3 hidden, 2 not viewed")
+        self.assertEqual([a["id"] for a in s.agents()], ["a", "b", *"jihgf"])  # the latest results stay
+        self.assertEqual(title(100), "○ IDLE8  3 hidden, 2 not viewed, i to show")
+        self.assertEqual(title(48), "○ IDLE8  3 hidden, 2 not viewed")
         self.assertIsNone(s.group_heading("needs", "NEEDS YOU", s.agents(), 100))
+
+    def test_who_just_finished_stays_in_sight(self):
+        s = self.screen
+        s.kept["idle"], s.selected = False, "a"
+        s.notice_finished()
+        self.assertEqual([a["id"] for a in s.agents()], ["a", "b"])  # c was idle all along
+        s.view["agents"][1]["group"] = "idle"
+        s.notice_finished()
+        s.notice_finished()
+        self.assertEqual([a["id"] for a in s.agents()], ["a", "b"])
+        s.fresh["b"] -= 61
+        self.assertEqual([a["id"] for a in s.agents()], ["a"])
+        s.selected = "b"  # nor does the one being looked at disappear
+        self.assertEqual([a["id"] for a in s.agents()], ["a", "b"])
+        s.kept["idle"] = True
+        self.keys("i")
+        self.assertEqual([a["id"] for a in s.agents()], ["a"])
+
+    def test_opening_in_paseo(self):
+        opened = []
+        agent = self.screen.view["agents"][1]
+        with mock.patch.object(whodo.subprocess, "Popen", lambda command, **options: opened.append(command[1:]) or types.SimpleNamespace(wait=lambda t: 1)):
+            agent["server"] = ""
+            self.keys("p")
+            self.assertEqual(opened, [])
+            agent["server"] = "srv_1"
+            self.keys("p")
+            self.assertFalse(self.screen.said_well)  # the system could not open it
+            agent["server"] = "../x?a#b"  # as another machine might claim
+            self.keys("p")
+        self.assertEqual(opened, [["paseo://h/srv_1/agent/full-b"], ["paseo://h/..%2Fx%3Fa%23b/agent/full-b"]])
+        self.assertEqual(self.sent, [])
 
     def test_taps(self):
         s = self.screen

@@ -27,7 +27,7 @@ def wave(level, swing, speed, n=240):
 def agent(number, name, project, group, doing, cpu=0.0, mem=0.3, usd=1.0, quiet=20, note="", task="", steps=(), jobs=(),
           question="", stuck=False, failing=False, tools=(), subagents=(), subs_total=0, subs_usd=0.0, model="claude-opus-5-6"):
     history = [max(0.0, v) for v in wave(cpu, cpu * .9, 5 + number)] if cpu else [0.0] * 240
-    return dict(id="%07x" % (0xa1b2c3 * (number + 3) % 0xfffffff), full="demo-%d" % number, name=name, project=project, group=group,
+    return dict(id="%07x" % (0xa1b2c3 * (number + 3) % 0xfffffff), full="demo-%d" % number, server="", name=name, project=project, group=group,
                 new=number in (8, 9), doing=doing, stuck=stuck, failing=failing, question=question, ended=ago(quiet), jobs=list(jobs), task=task,
                 requests=[dict(id="demo", tool="bash", text=question, complete=True)] if question else [],
                 asked="", model=model, thinking="high", found=True, cpu=cpu, history=history, mem=mem, tools=list(tools),
@@ -67,11 +67,19 @@ def snapshot(self):
               steps=((95, "bash", "git push origin release/2.4"), (130, "write", "CHANGELOG.md"))),
         agent(2, "Offline checkout", "Shop", "working", tx("Running tests"), cpu=9.7, mem=1.2, usd=6.42, quiet=8,
               tools=(tx("Tests"), "Node"), **CHECKOUT),
-        agent(3, "Search results page", "Shop", "working", tx("Editing files"), cpu=.7, usd=3.18, quiet=5),
+        agent(3, "Search results page", "Shop", "working", tx("Editing files"), cpu=.7, usd=3.18, quiet=5,
+              note="Results load as you scroll now. Next I keep the scroll position when someone comes back from a product.",
+              steps=((5, "edit", "src/search/results.tsx"), (48, "read", "src/search/useResults.ts"), (110, "bash", "pnpm test search"))),
         agent(4, "Onboarding in Spanish", "Atlas", "working", tx("Waiting for its subagents"), cpu=1.6, mem=.6, usd=12.9, quiet=40,
-              subagents=("Dates", "Plurals"), subs_total=5, subs_usd=7.7),
-        agent(5, "Map tiles cache", "Atlas", "working", tx("Reading code and logs"), usd=1.07, quiet=12, model="gpt-6.3-astra"),
-        agent(6, "Crash on rotation", "Atlas", "waiting", tx("Waiting for its background job"), cpu=2.2, mem=.5, usd=4.55, quiet=130),
+              subagents=("Dates", "Plurals"), subs_total=5, subs_usd=7.7,
+              note="Three of five parts are translated. Dates and plurals are still being checked by two subagents.",
+              steps=((40, "wait", ""), (75, "task", "Dates"), (76, "task", "Plurals"), (300, "edit", "locales/es.json"))),
+        agent(5, "Map tiles cache", "Atlas", "working", tx("Reading code and logs"), usd=1.07, quiet=12, model="gpt-6.3-astra",
+              note="Old tiles are never deleted, so the cache only grows. I am looking for the place that should do it.",
+              steps=((12, "grep", "tileCache"), (31, "read", "src/map/cache.ts"), (64, "bash", "git log --oneline src/map"))),
+        agent(6, "Crash on rotation", "Atlas", "waiting", tx("Waiting for its background job"), cpu=2.2, mem=.5, usd=4.55, quiet=130,
+              note="I can repeat the crash. A build with the fix is running, I test it on the tablet next.",
+              steps=((130, "bash", "pnpm build:android"), (190, "edit", "src/map/view.ts"))),
         agent(7, "Invoice PDF export", "Ledger", "waiting", tx("Turn over, no job left (%s)") % whodo.lasted(1500), usd=2.31, quiet=1500,
               stuck=True, note="I started the export job and will continue when it reports back."),
         agent(8, "Tax rules for 2027", "Ledger", "idle", tx("Done, not viewed (%s)") % whodo.ago(240), usd=5.6, quiet=240,
@@ -110,6 +118,7 @@ def main():
     whodo.Screen.carry_out = lambda self, ask: self.say(
         tx({"stop": "Stopped: ", "message": "Message sent: "}.get(ask["kind"]) or ("Allowed: " if ask["allow"] else "Denied: "))
         + ask["agent"]["name"])
+    whodo.Screen.visit = lambda self: self.say(tx("Opening in Paseo: ") + "demo")
     whodo.notify = lambda text: None
     whodo.load_state = lambda: dict(sort=0, idle=False, alerts=False, last=time.time() - 2400, lang="")
     whodo.save_state = lambda kept: None

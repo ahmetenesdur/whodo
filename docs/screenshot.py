@@ -7,13 +7,13 @@ import html, os, re, subprocess, sys, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SHOTS = {  # file: (columns, lines, light?, language, keys[, option of the demo])
-    "main": (124, 39, False, "en", ("Down",) * 3),
+    "main": (156, 38, False, "en", ("Down",) * 3),
     "permission": (124, 31, False, "en", ("a",)),
     "details": (124, 39, False, "en", ("Down",) * 3 + ("Enter",)),
     "machines": (124, 34, False, "en", ("Down",) * 5, "--machines"),
     "phone": (48, 42, False, "en", ()),
     "overview": (124, 31, False, "en", ("o",)),
-    "light": (124, 39, True, "en", ("Down",) * 3),
+    "light": (156, 38, True, "en", ("Down",) * 3),
 }
 W, H, TOP, PAD = 8.4, 18, 38, 14
 DARK = ("#0f1117", "#e6e6e6", ["#1b1d23", "#e8806f", "#5fb760", "#c99a3b", "#5b8def", "#b07fd8", "#5fc0c8", "#e6e6e6"])
