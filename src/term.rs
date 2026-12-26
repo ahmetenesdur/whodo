@@ -1,0 +1,419 @@
+//! The terminal: entering and leaving the full screen, drawing what changed, and reading keys.
+
+use std::env;
+use std::io::{self, Read, Write};
+use std::os::fd::AsRawFd;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+use crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers, MouseButton, MouseEventKind};
+use crossterm::terminal;
+
+use crate::canvas::{Cell, Color, Grid, Style};
+use crate::screen::Key;
+
+/// How the colors are written.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Colors {
+    None,
+    /// The theme's own eight.
+    Few,
+    /// 256; Some(light) if the background is known, so grays can be exact.
+    Many(Option<bool>),
+}
+
+/// Status colors on a dark background are the theme's own. The grays, and every color on a light background, are fixed
+/// shades that keep text at WCAG's 4.5:1. In the order Plain, Ok, Wait, Bad, Dim, Head, Line.
+struct Shades {
+    colors: [u8; 7],
+    lit: [u8; 7],
+    back: u8,
+}
+const DARK: Shades = Shades { colors: [0, 2, 3, 1, 246, 6, 239], lit: [255, 2, 3, 1, 250, 6, 243], back: 237 };
+const LIGHT: Shades = Shades { colors: [0, 22, 94, 124, 241, 24, 250], lit: [232, 22, 94, 124, 239, 24, 247], back: 254 };
+
+impl Colors {
+    pub fn of_terminal() -> Colors {
+        let set = |name: &str| env::var(name).unwrap_or_default();
+        let term = set("TERM");
+        if !set("NO_COLOR").is_empty() || term.starts_with("vt") {
+            return Colors::None;
+        }
+        let modern = ["256", "direct", "kitty", "ghostty", "alacritty", "wezterm", "foot", "contour", "rio", "iterm"];
+        if set("COLORTERM").is_empty() && !modern.iter().any(|name| term.contains(name)) {
+            return Colors::Few;
+        }
+        Colors::Many(light_background())
+    }
+
+    /// The codes of a style, from a plain start.
+    fn codes(self, style: Style) -> String {
+        let mut codes = String::from("\x1b[0");
+        if style.bold {
+            codes += ";1";
+        }
+        if style.underline {
+            codes += ";4";
+        }
+        let at = style.color as usize;
+        let soft = matches!(style.color, Color::Dim | Color::Line);
+        match self {
+            Colors::Many(light) if style.lit => {
+                let shades = if light == Some(true) { &LIGHT } else { &DARK };
+                codes += &format!(";38;5;{};48;5;{}", shades.lit[at], shades.back);
+            }
+            _ if style.lit => codes += ";7",
+            Colors::Many(Some(light)) if at > 0 => codes += &format!(";38;5;{}", if light { &LIGHT } else { &DARK }.colors[at]),
+            _ if soft => codes += ";2",
+            Colors::None => {}
+            _ if at > 0 => codes += &format!(";3{}", DARK.colors[at]),
+            _ => {}
+        }
+        codes + "m"
+    }
+}
+
+static FULL: AtomicBool = AtomicBool::new(false);
+
+/// The full screen. Whatever happens, dropping it gives the terminal back as it was.
+pub struct Term {
+    colors: Colors,
+    drawn: Option<Grid>,
+    touch: bool,
+    title: String,
+}
+
+const ENTER: &str = "\x1b[22;0t\x1b[?1049h\x1b[?25l\x1b[?7l\x1b[?2004h\x1b[2J";
+const LEAVE: &str = "\x1b[?1006l\x1b[?1000l\x1b[?2004l\x1b[?7h\x1b[0m\x1b[?25h\x1b[?1049l\x1b[23;0t";
+
+fn write(text: &str) -> io::Result<()> {
+    let mut out = io::stdout().lock();
+    out.write_all(text.as_bytes())?;
+    out.flush()
+}
+
+/// Give the terminal back; harmless if it is not taken.
+pub fn restore() {
+    if FULL.swap(false, Ordering::AcqRel) {
+        let _ = write(LEAVE);
+        let _ = terminal::disable_raw_mode();
+    }
+}
+
+impl Term {
+    /// Why it cannot be used, if it cannot.
+    pub fn problem() -> Option<&'static str> {
+        match env::var("TERM").as_deref() {
+            Err(_) | Ok("") => Some("TERM is not set"),
+            Ok("dumb") => Some("it cannot move the cursor"),
+            _ => None,
+        }
+    }
+
+    pub fn new(colors: Colors) -> io::Result<Term> {
+        let mut term = Term { colors, drawn: None, touch: false, title: String::new() };
+        term.enter()?;
+        Ok(term)
+    }
+
+    fn enter(&mut self) -> io::Result<()> {
+        terminal::enable_raw_mode()?;
+        FULL.store(true, Ordering::Release);
+        (self.drawn, self.touch) = (None, false);
+        self.title.clear();
+        write(ENTER)
+    }
+
+    /// Ctrl+Z: give the terminal back until the shell's `fg`.
+    pub fn suspend(&mut self) -> io::Result<()> {
+        restore();
+        // SAFETY: stops this process like the shell would.
+        unsafe { libc::raise(libc::SIGTSTP) };
+        self.enter()
+    }
+
+    /// Take the terminal anew, after somebody else may have used it.
+    pub fn renew(&mut self) -> io::Result<()> {
+        restore();
+        self.enter()
+    }
+
+    /// Draw everything anew next time.
+    pub fn forget(&mut self) {
+        self.drawn = None;
+    }
+
+    /// (lines, columns)
+    pub fn size() -> (i32, i32) {
+        terminal::size().map_or((24, 80), |(w, h)| (h as i32, w as i32))
+    }
+
+    /// The title of the tab.
+    pub fn set_title(&mut self, title: &str) -> io::Result<()> {
+        if self.title == title {
+            return Ok(());
+        }
+        self.title = title.into();
+        write(&format!("\x1b]2;{title}\x07"))
+    }
+
+    /// Ask for taps or not: with the mouse asked for, a terminal selects text less easily.
+    pub fn set_touch(&mut self, touch: bool) -> io::Result<()> {
+        if self.touch == touch {
+            return Ok(());
+        }
+        self.touch = touch;
+        write(if touch { "\x1b[?1000h\x1b[?1006h" } else { "\x1b[?1006l\x1b[?1000l" })
+    }
+
+    /// Draw the cells that changed, at once so that nothing flickers.
+    pub fn show(&mut self, grid: &Grid) -> io::Result<()> {
+        let same = self.drawn.as_ref().filter(|drawn| (drawn.h, drawn.w) == (grid.h, grid.w));
+        let changes = changes(same, grid, self.colors);
+        if !changes.is_empty() {
+            write(&format!("\x1b[?2026h{changes}\x1b[0m\x1b[?2026l"))?;
+        }
+        self.drawn = Some(grid.clone());
+        Ok(())
+    }
+}
+
+impl Drop for Term {
+    fn drop(&mut self) {
+        restore();
+    }
+}
+
+/// What to write so that a terminal that shows `old` shows `new`.
+fn changes(old: Option<&Grid>, new: &Grid, colors: Colors) -> String {
+    let mut out = String::new();
+    if old.is_none() {
+        out += "\x1b[0m\x1b[2J";
+    }
+    let blank = Grid::new(1, new.w);
+    let mut style = None;
+    for y in 0..new.h {
+        let (before, now) = (old.map_or(blank.row(0), |old| old.row(y)), new.row(y));
+        let mut at = None; // the column the cursor is in
+        let mut x = 0;
+        while x < now.len() {
+            let is_wide = now.get(x + 1).is_some_and(|next| next.sign[0] == '\0');
+            let end = x + 1 + usize::from(is_wide);
+            if before[x..end] == now[x..end] {
+                x = end;
+                continue;
+            }
+            if at != Some(x) {
+                out += &format!("\x1b[{};{}H", y + 1, x + 1);
+            }
+            let cell: Cell = now[x];
+            if style != Some(cell.style) {
+                out += &colors.codes(cell.style);
+                style = Some(cell.style);
+            }
+            out.extend(cell.sign.into_iter().filter(|c| *c != '\0'));
+            // After letters on whose width terminals may disagree the cursor is put anew.
+            at = (cell.sign[0].is_ascii() || matches!(cell.sign[0], '\u{2500}'..='\u{28ff}')).then_some(end);
+            x = end;
+        }
+    }
+    out
+}
+
+/// Whether the terminal's background is light; None when it does not say.
+fn light_background() -> Option<bool> {
+    let mut tty = std::fs::File::options().read(true).write(true).open("/dev/tty").ok()?;
+    let fd = tty.as_raw_fd();
+    let mut reply = vec![];
+    // SAFETY: the descriptor stays open for all of this, and the settings are put back.
+    unsafe {
+        let mut before = std::mem::zeroed::<libc::termios>();
+        if libc::tcgetattr(fd, &mut before) != 0 {
+            return None;
+        }
+        let mut quiet = before;
+        quiet.c_lflag &= !(libc::ICANON | libc::ECHO);
+        libc::tcsetattr(fd, libc::TCSANOW, &quiet);
+        // Every terminal answers the second question, so its answer ends the wait even if the first is ignored.
+        if tty.write_all(b"\x1b]11;?\x1b\\\x1b[c").is_ok() {
+            let end = Instant::now() + Duration::from_millis(500);
+            while !answered(&reply) {
+                let left = end.saturating_duration_since(Instant::now()).as_millis() as libc::c_int;
+                let mut ready = libc::pollfd { fd, events: libc::POLLIN, revents: 0 };
+                let mut buffer = [0; 256];
+                if left == 0 || libc::poll(&mut ready, 1, left) <= 0 {
+                    break;
+                }
+                match tty.read(&mut buffer) {
+                    Ok(n) if n > 0 => reply.extend_from_slice(&buffer[..n]),
+                    _ => break,
+                }
+            }
+        }
+        libc::tcsetattr(fd, libc::TCSAFLUSH, &before);
+    }
+    light(&String::from_utf8_lossy(&reply))
+}
+
+/// `ESC [ ? 62 ; 22 c`
+fn answered(reply: &[u8]) -> bool {
+    let Some(at) = reply.windows(3).rposition(|three| three == b"\x1b[?") else { return false };
+    let rest = &reply[at + 3..];
+    let numbers = rest.iter().take_while(|b| b.is_ascii_digit() || **b == b';').count();
+    rest.get(numbers) == Some(&b'c')
+}
+
+/// From `rgb:ffff/ffff/ffff`.
+fn light(reply: &str) -> Option<bool> {
+    let mut parts = reply.split_once("rgb:")?.1.splitn(3, '/').map(|part| {
+        let hex: String = part.chars().take_while(char::is_ascii_hexdigit).take(8).collect();
+        Some(u32::from_str_radix(&hex, 16).ok()? as f64 / (16f64.powi(hex.len() as i32) - 1.0))
+    });
+    let (red, green, blue) = (parts.next()??, parts.next()??, parts.next()??);
+    Some(0.299 * red + 0.587 * green + 0.114 * blue > 0.5)
+}
+
+/// What came from the keyboard.
+pub enum Input {
+    Key(Key),
+    /// Ctrl+C.
+    Quit,
+    /// Ctrl+Z.
+    Suspend,
+}
+
+/// Wait for the next key.
+pub fn read() -> io::Result<Input> {
+    loop {
+        if let Some(input) = input_of(crossterm::event::read()?) {
+            return Ok(input);
+        }
+    }
+}
+
+fn input_of(event: Event) -> Option<Input> {
+    let key = match event {
+        Event::Resize(..) => Key::Resize,
+        Event::Paste(text) => Key::Paste(text),
+        Event::Mouse(mouse) => match mouse.kind {
+            MouseEventKind::Down(MouseButton::Left) => Key::Tap(mouse.column as i32, mouse.row as i32),
+            MouseEventKind::ScrollDown => Key::Wheel(1),
+            MouseEventKind::ScrollUp => Key::Wheel(-1),
+            _ => return None,
+        },
+        Event::Key(key) if key.kind != KeyEventKind::Release => {
+            let control = key.modifiers.contains(KeyModifiers::CONTROL);
+            match key.code {
+                KeyCode::Char('c') if control => return Some(Input::Quit),
+                KeyCode::Char('z') if control => return Some(Input::Suspend),
+                KeyCode::Char('w') if control => Key::DeleteWord,
+                KeyCode::Char('u') if control => Key::DeleteAll,
+                KeyCode::Char('j' | 'm') if control => Key::Enter,
+                KeyCode::Char('h') if control => Key::Backspace,
+                // With Ctrl or Alt it is not the letter: no shortcut of a terminal may act on an agent.
+                KeyCode::Char(_) if control || key.modifiers.contains(KeyModifiers::ALT) => return None,
+                KeyCode::Char(c) => Key::Char(c),
+                KeyCode::Enter => Key::Enter,
+                KeyCode::Esc => Key::Esc,
+                KeyCode::Backspace => Key::Backspace,
+                KeyCode::Up => Key::Up,
+                KeyCode::Down => Key::Down,
+                KeyCode::Left => Key::Left,
+                KeyCode::PageUp => Key::PageUp,
+                KeyCode::PageDown => Key::PageDown,
+                KeyCode::Home => Key::Home,
+                KeyCode::End => Key::End,
+                _ => return None,
+            }
+        }
+        _ => return None,
+    };
+    Some(Input::Key(key))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::canvas::Canvas;
+
+    /// A terminal that knows just enough to follow `changes`.
+    fn play(screen: &mut Grid, codes: &str) {
+        let (mut y, mut x) = (0, 0);
+        let mut rest = codes.chars().peekable();
+        while let Some(c) = rest.next() {
+            if c != '\x1b' {
+                let width = crate::text::width_of(c);
+                let at = (y * screen.w + x) as usize;
+                if width == 0 {
+                    let cell = screen.cells[..at].iter_mut().rfind(|cell| cell.sign[0] != '\0').unwrap();
+                    *cell.sign.iter_mut().find(|c| **c == '\0').unwrap() = c;
+                    continue;
+                }
+                screen.cells[at].sign = [c, '\0', '\0'];
+                if width == 2 {
+                    screen.cells[at + 1].sign = ['\0'; 3];
+                }
+                x += width as i32;
+                continue;
+            }
+            rest.next();
+            let mut spec = String::new();
+            for c in rest.by_ref() {
+                spec.push(c);
+                if c.is_ascii_alphabetic() {
+                    break;
+                }
+            }
+            if let Some(place) = spec.strip_suffix('H') {
+                let (line, column) = place.split_once(';').unwrap();
+                (y, x) = (line.parse::<i32>().unwrap() - 1, column.parse::<i32>().unwrap() - 1);
+            } else if spec == "2J" {
+                *screen = Grid::new(screen.h, screen.w);
+            }
+        }
+    }
+
+    #[test]
+    fn only_changes_are_written_and_they_are_enough() {
+        let draw = |lines: &[&str]| {
+            let mut c = Canvas::new(3, 20);
+            lines.iter().enumerate().for_each(|(y, line)| c.put(y as i32, 0, line, Color::Plain));
+            c.grid
+        };
+        let grids = [
+            draw(&["one two", "店舗 e\u{301}x"]),
+            draw(&["one 店 two", "x店舗e\u{301}"]),
+            draw(&["", "", "three"]),
+            draw(&["one two", "店 x"]),
+        ];
+        let mut shown = Grid::new(3, 20);
+        let mut old: Option<&Grid> = None;
+        for grid in &grids {
+            play(&mut shown, &changes(old, grid, Colors::None));
+            let text = |g: &Grid| (0..3).map(|y| g.text(y)).collect::<Vec<_>>();
+            assert_eq!(text(&shown), text(grid));
+            old = Some(grid);
+        }
+        assert_eq!(changes(Some(&grids[0]), &grids[0], Colors::None), "");
+    }
+
+    #[test]
+    fn backgrounds() {
+        assert_eq!(light("\x1b]11;rgb:ffff/ffff/ffff\x1b\\"), Some(true));
+        assert_eq!(light("\x1b]11;rgb:0f/11/17\x07"), Some(false));
+        for wrong in ["", "rgb:", "rgb:1/2", "rgb:x/y/z"] {
+            assert_eq!(light(wrong), None);
+        }
+        assert!(answered(b"\x1b]11;rgb:0/0/0\x07\x1b[?62;22c"));
+        assert!(!answered(b"\x1b[?62;2") && !answered(b"abc"));
+    }
+
+    #[test]
+    fn a_shortcut_is_not_a_letter() {
+        let press = |code, modifiers| input_of(Event::Key(crossterm::event::KeyEvent::new(code, modifiers)));
+        assert!(press(KeyCode::Char('x'), KeyModifiers::ALT).is_none());
+        assert!(press(KeyCode::Char('a'), KeyModifiers::CONTROL).is_none());
+        assert!(matches!(press(KeyCode::Char('X'), KeyModifiers::SHIFT), Some(Input::Key(Key::Char('X')))));
+        assert!(matches!(press(KeyCode::Char('c'), KeyModifiers::CONTROL), Some(Input::Quit)));
+    }
+}

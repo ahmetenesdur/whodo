@@ -1,0 +1,174 @@
+//! The real program on both ends, behind a stand-in for ssh.
+
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
+
+use whodo::config::MachineRule;
+use whodo::lang::{self, Lang};
+use whodo::machine::{Machine, PROGRAM, merged};
+
+const PROGRAM_HERE: &str = env!("CARGO_BIN_EXE_whodo");
+const PASEO: &str = r#"#!/bin/sh
+echo "$MACHINE $*" >> "$FOLDER/calls"
+[ -e "$FOLDER/closed-$MACHINE" ] && { echo '{"error":{"code":"DAEMON_NOT_RUNNING"}}' >&2; exit 1; }
+case "$1" in
+ls) echo '[{"id":"0000-same","shortId":"0000","name":"Agent of '$MACHINE'","status":"running","provider":"omp/a/b","cwd":"/shop","thinking":"high"}]' ;;
+permit) [ "$2" = ls ] && echo '[]' ;;
+stop) [ "$MACHINE" != two ] ;;
+esac
+"#;
+// Instead of connecting, runs what ssh would run over there; the greeting and the missing PATH are what real servers do.
+const SSH: &str = r#"#!/bin/sh
+for last; do target=$far; far=$last; done
+[ "$target" = refused ] && { echo "Permission denied (publickey)." >&2; exit 255; }
+[ "$target" = stranger ] && { echo "Host key verification failed." >&2; exit 255; }
+[ "$target" = changed ] && { echo "@ WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! @
+Host key verification failed." >&2; exit 255; }
+[ "$target" = away ] && { echo "connect to host away port 22: Operation timed out" >&2; exit 255; }
+[ "$target" = typo ] && { echo "ssh: Could not resolve hostname typo: Name or service not known" >&2; exit 255; }
+echo "Welcome to $target"
+export MACHINE=$target HOME="$FOLDER/home-$target"; unset XDG_CACHE_HOME; mkdir -p "$HOME"
+[ "$target" = readonly ] && chmod 500 "$HOME"
+[ "$target" = noexec ] && { mkdir -p "$HOME/.cache/whodo"; far=$(echo "$far" | sed 's/chmod 700/chmod 600/'); }
+exec sh -c "$far"
+"#;
+
+/// One folder for all tests, with the stand-ins first on the PATH.
+fn folder() -> &'static Path {
+    static FOLDER: OnceLock<PathBuf> = OnceLock::new();
+    FOLDER.get_or_init(|| {
+        let folder = std::env::temp_dir().canonicalize().unwrap().join(format!("whodo-machines-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        for (name, text) in [("ssh", SSH), ("paseo", PASEO), ("omp", "#!/bin/sh\nexit 1\n")] {
+            fs::write(folder.join(name), text).unwrap();
+            fs::set_permissions(folder.join(name), fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        // SAFETY: every test comes here before it does anything else, and only one gets in.
+        unsafe {
+            std::env::set_var("PATH", format!("{}:{}", folder.display(), std::env::var("PATH").unwrap()));
+            std::env::set_var("FOLDER", &folder);
+        }
+        lang::set(Lang::En);
+        PROGRAM.set(PROGRAM_HERE.into()).unwrap();
+        folder
+    })
+}
+
+fn machine(name: &str) -> Machine {
+    folder();
+    Machine::new(&MachineRule { name: name.into(), ssh: name.into() }).start()
+}
+
+fn until(mut done: impl FnMut() -> bool) {
+    let end = Instant::now() + Duration::from_secs(40);
+    while !done() {
+        assert!(Instant::now() < end, "took too long");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+fn calls(word: &str) -> Vec<String> {
+    let all = fs::read_to_string(folder().join("calls")).unwrap_or_default();
+    all.lines().filter(|line| line.contains(word)).map(str::to_owned).collect()
+}
+
+fn command(words: &[&str]) -> Vec<String> {
+    words.iter().map(|w| w.to_string()).collect()
+}
+
+#[test]
+fn orders_reach_only_the_machine_of_the_agent() {
+    let mut machines = [machine("one"), machine("two")];
+    until(|| machines.iter_mut().all(|m| m.look().look.is_some()));
+    let view = merged(machines.iter_mut().map(Machine::look).collect());
+    let seen: Vec<(&str, &str)> = view.now.agents.iter().map(|a| (a.id.as_str(), a.name.as_str())).collect();
+    // Both have the same id in Paseo, as on a copied server.
+    assert_eq!(seen, [("one/0000", "Agent of one"), ("two/0000", "Agent of two")]);
+    assert!(machines[0].link.act(&command(&["paseo", "stop", "0000-same"])));
+    assert!(!machines[1].link.act(&command(&["paseo", "stop", "0000-same"]))); // it fails there, and that is told
+    assert_eq!(calls("stop"), ["one stop 0000-same", "two stop 0000-same"]);
+    assert!(machines[0].link.act(&command(&["paseo", "send", "--prompt=$(touch x); 'a' \"b\" çığ", "id"])));
+    assert_eq!(calls("send"), ["one send --prompt=$(touch x); 'a' \"b\" çığ id"]);
+    assert!(!machines[0].link.act(&command(&["touch", "x"]))); // nothing but paseo runs there
+}
+
+#[test]
+fn the_program_is_brought_once_and_a_lost_connection_comes_back() {
+    let mut m = machine("again");
+    until(|| m.look().look.is_some());
+    let cache = folder().join("home-again/.cache/whodo");
+    let names = || fs::read_dir(&cache).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect::<Vec<_>>();
+    let (before, written) = (names(), fs::metadata(cache.join(&names()[0])).unwrap());
+    assert_eq!(before.len(), 1);
+    assert_eq!(written.permissions().mode() & 0o777, 0o700);
+    let far = cache.join(&before[0]);
+    assert!(Command::new("pkill").args(["-9", "-f", far.to_str().unwrap()]).status().unwrap().success());
+    until(|| !m.look().problem.is_empty());
+    assert!(!m.link.act(&command(&["paseo", "stop", "id"])));
+    assert!(m.look().look.is_some()); // for a while the last known agents stay
+    m.link.retry();
+    until(|| m.look().problem.is_empty());
+    assert_eq!(names(), before);
+    assert_eq!(fs::metadata(&far).unwrap().modified().unwrap(), written.modified().unwrap()); // it was still there
+}
+
+#[test]
+fn problems_are_told_apart() {
+    fs::write(folder().join("closed-shut"), "").unwrap();
+    for (name, expected) in [
+        ("shut", "Paseo is not running"),
+        ("refused", "ssh-copy-id refused"),
+        ("away", "not reachable"),
+        ("typo", "not reachable"),
+        ("stranger", "Connect once: ssh stranger"),
+        ("changed", "identity changed"),
+        ("readonly", "does not let whodo run"),
+        ("noexec", "does not let whodo run"),
+    ] {
+        let mut m = machine(name);
+        until(|| m.look().problem != "connecting…");
+        let seen = m.look();
+        assert!(seen.problem.contains(expected) && seen.look.is_none(), "{name}: {}", seen.problem);
+    }
+    let _ = fs::set_permissions(folder().join("home-readonly"), fs::Permissions::from_mode(0o700));
+}
+
+/// (exit code, what it said, the configuration afterwards) of `whodo --add-machine`.
+fn add(args: &[&str]) -> (i32, String, Option<String>) {
+    let config = folder().join("config");
+    let done = Command::new(PROGRAM_HERE)
+        .arg("--add-machine")
+        .args(args)
+        .env("XDG_CONFIG_HOME", &config)
+        .env("WHODO_LANG", "en")
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&[done.stdout, done.stderr].concat()).into_owned();
+    (done.status.code().unwrap(), said, fs::read_to_string(config.join("whodo/config.ini")).ok())
+}
+
+#[test]
+fn adding_a_machine() {
+    let file = folder().join("config/whodo/config.ini");
+    let (code, _, text) = add(&["refused"]);
+    assert_eq!((code, text), (1, None)); // nothing is written for a machine that does not work
+    assert!(add(&["typo"]).1.contains("no computer has this address: typo"));
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(&file, "# mine\n[load.x]\nmatch = a\nname = b").unwrap(); // no line end
+    let (code, said, text) = add(&["me@web.example.com"]);
+    let whole = "# mine\n[load.x]\nmatch = a\nname = b\n\n[machine.web]\nssh = me@web.example.com\n";
+    assert_eq!((code, text.as_deref()), (0, Some(whole)), "{said}");
+    assert!(said.contains("Open agents: 1"));
+    assert_eq!(add(&["me@web.example.com"]).0, 0); // once is enough
+    for wrong in [&["other", "web"][..], &["-oProxyCommand=boom"], &["a b"], &["x", "a]\nssh = b"], &[""]] {
+        let (code, said, text) = add(wrong);
+        assert_eq!((code, text.as_deref()), (2, Some(whole)), "{said}");
+    }
+    fs::write(folder().join("closed-me@10.0.0.7"), "").unwrap(); // Paseo may be started later
+    let (_, said, text) = add(&["me@10.0.0.7", "my.server"]);
+    assert!(text.unwrap().ends_with("\n\n[machine.my.server]\nssh = me@10.0.0.7\n"), "{said}");
+}

@@ -1,0 +1,770 @@
+//! The screen: what it shows and what the keys do. It only decides; whatever reaches the world outside is a `Task` for
+//! `app` to carry out.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+
+use crate::canvas::{Canvas, Color, Parts, part, wide};
+use crate::lang::{Lang, tx};
+use crate::model::{Agent, Group, Job, Other, Request, Trouble, View, sum};
+use crate::state::State;
+use crate::text::{cells, fold, wrap};
+use crate::{clock, tf, words};
+
+mod cards;
+mod details;
+mod header;
+mod keys;
+mod list;
+mod overview;
+
+#[cfg(test)]
+mod tests;
+
+/// Columns under which the list becomes cards.
+pub const PHONE: i32 = 76;
+/// Columns from which the selected row's details stand beside the list.
+const SPLIT: i32 = 140;
+/// Seconds without a key after which the user counts as away.
+const AWAY: f64 = 600.0;
+/// Seconds between two looks.
+pub const EVERY: f64 = 3.0;
+
+const GROUPS: [Group; 4] = [Group::Needs, Group::Working, Group::Waiting, Group::Idle];
+
+fn label(group: Group) -> &'static str {
+    match group {
+        Group::Needs => tx("NEEDS YOU"),
+        Group::Working => tx("WORKING"),
+        Group::Waiting => tx("WAITING"),
+        Group::Idle => tx("IDLE"),
+    }
+}
+
+fn color_of(group: Group) -> Color {
+    match group {
+        Group::Needs => Color::Bad,
+        Group::Working => Color::Ok,
+        Group::Waiting => Color::Wait,
+        Group::Idle => Color::Dim,
+    }
+}
+
+fn mark(group: Group) -> &'static str {
+    match group {
+        Group::Needs => "▲",
+        Group::Working => "●",
+        Group::Waiting => "◐",
+        Group::Idle => "○",
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Key {
+    Char(char),
+    Enter,
+    Esc,
+    Backspace,
+    Up,
+    Down,
+    Left,
+    PageUp,
+    PageDown,
+    Home,
+    End,
+    /// Delete a word, everything.
+    DeleteWord,
+    DeleteAll,
+    Tap(i32, i32),
+    /// Lines that the wheel turned down.
+    Wheel(i32),
+    Paste(String),
+    Resize,
+}
+
+/// What a tap on a place does.
+#[derive(Clone, Debug, PartialEq)]
+enum Hit {
+    Key(Key),
+    Row(String),
+}
+
+/// (line, from, to, what it does)
+type Zone = (i32, i32, i32, Hit);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Message,
+    Stop,
+    Permit,
+}
+
+/// The message, stop or permission being prepared. The agent and the request are fixed here, whatever the list does
+/// meanwhile: the answer can only reach the ones on the screen.
+#[derive(Clone, Debug)]
+pub struct Ask {
+    pub kind: Kind,
+    pub agent: Agent,
+    pub text: String,
+    pub request: Option<Request>,
+    pub allow: bool,
+    /// Which one of several requests.
+    place: String,
+    /// The first line shown of a request, and whether its end was shown.
+    top: i32,
+    read: bool,
+    /// The question is asked: y confirms.
+    sure: bool,
+    at: f64,
+}
+
+/// What reaches the world outside.
+#[derive(Clone, Debug)]
+pub enum Task {
+    /// Carry out what the user confirmed, and tell `Screen::acted`.
+    Act(Box<Ask>, Vec<String>),
+    /// Bring the terminal of a process to the front, and tell `Screen::went`.
+    GoTo(i32),
+    /// Open a link; the text is what was said about it.
+    Open(String, String),
+    Notify(String),
+    /// Look again now.
+    Refresh,
+    /// Write down these choices.
+    Save(Choice),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Choice {
+    Sort(usize),
+    Idle(bool),
+    Alerts(bool),
+    Lang(Lang),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Flow {
+    GoOn,
+    Quit,
+    /// Start again in another language.
+    Speak(Lang),
+}
+
+/// A row that can be selected.
+#[derive(Clone, Copy, Debug)]
+enum Row<'a> {
+    Agent(&'a Agent),
+    Other(&'a Other),
+}
+
+/// The same, kept.
+#[derive(Clone, Debug)]
+enum Item {
+    Agent(Box<Agent>),
+    Other(Box<Other>),
+}
+
+impl<'a> Row<'a> {
+    fn agent(self) -> Option<&'a Agent> {
+        if let Row::Agent(a) = self { Some(a) } else { None }
+    }
+    fn id(self) -> &'a str {
+        match self {
+            Row::Agent(a) => &a.id,
+            Row::Other(o) => &o.id,
+        }
+    }
+    fn name(self) -> &'a str {
+        match self {
+            Row::Agent(a) => &a.name,
+            Row::Other(o) => &o.name,
+        }
+    }
+    fn machine(self) -> &'a str {
+        match self {
+            Row::Agent(a) => a.machine.as_deref(),
+            Row::Other(o) => o.machine.as_deref(),
+        }
+        .unwrap_or("")
+    }
+    fn cpu(self) -> f64 {
+        match self {
+            Row::Agent(a) => a.cpu,
+            Row::Other(o) => o.cpu,
+        }
+    }
+    fn mem(self) -> f64 {
+        match self {
+            Row::Agent(a) => a.mem,
+            Row::Other(o) => o.mem,
+        }
+    }
+    fn history(self) -> &'a [f64] {
+        match self {
+            Row::Agent(a) => &a.history,
+            Row::Other(o) => &o.history,
+        }
+    }
+    fn jobs(self) -> &'a [Job] {
+        match self {
+            Row::Agent(a) => &a.jobs,
+            Row::Other(o) => &o.jobs,
+        }
+    }
+    fn kept(self) -> Item {
+        match self {
+            Row::Agent(a) => Item::Agent(Box::new(a.clone())),
+            Row::Other(o) => Item::Other(Box::new(o.clone())),
+        }
+    }
+}
+
+impl Item {
+    fn row(&self) -> Row<'_> {
+        match self {
+            Item::Agent(a) => Row::Agent(a),
+            Item::Other(o) => Row::Other(o),
+        }
+    }
+}
+
+/// The last values of a load.
+fn lately(history: &[f64], n: usize) -> &[f64] {
+    &history[history.len().saturating_sub(n)..]
+}
+
+/// What tells an agent from all others: copies of a machine share the ids.
+type Who = (String, String);
+
+fn whose(a: &Agent) -> Who {
+    (a.machine.clone().unwrap_or_default(), a.full.clone())
+}
+
+pub struct Screen {
+    view: Option<Arc<View>>,
+    error: Option<Trouble>,
+    /// When the view arrived.
+    at: f64,
+    selected: Option<String>,
+    /// Until a key moves it, the first row stays selected.
+    moved: bool,
+    /// The selected row's number, for when it disappears.
+    place: usize,
+    top: i32,
+    detail: Option<Item>,
+    help: bool,
+    /// Start of the time that the open overview covers.
+    summary: Option<f64>,
+    scroll: i32,
+    query: String,
+    typing: bool,
+    kept: State,
+    /// What the last key did, shown for a moment.
+    said: String,
+    said_until: f64,
+    said_well: bool,
+    ask: Option<Ask>,
+    /// Permission requests answered here: they are not asked again while Paseo still lists them.
+    answered: HashSet<(Who, String)>,
+    /// A message that was given up or failed.
+    draft: Option<(Who, String)>,
+    /// Start of an absence not looked at yet.
+    away: Option<f64>,
+    /// The very first time, until a key is pressed.
+    welcome: bool,
+    /// The group of every agent so far, and until when one counts as just finished.
+    groups: HashMap<String, Group>,
+    fresh: HashMap<String, f64>,
+    zones: Vec<Zone>,
+    /// What the user was told already, see `words::news`.
+    urgent: Option<HashSet<(String, String)>>,
+    pub tasks: Vec<Task>,
+}
+
+impl Screen {
+    pub fn new(kept: State) -> Screen {
+        let now = clock::now();
+        Screen {
+            view: None,
+            error: None,
+            at: clock::mono(),
+            selected: None,
+            moved: false,
+            place: 0,
+            top: 0,
+            detail: None,
+            help: false,
+            summary: None,
+            scroll: 0,
+            query: String::new(),
+            typing: false,
+            said: String::new(),
+            said_until: 0.0,
+            said_well: true,
+            ask: None,
+            answered: HashSet::new(),
+            draft: None,
+            away: Some(kept.last).filter(|last| *last != 0.0 && now - last > AWAY),
+            welcome: kept.last == 0.0,
+            groups: HashMap::new(),
+            fresh: HashMap::new(),
+            zones: vec![],
+            urgent: None,
+            tasks: vec![],
+            kept: State { last: now, ..kept },
+        }
+    }
+
+    /// When a key was pressed last.
+    pub fn last(&self) -> f64 {
+        self.kept.last
+    }
+
+    // ---- news from outside
+
+    /// A look at the computers ended.
+    pub fn looked(&mut self, found: Result<View, Trouble>) {
+        let view = match found {
+            Ok(view) => view,
+            Err(why) => return self.error = Some(why),
+        };
+        (self.error, self.at) = (None, clock::mono());
+        let now = words::news(&view);
+        let mut fresh: Vec<&String> =
+            now.iter().filter(|(key, _)| self.urgent.as_ref().is_some_and(|urgent| !urgent.contains(key))).map(|(_, text)| text).collect();
+        fresh.sort();
+        if self.kept.alerts {
+            self.tasks.extend(fresh.into_iter().map(|text| Task::Notify(text.clone())));
+        }
+        self.urgent = Some(now.into_iter().map(|(key, _)| key).collect());
+        self.finished(&view);
+        self.view = Some(Arc::new(view));
+        self.follow();
+    }
+
+    /// An agent that finishes while the screen is open stays in sight for a minute, even if idle ones are hidden.
+    fn finished(&mut self, view: &View) {
+        let now = clock::mono();
+        let groups: HashMap<String, Group> = view.now.agents.iter().map(|a| (a.id.clone(), a.group)).collect();
+        for (id, group) in &groups {
+            if *group != Group::Idle {
+                self.fresh.remove(id);
+            } else if self.groups.get(id).is_some_and(|before| *before != Group::Idle) {
+                self.fresh.insert(id.clone(), now + 60.0);
+            }
+        }
+        self.fresh.retain(|id, until| groups.contains_key(id) && *until > now);
+        self.groups = groups;
+    }
+
+    /// The open details and the selection go on with the new view, unless something else is in front of them.
+    fn follow(&mut self) {
+        let Some(view) = self.view.clone().filter(|_| !self.help && self.summary.is_none()) else { return };
+        let ids: Vec<String> = self.rows(&view).iter().map(|row| row.id().to_owned()).collect();
+        let place = |id: &Option<String>| ids.iter().position(|known| Some(known) == id.as_ref());
+        if let Some(open) = &self.detail {
+            let all = view.now.agents.iter().map(Row::Agent).chain(view.now.others.iter().map(Row::Other));
+            let now = all.into_iter().find(|row| Some(row.id()) == self.selected.as_deref()).map(Row::kept);
+            self.detail = now.or_else(|| match open {
+                // A load that calmed down leaves the list.
+                Item::Other(o) => Some(Item::Other(Box::new(Other { cpu: 0.0, jobs: vec![], ..(**o).clone() }))),
+                Item::Agent(_) => None,
+            });
+            self.place = place(&self.selected).unwrap_or(self.place);
+        }
+        if self.detail.is_none() {
+            if !self.moved {
+                self.selected = ids.first().cloned();
+            } else if place(&self.selected).is_none() {
+                self.selected = ids.get(self.place.min(ids.len().saturating_sub(1))).cloned(); // go on with its neighbor
+            }
+            self.place = place(&self.selected).unwrap_or(0);
+        }
+    }
+
+    pub fn say(&mut self, text: impl Into<String>, well: bool, seconds: f64) {
+        (self.said, self.said_well, self.said_until) = (text.into(), well, clock::mono() + seconds);
+    }
+
+    /// What was confirmed is done, or could not be done. A failure stays until the next key, so it cannot go unseen.
+    pub fn acted(&mut self, ask: Ask, done: bool) {
+        let name = &ask.agent.name;
+        let text = match ask.kind {
+            Kind::Permit if done => (if ask.allow { tx("Allowed: ") } else { tx("Denied: ") }).to_owned() + name,
+            Kind::Permit => tf!("Could not answer %s. If it still asks, press a to try again", name),
+            Kind::Stop if done => tx("Stopped: ").to_owned() + name,
+            Kind::Stop => tf!("Could not stop %s. It may still be running, press x to try again", name),
+            Kind::Message if done => tx("Message sent: ").to_owned() + name,
+            Kind::Message => tf!("Message not sent: %s. Your text is kept, press m to try again", name),
+        };
+        if !done && let Some(request) = &ask.request {
+            self.answered.remove(&(whose(&ask.agent), request.id.clone()));
+        }
+        if !done && ask.kind == Kind::Message {
+            self.draft = Some((whose(&ask.agent), ask.text));
+        }
+        self.say(text, done, if done { 4.0 } else { f64::INFINITY });
+        self.tasks.push(Task::Refresh);
+    }
+
+    /// The terminal of an agent is in front now, or it is only known where that is.
+    pub fn went(&mut self, there: bool, place: &str) {
+        let text = if there { tf!("In front now: %s", place) } else { tf!("It runs in %s", place) };
+        self.say(text, there, if there { 5.0 } else { 12.0 });
+    }
+
+    /// A link could not be opened; not told over news of a later key.
+    pub fn not_opened(&mut self, text: &str) {
+        if self.said == text {
+            self.say(tx("Could not open Paseo on this computer"), false, 4.0);
+        }
+    }
+
+    /// The seconds until something on the screen changes by itself.
+    pub fn next_change(&self) -> f64 {
+        let now = clock::mono();
+        let said = Some(self.said_until - now).filter(|left| *left > 0.0);
+        let stale = Some(self.at + 20.0 - now).filter(|left| *left > 0.0);
+        said.into_iter().chain(stale).fold(f64::INFINITY, f64::min).max(0.01)
+    }
+
+    /// The title of the terminal's tab: whether someone waits for the user.
+    pub fn title(&self) -> String {
+        let agents = self.view.iter().flat_map(|view| &view.now.agents);
+        match agents.filter(|a| a.group == Group::Needs).count() {
+            0 => "whodo".into(),
+            needs => tf!("▲ %d waiting for you · whodo", needs),
+        }
+    }
+
+    // ---- what is shown
+
+    fn stale(&self) -> bool {
+        self.error.is_some() || clock::mono() - self.at > 20.0
+    }
+
+    /// The agents of the list, in its order.
+    fn agents<'a>(&self, view: &'a View) -> Vec<&'a Agent> {
+        let query = fold(&self.query);
+        let words: Vec<&str> = query.split_whitespace().collect();
+        let now = clock::mono();
+        let last = |a: &Agent| (a.ended.is_none(), a.quiet); // those that ended at an unknown time come last
+        // The latest results nobody looked at are shown too: they wait for the user, if not urgently.
+        let mut results: Vec<&Agent> = view.now.agents.iter().filter(|a| a.new || a.alone).collect();
+        results.sort_by_key(|a| last(a));
+        let results: HashSet<&str> = results.iter().take(5).map(|a| a.id.as_str()).collect();
+        // An idle agent that still loads the machine is never hidden, and none disappears while it is looked at.
+        let shown = |a: &&Agent| {
+            a.group != Group::Idle
+                || self.kept.idle
+                || !words.is_empty()
+                || a.cpu >= 2.0
+                || results.contains(a.id.as_str())
+                || self.fresh.get(&a.id).is_some_and(|until| *until > now)
+                || self.moved && self.selected.as_ref() == Some(&a.id)
+        };
+        let matches = |a: &&Agent| {
+            let about =
+                [&[a.name.as_str(), &a.project, &a.doing, &a.id], &a.tools.iter().map(String::as_str).collect::<Vec<_>>()[..]].concat(); // the id has the machine
+            words.is_empty() || {
+                let about = fold(&about.join(" "));
+                words.iter().all(|word| about.contains(word))
+            }
+        };
+        let mut found: Vec<&Agent> = view.now.agents.iter().filter(shown).filter(matches).collect();
+        // Load is averaged over half a minute, so rows do not trade places at every refresh.
+        let mean = |a: &Agent| {
+            let lately = lately(&a.history, 10);
+            (sum(lately.iter().copied()) / lately.len().max(1) as f64).round_ties_even()
+        };
+        found.sort_by(|a, b| {
+            let order = match self.kept.sort {
+                // Sorted by name, idle ones still start with the latest to finish.
+                0 if a.group == Group::Idle && b.group == Group::Idle => last(a).cmp(&last(b)),
+                0 => (&a.project, &a.name).cmp(&(&b.project, &b.name)),
+                1 => mean(b).total_cmp(&mean(a)),
+                _ => b.usd.unwrap_or(0.0).total_cmp(&a.usd.unwrap_or(0.0)),
+            };
+            a.group.cmp(&b.group).then(order).then_with(|| a.id.cmp(&b.id))
+        });
+        found
+    }
+
+    fn rows<'a>(&self, view: &'a View) -> Vec<Row<'a>> {
+        let mut rows: Vec<Row> = self.agents(view).into_iter().map(Row::Agent).collect();
+        if self.query.is_empty() {
+            rows.extend(view.now.others.iter().map(Row::Other));
+        }
+        rows
+    }
+
+    /// Whether an agent asks what cannot be answered here: a question wants more than yes or no.
+    fn asks_more(a: &Agent) -> bool {
+        a.group == Group::Needs && a.alone || !a.question.is_empty() && a.requests.is_empty()
+    }
+
+    /// The permission requests of an agent that were not answered here yet.
+    fn requests<'a>(&self, a: &'a Agent) -> Vec<&'a Request> {
+        a.requests.iter().filter(|r| !self.answered.contains(&(whose(a), r.id.clone()))).collect()
+    }
+
+    /// Start of the absence whose news were not opened yet.
+    fn absent(&self) -> Option<f64> {
+        if clock::now() - self.kept.last > AWAY { Some(self.kept.last) } else { self.away }
+    }
+
+    /// The agents that finished since then, latest first.
+    fn ended(view: &View, since: f64) -> Vec<&Agent> {
+        let since_then = |a: &&Agent| a.group == Group::Idle && a.ended.as_ref().is_some_and(|at| clock::moment(at) as f64 >= since);
+        let mut ended: Vec<&Agent> = view.now.agents.iter().filter(since_then).collect();
+        ended.sort_by(|a, b| b.ended.cmp(&a.ended));
+        ended
+    }
+
+    fn stuck(view: &View) -> Vec<&Agent> {
+        view.now.agents.iter().filter(|a| (a.stuck || a.failing) && a.group != Group::Needs).collect()
+    }
+
+    // ---- drawing
+
+    pub fn draw(&mut self, c: &mut Canvas) {
+        self.zones.clear();
+        let (h, w) = (c.grid.h, c.grid.w);
+        if too_small(h, w) {
+            c.put(0, 0, &tf!("Window too small: %d×%d", w, h), Color::Plain);
+            c.put(1, 0, tx("Needs at least 32×12"), Color::Plain);
+            c.put(2, 0, tx("Enlarge it or press q"), Color::Plain);
+            return;
+        }
+        if self.help {
+            return self.help_view(c);
+        }
+        let Some(view) = self.view.clone() else { return self.first_view(c) };
+        if let Some(since) = self.summary {
+            self.summary_view(c, &view, since);
+        } else if let Some(open) = self.detail.clone() {
+            self.detail_view(c, &view, open.row());
+        } else if w < PHONE {
+            self.card_view(c, &view);
+        } else {
+            self.list_view(c, &view);
+        }
+        if self.ask.is_some() {
+            self.ask_view(c);
+        }
+    }
+
+    /// Before the first look has ended.
+    fn first_view(&mut self, c: &mut Canvas) {
+        c.put_bold(0, 2, tx("MY AGENTS"), Color::Head);
+        let w = c.grid.w;
+        if self.error == Some(Trouble::Closed) {
+            c.put(2, 2, mark(Group::Idle), Color::Dim);
+            c.put_bold(2, 4, tx("Paseo is not running"), Color::Plain);
+            let mut y = 3;
+            for (text, color) in [
+                (tx("Open the Paseo app, or run: paseo start"), Color::Plain),
+                (tx("Your agents appear here as soon as it is up."), Color::Dim),
+            ] {
+                for line in wrapped(4, text, 3, w) {
+                    c.put(y, 4, &line, color);
+                    y += 1;
+                }
+            }
+            return self.footer(c, vec![("q", tx("quit").into())]);
+        }
+        let (text, color) = match self.error {
+            Some(Trouble::Missing) => {
+                (format!("! {}", tx("Neither Paseo nor omp was found. Install one of them, then press r to try again.")), Color::Bad)
+            }
+            Some(_) => (format!("! {}", tx("Paseo is not responding. Retrying automatically.")), Color::Bad),
+            None => (tx("Looking at your agents…").into(), Color::Plain),
+        };
+        for (i, line) in wrapped(2, &text, 4, w).iter().enumerate() {
+            c.put(2 + i as i32, 2, line, color);
+        }
+        let again = self.error.map(|_| ("r", tx("try again").into()));
+        self.footer(c, again.into_iter().chain([("q", tx("quit").into())]).collect());
+    }
+
+    /// Key hints as (key, what it does). When room is short the later ones drop out, but never the very last.
+    fn footer(&mut self, c: &mut Canvas, mut keys: Vec<(&'static str, String)>) {
+        let (h, w) = size(c);
+        let room = if w < PHONE { 2 } else { 1 };
+        if clock::mono() < self.said_until {
+            let (sign, color) = if self.said_well { ("✓ ", Color::Ok) } else { ("! ", Color::Bad) };
+            for (i, line) in wrapped(2, &format!("{sign}{}", self.said), room as usize, w).iter().enumerate() {
+                c.put_bold(h - 1 + i as i32, 2, line, color);
+            }
+            return;
+        }
+        // (line, column) of every hint
+        let placed = |keys: &[(&str, String)]| {
+            let (mut out, mut y, mut x) = (vec![], 0, 2);
+            for (key, text) in keys {
+                let width = wide(key) + 1 + wide(text);
+                if x + width > w - 1 && x > 2 {
+                    (y, x) = (y + 1, 2);
+                }
+                out.push((y, x));
+                x += width + 3;
+            }
+            out
+        };
+        while keys.len() > 1 && placed(&keys).last().is_some_and(|(y, _)| *y >= room) {
+            keys.remove(keys.len() - 2);
+        }
+        for ((y, x), (key, text)) in placed(&keys).into_iter().zip(&keys) {
+            c.put_bold(h - 1 + y, x, key, Color::Head);
+            c.put(h - 1 + y, x + wide(key) + 1, text, Color::Dim);
+            let pressed = match *key {
+                "Enter" => Key::Enter,
+                "Esc" => Key::Esc,
+                "↓" => Key::PageDown,
+                "↑↓" => continue,
+                key if key == tx("Space") => Key::Char(' '),
+                key => Key::Char(key.chars().next().unwrap_or(' ')),
+            };
+            self.zones.push((h - 1 + y, x - 1, x + wide(key) + wide(text) + 2, Hit::Key(pressed)));
+        }
+    }
+
+    /// Draw lines, scrolled to fit.
+    fn page(&mut self, c: &mut Canvas, lines: &[Parts], mut keys: Vec<(&'static str, String)>) {
+        let (h, w) = size(c);
+        let (room, count) = (h - 2, lines.len() as i32);
+        self.scroll = self.scroll.min(count - room).max(0);
+        for (y, parts) in lines.iter().skip(self.scroll as usize).take(room as usize).enumerate() {
+            c.parts(y as i32, parts);
+        }
+        if count > room {
+            let left = count - room - self.scroll;
+            if w < PHONE {
+                // Its keyboard has no PgDn.
+                c.put_right(h - 2, w - 2, &below(left), Color::Dim);
+                keys.insert(1.min(keys.len()), if left > 0 { (tx("Space"), tx("more").into()) } else { ("g", tx("to the top").into()) });
+            } else {
+                let text = if left > 0 { tf!("↓ PgDn, %d more", left) } else { tx("↑ PgUp for more").into() };
+                c.put_right(h - 2, w - 2, &text, Color::Dim);
+            }
+        }
+        if !self.help {
+            keys.push(("?", tx("all keys").into()));
+        }
+        self.footer(c, keys);
+    }
+
+    /// The hint for p, unless `agent_keys` has it already.
+    fn visit_key(a: Option<&Agent>) -> Option<(&'static str, String)> {
+        let a = a.filter(|a| !Self::asks_more(a))?;
+        Some(("p", if a.alone { tx("go to its terminal") } else { tx("open in Paseo") }.into()))
+    }
+
+    /// Hints for what can be done with an agent right now.
+    fn agent_keys(&self, a: Option<&Agent>) -> Vec<(&'static str, String)> {
+        let Some(a) = a else { return vec![] };
+        let more = Self::asks_more(a);
+        let mut keys = vec![];
+        if a.alone {
+            // Nobody but its own terminal can talk to it.
+            if more {
+                keys.push(("p", tx("answer in its terminal").into()));
+            }
+            return keys;
+        }
+        if !self.requests(a).is_empty() {
+            keys.push(("a", tx("allow or deny").into()));
+        } else if more {
+            keys.push(("p", tx("answer in Paseo").into()));
+        }
+        keys.push(("m", tx("message").into()));
+        if a.group != Group::Idle {
+            keys.push(("x", tx("stop").into()));
+        }
+        keys
+    }
+
+    /// The mark left of a name, for the few that deserve a look.
+    fn sign(&self, a: &Agent) -> Option<(&'static str, Color)> {
+        if a.failing || a.stuck {
+            return Some(("!", if a.failing { Color::Bad } else { Color::Wait }));
+        }
+        self.fresh.get(&a.id).filter(|until| **until > clock::mono()).map(|_| ("✓", Color::Ok))
+    }
+
+    /// The title line of a group, or None if it is empty. Hidden agents are counted, unseen results too.
+    fn group_heading(&self, view: &View, group: Group, shown: &[&Agent], w: i32) -> Option<Parts> {
+        let seen = shown.iter().filter(|a| a.group == group).count();
+        let ids: HashSet<&str> = shown.iter().map(|a| a.id.as_str()).collect();
+        let hidden: Vec<&Agent> =
+            view.now.agents.iter().filter(|a| self.query.is_empty() && a.group == group && !ids.contains(a.id.as_str())).collect();
+        if hidden.is_empty() && seen == 0 {
+            return None;
+        }
+        let mut more = (seen + hidden.len()).to_string();
+        if !hidden.is_empty() {
+            more += &tf!("  %d hidden", hidden.len());
+            let new = hidden.iter().filter(|a| a.new).count();
+            if new > 0 {
+                more += &tf!(", %d not viewed", new);
+            }
+            if w >= PHONE {
+                more += tx(", i to show");
+            }
+        }
+        Some(crate::canvas::heading(&format!("{} {}", mark(group), label(group)), color_of(group), &more, w))
+    }
+
+    /// What stands in the list when there is no agent to show.
+    fn nobody(&self, view: &View, shown: &[&Agent]) -> Option<String> {
+        if shown.is_empty() && !self.query.is_empty() {
+            return Some(tf!("Nothing matches “%s”. Esc clears the search.", &self.query));
+        }
+        let quiet = view.now.agents.is_empty() && view.machines.iter().all(|m| m.problem.is_empty());
+        quiet.then(|| tx("No open agents. Start one in Paseo or with omp, and it shows up here.").into())
+    }
+}
+
+/// (lines, columns) to draw in. On a phone the last line is left to the footer, which needs two there.
+fn size(c: &Canvas) -> (i32, i32) {
+    size_of(c.grid.h, c.grid.w)
+}
+
+fn size_of(h: i32, w: i32) -> (i32, i32) {
+    (h - i32::from(w < PHONE), w)
+}
+
+fn too_small(h: i32, w: i32) -> bool {
+    w < 32 || h < if w < PHONE { 12 } else { 10 }
+}
+
+fn below(left: i32) -> String {
+    if left > 0 { tf!("↓ %d more", left) } else { tx("↑ more above").into() }
+}
+
+/// Lines of text that fit right of x; double-width text wraps at fewer letters.
+fn wrapped(x: i32, text: &str, limit: usize, width: i32) -> Vec<String> {
+    wrapped_in(x, text, limit, width.min(150))
+}
+
+fn wrapped_in(x: i32, text: &str, limit: usize, width: i32) -> Vec<String> {
+    let letters = text.chars().count() as i32;
+    let room = ((width - x - 2) as i64 * letters as i64 / wide(text).max(1) as i64).max(10);
+    wrap(text, room as usize, Some(limit), true)
+}
+
+/// All of a request, line by line as it was written.
+fn whole(text: &str, width: i32) -> Vec<String> {
+    let room = (width.min(150) - 4).max(10) as usize;
+    let mut out = vec![];
+    for line in crate::text::visible(text).split('\n') {
+        let room = if cells(line) == line.chars().count() { room } else { room / 2 };
+        let parts = wrap(line, room, None, false);
+        if parts.is_empty() { out.push(String::new()) } else { out.extend(parts) }
+    }
+    out
+}
+
+fn text_lines(x: i32, lines: Vec<String>, color: Color) -> impl Iterator<Item = Parts> {
+    lines.into_iter().map(move |line| vec![part(x, line, color)])
+}

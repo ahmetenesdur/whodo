@@ -5,6 +5,7 @@ use crate::canvas::{Canvas, Color, Parts, bold, heading, load, part, wide};
 use crate::lang::tx;
 use crate::model::View;
 use crate::text::{clip, shorten};
+use crate::tf;
 use crate::words::alarms;
 
 /// What a line of the list belongs to.

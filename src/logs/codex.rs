@@ -1,0 +1,163 @@
+//! Logs of Codex. Newer ones list what was done as items, older ones only the calls themselves.
+
+use std::sync::LazyLock;
+
+use regex::Regex;
+use serde_json::Value;
+
+use super::TAIL;
+use super::session::{Session, edited_in, keep, plain, plan_of};
+use crate::json::{is_some, list, parse, stamp, str_of, text};
+use crate::model::{Account, Provider, Window};
+use crate::run::quoted;
+
+pub fn opening(s: &mut Session, line: &[u8]) -> Option<String> {
+    let d = parse(line).filter(|_| (line.len() as u64) < TAIL)?;
+    let p = &d["payload"];
+    if d["type"] == "session_meta" {
+        s.cwd = str_of(p, "cwd").into();
+    }
+    let item = if p["type"] == "item_completed" { &p["item"] } else { p };
+    (item["type"] == "UserMessage" || item["role"] == "user").then(|| words(item))
+}
+
+fn words(item: &Value) -> String {
+    let said = list(&item["content"]).map(|c| str_of(c, "text")).rfind(|t| !t.trim().is_empty()).unwrap_or("");
+    // What Codex tells itself in the user's name.
+    if said.trim_start().starts_with('<') || said.starts_with("# AGENTS.md") { String::new() } else { plain(said) }
+}
+
+pub fn add(s: &mut Session, d: &Value) {
+    if let Some(at) = stamp(d, "timestamp") {
+        s.when = Some(at.into());
+    }
+    let p = &d["payload"];
+    if d["type"] == "turn_context" {
+        keep(&mut s.model, str_of(p, "model"));
+        return;
+    }
+    match str_of(p, "type") {
+        "task_started" => {
+            s.running.clear();
+            s.turn_over = false;
+        }
+        "task_complete" | "turn_aborted" => {
+            s.running.clear();
+            s.turn_over = true;
+            keep(&mut s.note, plain(str_of(p, "last_agent_message")));
+        }
+        "token_count" => {
+            let used = p["info"]["last_token_usage"]["total_tokens"].as_i64();
+            s.context = used.filter(|n| *n != 0).unwrap_or(s.context);
+            limits(s, &p["rate_limits"]);
+        }
+        "item_completed" => item(s, &p["item"]),
+        "function_call" | "custom_tool_call" | "local_shell_call" => call(s, p),
+        "function_call_output" | "custom_tool_call_output" => {
+            static WELL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#""exit_code\\?":\s*0\b|\bSuccess\b"#).unwrap());
+            let id = text(&p["call_id"]);
+            s.running.shift_remove(&id);
+            s.commands.shift_remove(&id);
+            if !s.itemized && WELL.is_match(&text(&p["output"])) {
+                s.changed(&id); // later logs list the changes as items
+            }
+        }
+        "message" if !s.itemized && p["role"] == "user" => s.told(words(p)),
+        "message" if !s.itemized && p["role"] == "assistant" => keep(&mut s.note, words(p)),
+        _ => {}
+    }
+}
+
+fn limits(s: &mut Session, limits: &Value) {
+    let window = |w: &Value| {
+        let minutes = w["window_minutes"].as_i64().filter(|m| *m != 0)?;
+        Some(Window {
+            key: 60 * minutes,
+            tier: String::new(),
+            used: w["used_percent"].as_f64()?,
+            resets: w["resets_at"].as_f64().unwrap_or(0.0),
+        })
+    };
+    let windows: Vec<Window> = ["primary", "secondary"].iter().filter_map(|key| window(&limits[*key])).collect();
+    if !windows.is_empty() && (limits["limit_id"].is_null() || limits["limit_id"] == "codex") {
+        s.limits_at.clone_from(&s.when);
+        s.limits = vec![Provider {
+            name: "Codex".into(),
+            accounts: vec![Account { name: String::new(), plan: text(&limits["plan_type"]), windows }],
+        }];
+    }
+}
+
+fn call(s: &mut Session, p: &Value) {
+    static COMMAND: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r#""?\b(?:cmd|command)"?\s*:\s*(?:\[[^\]]*,\s*)?"((?:[^"\\]|\\.)*)""#).unwrap());
+    let whole = [&p["input"], &p["arguments"]].into_iter().find(|v| is_some(v)).map(text).unwrap_or_default();
+    let name = Some(str_of(p, "name")).filter(|n| !n.is_empty()).unwrap_or("shell");
+    let id = text(&p["call_id"]);
+    let has = |sign: &str| name.contains(sign) || whole.contains(sign);
+    let mut detail = String::new();
+    let tool = if let Some(found) = COMMAND.captures(&whole) {
+        detail = parse(format!("\"{}\"", &found[1]).as_bytes()).map_or_else(|| found[1].to_owned(), |v| text(&v));
+        // Plain JSON holds one whole command; what a script runs is only known in part.
+        if is_some(&p["arguments"]) {
+            let Some(args) = parse(whole.as_bytes()) else { return };
+            let command = [&args["command"], &args["cmd"]].into_iter().find(|v| is_some(v));
+            if let Some(command) = command {
+                detail = match command.as_array() {
+                    Some(words) => words.iter().map(|w| quoted(&text(w))).collect::<Vec<_>>().join(" "),
+                    None => text(command),
+                };
+                s.commands.insert(id.clone(), detail.clone());
+            }
+        }
+        "bash"
+    } else if whole.contains("*** Begin Patch") {
+        let mut files = edited_in(&whole.replace("\\n", "\n"));
+        files.retain(|path| !path.contains("://"));
+        detail = files.join(" ");
+        s.touching.insert(id.clone(), files);
+        "edit"
+    } else if name == "update_plan" {
+        let Some(args) = parse(whole.as_bytes()) else { return };
+        s.plan = plan_of(list(&args["plan"]));
+        "todo"
+    } else if has("request_user_input") && !has("_async") {
+        "ask"
+    } else if name.contains("web") || whole.contains("web__") {
+        "web_search"
+    } else if matches!(name, "exec" | "shell" | "exec_command" | "write_stdin") {
+        "bash"
+    } else {
+        name
+    };
+    let step = Session::step_of(s.when.clone(), tool, &detail);
+    s.running.insert(id, step.clone());
+    if !s.itemized {
+        s.step(step);
+    }
+}
+
+fn item(s: &mut Session, item: &Value) {
+    s.itemized = true;
+    let step = |s: &mut Session, tool: &str, detail: &str| s.step(Session::step_of(s.when.clone(), tool, detail));
+    match str_of(item, "type") {
+        "UserMessage" => s.told(words(item)),
+        "AgentMessage" => keep(&mut s.note, words(item)),
+        "CommandExecution" => {
+            let command = item["command"].as_array().and_then(|words| words.last()).unwrap_or(&item["command"]);
+            step(s, "bash", &text(command));
+            s.attempt(is_some(&item["exit_code"]));
+        }
+        "FileChange" => {
+            let files: Vec<String> = item["changes"].as_object().map(|c| c.keys().cloned().collect()).unwrap_or_default();
+            step(s, "edit", &files.join(" "));
+            files.iter().for_each(|path| s.edited(path));
+        }
+        "McpToolCall" => step(s, str_of(item, "tool"), ""),
+        "Extension" => {
+            let kind = str_of(item, "kind");
+            step(s, if kind.contains("web") { "web_search" } else { kind }, &text(&item["query"]));
+        }
+        _ => {}
+    }
+}

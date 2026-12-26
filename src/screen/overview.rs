@@ -1,0 +1,258 @@
+//! The overview, the help, and the question before anything is sent.
+
+use super::{Ask, Group, Kind, PHONE, Screen, color_of, header, mark, size, text_lines, whole, wrapped, wrapped_in};
+use crate::canvas::{Canvas, Color, Parts, bold, columns, heading, part, wide};
+use crate::lang::{lasted, money, tx};
+use crate::model::{Agent, View};
+use crate::text::shorten;
+use crate::{clock, tf};
+
+impl Screen {
+    /// Who needs the user, what it cost, and who finished since then.
+    pub(super) fn summary_view(&mut self, c: &mut Canvas, view: &View, since: f64) {
+        let w = c.grid.w.min(150);
+        let (ended, stuck) = (Self::ended(view, since), Self::stuck(view));
+        let needs: Vec<&Agent> = view.now.agents.iter().filter(|a| a.group == Group::Needs).collect();
+        let time = tf!("since %s, last %s", clock::hour_minute(since as i64), lasted((clock::now() - since) as i64));
+        let title = tx("OVERVIEW");
+        let mut lines = vec![vec![bold(2, title, Color::Head), part(4 + wide(title), time, Color::Dim)]];
+        let nothing = needs.is_empty() && stuck.is_empty() && ended.is_empty();
+        let rows = |lines: &mut Vec<Parts>, label: &str, color, agents: &[&Agent]| {
+            if agents.is_empty() {
+                return;
+            }
+            lines.extend([vec![], heading(label, color, &agents.len().to_string(), w)]);
+            for a in agents {
+                let at = a.ended.as_deref().map(|at| clock::hour_minute(clock::moment(at))).unwrap_or_default();
+                let what = match a.group {
+                    Group::Needs if a.question.is_empty() => &a.doing,
+                    Group::Needs => &a.question,
+                    _ if a.failing => tx("Failing repeatedly"),
+                    _ if a.stuck => &a.doing,
+                    _ if a.note.is_empty() => tx("No final message"),
+                    _ => a.note.as_str(),
+                };
+                let from = part(11 + wide(&a.name), a.project.clone() + &a.at_machine(), Color::Dim);
+                lines.push(vec![part(2, at, Color::Dim), bold(9, a.name.as_str(), Color::Plain), from]);
+                lines.extend(text_lines(9, wrapped(9, what, 2, w), Color::Dim));
+            }
+        };
+        rows(&mut lines, tx("▲ NEEDS YOU"), Color::Bad, &needs);
+        rows(&mut lines, tx("! MAY BE STUCK"), Color::Wait, &stuck);
+        // What does not need the user comes after those who do.
+        lines.extend(cost_lines(view, w));
+        lines.extend(header::limit_lines(view, w));
+        rows(&mut lines, tx("○ FINISHED"), Color::Ok, &ended);
+        if nothing {
+            lines.extend([vec![], vec![part(2, tx("No agent finished or got stuck in this time."), Color::Plain)]]);
+        }
+        self.page(c, &lines, vec![("Esc", tx("back").into())]);
+    }
+
+    /// The lines of a permission request that fit on the screen. A complete one can be allowed once its end was shown.
+    pub(super) fn request_page(ask: &mut Ask, h: i32, w: i32) -> Vec<String> {
+        let Some(request) = &ask.request else { return vec![] };
+        let (lines, room) = (whole(&request.text, w), (h - 10).max(1));
+        let count = lines.len() as i32;
+        ask.top = ask.top.min(count - room).max(0);
+        ask.read |= request.complete && ask.top + room >= count;
+        lines.into_iter().skip(ask.top as usize).take(room as usize).collect()
+    }
+
+    /// The message, stop or permission being prepared, over the bottom of the screen.
+    pub(super) fn ask_view(&mut self, c: &mut Canvas) {
+        let (h, w) = size(c);
+        let Some(mut ask) = self.ask.take() else { return };
+        let complete = ask.request.as_ref().is_none_or(|r| r.complete);
+        let question = match ask.kind {
+            Kind::Stop => tx("Stop this agent?"),
+            Kind::Message => tx("Send this message?"),
+            Kind::Permit if complete => tx("Allow this?"),
+            Kind::Permit => tx("Only a part of it is known here, so it cannot be allowed. Decide in Paseo, or deny it."),
+        };
+        let question = wrapped(2, question, 3, w);
+        let (title, color) = match ask.kind {
+            Kind::Stop => (tx("STOP: "), Color::Bad),
+            Kind::Permit => (tx("PERMISSION: "), Color::Wait),
+            Kind::Message => (tx("MESSAGE: "), Color::Head),
+        };
+        let (text, hint) = match ask.kind {
+            Kind::Stop => {
+                (wrapped(2, tx("Its current work is interrupted. The agent is kept, and a message resumes it."), 3, w), String::new())
+            }
+            Kind::Permit => {
+                let page = Self::request_page(&mut ask, h, w);
+                (page, ask.request.as_ref().map(|r| r.tool.clone()).unwrap_or_default() + &ask.place)
+            }
+            Kind::Message => {
+                let mut text = wrapped(2, &format!("{}{}", ask.text, if ask.sure { "" } else { "▏" }), 100, w);
+                if text.is_empty() {
+                    text.push("▏".into());
+                }
+                let text = text.split_off(text.len().saturating_sub((h - 10).max(1) as usize));
+                let idle = ask.agent.group == Group::Idle;
+                (text, if idle { tx("Idle, your message starts it again") } else { tx("Does not interrupt its work") }.into())
+            }
+        };
+        let top = h - text.len() as i32 - 4 - question.len() as i32;
+        self.zones.clear(); // what is under the question does not react
+        for y in top.max(0)..c.grid.h {
+            c.grid.clear_row(y);
+        }
+        let place = ask.agent.at_machine();
+        let room = (w - 6 - wide(title) - wide(&place)).max(8) as usize;
+        let title = format!("{title}{}{place}", shorten(&ask.agent.name, room));
+        c.parts(top + 1, &heading(&title, color, &hint, w.min(150)));
+        for (i, line) in text.iter().enumerate() {
+            c.put(top + 2 + i as i32, 2, line, Color::Plain);
+        }
+        if ask.sure {
+            for (i, line) in question.iter().enumerate() {
+                c.put_bold(h - 1 - question.len() as i32 + i as i32, 2, line, color);
+            }
+        }
+        let mut keys: Vec<(&'static str, String)> = vec![];
+        match ask.kind {
+            Kind::Permit => {
+                if complete {
+                    keys.push(if ask.read { (tx("y"), tx("yes, allow").into()) } else { ("↓", tx("read the rest first").into()) });
+                }
+                keys.extend([(tx("n"), tx("no, deny").into()), ("Esc", tx("decide later").into())]);
+            }
+            _ if ask.sure => {
+                let yes = if ask.kind == Kind::Stop { tx("yes, stop") } else { tx("yes, send") };
+                keys.extend([(tx("y"), yes.into()), ("Esc", tx("cancel").into())]);
+            }
+            _ => keys.extend([("Enter", tx("continue").into()), ("Esc", tx("cancel, keep my text").into())]),
+        }
+        self.ask = Some(ask);
+        let held = std::mem::replace(&mut self.said_until, 0.0); // the keys come first; news of an earlier action wait
+        self.footer(c, keys);
+        self.said_until = held;
+    }
+
+    pub(super) fn help_view(&mut self, c: &mut Canvas) {
+        let window = c.grid.w;
+        let two = window >= 150; // the keys on the left, the words on the right
+        let w = if two { window / 2 } else { window }.min(100);
+        let (mut left, mut right): (Vec<Parts>, Vec<Parts>) = (vec![], vec![]);
+        let mut lines = &mut left;
+        for (key, text) in help() {
+            if two && key == tx("GROUPS") {
+                lines = &mut right;
+            }
+            if text.is_empty() {
+                lines.push(if key.is_empty() { vec![] } else { heading(key, Color::Head, "", w) });
+                continue;
+            }
+            let group = [Group::Needs, Group::Working, Group::Waiting, Group::Idle].into_iter().zip([
+                tx("Needs you"),
+                tx("Working"),
+                tx("Waiting"),
+                tx("Idle"),
+            ]);
+            let group = group.into_iter().find(|(_, word)| *word == key).map(|(group, _)| group);
+            let word = group.map_or(key.to_owned(), |group| format!("{} {key}", mark(group)));
+            let color = group.map_or(Color::Plain, color_of);
+            if w < PHONE {
+                // The explanation goes below its word.
+                lines.push(vec![bold(2, word, color)]);
+                lines.extend(text_lines(4, wrapped_in(4, text, 9, w), Color::Plain));
+                continue;
+            }
+            for (i, line) in wrapped_in(20, text, 4, w).into_iter().enumerate() {
+                lines.push(vec![bold(2, if i == 0 { word.as_str() } else { "" }, color), part(20, line, Color::Plain)]);
+            }
+        }
+        left.resize(left.len().max(right.len()), vec![]);
+        for (line, more) in left.iter_mut().zip(right) {
+            line.extend(more.into_iter().map(|p| crate::canvas::Part { x: p.x + w, ..p }));
+        }
+        self.page(c, &left, vec![("Esc", tx("back").into())]);
+    }
+}
+
+/// Today's cost by the hour.
+fn cost_lines(view: &View, w: i32) -> Vec<Parts> {
+    let hourly = &view.now.hourly;
+    let most = hourly.iter().copied().fold(0.0, f64::max);
+    if w < 80 || most <= 0.0 {
+        return vec![];
+    }
+    let now = clock::local(clock::now() as i64).hour as usize;
+    let title = format!("{}  {}", money(view.now.today), tx("by hour"));
+    let mut lines = vec![vec![], heading(tx("COST TODAY"), Color::Head, &title, w)];
+    let bars = columns(hourly, 3);
+    for line in &bars {
+        let at = line.char_indices().nth(3 * now).map_or(line.len(), |(i, _)| i);
+        lines.push(vec![part(2, &line[..at], Color::Head), bold(2 + 3 * now as i32, &line[at..], Color::Head)]);
+    }
+    if let (Some(last), Some(bars)) = (lines.last_mut(), bars.last()) {
+        let empty = bars.chars().step_by(3).enumerate().filter(|(_, c)| *c == ' ');
+        last.extend(empty.map(|(i, _)| part(2 + 3 * i as i32, "▁▁", Color::Line)));
+    }
+    let mut hours: Parts = (0..24).step_by(3).map(|i| part(2 + 3 * i, format!("{i:02}"), Color::Dim)).collect();
+    if w >= 106 {
+        let at = hourly.iter().position(|usd| *usd == most).unwrap_or(0);
+        hours.push(part(77, tf!("highest %s at %02d:00", money(Some(most)), at), Color::Dim));
+    }
+    lines.push(hours);
+    lines
+}
+
+/// (key or word, what it does); a word alone is a title.
+fn help() -> Vec<(&'static str, &'static str)> {
+    vec![
+        (tx("LOOK AROUND"), ""),
+        ("↑ ↓", tx("Select a row (PgUp / PgDn to go faster)")),
+        ("Enter", tx("Open or close the selected row's details")),
+        ("Esc", tx("Go back, clear the search")),
+        ("/", tx("Search by name, project, machine, activity or tool")),
+        ("s", tx("Sort by name, load or cost")),
+        (tx("i"), tx("Show all idle agents, or only the latest results you have not viewed")),
+        ("o", tx("Overview: who finished while you were away or in the last hour, who may be stuck, today's cost and your limits")),
+        ("", ""),
+        (tx("ACT ON AN AGENT"), ""),
+        ("a", tx("Allow or deny what the selected agent asks for. Shows the whole request first.")),
+        ("m", tx("Write to the selected agent. Does not interrupt its work; asks before sending.")),
+        ("x", tx("Stop the selected agent; asks first. It is not deleted, a message resumes it.")),
+        (
+            "p",
+            tx(
+                "Go to the selected agent, to read all of it or to answer its question: opens it in the Paseo app, or brings its terminal to the front",
+            ),
+        ),
+        ("", ""),
+        (tx("THE PROGRAM"), ""),
+        ("n", tx("Send a notification when an agent needs you (on, off)")),
+        ("l", tx("Switch to Turkish / Türkçe")),
+        ("r", tx("Refresh now")),
+        ("q", tx("One step back; closes the program on the main screen. Agents keep working.")),
+        ("Ctrl+C", tx("Close the program from anywhere")),
+        ("", ""),
+        (tx("GROUPS"), ""),
+        (tx("Needs you"), tx("Asks for permission, has a question, or failed and stopped. Look here first.")),
+        (tx("Working"), tx("Doing something right now")),
+        (tx("Waiting"), tx("Has a task but waits for its turn, for news or for another job")),
+        (
+            tx("Idle"),
+            tx(
+                "Finished. 'Not viewed': its result was not opened in Paseo yet. 'Your turn': it waits in its terminal for your next message.",
+            ),
+        ),
+        (tx("Other load"), tx("What else keeps the computer busy. Press Enter to see what is inside.")),
+        (tx("Machines"), tx("Other computers whose agents join this screen. Add one with: whodo --add-machine me@server")),
+        ("", ""),
+        (tx("COLUMNS"), ""),
+        (tx("Load"), tx("Share of its computer's whole processor. The small graph is the last half minute.")),
+        (tx("Memory"), tx("RAM in use")),
+        (tx("Cost"), tx("Since the session began, subagents included. An estimate at API prices; a subscription is billed differently.")),
+        (tx("Today"), tx("Estimated cost of every omp session on a computer since midnight, archived and closed ones included")),
+        (
+            tx("Limits"),
+            tx(
+                "How much of your subscriptions is used, all accounts of a provider together: of 5 hours and of 7 days. Each account is in the overview (o).",
+            ),
+        ),
+    ]
+}

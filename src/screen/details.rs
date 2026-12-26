@@ -1,0 +1,232 @@
+//! All about one row: what it says before what it uses.
+
+use super::{EVERY, PHONE, Row, Screen, color_of, lately, mark, text_lines, whole, wrapped, wrapped_in};
+use crate::canvas::{Canvas, Color, Parts, bold, curve, heading, load, part, wide};
+use crate::lang::{ago, gigabytes, lasted, money, percent, tx};
+use crate::model::{Agent, View};
+use crate::text::{clip, shorten};
+use crate::words::{about, action, split_time, tidy};
+use crate::{clock, tf};
+
+impl Screen {
+    pub(super) fn detail_view(&mut self, c: &mut Canvas, view: &View, row: Row) {
+        let lines = self.detail_lines(view, row, c.grid.w.min(150), false, c.grid.h);
+        let mut keys = vec![("Esc", tx("back").into()), ("↑↓", tx("previous / next").into())];
+        keys.extend(self.agent_keys(row.agent()));
+        keys.extend(Self::visit_key(row.agent()));
+        self.page(c, &lines, keys);
+    }
+
+    /// `w` columns wide, on a screen of `h` lines. In the pane, beside the list, a bit shorter.
+    pub(super) fn detail_lines(&self, view: &View, row: Row, w: i32, pane: bool, h: i32) -> Vec<Parts> {
+        let head = |text: &str, more: &str| [vec![], heading(text, Color::Head, more, w)];
+        let place = if pane { String::new() } else { self.place_of(view, row) };
+        let place = part(w - 2 - wide(&place), place, Color::Dim);
+        let mut lines = self.title_lines(row, w, pane, place);
+        let mut steps = vec![];
+        if let Row::Agent(a) = row {
+            if !a.steps.is_empty() {
+                steps.extend(head(tx("LATEST STEPS"), tx("newest first")));
+                steps.extend(step_lines(a, w));
+            }
+            for request in self.requests(a) {
+                lines.extend(head(tx("ASKS FOR"), &request.tool));
+                lines.extend(text_lines(2, whole(&request.text, w), Color::Plain));
+            }
+            if Self::asks_more(a) && !a.question.is_empty() {
+                lines.extend(head(tx("ASKS FOR"), ""));
+                lines.extend(text_lines(2, wrapped_in(2, &a.question, 9, w), Color::Plain));
+            }
+            let prompt = if a.asked == a.task { "" } else { &a.asked };
+            for (label, text, limit) in
+                [(tx("LATEST REPLY"), a.note.as_str(), 6), (tx("LATEST PROMPT"), prompt, 3), (tx("TASK"), &a.task, 4)]
+            {
+                if !text.is_empty() {
+                    lines.extend(head(label, ""));
+                    lines.extend(text_lines(2, wrapped_in(2, text, limit, w), Color::Plain));
+                }
+            }
+        }
+        if pane {
+            lines.extend(steps.drain(..steps.len().min(10)));
+            steps.clear();
+        }
+        lines.extend(head(tx("RESOURCES"), ""));
+        lines.extend(load_lines(row, w, pane, h));
+        let facts = match row {
+            Row::Agent(a) => facts(a),
+            Row::Other(o) => vec![(tx("Memory"), gigabytes(o.mem), Color::Dim)],
+        };
+        for (label, text, color) in facts {
+            for (i, text) in wrapped_in(17, &text, 3, w).into_iter().enumerate() {
+                lines.push(vec![part(2, if i == 0 { label } else { "" }, color), part(17, text, Color::Plain)]);
+            }
+        }
+        if !row.jobs().is_empty() {
+            let title = if row.agent().is_some() { tx("RUNNING JOBS") } else { tx("INSIDE") };
+            lines.extend(head(title, tx("time, load, memory")));
+            lines.extend(job_lines(row, w));
+        }
+        lines.extend(steps);
+        lines
+    }
+
+    /// `3 / 12`: which row of the list it is.
+    fn place_of(&self, view: &View, row: Row) -> String {
+        let rows = self.rows(view);
+        rows.iter().position(|other| other.id() == row.id()).map_or(String::new(), |at| format!("{} / {}", at + 1, rows.len()))
+    }
+
+    fn title_lines(&self, row: Row, w: i32, pane: bool, place: crate::canvas::Part) -> Vec<Parts> {
+        let whole_line = w < PHONE || pane; // the name gets it
+        let room = w - 6 - wide(&place.text);
+        let Row::Agent(a) = row else {
+            let explained = text_lines(2, wrapped_in(2, about(row.name()), 3, w), Color::Dim);
+            let title = if whole_line {
+                vec![bold(2, shorten(row.name(), room as usize), Color::Plain), place]
+            } else {
+                self.path_line(row.name(), None, room, place)
+            };
+            return [title].into_iter().chain(explained).collect();
+        };
+        let from = a.project.clone() + &a.at_machine();
+        let mut lines = if whole_line {
+            vec![vec![bold(2, shorten(&a.name, room as usize), Color::Plain), place], vec![part(2, from, Color::Dim)]]
+        } else {
+            vec![self.path_line(&a.name, Some(from), room, place)]
+        };
+        let (text, since) = split_time(&a.doing);
+        let active = ago(a.quiet);
+        let since = if since.is_empty() { tx("last active ").to_owned() + &active } else { since.into() };
+        let since = if 6 + wide(text) + wide(&since) < w { since } else { active };
+        lines.push(vec![bold(2, format!("{} {text}", mark(a.group)), color_of(a.group)), part(6 + wide(text), since, Color::Dim)]);
+        lines
+    }
+
+    /// `MY AGENTS › Fix the cart  Shop            3 / 12`
+    fn path_line(&self, name: &str, from: Option<String>, room: i32, place: crate::canvas::Part) -> Parts {
+        let start = tx("MY AGENTS").to_owned() + " › ";
+        let x = 2 + wide(&start);
+        let name = shorten(name, (room - x - from.as_ref().map_or(0, |from| 2 + wide(from))).max(1) as usize).into_owned();
+        let after = x + 2 + wide(&name);
+        let mut parts = vec![part(2, start, Color::Head), bold(x, name, Color::Plain)];
+        parts.extend(from.map(|from| part(after, from, Color::Dim)));
+        parts.push(place);
+        parts
+    }
+
+    /// The same in a few lines, for the space under a short list.
+    pub(super) fn peek_lines(&self, row: Row, w: i32) -> Vec<Parts> {
+        let mut lines = vec![heading(row.name(), Color::Head, row.machine(), w)];
+        let Row::Agent(a) = row else {
+            lines.extend(text_lines(2, wrapped(2, about(row.name()), 2, w), Color::Plain));
+            lines.extend(job_lines(row, w).into_iter().take(4));
+            return lines;
+        };
+        let said = [(tx("Asks for"), &a.question), (tx("Reply"), &a.note), (tx("Task"), &a.task)];
+        if let Some((label, text)) = said.into_iter().find(|(_, text)| !text.is_empty()) {
+            for (i, text) in wrapped(12, text, 3, w).into_iter().enumerate() {
+                lines.push(vec![part(2, if i == 0 { label } else { "" }, Color::Dim), part(12, text, Color::Plain)]);
+            }
+            lines.push(vec![]);
+        }
+        lines.extend(step_lines(a, w).into_iter().take(4));
+        lines
+    }
+}
+
+/// The load now and its curve.
+fn load_lines(row: Row, w: i32, pane: bool, h: i32) -> Vec<Parts> {
+    let color = crate::canvas::alarm(row.cpu(), 8.0, 20.0, Color::Ok);
+    let width = (w - 19).clamp(1, 60) as usize;
+    let seen = lately(row.history(), 2 * width);
+    let most = seen.iter().copied().fold(0.0, f64::max);
+    let mut now = vec![part(2, tx("Load"), Color::Dim), bold(17, percent(row.cpu()), color)];
+    if w >= PHONE {
+        let time = lasted((seen.len() as f64 * EVERY) as i64);
+        now.push(part(23, tf!("highest %.0f%% in the last %s", most, time), Color::Dim));
+    }
+    let mut lines = vec![now];
+    if most >= 1.0 {
+        // A graph of nothing says less than the 0% above.
+        lines.extend(curve(seen, most.max(20.0), 17, width, if h >= 30 && !pane { 3 } else { 2 }, color));
+        lines.push(vec![]);
+    }
+    lines
+}
+
+fn facts(a: &Agent) -> Vec<(&'static str, String, Color)> {
+    let when = |yes: bool, text: String| if yes { text } else { String::new() };
+    let and = tx(" and ");
+    let shared: Vec<String> = a.shared.iter().map(|(path, names)| tf!("%s, also changed by %s", path, names.join(and))).collect();
+    let plan = a.plan.as_ref().map_or(String::new(), |(done, all, now)| {
+        tf!("%d of %d done", *done, *all) + &if now.is_empty() { String::new() } else { tf!(", now: %s", now) }
+    });
+    let cost = match a.today {
+        _ if !a.priced => tx("not known").into(),
+        None => money(a.usd),
+        Some(today) => {
+            let subs = a.subs_usd.filter(|usd| *usd != 0.0).map_or(String::new(), |usd| tf!("   subagents' share %s", money(Some(usd))));
+            tf!("%s   today %s%s", money(a.usd), money(Some(today)), subs)
+        }
+    };
+    let subagents = match a.subagents.len() {
+        _ if a.subs_total == 0 => String::new(),
+        0 => tf!("none working, %d in total", a.subs_total),
+        n => tf!("%d working: %s   %d in total", n, a.subagents.join(", "), a.subs_total),
+    };
+    let memory = gigabytes(a.mem) + if a.found { "" } else { tx("   process not found, load and memory incomplete") };
+    let (id, id_label) = if a.alone { (a.full.as_str(), tx("omp session")) } else { (crate::paths::base_name(&a.id), tx("Paseo ID")) };
+    vec![
+        (tx("Warning"), when(a.failing, tx("Most of its latest attempts failed").into()), Color::Bad),
+        (tx("Memory"), memory, Color::Dim),
+        (tx("Same file"), shared.join("; "), Color::Wait),
+        (tx("To-do list"), plan, Color::Dim),
+        (tx("Cost"), cost, Color::Dim),
+        ("Model", tf!("%s, thinking level %s", &a.model, &a.thinking), Color::Dim),
+        (tx("Context"), when(a.context != 0, tf!("%dk tokens", a.context / 1000)), Color::Dim),
+        (tx("Subagents"), subagents, Color::Dim),
+        (tx("Tools"), a.tools.join(", "), Color::Dim),
+        (tx("Open services"), a.services.join(", "), Color::Dim),
+        (id_label, id.into(), Color::Dim),
+    ]
+}
+
+fn job_lines(row: Row, w: i32) -> Vec<Parts> {
+    let line = |(name, cpu, mem, age): &(String, f64, f64, f64)| {
+        let (long, size) = (lasted(*age as i64), gigabytes(*mem));
+        let mut parts = if w >= 46 {
+            vec![part(2, clip(name, w as usize - 34), Color::Plain), part(w - 18 - wide(&long), long, Color::Dim)]
+        } else {
+            vec![part(2, clip(name, (w - 24).max(1) as usize), Color::Plain)] // no room for how long
+        };
+        parts.extend(load(w - 26, *cpu, &[], 25.0));
+        parts.push(part(w - 2 - wide(&size), size, Color::Dim));
+        parts
+    };
+    row.jobs().iter().map(line).collect()
+}
+
+/// The latest steps first; the same step in a row once.
+fn step_lines(a: &Agent, w: i32) -> Vec<Parts> {
+    let (mut lines, mut last, mut before) = (vec![], None, None);
+    for (at, tool, text) in a.steps.iter().rev() {
+        let what = (action(tool, text), tidy(text));
+        if before.as_ref() == Some(&what) {
+            continue;
+        }
+        let at = at.as_deref().map(|at| clock::hour_minute(clock::moment(at))).unwrap_or_default();
+        let time = part(2, if last.as_ref() == Some(&at) { "" } else { &at }, Color::Dim);
+        if w < PHONE {
+            lines.push(vec![time, part(9, what.0.as_str(), Color::Plain)]);
+            if !what.1.is_empty() {
+                lines.push(vec![part(9, what.1.as_str(), Color::Dim)]);
+            }
+        } else {
+            let detail = clip(&what.1, (w - 43).max(8) as usize);
+            lines.push(vec![time, part(12, clip(&what.0, 28), Color::Plain), part(41, detail, Color::Dim)]);
+        }
+        (last, before) = (Some(at), Some(what));
+    }
+    lines
+}

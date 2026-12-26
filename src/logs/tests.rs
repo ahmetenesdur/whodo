@@ -1,0 +1,267 @@
+use std::path::PathBuf;
+
+use serde_json::{Value, json};
+
+use super::*;
+use crate::clock;
+
+/// A folder that is gone afterwards.
+pub struct Folder(pub PathBuf);
+
+impl Folder {
+    #[expect(clippy::new_without_default)]
+    pub fn new() -> Folder {
+        static COUNT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let count = COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let path = std::env::temp_dir().canonicalize().unwrap().join(format!("whodo-test-{}-{count}", std::process::id()));
+        fs::create_dir_all(&path).unwrap();
+        Folder(path)
+    }
+
+    pub fn write(&self, name: &str, lines: &[Value]) -> PathBuf {
+        let path = self.0.join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, lines.iter().map(line).collect::<String>()).unwrap();
+        path
+    }
+
+    pub fn append(&self, name: &str, text: &str) {
+        use std::io::Write;
+        File::options().append(true).open(self.0.join(name)).unwrap().write_all(text.as_bytes()).unwrap();
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+/// A record as a line; a bare text stands for itself.
+pub fn line(record: &Value) -> String {
+    record.as_str().map_or_else(|| record.to_string(), str::to_owned) + "\n"
+}
+
+pub fn at(ago: i64) -> String {
+    clock::stamp_of(clock::now() as i64 - ago) + ".000Z"
+}
+
+pub fn message(role: &str, ago: i64, more: Value) -> Value {
+    let mut msg = json!({"role": role});
+    msg.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+    json!({"type": "message", "id": format!("{role}{ago}"), "timestamp": at(ago), "message": msg})
+}
+
+pub fn said(ago: i64, stop: &str, text: &str) -> Value {
+    message(
+        "assistant",
+        ago,
+        json!({"stopReason": stop, "content": [{"type": "text", "text": text}], "usage": {"totalTokens": 5000, "cost": {"total": 0.0}}}),
+    )
+}
+
+pub fn event(kind: &str, ago: i64, data: Value) -> Value {
+    json!({"type": "custom", "customType": kind, "timestamp": at(ago), "data": data})
+}
+
+pub fn started(call: &str, tool: &str, ago: i64, args: Value) -> Value {
+    event("tool_execution_start", ago, json!({"toolCallId": call, "toolName": tool, "args": args}))
+}
+
+pub fn task() -> Value {
+    message("user", 5000, json!({"content": [{"type": "text", "text": "Fix the cart"}]}))
+}
+
+pub fn claude(kind: &str, ago: i64, content: Value, more: Value) -> Value {
+    let mut d = json!({"type": kind, "timestamp": at(ago), "cwd": "/w/shop", "message": {"role": kind, "content": content}});
+    d["message"].as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+    d
+}
+
+fn codex(kind: &str, ago: i64, payload: Value) -> Value {
+    json!({"type": kind, "timestamp": at(ago), "payload": payload})
+}
+
+pub fn read(kind: Kind, records: &[Value]) -> Session {
+    let folder = Folder::new();
+    let mut session = Session::new(kind);
+    Tail::new(folder.write("s.jsonl", records)).update(&mut session).unwrap();
+    session
+}
+
+#[test]
+fn records_it_does_not_know_are_skipped() {
+    let odd = [
+        "[1]",
+        "{half",
+        "\"x\"",
+        r#"{"message":{"role":"assistant","content":[{"type":"text","text":null}]}}"#,
+        r#"{"message":5,"data":[]}"#,
+    ];
+    let mut log = vec![task()];
+    log.extend(odd.map(|text| json!(text)));
+    // `json!` of a text is a text, which `line` writes as it is.
+    log.extend([said(5, "toolUse", "Done so far."), started("a", "edit", 4, json!({}))]);
+    let s = read(Kind::Omp, &log);
+    assert_eq!((s.task.as_str(), s.note.as_str(), s.running["a"].1.as_str()), ("Fix the cart", "Done so far.", "edit"));
+}
+
+#[test]
+fn reading_goes_on_where_it_stopped() {
+    let folder = Folder::new();
+    let mut tail = Tail::new(folder.write("s.jsonl", &[task(), said(9, "toolUse", "Done so far.")]));
+    let mut s = Session::new(Kind::Omp);
+    tail.update(&mut s).unwrap();
+    let whole = line(&said(3, "stop", "All done."));
+    folder.append("s.jsonl", &whole[..40]);
+    tail.update(&mut s).unwrap();
+    assert_eq!(s.note, "Done so far."); // half a line is left for the next round
+    folder.append("s.jsonl", &whole[40..]);
+    tail.update(&mut s).unwrap();
+    assert_eq!((s.note.as_str(), s.turn_over), ("All done.", true));
+    folder.write("s.jsonl", &[task(), said(1, "stop", "New.")]);
+    tail.update(&mut s).unwrap();
+    assert_eq!((s.task.as_str(), s.note.as_str()), ("Fix the cart", "New.")); // written anew, and shorter
+}
+
+#[test]
+fn a_last_record_longer_than_the_tail_is_read() {
+    let folder = Folder::new();
+    let long = "y".repeat(9000);
+    let log = folder.write("s.jsonl", &[task(), said(900, "stop", "Old."), json!("x".repeat(3000)), said(9, "stop", &long)]);
+    let mut s = Session::with_tail(Kind::Omp, 2000);
+    Tail::new(log).update(&mut s).unwrap();
+    assert_eq!((s.task.as_str(), s.note.as_str()), ("Fix the cart", &long[..900]));
+    // The older answer is outside the tail.
+    let log = folder.write("s.jsonl", &[task(), said(900, "stop", "Old."), json!("x".repeat(3000)), started("a", "edit", 4, json!({}))]);
+    let mut s = Session::with_tail(Kind::Omp, 2000);
+    Tail::new(log).update(&mut s).unwrap();
+    assert_eq!((s.note.as_str(), s.steps.len()), ("", 1));
+}
+
+#[test]
+fn a_pipe_is_not_waited_for() {
+    let folder = Folder::new();
+    let path = folder.0.join("pipe.jsonl");
+    assert!(std::process::Command::new("mkfifo").arg(&path).status().unwrap().success());
+    assert!(Tail::new(path.clone()).update(&mut Session::new(Kind::Omp)).is_err());
+    assert!(!at_work(&path));
+}
+
+#[test]
+fn plan_files_and_name() {
+    let tasks = json!([{"content": "Find it", "status": "completed"}, {"content": "Mend it", "status": "in_progress"}, {"content": "Dropped", "status": "abandoned"}]);
+    let call = |id: &str, name: &str, args: Value| json!({"type": "toolCall", "id": id, "name": name, "arguments": args});
+    let calls = json!([
+        call("a", "edit", json!({"input": "@@\u{200b}:open src/a.ts\n@@\u{200b}:find\nx\n*** Update File: b.ts"})),
+        call("b", "write", json!({"path": "/w/c.ts", "content": ""})),
+        call("c", "write", json!({"path": "proc://x/kill", "content": ""}))
+    ]);
+    let result = |id: &str, wrong: bool| message("toolResult", 4, json!({"toolCallId": id, "isError": wrong}));
+    let s = read(
+        Kind::Omp,
+        &[
+            json!({"type": "title", "title": "Old"}),
+            json!({"type": "session", "cwd": "/w/shop"}),
+            task(),
+            message("assistant", 9, json!({"stopReason": "toolUse", "content": calls})),
+            result("a", false),
+            result("b", true),
+            result("c", false),
+            message("toolResult", 4, json!({"toolCallId": "d", "toolName": "todo", "details": {"phases": [{"tasks": tasks}]}})),
+            json!({"type": "title_change", "title": "Mend the cart", "timestamp": at(3)}),
+        ],
+    );
+    assert_eq!((s.title.as_str(), s.cwd.as_str(), s.plan), ("Mend the cart", "/w/shop", Some((1, 2, "Mend it".into()))));
+    assert_eq!(s.edits.keys().collect::<Vec<_>>(), ["/w/shop/src/a.ts", "/w/shop/b.ts"]); // b failed, c is no file
+}
+
+#[test]
+fn claude_code() {
+    let tool = |id: &str, name: &str, input: Value| json!({"type": "tool_use", "id": id, "name": name, "input": input});
+    let result =
+        |ago, id: &str, wrong: bool| claude("user", ago, json!([{"type": "tool_result", "tool_use_id": id, "is_error": wrong}]), json!({}));
+    let mut log = vec![
+        claude("user", 60, json!("Fix the cart"), json!({})),
+        claude(
+            "assistant",
+            50,
+            json!([tool("a", "Bash", json!({"command": "npm test", "description": "Run tests"}))]),
+            json!({"stop_reason": "tool_use", "model": "claude-x", "usage": {"input_tokens": 2, "cache_read_input_tokens": 40, "output_tokens": 8}}),
+        ),
+    ];
+    let s = read(Kind::Claude, &log);
+    assert_eq!(
+        (s.task.as_str(), s.cwd.as_str(), s.context, s.model.as_str(), s.turn_over),
+        ("Fix the cart", "/w/shop", 50, "claude-x", false)
+    );
+    assert_eq!((s.running["a"].1.as_str(), s.commands["a"].as_str()), ("bash", "npm test"));
+    let edit = |id: &str, path: &str| tool(id, "Edit", json!({"file_path": path}));
+    log.extend([
+        result(40, "a", true),
+        claude("assistant", 30, json!([edit("b", "/w/shop/a.ts"), edit("c", "/w/shop/b.ts")]), json!({"stop_reason": "tool_use"})),
+    ]);
+    assert_eq!(read(Kind::Claude, &log).running.keys().collect::<Vec<_>>(), ["b", "c"]);
+    let mut aside = claude("assistant", 15, json!("aside"), json!({}));
+    aside["isSidechain"] = json!(true);
+    let s = read(Kind::Claude, &[&log[..], &[result(20, "b", false), aside]].concat());
+    assert_eq!((s.running.len(), s.edits.keys().next().unwrap().as_str(), s.note.as_str()), (1, "/w/shop/a.ts", ""));
+    let done = claude("assistant", 10, json!([{"type": "text", "text": "**Done.**"}]), json!({"stop_reason": "end_turn"}));
+    let s = read(Kind::Claude, &[&log[..], &[done, json!({"type": "cost-state", "totalCostUSD": 1.5})]].concat());
+    assert_eq!((s.turn_over, s.note.as_str(), s.usd), (true, "Done.", Some(1.5)));
+    let stop = claude("user", 5, json!([{"type": "text", "text": "[Request interrupted by user]"}]), json!({}));
+    let s = read(Kind::Claude, &[&log[..], &[stop]].concat());
+    assert_eq!((s.turn_over, s.running.len(), s.asked.as_str()), (true, 0, "Fix the cart"));
+}
+
+#[test]
+fn codex_logs() {
+    let item = |ago, item: Value| codex("event_msg", ago, json!({"type": "item_completed", "item": item}));
+    let words = |ago, kind: &str, text: &str| item(ago, json!({"type": kind, "content": [{"type": "text", "text": text}]}));
+    let meta = codex("session_meta", 90, json!({"cwd": "/w/shop"}));
+    let begin = codex("event_msg", 89, json!({"type": "task_started"}));
+    let call = codex(
+        "response_item",
+        50,
+        json!({"type": "custom_tool_call", "call_id": "a", "name": "exec", "input": r#"tools.exec_command({cmd:"npm test -- \"cart\"", x:1})"#}),
+    );
+    let fix = || words(80, "UserMessage", "Fix the cart");
+    let own = [words(82, "UserMessage", "<environment_context>"), words(81, "UserMessage", "# AGENTS.md instructions for /w")];
+    let s = read(Kind::Codex, &[&[meta.clone(), begin.clone()], &own[..], &[fix(), call.clone()]].concat());
+    // A script may run more than what is found in it.
+    assert_eq!((s.task.as_str(), s.cwd.as_str(), s.commands.len(), s.steps.len()), ("Fix the cart", "/w/shop", 0, 0));
+    assert_eq!((s.running["a"].1.as_str(), s.running["a"].2.as_str()), ("bash", "npm test -- \"cart\""));
+    let done = [
+        codex("response_item", 40, json!({"type": "custom_tool_call_output", "call_id": "a"})),
+        item(40, json!({"type": "CommandExecution", "command": ["zsh", "-lc", "npm test"], "exit_code": 1})),
+        item(30, json!({"type": "FileChange", "changes": {"/w/shop/a.ts": {}}})),
+        codex(
+            "event_msg",
+            20,
+            json!({"type": "token_count", "info": {"last_token_usage": {"total_tokens": 900}},
+                   "rate_limits": {"limit_id": "codex", "primary": {"used_percent": 41, "window_minutes": 300, "resets_at": 5}, "secondary": null}}),
+        ),
+        codex("event_msg", 10, json!({"type": "task_complete", "last_agent_message": "All **good**."})),
+    ];
+    let s = read(Kind::Codex, &[&[meta.clone(), begin, fix(), call.clone()], &done[..]].concat());
+    let steps: Vec<(&str, &str)> = s.steps.iter().map(|(_, tool, detail)| (tool.as_str(), detail.as_str())).collect();
+    assert_eq!(steps, [("bash", "npm test"), ("edit", "/w/shop/a.ts")]);
+    assert_eq!((s.running.len(), s.edits.len(), s.context, s.note.as_str(), s.turn_over), (0, 1, 900, "All good.", true));
+    assert_eq!((s.limits[0].accounts[0].windows[0].used, s.limits_at.as_deref()), (41.0, Some(at(20).as_str())));
+    let args = json!({"command": ["python", "a b.py", "in.txt"]}).to_string();
+    let listed = codex("response_item", 5, json!({"type": "function_call", "call_id": "a", "name": "shell", "arguments": args}));
+    assert_eq!(read(Kind::Codex, &[listed]).commands["a"], "python 'a b.py' in.txt");
+    let old =
+        codex("response_item", 80, json!({"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Fix the cart"}]}));
+    let s = read(Kind::Codex, &[meta, old, call]);
+    assert_eq!((s.task.as_str(), s.steps[0].1.as_str()), ("Fix the cart", "bash")); // before Codex wrote items
+}
+
+#[test]
+fn only_open_turns_are_at_work() {
+    let folder = Folder::new();
+    assert!(at_work(&folder.write("a.jsonl", &[said(5, "toolUse", "x"), started("a", "bash", 4, json!({}))])));
+    assert!(!at_work(&folder.write("b.jsonl", &[said(5, "stop", "x")])));
+    assert!(!at_work(&folder.write("c.jsonl", &[said(5, "toolUse", "x"), event("session_exit", 1, json!({}))])));
+    assert!(!at_work(&folder.0.join("none.jsonl")));
+}

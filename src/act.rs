@@ -1,0 +1,201 @@
+//! Reaching out of the screen: Paseo's commands, links, and the terminal an agent runs in.
+
+use std::collections::HashMap;
+use std::process::Command;
+use std::sync::LazyLock;
+
+use regex::Regex;
+use serde_json::Value;
+
+use crate::json::{list, parse, str_of};
+use crate::lang::tx;
+use crate::paths::HOME;
+use crate::run::{output, run_for, which};
+use crate::sys::{MAC, variable};
+use crate::tf;
+
+/// Run a paseo command that changes something; whether it worked.
+pub fn act(command: &[String]) -> bool {
+    let Some((program, args)) = command.split_first() else { return false };
+    run_for(30, Command::new(program).args(args)).is_ok_and(|done| done.well)
+}
+
+/// Open a link in its app; whether that worked. xdg-open may last as long as the app.
+pub fn open(link: &str) -> bool {
+    match run_for(10, Command::new(if MAC { "open" } else { "xdg-open" }).arg(link)) {
+        Ok(done) => done.well,
+        Err(e) => e.kind() == std::io::ErrorKind::TimedOut,
+    }
+}
+
+// Asks Terminal or iTerm2 for the tab with a terminal; macOS lets the user agree to that once.
+const TERMINAL: &str = r#"on run a
+tell application "Terminal"
+repeat with w in windows
+repeat with t in tabs of w
+if tty of t is item 1 of a then
+set selected of t to true
+set index of w to 1
+activate
+return "found"
+end if
+end repeat
+end repeat
+end tell
+end run"#;
+const ITERM: &str = r#"on run a
+tell application "iTerm2"
+repeat with w in windows
+repeat with t in tabs of w
+repeat with s in sessions of t
+if tty of s is item 1 of a then
+select w
+tell t to select
+tell s to select
+activate
+return "found"
+end if
+end repeat
+end repeat
+end repeat
+end tell
+end run"#;
+
+/// Show a pane of the Rex terminal: is it in sight now, and where it is or why not. None without Rex. What the Rex server
+/// focuses is not what its app shows; only the app can change that, if its user turned on Remote Control.
+fn go_to_rex(block: &str) -> Option<(bool, String)> {
+    static BLOCK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^block:[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$").unwrap());
+    if !BLOCK.is_match(block) {
+        return None;
+    }
+    let folder = "Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS/rex";
+    let own = std::env::var_os("REX_BIN_DIR").map(|folder| std::path::Path::new(&folder).join("rex"));
+    let rex = which("rex").or(own.filter(|p| p.is_file())).or_else(|| Some(HOME.join(folder)).filter(|p| p.is_file()))?;
+    let ask = |args: &[&str]| run_for(8, Command::new(&rex).args(["--timeout", "5s"]).args(args)).ok().filter(|done| done.well);
+    let look = |args: &[&str]| -> Value { ask(&[args, &["--json"]].concat()).and_then(|done| parse(&done.out)).unwrap_or_default() };
+    ask(&["focus", block, "-s", block])?; // the pane within its tab
+    let session = look(&["session", "inspect", block]);
+    let window = look(&["block", "inspect", block]);
+    let place = [format!("session_id={}", str_of(&session, "session_id")), format!("window_id={}", str_of(&window["block"], "window_id"))];
+    let clients = look(&["client", "ls"]);
+    let mut apps: Vec<&Value> = list(&clients["clients"]).filter(|c| c["info"]["kind"] == "app").collect();
+    // The app whodo is looked at in; there may be one on a phone too.
+    if let Ok(mine) = std::env::var("REX_BLOCK") {
+        let mine = look(&["session", "inspect", &mine]);
+        let own: Vec<&Value> =
+            apps.iter().copied().filter(|c| list(&c["session_ids"]).any(|id| *id == mine["session_id"] && id.is_string())).collect();
+        if !own.is_empty() {
+            apps = own;
+        }
+    }
+    let switched =
+        apps.iter().filter(|c| ask(&["-C", str_of(c, "client_id"), "do", "session.select", &place[0], &place[1]]).is_some()).count();
+    if switched > 0 {
+        return Some((true, tf!("Rex, session %s", Some(str_of(&session, "label")).filter(|l| !l.is_empty()).unwrap_or("?"))));
+    }
+    Some((false, tx("Rex. To let p switch its tabs, turn on Remote Control in Rex: Settings, General").into()))
+}
+
+/// Bring the terminal of a process to the front: did it work, and where the process is, in words.
+pub fn go_to(pid: i32) -> (bool, String) {
+    find(pid).unwrap_or_else(|| (false, tx("a terminal that is closed").into())) // it has just ended
+}
+
+fn find(pid: i32) -> Option<(bool, String)> {
+    let mut rows: HashMap<i32, (i32, String, String)> = HashMap::new();
+    for line in output("ps", &["-Ao", "pid=,ppid=,tty=,comm="]).lines() {
+        let mut words = line.split_whitespace();
+        let (Some(pid), Some(parent), Some(tty)) = (words.next(), words.next(), words.next()) else { continue };
+        let command = words.collect::<Vec<_>>().join(" ");
+        if let (Ok(pid), Ok(parent)) = (pid.parse(), parent.parse()) {
+            rows.insert(pid, (parent, tty.into(), command));
+        }
+    }
+    let tty = rows.get(&pid)?.1.clone();
+    let mut place = if tty.contains('?') { tx("another program").into() } else { tf!("terminal %s", &tty) };
+    let (mut inside, mut there) = (vec![pid], false);
+    if which("tmux").is_some() {
+        let panes = output("tmux", &["list-panes", "-a", "-F", "#{pane_tty} #{pane_id} #{session_id} #{session_name}:#{window_index}"]);
+        for line in panes.lines() {
+            let mut words = line.splitn(4, ' ');
+            let (Some(device), Some(pane), Some(session), Some(name)) = (words.next(), words.next(), words.next(), words.next()) else {
+                continue;
+            };
+            if device != format!("/dev/{tty}") {
+                continue;
+            }
+            let in_tmux = std::env::var_os("TMUX").is_some_and(|v| !v.is_empty());
+            if in_tmux {
+                output("tmux", &["switch-client", "-t", pane]);
+            }
+            output("tmux", &["select-window", "-t", pane]);
+            output("tmux", &["select-pane", "-t", pane]);
+            let clients = output("tmux", &["list-clients", "-t", session, "-F", "#{client_pid}"]);
+            inside = clients.split_whitespace().filter_map(|pid| pid.parse().ok()).collect();
+            (there, place) = (in_tmux || !inside.is_empty(), format!("tmux {name}"));
+            break;
+        }
+    }
+    for pid in &inside {
+        if let Some(found) = variable(*pid, "REX_BLOCK").and_then(|block| go_to_rex(&block)) {
+            if found.0 && MAC {
+                output("open", &["-a", "Rex"]);
+            }
+            return Some(found);
+        }
+    }
+    for pid in inside.into_iter().filter(|_| MAC) {
+        let device = rows.get(&pid).map(|row| row.1.clone()).unwrap_or_default();
+        let (mut above, mut left) = (pid, 64);
+        while let Some((parent, _, command)) = rows.get(&above).filter(|_| left > 0) {
+            if let Some((path, app)) = app_of(command) {
+                let script = match app.trim_end_matches(|c: char| c.is_ascii_digit()) {
+                    "Terminal" => Some(TERMINAL),
+                    "iTerm" => Some(ITERM),
+                    _ => None,
+                };
+                if let Some(script) = script
+                    && output("osascript", &["-e", script, &format!("/dev/{device}")]).trim() == "found"
+                {
+                    return Some((true, format!("{app}, {place}")));
+                }
+                there = run_for(10, Command::new("open").arg(path)).is_ok_and(|done| done.well);
+                return Some((there, format!("{app}, {place}")));
+            }
+            (above, left) = (*parent, left - 1);
+        }
+    }
+    Some((there, place))
+}
+
+/// The app a program belongs to: its folder and its name. Not a helper without windows.
+fn app_of(command: &str) -> Option<(&str, &str)> {
+    let end = command.find(".app/")?;
+    let name = command[..end].rsplit('/').next()?;
+    (!command.contains("/Library/") && command.starts_with('/')).then_some((&command[..end + 4], name))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn apps() {
+        assert_eq!(app_of("/Applications/iTerm.app/Contents/MacOS/iTerm2"), Some(("/Applications/iTerm.app", "iTerm")));
+        assert_eq!(app_of("/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal").unwrap().1, "Terminal");
+        assert_eq!(app_of("/Users/me/Library/Helper.app/Contents/MacOS/x"), None);
+        assert_eq!(app_of("-zsh"), None);
+    }
+
+    #[test]
+    fn rex_gets_only_real_panes() {
+        assert!(go_to_rex("block:x; rm").is_none());
+        assert!(go_to_rex("--help").is_none());
+    }
+
+    #[test]
+    fn a_command_that_fails_is_told() {
+        let run = |script: &str| act(&["/bin/sh".into(), "-c".into(), script.into()]);
+        assert!(run("true") && !run("false") && !act(&["/no/such".into()]) && !act(&[]));
+    }
+}

@@ -1,0 +1,360 @@
+//! What the keys do. Nothing here sends anything: a confirmed action becomes a `Task`.
+
+use super::{Ask, Choice, Flow, Group, Hit, Key, Kind, Row, Screen, Task, whose};
+use crate::lang::{lang, tx};
+use crate::state::SORTS;
+use crate::{clock, tf};
+
+/// How far a key moves the selection or scrolls: a line or, with `false`, ten and more.
+fn step_of(key: &Key) -> Option<(i32, bool)> {
+    Some(match key {
+        Key::Up | Key::Char('k') => (-1, true),
+        Key::Down | Key::Char('j') => (1, true),
+        Key::PageUp => (-10, false),
+        Key::PageDown | Key::Char(' ') => (10, false),
+        Key::Home | Key::Char('g') => (-1_000_000, false),
+        Key::End | Key::Char('G') => (1_000_000, false),
+        _ => return None,
+    })
+}
+
+/// Pasted text as one line: a line break must not send anything, and nothing else in it may steer the terminal.
+fn pasted(text: &str) -> String {
+    text.chars().map(|c| if c.is_whitespace() { ' ' } else { c }).filter(|c| *c == ' ' || crate::text::printable(*c)).collect()
+}
+
+impl Screen {
+    /// Whether text is being typed: then a line break may be part of a paste.
+    pub fn is_typing(&self) -> bool {
+        self.ask.as_ref().is_some_and(|ask| ask.kind == Kind::Message && !ask.sure)
+    }
+
+    /// Handle one key, on a screen of `h` lines and `w` columns.
+    pub fn press(&mut self, key: Key, h: i32, w: i32) -> Flow {
+        if super::too_small(h, w) {
+            // Nothing is shown, so nothing may happen unseen.
+            return if matches!(key, Key::Char('q' | 'Q')) { Flow::Quit } else { Flow::GoOn };
+        }
+        let key = match key {
+            Key::Resize => return Flow::GoOn,
+            Key::Tap(..) | Key::Wheel(_) => match self.tap(&key) {
+                Some(key) => key,
+                None => return Flow::GoOn,
+            },
+            key => key,
+        };
+        self.welcome = false;
+        self.away = self.absent();
+        self.kept.last = clock::now();
+        if self.said_until.is_infinite() {
+            self.said_until = 0.0;
+        }
+        if self.ask.is_some() {
+            self.answer(key, h, w);
+        } else if let Key::Paste(text) = &key {
+            if self.typing {
+                self.query += &pasted(text); // anywhere else a paste is no key
+            }
+        } else if self.typing {
+            self.type_query(key);
+        } else {
+            return self.command(key, h);
+        }
+        self.follow();
+        Flow::GoOn
+    }
+
+    fn command(&mut self, key: Key, h: i32) -> Flow {
+        let open = self.help || self.detail.is_some() || self.summary.is_some();
+        let step = step_of(&key);
+        match (&key, step) {
+            (Key::Char('q' | 'Q'), _) => {
+                if !open {
+                    return Flow::Quit;
+                }
+                self.close();
+            }
+            (_, Some((step, line))) if open && (!line || self.help || self.summary.is_some()) => {
+                let page = (h - 3).max(1);
+                self.scroll += if step.abs() == 10 { step.clamp(-page, page) } else { step };
+                self.scroll = self.scroll.clamp(0, 1_000_000);
+            }
+            _ if self.help || (key != Key::Char('?') && self.summary.is_some()) => self.close(),
+            (Key::Char('?'), _) => (self.help, self.scroll) = (true, 0),
+            (Key::Char('l' | 'L'), _) => {
+                let other = lang().other();
+                self.tasks.push(Task::Save(Choice::Lang(other)));
+                return Flow::Speak(other);
+            }
+            (Key::Char('r' | 'R'), _) => {
+                self.tasks.push(Task::Refresh);
+                self.say(tx("Refreshing"), true, 1.5);
+            }
+            (Key::Char('n' | 'N'), _) => {
+                self.kept.alerts = !self.kept.alerts;
+                self.tasks.push(Task::Save(Choice::Alerts(self.kept.alerts)));
+                let text =
+                    if self.kept.alerts { tx("Notifications on: you will hear when an agent needs you") } else { tx("Notifications off") };
+                self.say(text, true, 1.5);
+            }
+            _ if self.view.is_none() => {}
+            (Key::Char('a' | 'A'), _) => self.prepare(Kind::Permit),
+            (Key::Char('m' | 'M'), _) => self.prepare(Kind::Message),
+            (Key::Char('x' | 'X'), _) => self.prepare(Kind::Stop),
+            (Key::Char('p' | 'P'), _) => self.visit(),
+            (Key::Char('o' | 'O'), _) => {
+                self.summary = Some(self.away.take().unwrap_or_else(|| clock::now() - 3600.0));
+                self.scroll = 0;
+            }
+            (Key::Enter, _) => {
+                (self.moved, self.scroll) = (true, 0);
+                self.detail = if self.detail.is_some() { None } else { self.with_selected(|row| row.kept()) };
+            }
+            (Key::Esc | Key::Left, _) => {
+                if self.detail.take().is_none() {
+                    self.query.clear();
+                }
+            }
+            (_, Some((step, _))) => self.move_by(step),
+            _ if self.detail.is_some() => {}
+            (Key::Char('/'), _) => {
+                self.typing = true;
+                self.query.clear();
+            }
+            (Key::Char('s' | 'S'), _) => {
+                self.kept.sort = (self.kept.sort + 1) % SORTS;
+                self.tasks.push(Task::Save(Choice::Sort(self.kept.sort)));
+                self.say(tx("Sorted by ").to_owned() + [tx("name"), tx("load"), tx("cost")][self.kept.sort], true, 1.5);
+            }
+            (Key::Char('b' | 'B' | 'i' | 'I'), _) => self.show_idle(),
+            _ => {}
+        }
+        self.follow();
+        Flow::GoOn
+    }
+
+    /// One step back.
+    fn close(&mut self) {
+        if self.help {
+            self.help = false;
+        } else if self.summary.take().is_none() {
+            self.detail = None;
+        }
+        self.scroll = 0;
+    }
+
+    fn show_idle(&mut self) {
+        self.kept.idle = !self.kept.idle;
+        self.tasks.push(Task::Save(Choice::Idle(self.kept.idle)));
+        if !self.kept.idle {
+            self.fresh.clear();
+            // Being selected alone does not keep one in sight now.
+            let held = std::mem::replace(&mut self.moved, false);
+            let view = self.view.clone();
+            let seen = view.is_some_and(|view| self.rows(&view).iter().any(|row| Some(row.id()) == self.selected.as_deref()));
+            self.moved = held && seen;
+        }
+        self.say(if self.kept.idle { tx("Showing all idle agents") } else { tx("Showing only the latest results") }, true, 1.5);
+    }
+
+    /// The key that a tap or a turn of the wheel stands for.
+    fn tap(&mut self, key: &Key) -> Option<Key> {
+        let (x, y) = match key {
+            Key::Wheel(turn) if (self.detail.is_some() || self.summary.is_some() || self.help) && self.ask.is_none() => {
+                self.scroll = (self.scroll + 3 * turn).clamp(0, 1_000_000);
+                return None;
+            }
+            Key::Wheel(turn) => return Some(if *turn > 0 { Key::Down } else { Key::Up }),
+            Key::Tap(x, y) => (*x, *y),
+            _ => return None,
+        };
+        let hit = self.zones.iter().find(|(line, from, to, _)| *line == y && (*from..*to).contains(&x)).map(|(.., hit)| hit.clone())?;
+        match hit {
+            Hit::Key(key) => Some(key),
+            Hit::Row(id) => {
+                // Select it and open its details.
+                (self.selected, self.moved, self.typing) = (Some(id), true, false);
+                Some(Key::Enter)
+            }
+        }
+    }
+
+    fn type_query(&mut self, key: Key) {
+        match key {
+            Key::Enter => self.typing = false,
+            Key::Esc => {
+                self.typing = false;
+                self.query.clear();
+            }
+            Key::Backspace => {
+                self.query.pop();
+            }
+            Key::DeleteWord | Key::DeleteAll => self.query.clear(),
+            Key::Char(c) if crate::text::printable(c) => self.query.push(c),
+            _ => {}
+        }
+    }
+
+    fn move_by(&mut self, step: i32) {
+        self.moved = true;
+        let Some(view) = self.view.clone() else { return };
+        let rows = self.rows(&view);
+        let at = rows.iter().position(|row| Some(row.id()) == self.selected.as_deref()).unwrap_or(0) as i32;
+        let Some(row) = rows.get((at + step).clamp(0, (rows.len() as i32 - 1).max(0)) as usize) else { return };
+        self.selected = Some(row.id().into());
+        if self.detail.is_some() {
+            self.detail = Some(row.kept());
+            self.scroll = 0;
+        }
+    }
+
+    /// Something about the selected row.
+    fn with_selected<T>(&self, tell: impl FnOnce(Row) -> T) -> Option<T> {
+        if let Some(open) = &self.detail {
+            return Some(tell(open.row()));
+        }
+        let view = self.view.as_ref()?;
+        self.rows(view).into_iter().find(|row| Some(row.id()) == self.selected.as_deref()).map(tell)
+    }
+
+    /// Begin a message, a stop or a permission.
+    fn prepare(&mut self, kind: Kind) {
+        let Some(agent) = self.with_selected(|row| row.agent().cloned()).flatten() else {
+            return self.say(tx("Select an agent first"), false, 1.5);
+        };
+        if agent.alone {
+            let text = tx("It runs outside Paseo, so you can only talk to it in its own terminal. Press p to go there");
+            return self.say(text, false, 4.0);
+        }
+        if kind == Kind::Stop && agent.group == Group::Idle {
+            return self.say(tx("It is not running"), false, 1.5);
+        }
+        let (mut text, mut request, mut place) = (String::new(), None, String::new());
+        if kind == Kind::Permit {
+            let waiting = self.requests(&agent);
+            request = waiting.first().map(|r| (*r).clone());
+            if waiting.len() > 1 {
+                place = format!(" · 1 / {}", waiting.len());
+            }
+            if request.is_none() {
+                let more = Self::asks_more(&agent);
+                return self.say(
+                    if more { tx("It asks a question. Press p to answer it in Paseo") } else { tx("It is not asking for permission") },
+                    false,
+                    1.5,
+                );
+            }
+        }
+        if kind == Kind::Message
+            && let Some((_, draft)) = self.draft.take_if(|(who, _)| *who == whose(&agent))
+        {
+            text = draft; // it lives in the question now
+        }
+        self.ask = Some(Ask {
+            kind,
+            agent,
+            text,
+            request,
+            allow: false,
+            place,
+            top: 0,
+            read: false,
+            sure: kind != Kind::Message,
+            at: clock::mono(),
+        });
+    }
+
+    /// Open the selected agent in the Paseo app, or bring its terminal to the front.
+    fn visit(&mut self) {
+        let Some(a) = self.with_selected(|row| row.agent().cloned()).flatten() else {
+            return self.say(tx("Select an agent first"), false, 1.5);
+        };
+        if a.alone {
+            match (&a.machine, a.pid) {
+                (Some(machine), _) if machine != tx("here") => self.say(tf!("It runs in a terminal on %s", machine), false, 4.0),
+                (_, Some(pid)) => self.tasks.push(Task::GoTo(pid)),
+                _ => {}
+            }
+            return;
+        }
+        if a.server.is_empty() {
+            return self.say(tx("Could not open Paseo on this computer"), false, 4.0);
+        }
+        // The link is made here, so another machine cannot have anything else opened.
+        let link = format!("paseo://h/{}/agent/{}", escaped(&a.server), escaped(&a.full));
+        let text = tx("Opening in Paseo: ").to_owned() + &a.name;
+        self.say(text.as_str(), true, 3.0);
+        self.tasks.push(Task::Open(link, text));
+    }
+
+    /// A key while a message, stop or permission is being prepared.
+    fn answer(&mut self, key: Key, h: i32, w: i32) {
+        let Some(mut ask) = self.ask.take() else { return };
+        // Keys right after the question are the rest of a paste, not an answer.
+        let settled = clock::mono() - ask.at > 0.5;
+        let is = |key: &Key, letter: &str| matches!(key, Key::Char(c) if c.to_lowercase().eq(letter.chars()));
+        let (yes, no) = (is(&key, tx("y")), is(&key, tx("n")));
+        if key == Key::Esc {
+            let text = match ask.kind {
+                Kind::Message => tx("Cancelled, nothing was sent"),
+                Kind::Permit => tx("Nothing decided, the agent keeps waiting"),
+                Kind::Stop => tx("Cancelled, the agent keeps working"),
+            };
+            if ask.kind == Kind::Message {
+                self.draft = Some((whose(&ask.agent), ask.text));
+            }
+            return self.say(text, true, 1.5);
+        }
+        match ask.kind {
+            Kind::Permit => {
+                if let Some((step, _)) = step_of(&key) {
+                    let page = (super::size_of(h, w).0 - 10).max(1); // a page at most, so that no part is jumped over
+                    ask.top += step.clamp(-page, page);
+                } else if settled
+                    && (no || yes && ask.read)
+                    && let Some(request) = ask.request.clone()
+                {
+                    ask.allow = yes;
+                    self.answered.insert((whose(&ask.agent), request.id.clone())); // not asked again while Paseo still lists it
+                    self.say(tx("Sending…"), true, 1.5);
+                    let verb = if yes { "allow" } else { "deny" };
+                    let command = ["paseo", "permit", verb, &ask.agent.full, &request.id].map(str::to_owned).to_vec();
+                    return self.tasks.push(Task::Act(Box::new(ask), command));
+                }
+            }
+            _ if ask.sure => {
+                if yes && settled {
+                    let full = ask.agent.full.clone();
+                    let command = if ask.kind == Kind::Stop {
+                        self.say(tx("Stopping…"), true, 1.5);
+                        vec!["paseo".into(), "stop".into(), full]
+                    } else {
+                        self.say(tx("Sending…"), true, 1.5);
+                        // steer joins a running turn; Paseo's default would cut it off.
+                        let words = ["paseo", "send", "--no-wait", "--behavior", "steer"].map(str::to_owned);
+                        words.into_iter().chain([format!("--prompt={}", ask.text.trim()), full]).collect()
+                    };
+                    return self.tasks.push(Task::Act(Box::new(ask), command));
+                }
+            }
+            _ => match key {
+                Key::Enter if !ask.text.trim().is_empty() => (ask.sure, ask.at) = (true, clock::mono()),
+                Key::Backspace => {
+                    ask.text.pop();
+                }
+                Key::DeleteWord => ask.text.truncate(ask.text.trim_end().rfind(char::is_whitespace).map_or(0, |at| at + 1)),
+                Key::DeleteAll => ask.text.clear(),
+                Key::Paste(text) => ask.text += &pasted(&text),
+                Key::Char(c) if crate::text::printable(c) => ask.text.push(c),
+                _ => {}
+            },
+        }
+        self.ask = Some(ask);
+    }
+}
+
+/// A part of a link: everything but plain letters and digits is written as a number.
+fn escaped(part: &str) -> String {
+    let plain = |b: u8| b.is_ascii_alphanumeric() || b"-._~".contains(&b);
+    part.bytes().map(|b| if plain(b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
+}

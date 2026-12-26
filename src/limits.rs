@@ -1,0 +1,135 @@
+//! How much of the user's subscriptions is used.
+
+use serde_json::Value;
+
+use crate::json::{is_some, list, str_of, text};
+use crate::model::{Account, Provider, Window, sum};
+use crate::text::titled;
+
+const PROVIDERS: [(&str, &str); 2] = [("anthropic", "Claude"), ("openai-codex", "Codex")];
+
+/// From omp's usage report. Balances and other limits without a share or a length are left out.
+pub fn of_report(report: &Value, now: f64) -> Vec<Provider> {
+    let mut found: Vec<Provider> = vec![];
+    for r in list(&report["reports"]) {
+        let windows: Vec<Window> = list(&r["limits"]).filter_map(|limit| window(limit, now)).collect();
+        let provider = str_of(r, "provider");
+        if windows.is_empty() || provider.is_empty() {
+            continue;
+        }
+        let name = PROVIDERS
+            .iter()
+            .find(|(id, _)| *id == provider)
+            .map_or_else(|| titled(&provider.replace('-', " ")), |(_, name)| name.to_string());
+        let facts = &r["metadata"];
+        let either = |one: &str, two: &str| text(if is_some(&facts[one]) { &facts[one] } else { &facts[two] });
+        let account = Account {
+            name: either("email", "accountId").split('@').next().unwrap_or("").into(),
+            plan: either("subscriptionPlan", "planType"),
+            windows,
+        };
+        match found.iter_mut().find(|p| p.name == name) {
+            Some(p) => p.accounts.push(account),
+            None => found.push(Provider { name, accounts: vec![account] }),
+        }
+    }
+    found.sort_by_key(|p| (PROVIDERS.iter().position(|(_, name)| *name == p.name).unwrap_or(PROVIDERS.len()), p.name.clone()));
+    found
+}
+
+fn window(limit: &Value, now: f64) -> Option<Window> {
+    let used = limit["amount"]["usedFraction"].as_f64()?;
+    let length = limit["window"]["durationMs"].as_f64().filter(|ms| *ms != 0.0)?;
+    let resets = limit["window"]["resetsAt"].as_f64().unwrap_or(0.0) / 1000.0;
+    let over = 0.0 < resets && resets <= now;
+    Some(Window { key: length as i64 / 1000, tier: text(&limit["scope"]["tier"]), used: if over { 0.0 } else { 100.0 * used }, resets })
+}
+
+/// A kind of window of all accounts of a provider together.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Together {
+    pub key: i64,
+    pub tier: String,
+    /// In percent.
+    pub used: f64,
+    /// When one of the fullest is reset next; 0 if that is not known.
+    pub resets: f64,
+}
+
+/// Short windows first.
+pub fn together(provider: &Provider) -> Vec<Together> {
+    let all = || provider.accounts.iter().flat_map(|a| &a.windows);
+    let mut kinds: Vec<(i64, &String)> = all().map(|w| (w.key, &w.tier)).collect();
+    kinds.sort();
+    kinds.dedup();
+    kinds
+        .into_iter()
+        .map(|(key, tier)| {
+            let same: Vec<&Window> = all().filter(|w| w.key == key && w.tier == *tier).collect();
+            let next = same.iter().filter(|w| w.resets != 0.0 && w.used >= 90.0).map(|w| w.resets).min_by(f64::total_cmp);
+            let used = sum(same.iter().map(|w| w.used.min(100.0))) / same.len() as f64;
+            Together { key, tier: tier.clone(), used, resets: next.unwrap_or(0.0) }
+        })
+        .collect()
+}
+
+/// Limits that a log told some time ago: what has been reset since is free again.
+pub fn renewed(mut limits: Vec<Provider>, now: f64) -> Vec<Provider> {
+    for w in limits.iter_mut().flat_map(|p| &mut p.accounts).flat_map(|a| &mut a.windows) {
+        if 0.0 < w.resets && w.resets <= now {
+            w.used = 0.0;
+        }
+    }
+    limits
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn report(provider: &str, accounts: &[&[(i64, f64, i64)]]) -> Value {
+        json!({"reports": accounts.iter().map(|windows| json!({"provider": provider, "metadata": {"email": "me*@x.com", "planType": "Pro"},
+            "limits": windows.iter().map(|(hours, used, left)| json!({"window": {"durationMs": hours * 3_600_000, "resetsAt": (1000 + left * 3600) * 1000},
+                "amount": {"usedFraction": used}})).collect::<Vec<_>>()})).collect::<Vec<_>>()})
+    }
+
+    #[test]
+    fn accounts_count_together() {
+        let all = of_report(&report("anthropic", &[&[(5, 1.0, 3), (168, 0.5, 9)], &[(5, 0.5, 2)]]), 1000.0);
+        assert_eq!((all[0].name.as_str(), all[0].accounts[0].name.as_str(), all[0].accounts.len()), ("Claude", "me*", 2));
+        let seen: Vec<(i64, f64, f64)> = together(&all[0]).iter().map(|t| (t.key, t.used, t.resets)).collect();
+        assert_eq!(seen, [(18000, 75.0, 11800.0), (604_800, 50.0, 0.0)]);
+    }
+
+    #[test]
+    fn a_window_that_was_reset_since_is_empty() {
+        let all = of_report(&report("openai-codex", &[&[(5, 0.8, 0)]]), 1000.0);
+        assert_eq!(all[0].accounts[0].windows[0].used, 0.0);
+        let mut kept = of_report(&report("openai-codex", &[&[(5, 0.8, 1)]]), 1000.0);
+        kept = renewed(kept, 1000.0); // it is reset an hour later
+        assert_eq!(kept[0].accounts[0].windows[0].used, 80.0);
+        assert_eq!(renewed(kept, 9999.0)[0].accounts[0].windows[0].used, 0.0);
+    }
+
+    #[test]
+    fn what_is_no_limit_is_left_out() {
+        for limit in [json!({}), json!({"window": {"durationMs": 5}}), json!({"amount": {"usedFraction": 1}}), json!(3)] {
+            assert!(of_report(&json!({"reports": [{"provider": "zed", "limits": [limit]}]}), 0.0).is_empty());
+        }
+        for wrong in [json!(null), json!([1]), json!({"reports": [1, {"limits": 5}]})] {
+            assert!(of_report(&wrong, 0.0).is_empty());
+        }
+    }
+
+    #[test]
+    fn providers_keep_their_order() {
+        let mut all = report("zed", &[&[(5, 0.1, 1)]]);
+        for name in ["openai-codex", "kimi-code", "anthropic"] {
+            let more = report(name, &[&[(5, 0.1, 1)]])["reports"][0].clone();
+            all["reports"].as_array_mut().unwrap().push(more);
+        }
+        let names: Vec<String> = of_report(&all, 0.0).into_iter().map(|p| p.name).collect();
+        assert_eq!(names, ["Claude", "Codex", "Kimi Code", "Zed"]);
+    }
+}

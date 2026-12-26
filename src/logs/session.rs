@@ -1,0 +1,213 @@
+//! What a session is doing now, from the end of its log. omp.rs, claude.rs and codex.rs know the three kinds of logs.
+
+use std::collections::VecDeque;
+use std::fs::File;
+use std::io::{self, BufRead, BufReader, Read};
+use std::path::Path;
+use std::sync::LazyLock;
+
+use indexmap::{IndexMap, IndexSet};
+use regex::Regex;
+use serde_json::Value;
+
+use super::{LINE_LIMIT, Reader, TAIL, claude, codex, omp, tail_start};
+use crate::json::{self, is_some, list, str_of};
+use crate::model::{Provider, Step};
+use crate::text::{first, joined};
+use crate::words::discreet;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Kind {
+    #[default]
+    Omp,
+    Claude,
+    Codex,
+}
+
+#[derive(Debug, Default)]
+pub struct Session {
+    pub kind: Kind,
+    /// The user's first words, and the latest.
+    pub task: String,
+    pub asked: String,
+    /// The agent's latest words.
+    pub note: String,
+    pub title: String,
+    pub cwd: String,
+    pub model: String,
+    pub thinking: String,
+    /// When something was written last.
+    pub when: Option<String>,
+    pub context: i64,
+    pub steps: VecDeque<Step>,
+    failed: VecDeque<bool>,
+    /// Tool calls without a result yet.
+    pub running: IndexMap<String, Step>,
+    pub turn_over: bool,
+    /// The shell commands among them, complete.
+    pub commands: IndexMap<String, String>,
+    /// Tool calls that wait for the user's permission.
+    pub approvals: IndexSet<String>,
+    /// (done, all, the one in work) of its to-do list.
+    pub plan: Option<(i64, i64, String)>,
+    /// File -> when it was changed; tool call -> the files it is about to change.
+    pub edits: IndexMap<String, Option<String>>,
+    pub(super) touching: IndexMap<String, Vec<String>>,
+    /// Where the log itself tells them.
+    pub usd: Option<f64>,
+    pub limits: Vec<Provider>,
+    pub limits_at: Option<String>,
+    /// Why the model's last answer failed.
+    pub error: String,
+    /// Codex: this log lists what was done as items.
+    pub(super) itemized: bool,
+    tail: Option<u64>,
+}
+
+impl Session {
+    pub fn new(kind: Kind) -> Session {
+        Session { kind, ..Session::default() }
+    }
+
+    #[cfg(test)]
+    pub fn with_tail(kind: Kind, tail: u64) -> Session {
+        Session { kind, tail: Some(tail), ..Session::default() }
+    }
+
+    /// Whether most of its latest attempts failed.
+    pub fn failing(&self) -> bool {
+        self.failed.iter().filter(|failed| **failed).count() >= 3
+    }
+
+    pub(super) fn step(&mut self, step: Step) {
+        if self.steps.len() == 60 {
+            self.steps.pop_front();
+        }
+        self.steps.push_back(step);
+    }
+
+    pub(super) fn attempt(&mut self, failed: bool) {
+        if self.failed.len() == 5 {
+            self.failed.pop_front();
+        }
+        self.failed.push_back(failed);
+    }
+
+    /// A step as it is shown: on one line, not too long, without passwords.
+    pub(super) fn step_of(at: Option<String>, tool: &str, detail: &str) -> Step {
+        (at, tool.into(), discreet(first(&joined(detail), 400)).into_owned())
+    }
+
+    /// A tool call went well: the files it was about are changed now.
+    pub(super) fn changed(&mut self, call: &str) {
+        for path in self.touching.shift_remove(call).unwrap_or_default() {
+            self.edited(&path);
+        }
+    }
+
+    pub(super) fn edited(&mut self, path: &str) {
+        let path = match path.strip_prefix("~/") {
+            Some(rest) => crate::paths::HOME.join(rest),
+            None => Path::new(&self.cwd).join(path),
+        };
+        self.edits.insert(path.to_string_lossy().into_owned(), self.when.clone());
+    }
+
+    /// The user wrote this.
+    pub(super) fn told(&mut self, text: String) {
+        if !text.is_empty() {
+            self.asked = text;
+        }
+        if self.task.is_empty() {
+            self.task.clone_from(&self.asked); // whodo may have known the session before its first message
+        }
+    }
+
+    fn opening(&mut self, line: &[u8]) -> Option<String> {
+        match self.kind {
+            Kind::Omp => omp::opening(self, line),
+            Kind::Claude => claude::opening(self, line),
+            Kind::Codex => codex::opening(self, line),
+        }
+    }
+}
+
+impl Reader for Session {
+    fn reset(&mut self, path: &Path, size: u64) -> io::Result<u64> {
+        *self = Session { kind: self.kind, tail: self.tail, ..Session::default() };
+        let mut file = BufReader::new(File::open(path)?);
+        let (mut line, mut read) = (vec![], 0);
+        // The user's first words, and until then what the log says about the session itself.
+        while self.task.is_empty() {
+            line.clear();
+            read += file.by_ref().take(LINE_LIMIT).read_until(b'\n', &mut line)? as u64;
+            if line.is_empty() || read > LINE_LIMIT {
+                break;
+            }
+            self.task = self.opening(&line).unwrap_or_default();
+        }
+        tail_start(&mut file.into_inner(), size, self.tail.unwrap_or(TAIL))
+    }
+
+    fn add(&mut self, line: &[u8]) {
+        let Some(d) = json::parse(line).filter(Value::is_object) else { return };
+        match self.kind {
+            Kind::Omp => omp::add(self, &d),
+            Kind::Claude => claude::add(self, &d),
+            Kind::Codex => codex::add(self, &d),
+        }
+    }
+}
+
+/// Take over a text unless it is empty.
+pub(super) fn keep(to: &mut String, text: impl Into<String>) {
+    let text = text.into();
+    if !text.is_empty() {
+        *to = text;
+    }
+}
+
+/// The last text of a message's content, on one line.
+pub(super) fn words_of(content: &Value) -> String {
+    match content {
+        Value::String(text) => plain(text),
+        content => {
+            list(content).filter(|c| c["type"] == "text").map(|c| plain(str_of(c, "text"))).rfind(|t| !t.is_empty()).unwrap_or_default()
+        }
+    }
+}
+
+/// Without what only the agent should read, like `<paseo-message …/>`, and the marks of Markdown.
+pub(super) fn plain(text: &str) -> String {
+    static MARKS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)</?[a-z]+-[a-z-]+[^>]*>|\*\*|`|^#+ ").unwrap());
+    first(&joined(&MARKS.replace_all(text, "")), 900).to_owned()
+}
+
+/// The files an edit is about, from the arguments of its tool.
+pub(super) fn files_of(args: &Value) -> Vec<String> {
+    let mut found = edited_in(str_of(args, "input"));
+    found.extend(["path", "file_path", "notebook_path"].iter().map(|key| str_of(args, key)).filter(|p| !p.is_empty()).map(str::to_owned));
+    found.retain(|path| !path.contains("://"));
+    found
+}
+
+/// The files named in a patch.
+pub(super) fn edited_in(patch: &str) -> Vec<String> {
+    static EDITED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^(?:@@\W*:open|\*\*\* (?:Update|Add) File:) (.+)$").unwrap());
+    EDITED.captures_iter(patch).map(|m| m[1].trim().to_owned()).collect()
+}
+
+/// (done, all, the one in work) of a to-do list; what was given up does not count.
+pub(super) fn plan_of<'a>(tasks: impl Iterator<Item = &'a Value>) -> Option<(i64, i64, String)> {
+    let (mut done, mut all, mut now) = (0, 0, None);
+    for task in tasks {
+        match str_of(task, "status") {
+            "completed" | "done" => done += 1,
+            "in_progress" if now.is_none() => now = Some(if is_some(&task["content"]) { &task["content"] } else { &task["step"] }),
+            "in_progress" | "pending" => {}
+            _ => continue,
+        }
+        all += 1;
+    }
+    (all > 0).then(|| (done, all, now.map(json::text).unwrap_or_default()))
+}

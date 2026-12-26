@@ -1,0 +1,141 @@
+//! Logs of agents: growing .jsonl files, read forward.
+
+use std::collections::HashSet;
+use std::fs::{self, File};
+use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom};
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
+
+use crate::clock;
+
+mod claude;
+mod codex;
+mod omp;
+mod session;
+
+pub use claude::tool as claude_tool;
+pub use session::{Kind, Session};
+
+/// Bytes at the end of a session that tell what it is doing now.
+pub const TAIL: u64 = 600_000;
+/// Bytes; a longer record is not one of these programs'.
+pub const LINE_LIMIT: u64 = 50_000_000;
+
+/// What wants to hear the lines of a log.
+pub trait Reader {
+    /// The log is new or was written anew: forget everything. Returns where to begin.
+    fn reset(&mut self, path: &Path, size: u64) -> io::Result<u64>;
+    fn add(&mut self, line: &[u8]);
+}
+
+/// How far a log was read.
+#[derive(Debug)]
+pub struct Tail {
+    pub path: PathBuf,
+    inode: u64,
+    offset: u64,
+    /// When somebody asked for it last.
+    pub used: f64,
+}
+
+impl Tail {
+    pub fn new(path: PathBuf) -> Tail {
+        Tail { path, inode: 0, offset: 0, used: clock::mono() }
+    }
+
+    /// Hand over the lines written since the last time.
+    pub fn update(&mut self, to: &mut impl Reader) -> io::Result<()> {
+        self.used = clock::mono();
+        let about = fs::metadata(&self.path)?;
+        if !about.is_file() {
+            return Err(io::Error::other("not a file")); // a pipe would never end
+        }
+        if about.ino() != self.inode || about.len() < self.offset {
+            self.offset = to.reset(&self.path, about.len())?;
+            self.inode = about.ino();
+        }
+        if about.len() == self.offset {
+            return Ok(());
+        }
+        let mut file = File::open(&self.path)?;
+        file.seek(SeekFrom::Start(self.offset))?;
+        let mut file = BufReader::with_capacity(128 * 1024, file);
+        let mut line = vec![];
+        loop {
+            line.clear();
+            let read = file.by_ref().take(LINE_LIMIT).read_until(b'\n', &mut line)? as u64;
+            if line.ends_with(b"\n") {
+                self.offset += read;
+                to.add(&line);
+            } else if read == LINE_LIMIT {
+                self.offset += read; // too long for anything known: go past it
+            } else {
+                return Ok(()); // still being written
+            }
+        }
+    }
+}
+
+/// Where to begin reading a log's end: at a whole record, and with at least one, for the last may be longer than TAIL.
+fn tail_start(file: &mut File, size: u64, tail: u64) -> io::Result<u64> {
+    let mut back = tail;
+    while size > back {
+        file.seek(SeekFrom::Start(size - back))?;
+        let mut skipped = vec![];
+        let length = BufReader::new(&mut *file).take(back).read_until(b'\n', &mut skipped)? as u64;
+        if length < back {
+            return Ok(size - back + length);
+        }
+        back *= 4;
+    }
+    Ok(0)
+}
+
+/// Logs of a session's subagents and theirs; `base` is the session's folder.
+pub fn child_logs(base: &Path) -> Vec<PathBuf> {
+    let mut logs = vec![];
+    let names: HashSet<PathBuf> = fs::read_dir(base).into_iter().flatten().flatten().map(|e| e.path()).collect();
+    let mut found: Vec<&PathBuf> =
+        names.iter().filter(|p| p.extension().is_some_and(|e| e == "jsonl") && !p.ends_with("changes.jsonl")).collect();
+    found.sort();
+    for path in found {
+        logs.push(path.clone());
+        let folder = path.with_extension("");
+        if names.contains(&folder) {
+            logs.extend(child_logs(&folder));
+        }
+    }
+    logs
+}
+
+/// Whether a subagent's turn is open: its log does not end with a final answer or an exit.
+pub fn at_work(path: &Path) -> bool {
+    let end = || -> io::Result<Vec<u8>> {
+        let about = fs::metadata(path)?;
+        let quiet = about.modified()?.elapsed().unwrap_or_default().as_secs();
+        if quiet > 1800 || !about.is_file() {
+            return Err(io::Error::other("over"));
+        }
+        let mut file = File::open(path)?;
+        file.seek(SeekFrom::Start(about.len().saturating_sub(65536)))?;
+        let mut end = vec![];
+        file.read_to_end(&mut end)?;
+        Ok(end)
+    };
+    let Ok(end) = end() else { return false };
+    for line in end.rsplit(|b| *b == b'\n') {
+        let Some(d) = crate::json::parse(line) else { continue };
+        if d["customType"] == "session_exit" {
+            return false;
+        }
+        let msg = &d["message"];
+        if crate::json::is_some(msg) {
+            let why = msg["stopReason"].as_str().or(msg["stop_reason"].as_str());
+            return !matches!(why, Some("stop" | "aborted" | "end_turn"));
+        }
+    }
+    true
+}
+
+#[cfg(test)]
+pub mod tests;

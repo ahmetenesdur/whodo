@@ -1,0 +1,554 @@
+//! Plain words for what happens: what an agent does, what a process is, and what deserves the user's attention.
+
+use std::borrow::Cow;
+use std::collections::HashMap;
+use std::sync::LazyLock;
+
+use regex::Regex;
+
+use crate::config::{rule_for, rules};
+use crate::lang::{ago, lasted, money, percent, span, tx};
+use crate::limits::together;
+use crate::logs::Session;
+use crate::model::{Group, Job, Off, View};
+use crate::paths::base_name;
+use crate::sys::{MAC, Proc, Procs, cores, tree};
+use crate::text::{first, fold, titled, visible};
+use crate::{clock, paths, tf};
+
+macro_rules! pattern {
+    ($regex:expr) => {{
+        static PATTERN: LazyLock<Regex> = LazyLock::new(|| Regex::new($regex).unwrap());
+        &*PATTERN
+    }};
+}
+
+/// Text without what looks like a password or a key: the screen and its lists get shared. Never used on what the user
+/// allows.
+pub fn discreet(text: &str) -> Cow<'_, str> {
+    pattern!(concat!(
+        r#"(?i)((?:token|secret|passw(?:or)?d|api[_-]?key|access[_-]?key|authorization)["']?\s*[=:]\s*["']?(?:bearer\s+|basic\s+)?"#,
+        r#"|--(?:token|password|secret|api-key)\s+|\bbearer\s+)[^\s"'$][^\s"']{5,}"#,
+        r"|\b(?:sk-|gh[pousr]_|github_pat_|glpat-|xox[abprs]-|npm_|AKIA)[\w-]{12,}"
+    ))
+    .replace_all(text, "${1}•••")
+}
+
+/// `Shop · Fix the cart` in project `shop` -> (`Shop`, `Fix the cart`).
+pub fn title(name: &str, project: &str) -> (String, String) {
+    let project = pattern!("^project-|-app$").replace_all(project, "");
+    if let Some((head, rest)) = name.split_once(" · ")
+        && fold(head) == fold(&project)
+    {
+        return (head.into(), rest.into());
+    }
+    let mut letters = project.chars();
+    let project = letters.next().map(|c| c.to_uppercase().chain(letters).collect()).unwrap_or_default();
+    // Paseo cuts an unnamed session's first message at 60 characters and uses it as the name.
+    let name = if name.chars().count() >= 58 { tx("Untitled session") } else { name };
+    (project, name.into())
+}
+
+/// Processes that only carry others: shells, waits, omp's own workers, interpreters with nothing to run.
+pub fn helper(args: &str) -> bool {
+    pattern!(concat!(
+        r"^(?:omp\b|(?:\S*/)?(?:(?:ba|z)?sh|sleep|tail|tee|lockf|flock|caffeinate|uv|npm|pnpm)(?:\s|$)|-\w*sh\b|\[.*\] <defunct>|",
+        r"\S*esbuild|npm exec|\S*[Pp]ython[\d.]*(?:\s*$|.*/runner-\w+\.py)|\S*python\S* -c from multiprocessing)"
+    ))
+    .is_match(args)
+}
+
+/// The heaviest real work among these processes.
+pub fn jobs(pids: &[i32], procs: &Procs) -> Vec<Job> {
+    let mut real: Vec<&Proc> = pids.iter().filter_map(|pid| procs.get(pid)).filter(|p| !helper(&p.args)).collect();
+    real.sort_by(|a, b| b.cpu.total_cmp(&a.cpu).then(b.mem.total_cmp(&a.mem)));
+    real.iter().take(6).map(|p| (job_name(&p.args), p.cpu / cores(), p.mem, p.age)).collect()
+}
+
+/// A command line without folders and options: `python report.py weekly`.
+fn job_name(args: &str) -> String {
+    if let Some(app) = pattern!(r"^/Applications/([^/]+)\.app/").captures(args) {
+        return app[1].into();
+    }
+    let args = discreet(first(args, 2000)); // before the options go: they tell what is a password
+    let kept: Vec<&str> =
+        args.split_whitespace().filter(|w| !w.starts_with('-') && *w != "•••").map(|w| base_name(w.trim_end_matches('/'))).collect();
+    let name = kept.join(" ");
+    first(if name.is_empty() { &args } else { &name }, 200).into()
+}
+
+/// The kind of a tool that an agent runs, for its details.
+pub fn tool_name(args: &str) -> Option<&'static str> {
+    static KINDS: LazyLock<Vec<(Regex, &str)>> = LazyLock::new(|| {
+        [
+            (r"qemu-system", tx("Android emulator")),
+            (r"typescript/bin/tsc|/tsc ", tx("Type check")),
+            (r"--test\b|--test-|\bvitest|\bjest", tx("Tests")),
+            (r"expo start", tx("App server")),
+            (r"^(\S*/)?git ", "Git"),
+            (r"^(\S*/)?gh ", "GitHub"),
+            (r"xcodebuild($|[^m]|m$|m[^c]|mc$|mc[^p])", tx("iOS build")), // not xcodebuildmcp
+            (r"^(\S*/)?(cargo|rustc)\b", tx("Rust build")),
+            (r"^\S*python", "Python"),
+            (r"^(\S*/)?node\b", "Node"),
+        ]
+        .into_iter()
+        .map(|(sign, name)| (Regex::new(&format!("(?i){sign}")).unwrap(), name))
+        .collect()
+    });
+    if helper(args) { None } else { KINDS.iter().find(|(sign, _)| sign.is_match(args)).map(|(_, name)| *name) }
+}
+
+/// (name, seconds) of a configured wait while nothing but shells runs under it.
+pub fn queued(own: &[i32], procs: &Procs, kids: &HashMap<i32, Vec<i32>>) -> Option<(String, i64)> {
+    let waits = &rules().wait;
+    if waits.is_empty() {
+        return None;
+    }
+    let turns: Vec<i32> = own.iter().copied().filter(|pid| rule_for(waits, &procs[pid].args).is_some()).collect();
+    let oldest = &procs[turns.iter().max_by(|a, b| procs[*a].age.total_cmp(&procs[*b].age))?];
+    let shells = pattern!(r"^(?:(\S*/)?(bash|sh|sleep|lockf|flock|grep|ps)\b|omp __omp)");
+    let quiet = turns.iter().flat_map(|pid| tree(*pid, kids)).filter_map(|pid| procs.get(&pid)).all(|p| shells.is_match(&p.args));
+    quiet.then(|| (rule_for(waits, &oldest.args).map(|rule| rule.name.clone()).unwrap_or_default(), oldest.age as i64))
+}
+
+/// A command without the folder change in front and with the home folder as ~.
+pub fn tidy(command: &str) -> String {
+    let home = paths::HOME.to_string_lossy();
+    let command = pattern!(r"^cd \S+\s*(&&|;)\s*").replace(command, "");
+    if home.len() > 1 { command.replace(&*home, "~") } else { command.into_owned() }
+}
+
+/// What a shell command does.
+fn purpose(command: &str) -> &'static str {
+    // The first match wins.
+    static PURPOSES: LazyLock<Vec<(Regex, &str)>> = LazyLock::new(|| {
+        [
+            (r"\badb\b|\bsimctl\b", tx("Trying it on a phone")),
+            (r"\b(vitest|jest|pytest|unittest)\b|--test\b|\b(pnpm|npm|yarn|bun|cargo)( run)? (test|check)\b", tx("Running tests")),
+            (r"\bxcodebuild\b|\bgradlew\b|\btsc\b|\b(pnpm|npm|yarn|bun|cargo)( run)? build\b", tx("Building")),
+            (r"\b(eslint|prettier|biome|ruff|mypy|clippy)\b", tx("Checking code")),
+            (r"\bgit (\S+ )?(commit|push|rebase|merge|cherry-pick|tag|add)\b", tx("Saving its changes")),
+            (r"\bpaseo (send|run)\b", tx("Talking to other agents")),
+            (r"\bcat >|\btee \S|\bsed -i|\bperl -\S*i|^(mkdir|cp|mv|rm) ", tx("Preparing files")),
+            (r"\b(curl|wget|yt-dlp)\b", tx("Fetching from the web")),
+            (r"(^|[;&|] *)gh ", tx("Working on GitHub")),
+        ]
+        .into_iter()
+        .map(|(sign, text)| (Regex::new(sign).unwrap(), text))
+        .collect()
+    });
+    const READERS: &str = " sed grep rg cat head tail ls wc jq awk find fd stat diff less nl tree du cut sort uniq file cd echo date \
+                           printf test true git pwd which type tr column xargs ";
+    let command = tidy(command);
+    let command = command.split("<<").next().unwrap_or("").trim();
+    if let Some((_, text)) = PURPOSES.iter().find(|(sign, _)| sign.is_match(command)) {
+        return text;
+    }
+    let programs: Vec<&str> = command
+        .split([';', '|', '&'])
+        .filter_map(|part| {
+            let bare = pattern!(r"^\s*(export\s+)?(\w+=\S*(\s+|$))+").replace(part, "");
+            let word = part[part.len() - bare.len()..].split_whitespace().next()?;
+            Some(base_name(word))
+        })
+        .collect();
+    let script = pattern!(r"^(?:(python[\d.]*|node|uvx?|deno|bun|ruby|bash|sh|perl)$|.*\.(sh|py|mjs|js)$)");
+    if programs.iter().any(|p| script.is_match(p)) {
+        return tx("Running a script");
+    }
+    match programs.first() {
+        Some(p) if READERS.contains(&format!(" {p} ")) => tx("Reading code and logs"),
+        _ => tx("Running a command"),
+    }
+}
+
+/// What a tool call does.
+pub fn action(tool: &str, detail: &str) -> String {
+    match tool {
+        "edit" | "write" | "ast_edit" => tx("Editing files"),
+        "read" | "grep" | "glob" | "lsp" => tx("Reading code"),
+        "eval" => tx("Running code"),
+        "web_search" => tx("Searching the web"),
+        "wait" => tx("Waiting"),
+        "ask" => tx("Asking you a question"),
+        "todo" => tx("Updating its to-do list"),
+        t if t == "task" || t.contains("agent") => tx("Talking to other agents"),
+        t if t.contains("terminal") => tx("Using a terminal"),
+        t if t.contains("heartbeat") || t.contains("schedule") => tx("Setting a reminder"),
+        "bash" => purpose(detail),
+        "" => tx("Working"),
+        t => return tx("Using a tool: ").to_owned() + t.rsplit("__").next().unwrap_or(t),
+    }
+    .into()
+}
+
+/// What is known about an agent when its state is put into words.
+pub struct Facts<'a> {
+    pub status: &'a str,
+    pub attention: Option<&'a str>,
+    pub session: Option<&'a Session>,
+    pub tools: &'a [&'static str],
+    /// Percent of the whole computer, over the last rounds.
+    pub cpu: f64,
+    pub quiet: i64,
+    pub queue: Option<(String, i64)>,
+    pub has_subagents: bool,
+    /// A process it started is still at work.
+    pub busy: bool,
+}
+
+/// (group, plain sentence, looks stuck) for one agent.
+pub fn doing(f: &Facts) -> (Group, String, bool) {
+    let told = |group, text: &str| (group, text.to_owned(), false);
+    if f.attention == Some("permission") {
+        return told(Group::Needs, tx("Needs your permission"));
+    }
+    if f.attention == Some("error") || f.status == "error" {
+        return told(Group::Needs, tx("Failed and stopped"));
+    }
+    let loaded = f.cpu * cores() >= 20.0;
+    if f.status == "idle" {
+        let since = ago(f.quiet);
+        return match f.attention {
+            _ if loaded => told(Group::Idle, tx("Done, a job is still running")),
+            Some("finished") => (Group::Idle, tf!("Done, not viewed (%s)", since), false),
+            Some("reply") => (Group::Idle, tf!("Done, your turn (%s)", since), false),
+            _ => (Group::Idle, tf!("Idle (%s)", since), false),
+        };
+    }
+    if !matches!(f.status, "running" | "initializing") {
+        return (Group::Waiting, tx("Status: ").to_owned() + f.status, false);
+    }
+    if f.session.is_some_and(|s| !s.approvals.is_empty()) {
+        return told(Group::Needs, tx("Needs your permission"));
+    }
+    let running = || f.session.into_iter().flat_map(|s| s.running.values());
+    if running().any(|(_, tool, _)| tool == "ask") {
+        return told(Group::Needs, tx("Asking you a question"));
+    }
+    if let Some((name, since)) = &f.queue {
+        return (Group::Waiting, format!("{name} ({})", lasted(*since)), false);
+    }
+    for (tool, text) in [
+        (tx("Tests"), tx("Running tests")),
+        (tx("Type check"), tx("Checking code for errors")),
+        (tx("iOS build"), tx("Building the iOS app")),
+    ] {
+        if f.tools.contains(&tool) {
+            return told(Group::Working, text);
+        }
+    }
+    if let Some((since, tool, detail)) = running().find(|(_, tool, _)| tool != "wait") {
+        let age = clock::seconds_since(since.as_deref());
+        let long = if age >= 120 { format!(" ({})", lasted(age)) } else { String::new() };
+        return (Group::Working, action(tool, detail) + &long, false);
+    }
+    let waits = running().next().is_some();
+    if waits || f.session.is_some_and(|s| s.turn_over) {
+        return if f.has_subagents {
+            told(Group::Working, tx("Waiting for its subagents"))
+        } else if loaded {
+            told(Group::Working, tx("Its background job is running"))
+        } else if f.busy {
+            told(Group::Waiting, tx("Waiting for its background job"))
+        } else if waits {
+            (Group::Waiting, tf!("Waiting for an update (%s)", lasted(f.quiet)), f.quiet > 1800)
+        } else {
+            (Group::Waiting, tf!("Turn ended, no jobs running (%s)", lasted(f.quiet)), f.quiet > 300)
+        };
+    }
+    if f.quiet > 600 {
+        return (Group::Waiting, tf!("No answer from the model (%s)", lasted(f.quiet)), true);
+    }
+    // Without a readable log the state is all Paseo tells; say so instead of guessing.
+    told(Group::Working, if f.session.is_some_and(|s| s.when.is_some()) { tx("Thinking") } else { tx("Working, details unavailable") })
+}
+
+/// What a process that belongs to no agent is called.
+pub fn other_name(p: &Proc, procs: &Procs) -> String {
+    if let Some(app) = pattern!(r"/Applications/([^/]+)\.app/").captures(&p.args) {
+        return app[1].to_owned() + tx(" (app)");
+    }
+    let mut above = (!rules().load.is_empty()).then_some(p);
+    let mut left = 64;
+    while let Some(p) = above.filter(|_| left > 0) {
+        if let Some(rule) = rule_for(&rules().load, &p.args) {
+            return rule.name.clone();
+        }
+        above = procs.get(&p.ppid);
+        left -= 1;
+    }
+    if p.args.contains("/CoreSimulator/") {
+        return tx("iPhone simulator").into();
+    }
+    if p.args.contains("qemu-system") {
+        return tx("Android emulator").into();
+    }
+    // `(name)` has just ended; `nginx: worker`
+    let base = base_name(p.args.split_whitespace().next().unwrap_or("")).trim_matches(['(', ')', ':']);
+    if base.starts_with("mds") || base.starts_with("mdworker") {
+        return tx("macOS file indexing (Spotlight)").into();
+    }
+    if MAC && (p.args.starts_with("/System/") || p.args.starts_with("/usr/")) {
+        return "macOS".into();
+    }
+    if p.args.starts_with('[') && p.args.ends_with(']') {
+        return tx("Linux kernel").into(); // no command line; the name may hold a slash: [kworker/0:1]
+    }
+    match base {
+        "omp" => tx("omp (other sessions)").into(),
+        "node" => tx("Node processes nobody here started").into(),
+        base => base.into(),
+    }
+}
+
+/// A sentence explaining a row of OTHER LOAD, or nothing.
+pub fn about(name: &str) -> &'static str {
+    let known = [
+        (
+            tx("macOS file indexing (Spotlight)"),
+            tx("macOS makes new files searchable. Grows when agents write many files, and ends by itself."),
+        ),
+        ("macOS", tx("The system's own work.")),
+        (tx("Kernel and small jobs"), tx("Everything too small to list alone, and the system kernel's own work.")),
+        (tx("omp (other sessions)"), tx("omp sessions opened in a terminal, outside Paseo.")),
+    ];
+    let known = known.into_iter().find(|(known, _)| *known == name).map(|(_, text)| text);
+    known.or_else(|| rules().load.iter().find(|rule| rule.name == name).map(|rule| rule.about.as_str())).unwrap_or("")
+}
+
+/// `Waiting for its turn (52 min)` -> (`Waiting for its turn`, `52 min`).
+pub fn split_time(text: &str) -> (&str, &str) {
+    text.split_once(" (").map_or((text, ""), |(main, rest)| (main, rest.trim_end_matches(')')))
+}
+
+/// Something the user should know: is it urgent, who or what, and what about it.
+pub struct Notice {
+    pub urgent: bool,
+    pub what: String,
+    pub text: String,
+}
+
+/// The notices that are about no single agent, so no row of the list tells them.
+pub fn alarms(view: &View) -> Vec<Notice> {
+    let mut out = vec![];
+    let mut tell = |urgent, what: String, text: String| out.push(Notice { urgent, what, text });
+    for (s, place) in view.computers() {
+        if s.mem_free.is_some_and(|free| free < 15) {
+            tell(true, tx("Memory is low").to_owned() + &place, tx("The computer may slow down").into());
+        }
+        if s.disk_free < (s.disk_total / 10.0).min(30.0) {
+            tell(true, tx("Disk space is low").to_owned() + &place, tf!("%.0f GB left", s.disk_free));
+        }
+    }
+    for p in &view.now.limits {
+        for t in together(p).iter().filter(|t| t.used >= 90.0) {
+            let tier = if t.tier.is_empty() { String::new() } else { format!(" {}", titled(&t.tier)) };
+            let left = if t.resets != 0.0 { lasted(((t.resets - clock::now()) as i64).max(60)) } else { "?".into() };
+            tell(
+                true,
+                tf!("%s limit almost used up", format!("{}{tier} {}", p.name, span(t.key))),
+                tf!("%s used, next reset in %s", percent(t.used), left),
+            );
+        }
+    }
+    for (s, place) in view.computers() {
+        if let Some((path, names)) = s.shared.first() {
+            // Each agent's details have all of its own.
+            let more = if s.shared.len() > 1 { tf!(", and %d more files", s.shared.len() - 1) } else { String::new() };
+            tell(false, tx("Same file").to_owned() + &place, tf!("%s, changed by %s", base_name(path), names.join(tx(" and "))) + &more);
+        }
+        if s.off != Off::No {
+            tell(false, tx("Paseo is not running").to_owned() + &place, tx("Only what runs without it is listed").into());
+        }
+    }
+    out
+}
+
+/// Everything worth a word, most urgent first.
+fn notices(view: &View) -> Vec<Notice> {
+    let agents = || view.now.agents.iter();
+    let tell = |urgent, a: &crate::model::Agent, text| Notice { urgent, what: a.name.clone() + &a.at_machine(), text };
+    let mut out: Vec<Notice> = agents()
+        .filter(|a| a.group == Group::Needs)
+        .map(|a| tell(true, a, if a.question.is_empty() { a.doing.clone() } else { format!("{}: {}", a.doing, a.question) }))
+        .collect();
+    out.extend(agents().filter(|a| a.failing).map(|a| tell(true, a, tx("Failing repeatedly").into())));
+    out.extend(alarms(view));
+    let loads = agents().map(|a| (a.cpu, a.name.clone() + &a.at_machine()));
+    let loads = loads.chain(view.now.others.iter().map(|o| (o.cpu, o.name.clone() + &o.at_machine())));
+    // The first of equals, so that two looks do not name two.
+    if let Some((cpu, what)) = loads.reduce(|top, next| if next.0 > top.0 { next } else { top })
+        && cpu >= 20.0
+    {
+        out.push(Notice { urgent: false, what, text: tf!("Highest load, %.0f%%", cpu) });
+    }
+    out.extend(agents().filter(|a| a.stuck).map(|a| tell(false, a, tf!("Silent for %s, may be stuck", lasted(a.quiet)))));
+    out
+}
+
+/// What it is, and the text, of all that deserves a notification. The text says who and why, but not the command an agent
+/// asks for: a locked screen may show it. The first part stays the same while the matter does, so it is told once.
+pub fn news(view: &View) -> Vec<((String, String), String)> {
+    let agents = || view.now.agents.iter();
+    let name = |a: &crate::model::Agent| a.name.clone() + &a.at_machine();
+    let needs = agents().filter(|a| a.group == Group::Needs);
+    let mut out: Vec<_> = needs.map(|a| ((a.id.clone(), a.doing.clone()), format!("{}: {}", name(a), a.doing))).collect();
+    let failing = agents().filter(|a| a.failing);
+    out.extend(failing.map(|a| ((a.id.clone(), "failing".into()), format!("{}: {}", name(a), tx("Failing repeatedly")))));
+    out.extend(alarms(view).into_iter().filter(|n| n.urgent).map(|n| {
+        let text = format!("{}: {}", n.what, n.text);
+        ((n.what, String::new()), text)
+    }));
+    out
+}
+
+/// The list for a pipe, one line per agent.
+pub fn plain(view: &View) -> String {
+    let mut lines: Vec<String> =
+        notices(view).iter().map(|n| format!("{}: {}: {}", if n.urgent { tx("URGENT") } else { tx("Note") }, n.what, n.text)).collect();
+    let groups =
+        [(Group::Needs, tx("NEEDS YOU")), (Group::Working, tx("WORKING")), (Group::Waiting, tx("WAITING")), (Group::Idle, tx("IDLE"))];
+    for (group, label) in groups {
+        let mut agents: Vec<_> = view.now.agents.iter().filter(|a| a.group == group).collect();
+        agents.sort_by_key(|a| (&a.project, &a.name));
+        for a in agents {
+            let (load, memory) = (percent(a.cpu), crate::lang::gigabytes(a.mem));
+            let cost = if a.priced { money(a.usd) } else { "–".into() };
+            lines.push(format!("{label:<13}  {:<10}  {:<40}  {:<38}  {load:>4}  {memory:>7}  {cost}", a.project, a.name, a.doing));
+        }
+    }
+    // Names must not steer the terminal.
+    lines.iter().map(|line| visible(&line.replace('\n', " "))).collect::<Vec<_>>().join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::logs::Kind;
+    use crate::logs::tests::{event, message, read, said, started, task};
+    use serde_json::{Value, json};
+
+    fn state(records: &[Value], change: impl FnOnce(&mut Facts)) -> (Group, String, bool) {
+        crate::lang::set(crate::lang::Lang::En);
+        let s = read(Kind::Omp, records);
+        let quiet = clock::seconds_since(s.when.as_deref());
+        let mut facts = Facts {
+            status: "running",
+            attention: None,
+            session: Some(&s),
+            tools: &[],
+            cpu: 0.0,
+            quiet,
+            queue: None,
+            has_subagents: false,
+            busy: false,
+        };
+        change(&mut facts);
+        doing(&facts)
+    }
+
+    fn is(found: (Group, String, bool), group: Group, text: &str, stuck: bool) {
+        assert_eq!(found, (group, text.to_owned(), stuck));
+    }
+
+    #[test]
+    fn needs_the_user() {
+        let mut asks = vec![
+            task(),
+            said(9, "toolUse", "x"),
+            started("a", "bash", 5, json!({"command": "git push"})),
+            event("tool_approval_requested", 5, json!({"toolCallId": "a"})),
+        ];
+        is(state(&asks, |_| {}), Group::Needs, "Needs your permission", false);
+        asks.push(event("tool_approval_resolved", 1, json!({"toolCallId": "a"})));
+        is(state(&asks, |_| {}), Group::Working, "Saving its changes", false);
+        is(
+            state(&[task(), said(9, "toolUse", "x"), started("a", "ask", 5, json!({}))], |_| {}),
+            Group::Needs,
+            "Asking you a question",
+            false,
+        );
+        is(state(&[task()], |f| (f.status, f.attention) = ("idle", Some("error"))), Group::Needs, "Failed and stopped", false);
+    }
+
+    #[test]
+    fn waiting_is_told_from_stuck() {
+        let long = [task(), said(1500, "toolUse", "x"), started("a", "bash", 1500, json!({"command": "make all"}))];
+        is(state(&long, |_| {}), Group::Working, "Running a command (25 min)", false);
+        let waits = [task(), said(2400, "toolUse", "x"), started("a", "wait", 2400, json!({}))];
+        is(state(&waits, |f| f.busy = true), Group::Waiting, "Waiting for its background job", false);
+        is(state(&waits, |f| f.has_subagents = true), Group::Working, "Waiting for its subagents", false);
+        is(state(&waits, |_| {}), Group::Waiting, "Waiting for an update (40 min)", true);
+        is(state(&[task(), said(360, "stop", "x")], |_| {}), Group::Waiting, "Turn ended, no jobs running (6 min)", true);
+        assert!(!state(&[task(), said(20, "stop", "x")], |_| {}).2);
+        let result = |ago| message("toolResult", ago, json!({"toolCallId": "a", "isError": false}));
+        let read = |ago| [task(), said(ago + 20, "toolUse", "x"), started("a", "read", ago + 10, json!({})), result(ago)];
+        is(state(&read(700), |_| {}), Group::Waiting, "No answer from the model (11 min)", true);
+        is(state(&read(9), |_| {}), Group::Working, "Thinking", false);
+        is(
+            state(&[task()], |f| f.queue = Some(("Waiting to run tests".into(), 90))),
+            Group::Waiting,
+            "Waiting to run tests (1 min)",
+            false,
+        );
+        is(state(&[task()], |f| (f.session, f.quiet) = (None, 0)), Group::Working, "Working, details unavailable", false);
+    }
+
+    #[test]
+    fn passwords_stay_out() {
+        for (command, shown) in [
+            ("curl -H 'Authorization: Bearer abc123def456' x", "curl -H 'Authorization: Bearer •••' x"),
+            ("API_KEY=abcdef123 run", "API_KEY=••• run"),
+            ("gh auth ghp_abcdefghijklmnop123", "gh auth •••"),
+            ("TOKEN=$TOKEN run", "TOKEN=$TOKEN run"),
+            ("npm test tokenizer", "npm test tokenizer"),
+        ] {
+            assert_eq!(discreet(command), shown);
+        }
+        for args in ["deploy --password hunter22 web", "deploy --token=hunter22 web"] {
+            assert!(!job_name(args).contains("hunter22"));
+        }
+    }
+
+    #[test]
+    fn shell_commands() {
+        for (command, expected) in [
+            ("cd /w && pnpm test cart", "Running tests"),
+            ("cargo build --release", "Building"),
+            ("A=1 B=2 python3 report.py", "Running a script"),
+            ("git status | head", "Reading code and logs"),
+            ("export X=1; ls", "Reading code and logs"),
+            ("cat > a.txt << E\npytest\nE", "Preparing files"),
+            ("frobnicate", "Running a command"),
+            ("", "Running a command"),
+        ] {
+            assert_eq!(purpose(command), expected, "{command}");
+        }
+        assert_eq!(action("mcp__shop__list", ""), "Using a tool: list");
+    }
+
+    #[test]
+    fn processes_and_names() {
+        for (args, is_helper) in [
+            ("/bin/bash -c x", true),
+            ("[true] <defunct>", true),
+            ("omp __omp_worker_daemon", true),
+            ("python3", true),
+            ("python3 report.py", false),
+            ("node server.js", false),
+        ] {
+            assert_eq!(helper(args), is_helper, "{args}");
+        }
+        assert_eq!(tool_name("xcodebuildmcp daemon"), None);
+        assert_eq!(tool_name("/usr/bin/xcodebuild -scheme A"), Some("iOS build"));
+        assert_eq!(tool_name("node --test a.js"), Some("Tests"));
+        assert_eq!(title("Shop · Fix the cart", "project-shop"), ("Shop".into(), "Fix the cart".into()));
+        assert_eq!(title(&"x".repeat(60), "shop-app"), ("Shop".into(), "Untitled session".into()));
+        assert_eq!(split_time("Waiting (52 min)"), ("Waiting", "52 min"));
+        let name = |args: &str| other_name(&Proc { args: args.into(), ..Proc::default() }, &Procs::new());
+        assert_eq!((name("/Applications/A b.app/x").as_str(), name("nginx: worker").as_str()), ("A b (app)", "nginx"));
+        assert_eq!((name("[kworker/0:1]").as_str(), name("(true)").as_str()), ("Linux kernel", "true"));
+    }
+}
