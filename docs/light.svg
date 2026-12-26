@@ -18,7 +18,7 @@
 <text x="392.0" y="51.5" fill="#005f00" textLength="75.6">4 working</text>
 <text x="492.8" y="51.5" fill="#24292f" textLength="75.6">2 waiting</text>
 <text x="593.6" y="51.5" fill="#626262" textLength="50.4">3 idle</text>
-<text x="854.0" y="51.5" fill="#626262" textLength="67.2">17:35:50</text>
+<text x="854.0" y="51.5" fill="#626262" textLength="67.2">17:59:47</text>
 <text x="30.8" y="87.5" fill="#626262" textLength="25.2">CPU</text>
 <text x="64.4" y="87.5" fill="#005f00" font-weight="700" textLength="33.6">━━━━</text>
 <rect x="98.0" y="83.0" width="8.5" height="1.0" fill="#bcbcbc"/>
@@ -274,15 +274,15 @@
 <rect x="896.0" y="263.0" width="8.5" height="1.0" fill="#bcbcbc"/>
 <rect x="904.4" y="263.0" width="8.5" height="1.0" fill="#bcbcbc"/>
 <rect x="912.8" y="263.0" width="8.5" height="1.0" fill="#bcbcbc"/>
-<text x="47.6" y="285.5" fill="#24292f" textLength="126.0">Map tiles cache</text>
+<text x="47.6" y="285.5" fill="#24292f" textLength="117.6">Map tile cache</text>
 <text x="240.8" y="285.5" fill="#626262" textLength="42.0">Atlas</text>
 <text x="316.4" y="285.5" fill="#24292f" textLength="176.4">Reading code and logs</text>
 <text x="828.8" y="285.5" fill="#626262" textLength="16.8">0%</text>
 <text x="870.8" y="285.5" fill="#626262" textLength="50.4">0.3 GB</text>
 <text x="47.6" y="303.5" fill="#24292f" textLength="176.4">Onboarding in Spanish</text>
 <text x="240.8" y="303.5" fill="#626262" textLength="42.0">Atlas</text>
-<text x="316.4" y="303.5" fill="#24292f" textLength="210.0">Waiting for its subagents</text>
-<text x="543.2" y="303.5" fill="#626262" textLength="25.2">3/6</text>
+<text x="316.4" y="303.5" fill="#24292f" textLength="193.2">Waiting for 2 subagents</text>
+<text x="526.4" y="303.5" fill="#626262" textLength="25.2">3/6</text>
 <rect x="719.6" y="305.8" width="8.5" height="2.2" fill="#005f00"/>
 <rect x="728.0" y="305.8" width="8.5" height="2.2" fill="#005f00"/>
 <rect x="736.4" y="305.8" width="8.5" height="2.2" fill="#005f00"/>
@@ -640,14 +640,14 @@
 <text x="786.8" y="555.5" fill="#626262" textLength="67.2">all keys</text>
 </g>
 <g class="f f1">
-<text x="476" y="24" text-anchor="middle" font-weight="700" fill="#24292f">Press a: read what it wants to run</text>
+<text x="476" y="24" text-anchor="middle" font-weight="700" fill="#24292f">Press a: review the command</text>
 <text x="30.8" y="51.5" fill="#005f87" font-weight="700" textLength="75.6">MY AGENTS</text>
 <text x="131.6" y="51.5" fill="#af0000" font-weight="700" textLength="92.4">1 needs you</text>
 <text x="249.2" y="51.5" fill="#875f00" font-weight="700" textLength="117.6">1 may be stuck</text>
 <text x="392.0" y="51.5" fill="#005f00" textLength="75.6">4 working</text>
 <text x="492.8" y="51.5" fill="#24292f" textLength="75.6">2 waiting</text>
 <text x="593.6" y="51.5" fill="#626262" textLength="50.4">3 idle</text>
-<text x="854.0" y="51.5" fill="#626262" textLength="67.2">17:35:50</text>
+<text x="854.0" y="51.5" fill="#626262" textLength="67.2">17:59:47</text>
 <text x="30.8" y="87.5" fill="#626262" textLength="25.2">CPU</text>
 <text x="64.4" y="87.5" fill="#005f00" font-weight="700" textLength="33.6">━━━━</text>
 <rect x="98.0" y="83.0" width="8.5" height="1.0" fill="#bcbcbc"/>
@@ -903,15 +903,15 @@
 <rect x="896.0" y="263.0" width="8.5" height="1.0" fill="#bcbcbc"/>
 <rect x="904.4" y="263.0" width="8.5" height="1.0" fill="#bcbcbc"/>
 <rect x="912.8" y="263.0" width="8.5" height="1.0" fill="#bcbcbc"/>
-<text x="47.6" y="285.5" fill="#24292f" textLength="126.0">Map tiles cache</text>
+<text x="47.6" y="285.5" fill="#24292f" textLength="117.6">Map tile cache</text>
 <text x="240.8" y="285.5" fill="#626262" textLength="42.0">Atlas</text>
 <text x="316.4" y="285.5" fill="#24292f" textLength="176.4">Reading code and logs</text>
 <text x="828.8" y="285.5" fill="#626262" textLength="16.8">0%</text>
 <text x="870.8" y="285.5" fill="#626262" textLength="50.4">0.3 GB</text>
 <text x="47.6" y="303.5" fill="#24292f" textLength="176.4">Onboarding in Spanish</text>
 <text x="240.8" y="303.5" fill="#626262" textLength="42.0">Atlas</text>
-<text x="316.4" y="303.5" fill="#24292f" textLength="210.0">Waiting for its subagents</text>
-<text x="543.2" y="303.5" fill="#626262" textLength="25.2">3/6</text>
+<text x="316.4" y="303.5" fill="#24292f" textLength="193.2">Waiting for 2 subagents</text>
+<text x="526.4" y="303.5" fill="#626262" textLength="25.2">3/6</text>
 <rect x="719.6" y="305.8" width="8.5" height="2.2" fill="#005f00"/>
 <rect x="728.0" y="305.8" width="8.5" height="2.2" fill="#005f00"/>
 <rect x="736.4" y="305.8" width="8.5" height="2.2" fill="#005f00"/>
@@ -1221,13 +1221,13 @@
 <text x="299.6" y="555.5" fill="#626262" textLength="100.8">decide later</text>
 </g>
 <g class="f f2">
-<text x="476" y="24" text-anchor="middle" font-weight="700" fill="#24292f">Press y: allowed, it works again</text>
+<text x="476" y="24" text-anchor="middle" font-weight="700" fill="#24292f">Press y: allow it, and the agent resumes</text>
 <text x="30.8" y="51.5" fill="#005f87" font-weight="700" textLength="75.6">MY AGENTS</text>
 <text x="131.6" y="51.5" fill="#875f00" font-weight="700" textLength="117.6">1 may be stuck</text>
 <text x="274.4" y="51.5" fill="#005f00" textLength="75.6">5 working</text>
 <text x="375.2" y="51.5" fill="#24292f" textLength="75.6">2 waiting</text>
 <text x="476.0" y="51.5" fill="#626262" textLength="50.4">3 idle</text>
-<text x="854.0" y="51.5" fill="#626262" textLength="67.2">17:35:53</text>
+<text x="854.0" y="51.5" fill="#626262" textLength="67.2">17:59:50</text>
 <text x="30.8" y="87.5" fill="#626262" textLength="25.2">CPU</text>
 <text x="64.4" y="87.5" fill="#005f00" font-weight="700" textLength="33.6">━━━━</text>
 <rect x="98.0" y="83.0" width="8.5" height="1.0" fill="#bcbcbc"/>
@@ -1372,9 +1372,9 @@
 <rect x="22.4" y="218" width="8.5" height="18" fill="#e4e4e4"/>
 <rect x="22.4" y="218.0" width="4.2" height="18.0" fill="#005f87"/>
 <rect x="30.8" y="218" width="16.9" height="18" fill="#e4e4e4"/>
-<rect x="47.6" y="218" width="126.1" height="18" fill="#e4e4e4"/>
-<text x="47.6" y="231.5" fill="#080808" font-weight="700" textLength="126.0">Map tiles cache</text>
-<rect x="173.6" y="218" width="67.3" height="18" fill="#e4e4e4"/>
+<rect x="47.6" y="218" width="117.7" height="18" fill="#e4e4e4"/>
+<text x="47.6" y="231.5" fill="#080808" font-weight="700" textLength="117.6">Map tile cache</text>
+<rect x="165.2" y="218" width="75.7" height="18" fill="#e4e4e4"/>
 <rect x="240.8" y="218" width="42.1" height="18" fill="#e4e4e4"/>
 <text x="240.8" y="231.5" fill="#4e4e4e" textLength="42.0">Atlas</text>
 <rect x="282.8" y="218" width="33.7" height="18" fill="#e4e4e4"/>
@@ -1391,8 +1391,8 @@
 <rect x="921.2" y="218" width="8.5" height="18" fill="#e4e4e4"/>
 <text x="47.6" y="249.5" fill="#24292f" textLength="176.4">Onboarding in Spanish</text>
 <text x="240.8" y="249.5" fill="#626262" textLength="42.0">Atlas</text>
-<text x="316.4" y="249.5" fill="#24292f" textLength="210.0">Waiting for its subagents</text>
-<text x="543.2" y="249.5" fill="#626262" textLength="25.2">3/6</text>
+<text x="316.4" y="249.5" fill="#24292f" textLength="193.2">Waiting for 2 subagents</text>
+<text x="526.4" y="249.5" fill="#626262" textLength="25.2">3/6</text>
 <rect x="719.6" y="251.8" width="8.5" height="2.2" fill="#005f00"/>
 <rect x="728.0" y="251.8" width="8.5" height="2.2" fill="#005f00"/>
 <rect x="736.4" y="251.8" width="8.5" height="2.2" fill="#005f00"/>
@@ -1766,7 +1766,7 @@
 <text x="30.8" y="555.5" fill="#005f00" font-weight="700" textLength="268.8">✓ Allowed: Release notes for 2.4</text>
 </g>
 <g class="f f3">
-<text x="476" y="24" text-anchor="middle" font-weight="700" fill="#24292f">Press Enter: everything about one agent</text>
+<text x="476" y="24" text-anchor="middle" font-weight="700" fill="#24292f">Press Enter: details of an agent</text>
 <text x="30.8" y="51.5" fill="#005f87" textLength="92.4">MY AGENTS ›</text>
 <text x="131.6" y="51.5" fill="#24292f" font-weight="700" textLength="134.4">Offline checkout</text>
 <text x="282.8" y="51.5" fill="#626262" textLength="33.6">Shop</text>
@@ -1971,8 +1971,8 @@
 <rect x="896.0" y="173.0" width="8.5" height="1.0" fill="#bcbcbc"/>
 <rect x="904.4" y="173.0" width="8.5" height="1.0" fill="#bcbcbc"/>
 <rect x="912.8" y="173.0" width="8.5" height="1.0" fill="#bcbcbc"/>
-<text x="30.8" y="195.5" fill="#24292f" textLength="873.6">Make the checkout work offline: keep the cart on the device, send the order once the connection is back,</text>
-<text x="30.8" y="213.5" fill="#24292f" textLength="386.4">and never charge twice. Write the tests first.</text>
+<text x="30.8" y="195.5" fill="#24292f" textLength="873.6">Make checkout work offline: keep the cart on the device, send the order once the connection is back, and</text>
+<text x="30.8" y="213.5" fill="#24292f" textLength="352.8">never charge twice. Write the tests first.</text>
 <text x="30.8" y="249.5" fill="#005f87" font-weight="700" textLength="75.6">RESOURCES</text>
 <rect x="114.8" y="245.0" width="8.5" height="1.0" fill="#bcbcbc"/>
 <rect x="123.2" y="245.0" width="8.5" height="1.0" fill="#bcbcbc"/>
@@ -2072,7 +2072,7 @@
 <rect x="912.8" y="245.0" width="8.5" height="1.0" fill="#bcbcbc"/>
 <text x="30.8" y="267.5" fill="#626262" textLength="33.6">Load</text>
 <text x="156.8" y="267.5" fill="#875f00" font-weight="700" textLength="25.2">10%</text>
-<text x="207.2" y="267.5" fill="#626262" textLength="243.6">highest 23% in the last 6 min</text>
+<text x="207.2" y="267.5" fill="#626262" textLength="226.8">peak: 23% in the last 6 min</text>
 
 
 
@@ -2203,7 +2203,7 @@
 <text x="156.8" y="393.5" fill="#24292f" textLength="42.0">$6.42</text>
 <text x="224.0" y="393.5" fill="#24292f" textLength="92.4">today $5.14</text>
 <text x="30.8" y="411.5" fill="#626262" textLength="42.0">Model</text>
-<text x="156.8" y="411.5" fill="#24292f" textLength="302.4">claude-opus-5-6, thinking level high</text>
+<text x="156.8" y="411.5" fill="#24292f" textLength="260.4">claude-opus-5-6, thinking: high</text>
 <text x="30.8" y="429.5" fill="#626262" textLength="58.8">Context</text>
 <text x="156.8" y="429.5" fill="#24292f" textLength="92.4">102k tokens</text>
 <text x="30.8" y="447.5" fill="#626262" textLength="42.0">Tools</text>
@@ -2294,9 +2294,9 @@
 <text x="30.8" y="555.5" fill="#005f00" font-weight="700" textLength="268.8">✓ Allowed: Release notes for 2.4</text>
 </g>
 <g class="f f4">
-<text x="476" y="24" text-anchor="middle" font-weight="700" fill="#24292f">Press o: what today cost, what your plans have left</text>
+<text x="476" y="24" text-anchor="middle" font-weight="700" fill="#24292f">Press o: today&#x27;s cost and your usage limits</text>
 <text x="30.8" y="51.5" fill="#005f87" font-weight="700" textLength="67.2">OVERVIEW</text>
-<text x="114.8" y="51.5" fill="#626262" textLength="201.6">since 16:55, last 40 min</text>
+<text x="114.8" y="51.5" fill="#626262" textLength="168.0">since 17:19 (40 min)</text>
 <text x="30.8" y="87.5" fill="#875f00" font-weight="700" textLength="117.6">! MAY BE STUCK</text>
 <text x="156.8" y="87.5" fill="#626262" textLength="8.4">1</text>
 <rect x="173.6" y="83.0" width="8.5" height="1.0" fill="#bcbcbc"/>
@@ -2388,7 +2388,7 @@
 <rect x="896.0" y="83.0" width="8.5" height="1.0" fill="#bcbcbc"/>
 <rect x="904.4" y="83.0" width="8.5" height="1.0" fill="#bcbcbc"/>
 <rect x="912.8" y="83.0" width="8.5" height="1.0" fill="#bcbcbc"/>
-<text x="30.8" y="105.5" fill="#626262" textLength="42.0">17:10</text>
+<text x="30.8" y="105.5" fill="#626262" textLength="42.0">17:34</text>
 <text x="89.6" y="105.5" fill="#24292f" font-weight="700" textLength="151.2">Invoice PDF export</text>
 <text x="257.6" y="105.5" fill="#626262" textLength="50.4">Ledger</text>
 <text x="89.6" y="123.5" fill="#626262" textLength="302.4">Turn ended, no jobs running (25 min)</text>
@@ -2554,13 +2554,9 @@
 <text x="408.8" y="231.5" fill="#626262" textLength="16.8">15</text>
 <text x="484.4" y="231.5" fill="#626262" textLength="16.8">18</text>
 <text x="560.0" y="231.5" fill="#626262" textLength="16.8">21</text>
-<text x="660.8" y="231.5" fill="#626262" textLength="193.2">highest $11.60 at 14:00</text>
+<text x="660.8" y="231.5" fill="#626262" textLength="176.4">peak: $11.60 at 14:00</text>
 <text x="30.8" y="267.5" fill="#005f87" font-weight="700" textLength="50.4">LIMITS</text>
-<text x="89.6" y="267.5" fill="#626262" textLength="218.4">used, and time until reset</text>
-<rect x="316.4" y="263.0" width="8.5" height="1.0" fill="#bcbcbc"/>
-<rect x="324.8" y="263.0" width="8.5" height="1.0" fill="#bcbcbc"/>
-<rect x="333.2" y="263.0" width="8.5" height="1.0" fill="#bcbcbc"/>
-<rect x="341.6" y="263.0" width="8.5" height="1.0" fill="#bcbcbc"/>
+<text x="89.6" y="267.5" fill="#626262" textLength="252.0">used, and time until the reset</text>
 <rect x="350.0" y="263.0" width="8.5" height="1.0" fill="#bcbcbc"/>
 <rect x="358.4" y="263.0" width="8.5" height="1.0" fill="#bcbcbc"/>
 <rect x="366.8" y="263.0" width="8.5" height="1.0" fill="#bcbcbc"/>
@@ -2749,15 +2745,14 @@
 <rect x="896.0" y="389.0" width="8.5" height="1.0" fill="#bcbcbc"/>
 <rect x="904.4" y="389.0" width="8.5" height="1.0" fill="#bcbcbc"/>
 <rect x="912.8" y="389.0" width="8.5" height="1.0" fill="#bcbcbc"/>
-<text x="30.8" y="411.5" fill="#626262" textLength="42.0">17:31</text>
+<text x="30.8" y="411.5" fill="#626262" textLength="42.0">17:55</text>
 <text x="89.6" y="411.5" fill="#24292f" font-weight="700" textLength="151.2">Tax rules for 2027</text>
 <text x="257.6" y="411.5" fill="#626262" textLength="50.4">Ledger</text>
-<text x="89.6" y="429.5" fill="#626262" textLength="764.4">All 31 rules are in, each with its source. One needs a decision from you: rounding on split</text>
-<text x="89.6" y="447.5" fill="#626262" textLength="75.6">invoices.</text>
-<text x="30.8" y="465.5" fill="#626262" textLength="42.0">17:17</text>
-<text x="89.6" y="465.5" fill="#24292f" font-weight="700" textLength="151.2">Dark mode contrast</text>
-<text x="257.6" y="465.5" fill="#626262" textLength="33.6">Shop</text>
-<text x="89.6" y="483.5" fill="#626262" textLength="798.0">All text now meets the 4.5:1 contrast target. I changed seven colors and left the layout alone.</text>
+<text x="89.6" y="429.5" fill="#626262" textLength="806.4">All 31 rules are in, each with its source. One needs your decision: how to round split invoices.</text>
+<text x="30.8" y="447.5" fill="#626262" textLength="42.0">17:41</text>
+<text x="89.6" y="447.5" fill="#24292f" font-weight="700" textLength="151.2">Dark mode contrast</text>
+<text x="257.6" y="447.5" fill="#626262" textLength="33.6">Shop</text>
+<text x="89.6" y="465.5" fill="#626262" textLength="798.0">All text now meets the 4.5:1 contrast target. I changed seven colors and left the layout alone.</text>
 <text x="30.8" y="555.5" fill="#005f87" font-weight="700" textLength="25.2">Esc</text>
 <text x="64.4" y="555.5" fill="#626262" textLength="33.6">back</text>
 <text x="123.2" y="555.5" fill="#005f87" font-weight="700" textLength="8.4">?</text>

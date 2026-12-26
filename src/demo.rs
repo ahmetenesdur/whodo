@@ -160,7 +160,7 @@ fn agents() -> Vec<Agent> {
             tools: vec![tx("Tests").into(), "Node".into()],
             plan: Some((3, 5, "Fix the two tests that still fail".into())),
             shared: vec![("api.ts".into(), vec!["Search results page".into()])],
-            task: "Make the checkout work offline: keep the cart on the device, send the order once the connection is back, and \
+            task: "Make checkout work offline: keep the cart on the device, send the order once the connection is back, and \
                    never charge twice. Write the tests first."
                 .into(),
             jobs: vec![
@@ -187,32 +187,32 @@ fn agents() -> Vec<Agent> {
         agent(3, "Search results page", "Shop", Group::Working, tx("Editing files"), 5)
             .load(0.7, 0.3, 8.0)
             .cost(3.18)
-            .says("Results load as you scroll now. Next I keep the scroll position when someone comes back from a product.")
+            .says("Results now load as you scroll. Next, I will keep the scroll position when someone returns from a product page.")
             .steps(&[(5, "edit", "src/search/results.tsx"), (48, "read", "src/search/useResults.ts"), (110, "bash", "pnpm test search")]),
         Agent {
             subagents: vec!["Dates".into(), "Plurals".into()],
             subs_total: 5,
             subs_usd: Some(7.7),
             plan: Some((3, 6, "Check dates and plurals".into())),
-            ..agent(4, "Onboarding in Spanish", "Atlas", Group::Working, tx("Waiting for its subagents"), 40)
+            ..agent(4, "Onboarding in Spanish", "Atlas", Group::Working, tf!("Waiting for %d subagents", 2), 40)
         }
         .load(1.6, 0.6, 9.0)
         .cost(12.9)
-        .says("Three of five parts are translated. Dates and plurals are still being checked by two subagents.")
+        .says("Three of the five parts are translated. Dates and plurals are still being checked by two subagents.")
         .steps(&[(40, "wait", ""), (75, "task", "Dates"), (76, "task", "Plurals"), (300, "edit", "locales/es.json")]),
         Agent {
             alone: true,
             pid: Some(1),
             model: "gpt-6.3-astra".into(),
-            ..agent(5, "Map tiles cache", "Atlas", Group::Working, tx("Reading code and logs"), 12)
+            ..agent(5, "Map tile cache", "Atlas", Group::Working, tx("Reading code and logs"), 12)
         }
         .cost(1.07)
-        .says("Old tiles are never deleted, so the cache only grows. I am looking for the place that should do it.")
+        .says("Old tiles are never deleted, so the cache only grows. I am looking for where that should happen.")
         .steps(&[(12, "grep", "tileCache"), (31, "read", "src/map/cache.ts"), (64, "bash", "git log --oneline src/map")]),
         agent(6, "Crash on rotation", "Atlas", Group::Waiting, tx("Waiting for its background job"), 130)
             .load(2.2, 0.5, 11.0)
             .cost(4.55)
-            .says("I can repeat the crash. A build with the fix is running. I'll test it on the tablet next.")
+            .says("I can reproduce the crash. A build with the fix is running. I'll test it on the tablet next.")
             .steps(&[(130, "bash", "pnpm build:android"), (190, "edit", "src/map/view.ts")]),
         Agent {
             stuck: true,
@@ -222,13 +222,13 @@ fn agents() -> Vec<Agent> {
         .says("I started the export job and will continue when it reports back."),
         Agent { new: true, ..agent(8, "Tax rules for 2027", "Ledger", Group::Idle, tf!("Done, not viewed (%s)", ago(240)), 240) }
             .cost(5.6)
-            .says("All 31 rules are in, each with its source. One needs a decision from you: rounding on split invoices."),
+            .says("All 31 rules are in, each with its source. One needs your decision: how to round split invoices."),
         Agent { new: true, ..agent(9, "Dark mode contrast", "Shop", Group::Idle, tf!("Done, not viewed (%s)", ago(1080)), 1080) }
             .cost(1.92)
             .says("All text now meets the 4.5:1 contrast target. I changed seven colors and left the layout alone."),
         agent(10, "Flaky login test", "Atlas", Group::Idle, tf!("Idle (%s)", ago(5400)), 5400)
             .cost(0.66)
-            .says("It was a race in the test helper. Fixed, and it passed 200 runs in a row."),
+            .says("It was a race condition in the test helper. I fixed it, and the test passed 200 times in a row."),
     ]
 }
 

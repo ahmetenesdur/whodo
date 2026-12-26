@@ -12,10 +12,10 @@ SHOTS = {  # file: (columns, lines, keys[, option])
 }
 STORY = (110, 29, (  # on top of the README, dark and light: keys, seconds on the screen, caption
     ((), 3.5, "One agent needs you"),
-    (("a",), 3.5, "Press a: read what it wants to run"),
-    (("y",), 3.5, "Press y: allowed, it works again"),
-    (("Down", "Down", "Enter"), 4, "Press Enter: everything about one agent"),
-    (("Escape", "o"), 4, "Press o: what today cost, what your plans have left"),
+    (("a",), 3.5, "Press a: review the command"),
+    (("y",), 3.5, "Press y: allow it, and the agent resumes"),
+    (("Down", "Down", "Enter"), 4, "Press Enter: details of an agent"),
+    (("Escape", "o"), 4, "Press o: today's cost and your usage limits"),
 ))
 W, H, TOP, PAD = 8.4, 18, 38, 14
 DARK = ("#0f1117", "#e6e6e6", ["#1b1d23", "#e8806f", "#5fb760", "#c99a3b", "#5b8def", "#b07fd8", "#5fc0c8", "#e6e6e6"])

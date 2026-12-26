@@ -37,6 +37,16 @@ impl Screen {
                 lines.extend(head(tx("ASKS FOR"), ""));
                 lines.extend(text_lines(2, wrapped_in(2, &a.question, 9, w), Color::Plain));
             }
+            if !a.subagents.is_empty() {
+                // Above what may not fit beside the list.
+                const SHOWN: usize = 5;
+                lines.extend(head(tx("SUBAGENTS"), &tf!("%d working, %d in total", a.subagents.len(), a.subs_total)));
+                let shown = if a.subagents.len() == SHOWN + 1 { SHOWN + 1 } else { SHOWN };
+                lines.extend(a.subagents.iter().take(shown).map(|name| vec![part(2, clip(name, (w - 4).max(1) as usize), Color::Plain)]));
+                if a.subagents.len() > shown {
+                    lines.push(vec![part(2, format!("+{}", a.subagents.len() - shown), Color::Dim)]);
+                }
+            }
             let prompt = if a.asked == a.task { "" } else { &a.asked };
             for (label, text, limit) in
                 [(tx("LATEST REPLY"), a.note.as_str(), 6), (tx("LATEST PROMPT"), prompt, 3), (tx("TASK"), &a.task, 4)]
@@ -63,7 +73,7 @@ impl Screen {
             }
         }
         if !row.jobs().is_empty() {
-            let title = if row.agent().is_some() { tx("RUNNING JOBS") } else { tx("INSIDE") };
+            let title = if row.agent().is_some() { tx("RUNNING JOBS") } else { tx("PROCESSES") };
             lines.extend(head(title, tx("time, load, memory")));
             lines.extend(job_lines(row, w));
         }
@@ -144,7 +154,7 @@ fn load_lines(row: Row, w: i32, pane: bool, h: i32) -> Vec<Parts> {
     let mut now = vec![part(2, tx("Load"), Color::Dim), bold(17, percent(row.cpu()), color)];
     if w >= PHONE {
         let time = lasted((seen.len() as f64 * EVERY) as i64);
-        now.push(part(23, tf!("highest %.0f%% in the last %s", most, time), Color::Dim));
+        now.push(part(23, tf!("peak: %.0f%% in the last %s", most, time), Color::Dim));
     }
     let mut lines = vec![now];
     if most >= 1.0 {
@@ -163,7 +173,7 @@ fn facts(a: &Agent) -> Vec<(&'static str, String, Color)> {
         tf!("%d of %d done", *done, *all) + &if now.is_empty() { String::new() } else { tf!(", now: %s", now) }
     });
     let cost = match a.today {
-        _ if !a.priced => tx("not known").into(),
+        _ if !a.priced => tx("unknown").into(),
         None => money(a.usd),
         Some(today) => {
             let subs = a.subs_usd.filter(|usd| *usd != 0.0).map_or(String::new(), |usd| tf!("   subagents' share %s", money(Some(usd))));
@@ -173,9 +183,9 @@ fn facts(a: &Agent) -> Vec<(&'static str, String, Color)> {
     let subagents = match a.subagents.len() {
         _ if a.subs_total == 0 => String::new(),
         0 => tf!("none working, %d in total", a.subs_total),
-        n => tf!("%d working: %s   %d in total", n, a.subagents.join(", "), a.subs_total),
+        _ => String::new(), // they have a part of their own
     };
-    let memory = gigabytes(a.mem) + if a.found { "" } else { tx("   process not found, load and memory incomplete") };
+    let memory = gigabytes(a.mem) + if a.found { "" } else { tx("   process not found, so load and memory are incomplete") };
     let (id, id_label) = if a.alone { (a.full.as_str(), tx("omp session")) } else { (crate::paths::base_name(&a.id), tx("Paseo ID")) };
     vec![
         (tx("Warning"), when(a.failing, tx("Most of its latest attempts failed").into()), Color::Bad),
@@ -183,11 +193,11 @@ fn facts(a: &Agent) -> Vec<(&'static str, String, Color)> {
         (tx("Same file"), shared.join("; "), Color::Wait),
         (tx("To-do list"), plan, Color::Dim),
         (tx("Cost"), cost, Color::Dim),
-        ("Model", tf!("%s, thinking level %s", &a.model, a.thinking.as_deref().unwrap_or("?")), Color::Dim),
+        ("Model", tf!("%s, thinking: %s", &a.model, a.thinking.as_deref().unwrap_or("?")), Color::Dim),
         (tx("Context"), when(a.context != 0, tf!("%dk tokens", a.context / 1000)), Color::Dim),
         (tx("Subagents"), subagents, Color::Dim),
         (tx("Tools"), a.tools.join(", "), Color::Dim),
-        (tx("Open services"), a.services.join(", "), Color::Dim),
+        (tx("Running services"), a.services.join(", "), Color::Dim),
         (id_label, id.into(), Color::Dim),
     ]
 }

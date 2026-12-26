@@ -13,7 +13,7 @@ impl Screen {
         let w = c.grid.w.min(150);
         let (ended, stuck) = (Self::ended(view, since), Self::stuck(view));
         let needs: Vec<&Agent> = view.now.agents.iter().filter(|a| a.group == Group::Needs).collect();
-        let time = tf!("since %s, last %s", clock::hour_minute(since as i64), lasted((clock::now() - since) as i64));
+        let time = tf!("since %s (%s)", clock::hour_minute(since as i64), lasted((clock::now() - since) as i64));
         let title = tx("OVERVIEW");
         let mut lines = vec![vec![bold(2, title, Color::Head), part(4 + wide(title), time, Color::Dim)]];
         let nothing = needs.is_empty() && stuck.is_empty() && ended.is_empty();
@@ -44,7 +44,7 @@ impl Screen {
         lines.extend(header::limit_lines(view, w));
         rows(&mut lines, tx("○ FINISHED"), Color::Ok, &ended);
         if nothing {
-            lines.extend([vec![], vec![part(2, tx("No agent finished or got stuck in this time."), Color::Plain)]]);
+            lines.extend([vec![], vec![part(2, tx("No agent has finished, and none seems stuck."), Color::Plain)]]);
         }
         self.page(c, &lines, vec![("Esc", tx("back").into())]);
     }
@@ -71,7 +71,7 @@ impl Screen {
             Kind::Stop => tx("Stop this agent?"),
             Kind::Message => tx("Send this message?"),
             Kind::Permit if complete => tx("Allow this?"),
-            Kind::Permit => tx("Only a part of it is known here, so it cannot be allowed. Decide in Paseo, or deny it."),
+            Kind::Permit => tx("whodo cannot verify the full request, so you cannot allow it here. Deny it, or decide in Paseo."),
         };
         let question = wrapped(2, question, 3, w);
         let (title, color) = match ask.kind {
@@ -82,7 +82,7 @@ impl Screen {
         let mut more = 0; // lines of a message that do not fit
         let (text, hint) = match ask.kind {
             Kind::Stop => {
-                (wrapped(2, tx("Its current work is interrupted. The agent is kept, and a message resumes it."), 3, w), String::new())
+                (wrapped(2, tx("This interrupts its current work. The agent is not deleted; a message resumes it."), 3, w), String::new())
             }
             Kind::Permit => {
                 let page = Self::request_page(&mut ask, h, w);
@@ -101,7 +101,7 @@ impl Screen {
                 more = if ask.sure { hidden as i32 } else { 0 };
                 let text = text.into_iter().skip(ask.top as usize).take(room).collect::<Vec<_>>();
                 let idle = ask.agent.group == Group::Idle;
-                (text, if idle { tx("Idle, your message starts it again") } else { tx("Does not interrupt its work") }.into())
+                (text, if idle { tx("Idle. Your message will start it again") } else { tx("Does not interrupt its work") }.into())
             }
         };
         let top = h - text.len() as i32 - 4 - question.len() as i32;
@@ -207,7 +207,7 @@ fn cost_lines(view: &View, w: i32) -> Vec<Parts> {
     let mut hours: Parts = (0..24).step_by(3).map(|i| part(2 + 3 * i, format!("{i:02}"), Color::Dim)).collect();
     if w >= 106 {
         let at = hourly.iter().position(|usd| *usd == most).unwrap_or(0);
-        hours.push(part(77, tf!("highest %s at %02d:00", money(Some(most)), at), Color::Dim));
+        hours.push(part(77, tf!("peak: %s at %02d:00", money(Some(most)), at), Color::Dim));
     }
     lines.push(hours);
     lines
@@ -216,55 +216,53 @@ fn cost_lines(view: &View, w: i32) -> Vec<Parts> {
 /// (key or word, what it does); a word alone is a title.
 fn help() -> Vec<(&'static str, &'static str)> {
     vec![
-        (tx("LOOK AROUND"), ""),
+        (tx("NAVIGATION"), ""),
         ("↑ ↓", tx("Select a row (PgUp / PgDn to go faster)")),
         ("Enter", tx("Open or close the selected row's details")),
-        ("Esc", tx("Go back, clear the search")),
+        ("Esc", tx("Go back or clear the search")),
         ("/", tx("Search by name, project, machine, activity or tool")),
         ("s", tx("Sort by name, load or cost")),
-        (tx("i"), tx("Show all idle agents, or only the latest results you have not viewed")),
+        (tx("i"), tx("Show all idle agents, or hide older ones")),
         ("o", tx("Overview: who finished while you were away or in the last hour, who may be stuck, today's cost and your limits")),
         ("", ""),
-        (tx("ACT ON AN AGENT"), ""),
-        ("a", tx("Allow or deny what the selected agent asks for. Shows the whole request first.")),
-        ("m", tx("Write to the selected agent. Does not interrupt its work; asks before sending.")),
-        ("x", tx("Stop the selected agent; asks first. It is not deleted, a message resumes it.")),
-        (
-            "p",
-            tx(
-                "Go to the selected agent, to read all of it or to answer its question: opens it in the Paseo app, or brings its terminal to the front",
-            ),
-        ),
+        (tx("AGENT ACTIONS"), ""),
+        ("a", tx("Review the selected agent's request, then allow or deny it.")),
+        ("m", tx("Message the selected agent without interrupting it. You confirm before it is sent.")),
+        ("x", tx("Stop the selected agent, after you confirm. It is not deleted; a message resumes it.")),
+        ("p", tx("Open the selected agent in Paseo, or switch to its terminal, to read everything or answer its question")),
         ("", ""),
-        (tx("THE PROGRAM"), ""),
-        ("n", tx("Send a notification when an agent needs you (on, off)")),
+        (tx("PROGRAM"), ""),
+        ("n", tx("Turn notifications on or off: agents that need you, and urgent warnings")),
         ("l", tx("Switch to Turkish / Türkçe")),
         ("r", tx("Refresh now")),
-        ("q", tx("One step back; closes the program on the main screen. Agents keep working.")),
-        ("Ctrl+C", tx("Close the program from anywhere")),
+        ("q", tx("Go back, or quit from the main screen. Agents keep working.")),
+        ("Ctrl+C", tx("Quit from anywhere")),
         ("", ""),
         (tx("GROUPS"), ""),
         (tx("Needs you"), tx("Asks for permission, has a question, or failed and stopped. Look here first.")),
         (tx("Working"), tx("Doing something right now")),
-        (tx("Waiting"), tx("Has a task but waits for its turn, for news or for another job")),
+        (tx("Waiting"), tx("Has a task, but is waiting for its turn, an update or another job")),
         (
             tx("Idle"),
             tx(
-                "Finished. 'Not viewed': its result was not opened in Paseo yet. 'Your turn': it waits in its terminal for your next message.",
+                "Finished. 'Not viewed': you have not opened its result in Paseo yet. 'Your turn': it is waiting in its terminal for your next message.",
             ),
         ),
-        (tx("Other load"), tx("What else keeps the computer busy. Press Enter to see what is inside.")),
-        (tx("Machines"), tx("Other computers whose agents join this screen. Add one with: whodo --add-machine me@server")),
+        (tx("Other load"), tx("Everything else that keeps the computer busy. Press Enter to see the processes.")),
+        (tx("Machines"), tx("Other computers whose agents are listed here. Add one with: whodo --add-machine me@server")),
         ("", ""),
         (tx("COLUMNS"), ""),
-        (tx("Load"), tx("Share of its computer's whole processor. The small graph is the last half minute.")),
+        (tx("Load"), tx("Share of its computer's total CPU. The small graph shows the last 30 seconds.")),
         (tx("Memory"), tx("RAM in use")),
-        (tx("Cost"), tx("Since the session began, subagents included. An estimate at API prices; a subscription is billed differently.")),
-        (tx("Today"), tx("Estimated cost of every omp session on a computer since midnight, archived and closed ones included")),
+        (
+            tx("Cost"),
+            tx("Estimated cost since the session began, including subagents, at API prices. Subscriptions are billed differently."),
+        ),
+        (tx("Today"), tx("Estimated cost of all omp sessions on a computer since midnight, including archived and closed ones")),
         (
             tx("Limits"),
             tx(
-                "How much of your subscriptions is used, all accounts of a provider together: of 5 hours and of 7 days. Each account is in the overview (o).",
+                "How much of your subscription limits you have used, averaged over each provider's accounts. The overview (o) lists every account.",
             ),
         ),
     ]

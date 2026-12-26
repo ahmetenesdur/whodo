@@ -2,4 +2,4 @@ blank_issues_enabled: true
 contact_links:
   - name: Report a vulnerability
     url: https://github.com/ahmetenesdur/whodo/security/advisories/new
-    about: Privately, please
+    about: Please report security issues privately

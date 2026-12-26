@@ -34,7 +34,7 @@ fn main() {
             0
         }
         _ => {
-            eprintln!("whodo: cannot make sense of: {}\nTry: whodo --help", args.join(" "));
+            eprintln!("whodo: unknown arguments: {}\nTry: whodo --help", args.join(" "));
             2
         }
     })
@@ -75,7 +75,7 @@ fn print(json: bool) -> i32 {
         Ok(now) => words::plain(&View { now, machines: vec![] }),
         Err(why) => {
             let (what, how) = match why {
-                Trouble::Closed => (tx("Paseo is not running"), tx("Open the Paseo app, or run: paseo start")),
+                Trouble::Closed => (tx("Paseo is not running"), tx("Open the Paseo app or run: paseo start")),
                 Trouble::Missing => (tx("Neither Paseo nor omp was found. Install one of them first."), ""),
                 Trouble::Broken => (tx("Paseo is not responding."), ""),
             };
@@ -91,11 +91,11 @@ fn print(json: bool) -> i32 {
 fn show(mut world: impl World, kept: state::State) -> i32 {
     let failed = |why: &str| {
         let term = std::env::var("TERM").unwrap_or_default();
-        eprintln!("whodo: {}", tf!("This terminal (TERM=%s) cannot show the screen: %s. For a plain list: whodo | cat", term, why));
+        eprintln!("whodo: {}", tf!("Cannot open the screen (TERM=%s): %s. For a plain list: whodo | cat", term, why));
         1
     };
     if !on_terminal() {
-        return failed("it is not a terminal");
+        return failed("input or output is not a terminal");
     }
     if let Some(why) = Term::problem() {
         return failed(why);

@@ -1,12 +1,12 @@
 # whodo
 
-**See which of your AI coding agents is waiting for you, and answer it from the terminal.**
+**See which of your AI coding agents need you, and answer them from the terminal.**
 
 For agents in [omp](https://omp.sh) and [Paseo](https://paseo.sh), on this computer and on your servers.
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/light.svg">
-  <img src="docs/dark.svg" alt="whodo lists ten agents. One needs a permission: its command is read and allowed, and the agent works again. Then the details of an agent and the overview of today's cost.">
+  <img src="docs/dark.svg" alt="whodo lists ten agents. One asks for permission: its command is reviewed and allowed, and the agent resumes its work. Then come the details of an agent and an overview with today's cost.">
 </picture>
 
 ```sh
@@ -14,59 +14,60 @@ brew install ahmetenesdur/tap/whodo
 whodo --demo    # try it with made-up agents
 ```
 
-macOS 11 or later, and Linux. [Other ways to install](#install)
+macOS 11 or later and Linux. [Other ways to install](#install)
 
-- **Who needs you** is always on top. Read the whole command, then allow or deny it.
-- **Who is stuck:** waiting for a job that is not running.
-- **What came out** while you were away, and which agents change the same file.
-- **What it costs:** dollars, CPU and memory for each agent, with its subagents.
-- **What is left** of your Claude, Codex and other plans, and when they reset.
+- **Who needs you** comes first. Read the whole command, then allow or deny it.
+- **Who may be stuck,** waiting for a job that is not running.
+- **What finished** while you were away, and which agents changed the same file.
+- **What it costs:** estimated dollars, CPU and memory for each agent, including its subagents.
+- **How much you have used** of your Claude, Codex and other plans, and when the limits reset.
 - **All your machines** in one list, [over SSH](#your-servers).
 
 ## What works with what
 
-You need omp or Paseo; one is enough. Claude Code and Codex are listed when they run in Paseo.
+You need either omp or Paseo. Claude Code and Codex are listed when they run in Paseo.
 
 | | omp in a terminal | omp in Paseo | Claude Code, Codex in Paseo | others in Paseo |
 |---|:---:|:---:|:---:|:---:|
-| who needs you, who is done | ✓ | ✓ | ✓ | ✓ |
+| who needs you, who has finished | ✓ | ✓ | ✓ | ✓ |
 | steps, latest reply, CPU, memory | ✓ | ✓ | ✓ | |
-| cost of an agent | ✓ | ✓ | if Paseo knows it | if Paseo knows it |
+| cost of an agent | ✓ | ✓ | if Paseo reports it | if Paseo reports it |
 | today's cost by hour | ✓ | ✓ | | |
-| allow, deny, message, stop | `p` takes you there | ✓ | ✓ | ✓ |
+| allow, deny, message, stop | in its terminal; `p` finds it | ✓ | ✓ | ✓ |
 
-What is left of your plans comes from omp, for all accounts you gave it. Without omp, only Codex tells it. Dollars are estimates
-at API prices; a subscription is billed differently.
+omp reports the usage limits of all the accounts you set up in it. Without omp, only Codex limits are shown. Costs are estimates at
+API prices; subscriptions are billed differently.
 
 ## Install
 
 With [Homebrew](https://brew.sh): `brew install ahmetenesdur/tap/whodo`
 
-Or without it, into a folder on your `PATH`:
+Or download it into a folder on your `PATH`:
 
 ```sh
 mkdir -p ~/.local/bin
 curl -fsSL "https://github.com/ahmetenesdur/whodo/releases/latest/download/whodo-$(uname -s)-$(uname -m).tar.gz" | tar -xz -C ~/.local/bin whodo
 ```
 
-If your shell does not find `whodo` then, add `export PATH="$HOME/.local/bin:$PATH"` to `~/.zshrc` or `~/.bashrc`.
+If your shell cannot find `whodo`, add `export PATH="$HOME/.local/bin:$PATH"` to `~/.zshrc` or `~/.bashrc`.
 
-Then run `whodo`. An omp in a terminal shows up after its first message; for Paseo's agents, Paseo has to run and its `paseo`
-command has to be on your `PATH`.
+Then run `whodo`. An omp session in a terminal shows up after its first message. To see Paseo agents, make sure that Paseo is
+running and that `paseo` is on your `PATH`.
 
 <details>
 <summary>Build it, update it, remove it</summary>
 
-With [Rust](https://rustup.rs) 1.89 or later: `cargo install --git https://github.com/ahmetenesdur/whodo`. Such a build reaches
-only servers of its own kind, a Mac from a Mac for example; the ready ones above reach all.
+With [Rust](https://rustup.rs) 1.89 or later: `cargo install --git https://github.com/ahmetenesdur/whodo`. A build from
+source supports only servers with the same system and processor type as yours; the downloads above support all of them.
 
 | Installed with | Update | Remove |
 |---|---|---|
 | Homebrew | `brew upgrade whodo` | `brew uninstall whodo` |
-| `curl` | run the lines again | `rm ~/.local/bin/whodo` |
-| `cargo` | run the line again | `cargo uninstall whodo` |
+| `curl` | run the commands again | `rm ~/.local/bin/whodo` |
+| `cargo` | run the command again | `cargo uninstall whodo` |
 
-Settings stay in `~/.config/whodo` and `~/.local/state/whodo`, and on your servers a small file or two in `~/.cache/whodo`.
+Removing it leaves your settings in `~/.config/whodo` and `~/.local/state/whodo`, and a small file or two in `~/.cache/whodo` on
+your servers.
 
 </details>
 
@@ -74,16 +75,16 @@ Settings stay in `~/.config/whodo` and `~/.local/state/whodo`, and on your serve
 
 | Key | |
 |---|---|
-| `↑` `↓` `Enter` | select an agent, see everything about it |
+| `↑` `↓` `Enter` | select an agent, open its details |
 | `a` | allow or deny what it asks for |
-| `m` `x` | write it a message, stop it |
-| `p` | go to it: in the Paseo app, or its tab in tmux, Terminal, iTerm2 or [Rex](https://superlogical.com/rex) |
-| `o` | overview: what happened, today's cost, what is left of your plans |
-| `n` | notifications on; they are off at first |
-| `?` | all keys, and what the words and colors mean |
+| `m` `x` | message it, stop it |
+| `p` | open it in the Paseo app, or switch to its tab in tmux, Terminal, iTerm2 or [Rex](https://superlogical.com/rex) |
+| `o` | overview: what happened, today's cost and your usage limits |
+| `n` | turn notifications on or off; they are off by default |
+| `?` | all keys, and what the labels and colors mean |
 
-`p` works on the computer whodo runs on. In other terminals on a Mac it brings the app to the front; where it cannot, it tells
-you which terminal it is.
+`p` works on the computer whodo runs on. On a Mac, it brings other terminal apps to the front. Where it cannot, it
+tells you which terminal the agent is in.
 
 ## Your servers
 
@@ -91,15 +92,15 @@ you which terminal it is.
 whodo --add-machine me@server.example.com
 ```
 
-![Agents of three computers in one list, with a line on top for each computer](docs/machines.svg)
+![Agents from three computers in one list, with a line at the top for each computer](docs/machines.svg)
 
-- **Use what you type after `ssh`.** It has to work without a password; if it does not yet, `ssh-copy-id` hands over your key.
-- **Nothing to install there** besides Paseo or omp. whodo brings a small part of itself, under 2 MB, keeps it in `~/.cache/whodo`
-  over there, and runs it only while you are connected.
-- **Every question names the machine,** and your answer goes only there.
-- **To remove one,** delete its lines in `~/.config/whodo/config.ini`.
+- **Use what you type after `ssh`.** It has to work without a password; if it does not yet, `ssh-copy-id` copies your public key there.
+- **Nothing to install there** besides Paseo or omp. whodo copies a small helper, under 2 MB, to `~/.cache/whodo` on the
+  server and runs it only while you are connected.
+- **Every confirmation names the machine,** and your answer goes only there.
+- **To remove a machine,** delete its section from `~/.config/whodo/config.ini`.
 
-Agents inside a container are not found yet.
+whodo cannot find agents inside containers yet.
 
 ## On your phone
 
@@ -110,16 +111,18 @@ can tap and swipe.
 
 ## Privacy and safety
 
-- **No telemetry, no server.** whodo connects only to machines you add. For what is left of your plans it runs `omp usage`, which
-  asks your providers with the accounts you gave omp.
-- **It acts only when you confirm.** A long permission request can be allowed only after you scrolled to its end, and one that whodo
-  does not know in full, or for sure, only denied or decided in Paseo.
-- **It reads** the session logs of omp, Claude Code and Codex, the files omp and Paseo keep about running agents, what the `paseo`
-  command says, and the system's list of processes, with their open files and a few variables that tell which agent they belong to.
-- **It shows private things:** tasks, replies, commands. What looks like a password is masked in lists and notifications, but no such
-  filter is perfect, and a permission request is always shown in full. Look before you share a screenshot or `--json`.
+- **No telemetry, no server.** whodo connects only to machines you add. To check your usage limits it runs `omp usage`, which
+  contacts your providers with the accounts you set up in omp.
+- **It acts only when you confirm.** To allow a long permission request, you have to scroll to its end first. If whodo cannot verify the
+  full request, you can only deny it or decide in Paseo.
+- **It reads** the session logs of omp, Claude Code and Codex, the files omp and Paseo keep about running agents, the output of the
+  `paseo` command, and the system's list of processes, with their open files and a few environment variables that tell which agent
+  each one belongs to.
+- **It shows private information:** tasks, replies and commands. What looks like a password is masked in lists and notifications, but no such
+  filter is perfect, and permission requests are not masked at all. Check screenshots and `--json` output before you share them.
 
-The downloads come with checksums and a proof of where they were built: `gh attestation verify FILE -R ahmetenesdur/whodo`. Found a hole? See
+The downloads come with checksums and proof of where they were built: `gh attestation verify FILE -R ahmetenesdur/whodo`. Found a
+security issue? See
 [SECURITY.md](SECURITY.md).
 
 ## Scripts and settings
@@ -128,21 +131,20 @@ The downloads come with checksums and a proof of where they were built: `gh atte
 whodo --json | jq -r '.agents[] | select(.group == "needs") | .name'
 ```
 
-`whodo --init-config` writes a commented example, unless there is a configuration already. In it you can name the jobs of your own
-projects. `whodo --help` lists the rest.
+`whodo --init-config` writes a commented example, unless a configuration file already exists. Use it to name the jobs of your own
+projects. Run `whodo --help` for all other options.
 
 ## Questions
 
-**An agent is missing.** `paseo ls` has to list it in the same terminal; an omp needs its first message.
+**An agent is missing.** Paseo agents have to appear in `paseo ls` in the same terminal. An omp session appears after its first message.
 
-**It says "may be stuck", but the agent waits for something real.** whodo saw no running job. If your project has a command that waits
-for its turn, name it in the [configuration](#scripts-and-settings).
+**It says "may be stuck," but the agent is waiting for something real.** whodo saw no running job. If your project has a command that
+waits for its turn, give it a name in the [configuration](#scripts-and-settings).
 
-**Something looks wrong after an update of omp or Paseo.** whodo reads files these programs keep for themselves, so that can
-happen. [Tell me](https://github.com/ahmetenesdur/whodo/issues).
+**Something looks wrong after updating omp or Paseo.** whodo reads internal files of these programs, and their format can change. [Tell me](https://github.com/ahmetenesdur/whodo/issues).
 
 ## Development
 
-`cargo test`, and `cargo run -- --demo --machines` for the screen. More in [CONTRIBUTING.md](CONTRIBUTING.md).
+Run `cargo test` for the tests and `cargo run -- --demo --machines` to see the screen. More in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 [MIT](LICENSE) © Ahmet Enes Dur

@@ -87,7 +87,7 @@ fn sections(text: &str) -> Result<Vec<Section>, String> {
         }
         if let Some(title) = words.strip_prefix('[').and_then(|rest| Some(rest.rsplit_once(']')?.0)) {
             if found.iter().any(|s| s.title == title) {
-                return Err(tf!("line %d: '%s' is there twice", i + 1, words));
+                return Err(tf!("line %d: '%s' appears twice", i + 1, words));
             }
             found.push(Section { title: title.into(), values: vec![] });
             indent = None;
@@ -95,10 +95,10 @@ fn sections(text: &str) -> Result<Vec<Section>, String> {
         }
         let (Some(section), Some((key, value))) = (found.last_mut(), words.split_once('=').filter(|(key, _)| !key.trim().is_empty()))
         else {
-            return Err(tf!("line %d: neither a [section] nor a setting like: name = value", i + 1));
+            return Err(tf!("line %d: expected a [section] or name = value", i + 1));
         };
         if section.values.iter().any(|(known, _)| known == key.trim()) {
-            return Err(tf!("line %d: '%s' is there twice", i + 1, key.trim()));
+            return Err(tf!("line %d: '%s' appears twice", i + 1, key.trim()));
         }
         section.values.push((key.trim().into(), value.trim().into()));
         indent = Some(place);
@@ -115,11 +115,11 @@ pub fn parse(text: &str, mut rules: Rules) -> Result<Rules, String> {
         values.extend(common.iter().filter(|(key, _)| !values.iter().any(|(own, _)| own == key)).cloned().collect::<Vec<_>>());
         let (kind, label) = title.split_once('.').unwrap_or((&title, ""));
         let Some((_, keys)) = KEYS.iter().find(|(name, _)| *name == kind && !label.is_empty()) else {
-            return Err(tf!("[%s]: sections are called [load.something], [wait.something] or [machine.something]", &title));
+            return Err(tf!("[%s]: use [load.NAME], [wait.NAME] or [machine.NAME]", &title));
         };
         let value = |key: &str| values.iter().find(|(k, _)| k == key).map_or("", |(_, v)| v.trim());
         if let Some((key, _)) = values.iter().find(|(key, _)| !keys.contains(&key.as_str())) {
-            return Err(tf!("[%s]: unknown setting '%s'; valid ones are %s", &title, key, keys.join(", ")));
+            return Err(tf!("[%s]: unknown setting '%s'; valid settings: %s", &title, key, keys.join(", ")));
         }
         let needed: &[&str] = if kind == "machine" { &["ssh"] } else { &["match", "name"] };
         if let Some(key) = needed.iter().find(|key| value(key).is_empty()) {
@@ -130,7 +130,7 @@ pub fn parse(text: &str, mut rules: Rules) -> Result<Rules, String> {
             let name = if value("name").is_empty() { label } else { value("name") };
             if ssh.starts_with('-') || ssh.split_whitespace().count() > 1 {
                 return Err(tf!(
-                    "[%s]: '%s' takes one name or address, as in: ssh NAME. Ports and keys belong in ~/.ssh/config",
+                    "[%s]: '%s' takes one name or address, as in ssh NAME. Ports and keys belong in ~/.ssh/config",
                     &title,
                     "ssh"
                 ));
@@ -167,7 +167,7 @@ pub fn write_example() -> i32 {
     let place = FILE.display().to_string();
     match made {
         Ok(()) => println!("{}", tf!("Written: %s", place)),
-        Err(e) if e.kind() == ErrorKind::AlreadyExists => println!("{}", tf!("It exists already and was not changed: %s", place)),
+        Err(e) if e.kind() == ErrorKind::AlreadyExists => println!("{}", tf!("Already exists, not changed: %s", place)),
         Err(e) => {
             eprintln!("{}", tf!("Could not write %s: %s", place, reason(&e)));
             return 1;
@@ -215,7 +215,7 @@ mod tests {
         for (text, expected) in [
             ("match = x", "line 1"),
             ("[load.x]\nmatch x", "line 2"),
-            ("[load.x]\nname = a\nname = b", "'name' is there twice"),
+            ("[load.x]\nname = a\nname = b", "'name' appears twice"),
             ("[load.x]\nmatch = a\nname = b\n[load.x]", "twice"),
             ("[lod.x]", "[lod.x]"),
             ("[load]", "[load]"),

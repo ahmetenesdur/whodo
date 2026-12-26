@@ -412,14 +412,14 @@ impl Screen {
         let (name, done) = (&ask.agent.name, outcome == Outcome::Done);
         let text = match ask.kind {
             Kind::Permit if done => (if ask.allow { tx("Allowed: ") } else { tx("Denied: ") }).to_owned() + name,
-            Kind::Permit => tf!("Could not answer %s. If it still asks, press a to try again", name),
+            Kind::Permit => tf!("Could not answer %s. If it is still asking, press a to try again", name),
             Kind::Stop if done => tx("Stopped: ").to_owned() + name,
-            Kind::Stop => tf!("Could not stop %s. It may still be running, press x to try again", name),
+            Kind::Stop => tf!("Could not stop %s. It may still be running. Press x to try again", name),
             Kind::Message if done => tx("Message sent: ").to_owned() + name,
             Kind::Message if outcome == Outcome::Unknown => {
-                tf!("No answer, so the message may have reached %s. Look before you send it again with m", name)
+                tf!("No confirmation, but %s may have received your message. Check before you press m to resend", name)
             }
-            Kind::Message => tf!("Message not sent: %s. Your text is kept, press m to try again", name),
+            Kind::Message => tf!("Message not sent: %s. Your text is kept. Press m to try again", name),
         };
         if !done && let Some(request) = &ask.request {
             self.answered.remove(&(whose(&ask.agent), request.id.clone()));
@@ -433,7 +433,7 @@ impl Screen {
 
     /// The terminal of an agent is in front now, or it is only known where that is.
     pub fn went(&mut self, there: bool, place: &str) {
-        let text = if there { tf!("In front now: %s", place) } else { tf!("It runs in %s", place) };
+        let text = if there { tf!("Switched to: %s", place) } else { tf!("It runs in %s", place) };
         self.say(text, there, if there { 5.0 } else { 12.0 });
     }
 
@@ -457,7 +457,8 @@ impl Screen {
         let agents = self.view.iter().flat_map(|view| &view.now.agents);
         match agents.filter(|a| a.group == Group::Needs).count() {
             0 => "whodo".into(),
-            needs => tf!("▲ %d waiting for you · whodo", needs),
+            1 => format!("▲ {} · whodo", tf!("%d needs you", 1)),
+            needs => format!("▲ {} · whodo", tf!("%d need you", needs)),
         }
     }
 
@@ -557,7 +558,7 @@ impl Screen {
         if too_small(h, w) {
             c.put(0, 0, &tf!("Window too small: %d×%d", w, h), Color::Plain);
             c.put(1, 0, tx("Needs at least 32×12"), Color::Plain);
-            c.put(2, 0, tx("Enlarge it or press q"), Color::Plain);
+            c.put(2, 0, tx("Make it larger or press q"), Color::Plain);
             return;
         }
         if self.help {
@@ -587,8 +588,8 @@ impl Screen {
             c.put_bold(2, 4, tx("Paseo is not running"), Color::Plain);
             let mut y = 3;
             for (text, color) in [
-                (tx("Open the Paseo app, or run: paseo start"), Color::Plain),
-                (tx("Your agents appear here as soon as it is up."), Color::Dim),
+                (tx("Open the Paseo app or run: paseo start"), Color::Plain),
+                (tx("Your agents will appear here once it is running."), Color::Dim),
             ] {
                 for line in wrapped(4, text, 3, w) {
                     c.put(y, 4, &line, color);
@@ -602,7 +603,7 @@ impl Screen {
                 (format!("! {}", tx("Neither Paseo nor omp was found. Install one of them, then press r to try again.")), Color::Bad)
             }
             Some(_) => (format!("! {}", tx("Paseo is not responding. Retrying automatically.")), Color::Bad),
-            None => (tx("Looking at your agents…").into(), Color::Plain),
+            None => (tx("Loading your agents…").into(), Color::Plain),
         };
         for (i, line) in wrapped(2, &text, 4, w).iter().enumerate() {
             c.put(2 + i as i32, 2, line, color);
@@ -745,7 +746,7 @@ impl Screen {
             return Some(tf!("Nothing matches “%s”. Esc clears the search.", &self.query));
         }
         let quiet = view.now.agents.is_empty() && view.machines.iter().all(|m| m.problem.is_empty());
-        quiet.then(|| tx("No open agents. Start one in Paseo or with omp, and it shows up here.").into())
+        quiet.then(|| tx("No agents yet. Start one in Paseo, or send omp its first message.").into())
     }
 }
 

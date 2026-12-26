@@ -10,7 +10,7 @@
 <text x="198.8" y="51.5" fill="#5fb760" textLength="16.8">●4</text>
 <text x="232.4" y="51.5" fill="#e6e6e6" textLength="16.8">◐2</text>
 <text x="266.0" y="51.5" fill="#949494" textLength="16.8">○3</text>
-<text x="333.2" y="51.5" fill="#949494" textLength="67.2">17:36:05</text>
+<text x="333.2" y="51.5" fill="#949494" textLength="67.2">17:00:02</text>
 <text x="30.8" y="69.5" fill="#949494" textLength="25.2">CPU</text>
 <text x="64.4" y="69.5" fill="#5fb760" font-weight="700" textLength="25.2">39%</text>
 <text x="106.4" y="69.5" fill="#949494" textLength="50.4">Memory</text>
@@ -116,13 +116,13 @@
 <rect x="375.2" y="245.0" width="8.5" height="1.0" fill="#4e4e4e"/>
 <rect x="383.6" y="245.0" width="8.5" height="1.0" fill="#4e4e4e"/>
 <rect x="392.0" y="245.0" width="8.5" height="1.0" fill="#4e4e4e"/>
-<text x="47.6" y="267.5" fill="#e6e6e6" font-weight="700" textLength="126.0">Map tiles cache</text>
+<text x="47.6" y="267.5" fill="#e6e6e6" font-weight="700" textLength="117.6">Map tile cache</text>
 <text x="358.4" y="267.5" fill="#949494" textLength="42.0">Atlas</text>
 <text x="47.6" y="285.5" fill="#e6e6e6" textLength="176.4">Reading code and logs</text>
 <text x="383.6" y="285.5" fill="#949494" textLength="16.8">0%</text>
 <text x="47.6" y="303.5" fill="#e6e6e6" font-weight="700" textLength="176.4">Onboarding in Spanish</text>
 <text x="358.4" y="303.5" fill="#949494" textLength="42.0">Atlas</text>
-<text x="47.6" y="321.5" fill="#e6e6e6" textLength="210.0">Waiting for its subagents</text>
+<text x="47.6" y="321.5" fill="#e6e6e6" textLength="193.2">Waiting for 2 subagents</text>
 <text x="383.6" y="321.5" fill="#5fb760" textLength="16.8">2%</text>
 <text x="47.6" y="339.5" fill="#e6e6e6" font-weight="700" textLength="134.4">Offline checkout</text>
 <text x="366.8" y="339.5" fill="#949494" textLength="33.6">Shop</text>

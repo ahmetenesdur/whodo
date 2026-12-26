@@ -467,18 +467,37 @@ fn enter_opens_details_and_q_goes_back() {
 }
 
 #[test]
-fn projects_are_named_where_there_are_several() {
+fn projects_are_named_where_there_is_room_and_several() {
     let mut d = Desk::new();
-    for (width, shown) in [(156, true), (120, true), (90, true)] {
+    for (width, shown) in [(200, true), (120, true), (156, false), (90, false)] {
         d.size = (34, width);
         (0..d.agents.len()).for_each(|i| d.agents[i].project = format!("proj{i}"));
         d.look();
-        assert_eq!(d.shows("Project") && d.shows("proj0") && d.shows("proj1"), shown, "{width}");
+        assert_eq!(d.shows("Project"), shown, "{width}");
+        assert!(d.shows("Memory"));
         d.agents.iter_mut().for_each(|a| a.project = "same".into());
         d.look();
         assert!(!d.shows("Project"));
-        d.agents[0].project = "p".repeat(90); // a long name leaves room for what the agent does
-        d.look();
-        assert!(d.shows("Project") && d.shows("Doing") && !d.shows(&"p".repeat(20)));
     }
+    d.size = (34, 120);
+    d.agents[0].project = "p".repeat(90); // a long name leaves room for what the agent does
+    d.look();
+    assert!(d.shows("Project") && d.shows("Doing") && !d.shows(&"p".repeat(20)));
+}
+
+#[test]
+fn subagents_at_work_are_seen_beside_the_list() {
+    let mut d = Desk::new();
+    d.size = (34, 156);
+    d.agents[1].note = "a long reply ".repeat(60);
+    (d.agents[1].subagents, d.agents[1].subs_total) = ((1..=8).map(|i| format!("Helper {i}")).collect(), 12);
+    d.look();
+    assert!(d.shows("SUBAGENTS") && d.shows("8 working, 12 in total") && d.shows("Helper 5") && d.shows("+3"));
+    assert!(!d.shows("Helper 6"));
+    d.agents[1].subagents.truncate(6); // one more line instead of "+1"
+    d.look();
+    assert!(d.shows("Helper 6") && !d.shows("+1"));
+    d.agents[1].subagents.clear();
+    d.look();
+    assert!(!d.shows("SUBAGENTS"));
 }

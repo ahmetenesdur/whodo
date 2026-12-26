@@ -38,14 +38,14 @@ impl Screen {
         let machines = !view.machines.is_empty();
         if stale && phone {
             // No room for a title beside it.
-            let text = if closed { tf!("Paseo is off, data %s", &s.time) } else { tf!("! No answer, data %s", &s.time) };
+            let text = if closed { tf!("Paseo is off. Data: %s", &s.time) } else { tf!("! No response. Data: %s", &s.time) };
             c.put(0, 2, &text, if closed { Color::Wait } else { Color::Bad });
         } else {
             c.put_bold(0, 2, tx("MY AGENTS"), Color::Head);
             if stale && closed {
-                c.put_right(0, w - 2, &tf!("Paseo is not running, data is from %s", &s.time), Color::Wait);
+                c.put_right(0, w - 2, &tf!("Paseo is not running. Data from %s", &s.time), Color::Wait);
             } else if stale {
-                c.put_right(0, w - 2, &tf!("! Paseo is not responding, data is from %s", &s.time), Color::Bad);
+                c.put_right(0, w - 2, &tf!("! Paseo is not responding. Data from %s", &s.time), Color::Bad);
             } else {
                 c.put_right(0, w - 2, &s.time, Color::Dim);
                 self.counts(c, view, w);
@@ -144,7 +144,7 @@ impl Screen {
             y += 1;
         }
         if machines.len() < view.machines.len() {
-            c.put(y, 2, &tf!("and %d more machines", view.machines.len() - machines.len()), Color::Dim);
+            c.put(y, 2, &tf!("machines not shown: %d", view.machines.len() - machines.len()), Color::Dim);
             y += 1;
         }
         y
@@ -330,6 +330,6 @@ pub(super) fn limit_lines(view: &View, w: i32) -> Vec<Parts> {
     if lines.is_empty() {
         return lines;
     }
-    let more = if phone { tx("used, resets in") } else { tx("used, and time until reset") };
+    let more = if phone { tx("used, resets in") } else { tx("used, and time until the reset") };
     [vec![], heading(tx("LIMITS"), Color::Head, more, w)].into_iter().chain(lines).collect()
 }

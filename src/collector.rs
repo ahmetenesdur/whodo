@@ -710,7 +710,7 @@ impl Collector {
             cpu: sum(recent.iter().copied()) / recent.len() as f64,
             quiet,
             queue: queued(&own, procs, kids),
-            has_subagents: !subs.is_empty(),
+            subagents: subs.len(),
             busy: started.iter().any(|p| Some(*p) != pid && !helper(&procs[p].args)),
         });
 

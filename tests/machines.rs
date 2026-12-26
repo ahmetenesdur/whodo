@@ -134,9 +134,9 @@ fn problems_are_told_apart() {
         ("away", "not reachable"),
         ("typo", "not reachable"),
         ("stranger", "Connect once: ssh stranger"),
-        ("changed", "identity changed"),
-        ("readonly", "does not let whodo run"),
-        ("noexec", "does not let whodo run"),
+        ("changed", "identity has changed"),
+        ("readonly", "does not let whodo install or run"),
+        ("noexec", "does not let whodo install or run"),
     ] {
         let mut m = machine(name);
         until(|| m.look().problem != "connecting…");
@@ -164,13 +164,13 @@ fn adding_a_machine() {
     let file = folder().join("config/whodo/config.ini");
     let (code, _, text) = add(&["refused"]);
     assert_eq!((code, text), (1, None)); // nothing is written for a machine that does not work
-    assert!(add(&["typo"]).1.contains("no computer has this address: typo"));
+    assert!(add(&["typo"]).1.contains("cannot find a computer at this address: typo"));
     fs::create_dir_all(file.parent().unwrap()).unwrap();
     fs::write(&file, "# mine\n[load.x]\nmatch = a\nname = b").unwrap(); // no line end
     let (code, said, text) = add(&["me@web.example.com"]);
     let whole = "# mine\n[load.x]\nmatch = a\nname = b\n\n[machine.web]\nssh = me@web.example.com\n";
     assert_eq!((code, text.as_deref()), (0, Some(whole)), "{said}");
-    assert!(said.contains("Open agents: 1"));
+    assert!(said.contains("Agents: 1"));
     assert_eq!(add(&["me@web.example.com"]).0, 0); // once is enough
     for wrong in [&["other", "web"][..], &["-oProxyCommand=boom"], &["a b"], &["x", "a]\nssh = b"], &[""]] {
         let (code, said, text) = add(wrong);

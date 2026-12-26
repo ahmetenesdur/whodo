@@ -124,7 +124,7 @@ fn purpose(command: &str) -> &'static str {
     // The first match wins.
     static PURPOSES: LazyLock<Vec<(Regex, &str)>> = LazyLock::new(|| {
         [
-            (r"\badb\b|\bsimctl\b", tx("Trying it on a phone")),
+            (r"\badb\b|\bsimctl\b", tx("Using a phone or simulator")),
             (r"\b(vitest|jest|pytest|unittest)\b|--test\b|\b(pnpm|npm|yarn|bun|cargo)( run)? (test|check)\b", tx("Running tests")),
             (r"\bxcodebuild\b|\bgradlew\b|\btsc\b|\b(pnpm|npm|yarn|bun|cargo)( run)? build\b", tx("Building")),
             (r"\b(eslint|prettier|biome|ruff|mypy|clippy)\b", tx("Checking code")),
@@ -193,7 +193,8 @@ pub struct Facts<'a> {
     pub cpu: f64,
     pub quiet: i64,
     pub queue: Option<(String, i64)>,
-    pub has_subagents: bool,
+    /// How many of its subagents are at work.
+    pub subagents: usize,
     /// A process it started is still at work.
     pub busy: bool,
 }
@@ -211,7 +212,7 @@ pub fn doing(f: &Facts) -> (Group, String, bool) {
     if f.status == "idle" {
         let since = ago(f.quiet);
         return match f.attention {
-            _ if loaded => told(Group::Idle, tx("Done, a job is still running")),
+            _ if loaded => told(Group::Idle, tx("Done, but a job is still running")),
             Some("finished") => (Group::Idle, tf!("Done, not viewed (%s)", since), false),
             Some("reply") => (Group::Idle, tf!("Done, your turn (%s)", since), false),
             _ => (Group::Idle, tf!("Idle (%s)", since), false),
@@ -246,8 +247,10 @@ pub fn doing(f: &Facts) -> (Group, String, bool) {
     }
     let waits = running().next().is_some();
     if waits || f.session.is_some_and(|s| s.turn_over) {
-        return if f.has_subagents {
-            told(Group::Working, tx("Waiting for its subagents"))
+        return if f.subagents == 1 {
+            (Group::Working, tf!("Waiting for %d subagent", 1), false)
+        } else if f.subagents > 1 {
+            (Group::Working, tf!("Waiting for %d subagents", f.subagents), false)
         } else if loaded {
             told(Group::Working, tx("Its background job is running"))
         } else if f.busy {
@@ -259,7 +262,7 @@ pub fn doing(f: &Facts) -> (Group, String, bool) {
         };
     }
     if f.quiet > 600 {
-        return (Group::Waiting, tf!("No answer from the model (%s)", lasted(f.quiet)), true);
+        return (Group::Waiting, tf!("No response from the model (%s)", lasted(f.quiet)), true);
     }
     // Without a readable log the state is all Paseo tells; say so instead of guessing.
     told(Group::Working, if f.session.is_some_and(|s| s.when.is_some()) { tx("Thinking") } else { tx("Working, details unavailable") })
@@ -298,7 +301,7 @@ pub fn other_name(p: &Proc, procs: &Procs) -> String {
     }
     match base {
         "omp" => tx("omp (other sessions)").into(),
-        "node" => tx("Node processes nobody here started").into(),
+        "node" => tx("Other Node processes").into(),
         base => base.into(),
     }
 }
@@ -308,10 +311,10 @@ pub fn about(name: &str) -> &'static str {
     let known = [
         (
             tx("macOS file indexing (Spotlight)"),
-            tx("macOS makes new files searchable. Grows when agents write many files, and ends by itself."),
+            tx("macOS is making new files searchable. The load rises when agents write many files, and drops on its own."),
         ),
         ("macOS", tx("The system's own work.")),
-        (tx("Kernel and small jobs"), tx("Everything too small to list alone, and the system kernel's own work.")),
+        (tx("Kernel and small jobs"), tx("Everything too small to list separately, and the kernel's own work.")),
         (tx("omp (other sessions)"), tx("omp sessions opened in a terminal, outside Paseo.")),
     ];
     let known = known.into_iter().find(|(known, _)| *known == name).map(|(_, text)| text);
@@ -348,7 +351,7 @@ pub fn alarms(view: &View) -> Vec<Notice> {
             let left = if t.resets != 0.0 { lasted(((t.resets - clock::now()) as i64).max(60)) } else { "?".into() };
             tell(
                 true,
-                tf!("%s limit almost used up", format!("{}{tier} {}", p.name, span(t.key))),
+                tf!("%s limit nearly reached", format!("{}{tier} {}", p.name, span(t.key))),
                 tf!("%s used, next reset in %s", percent(t.used), left),
             );
         }
@@ -356,13 +359,13 @@ pub fn alarms(view: &View) -> Vec<Notice> {
     for (s, place) in view.computers() {
         if let Some((path, names)) = s.shared.first() {
             // Each agent's details have all of its own.
-            let more = if s.shared.len() > 1 { tf!(", and %d more files", s.shared.len() - 1) } else { String::new() };
+            let more = if s.shared.len() > 1 { tf!(", +%d more", s.shared.len() - 1) } else { String::new() };
             tell(false, tx("Same file").to_owned() + &place, tf!("%s, changed by %s", base_name(path), names.join(tx(" and "))) + &more);
         }
         match s.off {
             Off::No => {}
-            Off::Broken => tell(false, tx("Paseo is not responding").to_owned() + &place, tx("Its agents may have changed since").into()),
-            _ => tell(false, tx("Paseo is not running").to_owned() + &place, tx("Only what runs without it is listed").into()),
+            Off::Broken => tell(false, tx("Paseo is not responding").to_owned() + &place, tx("This list may be out of date").into()),
+            _ => tell(false, tx("Paseo is not running").to_owned() + &place, tx("Only agents outside Paseo are listed").into()),
         }
     }
     out
@@ -384,7 +387,7 @@ fn notices(view: &View) -> Vec<Notice> {
     if let Some((cpu, what)) = loads.reduce(|top, next| if next.0 > top.0 { next } else { top })
         && cpu >= 20.0
     {
-        out.push(Notice { urgent: false, what, text: tf!("Highest load, %.0f%%", cpu) });
+        out.push(Notice { urgent: false, what, text: tf!("Highest load: %.0f%%", cpu) });
     }
     out.extend(agents().filter(|a| a.stuck).map(|a| tell(false, a, tf!("Silent for %s, may be stuck", lasted(a.quiet)))));
     out
@@ -444,7 +447,7 @@ mod tests {
             cpu: 0.0,
             quiet,
             queue: None,
-            has_subagents: false,
+            subagents: 0,
             busy: false,
         };
         change(&mut facts);
@@ -481,13 +484,14 @@ mod tests {
         is(state(&long, |_| {}), Group::Working, "Running a command (25 min)", false);
         let waits = [task(), said(2400, "toolUse", "x"), started("a", "wait", 2400, json!({}))];
         is(state(&waits, |f| f.busy = true), Group::Waiting, "Waiting for its background job", false);
-        is(state(&waits, |f| f.has_subagents = true), Group::Working, "Waiting for its subagents", false);
+        is(state(&waits, |f| f.subagents = 1), Group::Working, "Waiting for 1 subagent", false);
+        is(state(&waits, |f| f.subagents = 3), Group::Working, "Waiting for 3 subagents", false);
         is(state(&waits, |_| {}), Group::Waiting, "Waiting for an update (40 min)", true);
         is(state(&[task(), said(360, "stop", "x")], |_| {}), Group::Waiting, "Turn ended, no jobs running (6 min)", true);
         assert!(!state(&[task(), said(20, "stop", "x")], |_| {}).2);
         let result = |ago| message("toolResult", ago, json!({"toolCallId": "a", "isError": false}));
         let read = |ago| [task(), said(ago + 20, "toolUse", "x"), started("a", "read", ago + 10, json!({})), result(ago)];
-        is(state(&read(700), |_| {}), Group::Waiting, "No answer from the model (11 min)", true);
+        is(state(&read(700), |_| {}), Group::Waiting, "No response from the model (11 min)", true);
         is(state(&read(9), |_| {}), Group::Working, "Thinking", false);
         is(
             state(&[task()], |f| f.queue = Some(("Waiting to run tests".into(), 90))),

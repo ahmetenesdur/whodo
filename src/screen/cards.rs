@@ -29,7 +29,7 @@ impl Screen {
             y += 1;
         }
         if self.welcome {
-            for line in wrapped(2, tx("Welcome. ↑ ↓ choose an agent, Enter looks inside, ? explains the rest."), 2, w) {
+            for line in wrapped(2, tx("Welcome. Select an agent with ↑ ↓ and press Enter for details. Press ? for help."), 2, w) {
                 c.put(y, 2, &line, Color::Head);
                 y += 1;
             }
@@ -76,7 +76,7 @@ impl Screen {
         }
         if self.typing {
             c.put_bold(h - 1, 2, &tf!("Search: %s▏", &self.query), Color::Head);
-            return c.put(h, 2, &tf!("%d / %d agents   Enter done   Esc cancel", shown.len(), view.now.agents.len()), Color::Dim);
+            return c.put(h, 2, &tf!("found: %d / %d   Enter done   Esc cancel", shown.len(), view.now.agents.len()), Color::Dim);
         }
         let mut keys = vec![];
         if !self.query.is_empty() {

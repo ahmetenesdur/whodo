@@ -74,11 +74,11 @@ fn part_for(kind: &str) -> Option<Vec<u8>> {
 /// What ssh's own words mean for the user, and what to do about it.
 fn refusal(said: &str, ssh: &str) -> String {
     if said.contains("IDENTIFICATION HAS CHANGED") {
-        tf!("its identity changed! Check why before you go on: ssh %s", ssh)
+        tf!("its identity has changed! Find out why before you continue: ssh %s", ssh)
     } else if said.contains("verification failed") {
-        tf!("not confirmed yet. Connect once: ssh %s", ssh)
+        tf!("its identity is not confirmed yet. Connect once: ssh %s", ssh)
     } else if said.contains("Permission denied") {
-        tf!("wants a password. Give it your key, once: ssh-copy-id %s", ssh)
+        tf!("refused the login. Copy your SSH key there once: ssh-copy-id %s", ssh)
     } else {
         tx("not reachable, trying again").into()
     }
@@ -192,7 +192,7 @@ impl Link {
                 }
                 Err(Unknown) => {
                     self.state().data = None;
-                    why = tx("sends something whodo cannot read").into();
+                    why = tx("sent data whodo cannot read").into();
                     break;
                 }
             }
@@ -210,7 +210,7 @@ impl Link {
         let said = errors.join().unwrap_or_default();
         Ok(match code {
             _ if !why.is_empty() => why,
-            Some(73 | 126) => tx("does not let whodo run from its home folder").into(),
+            Some(73 | 126) => tx("does not let whodo install or run its helper").into(),
             _ => refusal(&said, &self.ssh),
         })
     }
@@ -230,7 +230,7 @@ impl Link {
                 reply.extend(format!("{}\n", part.len()).bytes());
                 reply.extend(part);
             } else {
-                return Ok(Some(tf!("runs %s, for which this build of whodo has no part", kind)));
+                return Ok(Some(tf!("runs %s, which this build of whodo does not support", kind)));
             }
             state.write(reply, None);
             return Ok(None);
@@ -401,7 +401,7 @@ impl Machine {
             (state.data.clone(), state.at.unwrap_or(f64::NEG_INFINITY), state.problem.clone())
         };
         if data.is_some() && problem.is_empty() && now - at > 45.0 {
-            problem = tx("no news from it, trying again").into(); // connected, but it stopped looking
+            problem = tx("no response, trying again").into(); // connected, but it stopped looking
         }
         let look = data.filter(|_| problem.is_empty() || now - at <= 90.0).map(|s| Arc::new(self.with_history(&s)));
         MachineLook { name: self.name.clone(), problem, look }
@@ -468,7 +468,7 @@ pub fn add(ssh: &str, name: &str) -> i32 {
         name = if address { host } else { host.split('.').next().unwrap_or(host) }.into();
     }
     if let Some(known) = rules().machine.iter().find(|m| m.ssh == ssh) {
-        println!("{}", tf!("This machine is already there, as '%s'", &known.name));
+        println!("{}", tf!("This machine has already been added as '%s'", &known.name));
         return 0;
     }
     let section = format!("[machine.{name}]\nssh = {ssh}\n");
@@ -507,7 +507,7 @@ pub fn add(ssh: &str, name: &str) -> i32 {
             let said = String::from_utf8_lossy(&done.stderr);
             // Later the same words more often mean that this computer is offline, so only this check blames the address.
             let lost = said.contains("Could not resolve");
-            return failed(&if lost { tf!("no computer has this address: %s", ssh) } else { refusal(&said, ssh) });
+            return failed(&if lost { tf!("cannot find a computer at this address: %s", ssh) } else { refusal(&said, ssh) });
         }
         Ok(_) => println!("✓ {}", tx("SSH works without a password")),
     }
@@ -521,8 +521,10 @@ pub fn add(ssh: &str, name: &str) -> i32 {
         }
     };
     match data {
-        Some(s) => println!("✓ {}", tf!("Connected. Open agents: %d", s.agents.len())),
-        None if problem == tx("Paseo is not running") => println!("○ {}", tx("Paseo is not running there; its agents appear once it is")),
+        Some(s) => println!("✓ {}", tf!("Connected. Agents: %d", s.agents.len())),
+        None if problem == tx("Paseo is not running") => {
+            println!("○ {}", tx("Paseo is not running there; its agents will appear once it is"))
+        }
         None => return failed(&problem),
     }
     let place = FILE.display().to_string();
@@ -535,7 +537,7 @@ pub fn add(ssh: &str, name: &str) -> i32 {
         return 1;
     }
     println!("✓ {}", tf!("Added as '%s' to %s", &name, place));
-    println!("{}", tx("Open whodo to see it. If it is open already, restart it."));
+    println!("{}", tx("Open whodo to see it. If it is already open, restart it."));
     0
 }
 

@@ -1,9 +1,9 @@
 [package]
 name = "whodo"
-version = "1.1.0"
+version = "1.1.1"
 edition = "2024"
 rust-version = "1.89"
-description = "One terminal screen for all your omp and Paseo coding agents: who needs you, who is stuck, what they cost"
+description = "One terminal screen for all your omp and Paseo coding agents: who needs you, who may be stuck, what they cost"
 license = "MIT"
 repository = "https://github.com/ahmetenesdur/whodo"
 readme = "README.md"

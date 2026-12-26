@@ -93,8 +93,11 @@ impl Screen {
             (Key::Char('n' | 'N'), _) => {
                 self.kept.alerts = !self.kept.alerts;
                 self.tasks.push(Task::Save(Choice::Alerts(self.kept.alerts)));
-                let text =
-                    if self.kept.alerts { tx("Notifications on: you will hear when an agent needs you") } else { tx("Notifications off") };
+                let text = if self.kept.alerts {
+                    tx("Notifications on: agents that need you, and urgent warnings")
+                } else {
+                    tx("Notifications off")
+                };
                 self.say(text, true, 1.5);
             }
             _ if self.view.is_none() => {}
@@ -154,7 +157,7 @@ impl Screen {
             let seen = view.is_some_and(|view| self.rows(&view).iter().any(|row| Some(row.id()) == self.selected.as_deref()));
             self.moved = held && seen;
         }
-        self.say(if self.kept.idle { tx("Showing all idle agents") } else { tx("Showing only the latest results") }, true, 1.5);
+        self.say(if self.kept.idle { tx("Showing all idle agents") } else { tx("Older idle agents are hidden") }, true, 1.5);
     }
 
     /// The key that a tap or a turn of the wheel stands for.
@@ -223,7 +226,7 @@ impl Screen {
             return self.say(tx("Select an agent first"), false, 1.5);
         };
         if agent.alone {
-            let text = tx("It runs outside Paseo, so you can only talk to it in its own terminal. Press p to go there");
+            let text = tx("It runs outside Paseo, so you can only reply in its own terminal. Press p to find it");
             return self.say(text, false, 4.0);
         }
         if kind == Kind::Stop && agent.group == Group::Idle {
@@ -239,7 +242,7 @@ impl Screen {
             if request.is_none() {
                 let more = Self::asks_more(&agent);
                 return self.say(
-                    if more { tx("It asks a question. Press p to answer it in Paseo") } else { tx("It is not asking for permission") },
+                    if more { tx("It has a question. Press p to answer it in Paseo") } else { tx("It is not asking for permission") },
                     false,
                     1.5,
                 );
@@ -297,9 +300,9 @@ impl Screen {
         let (yes, no) = (is(&key, tx("y")), is(&key, tx("n")));
         if key == Key::Esc {
             let text = match ask.kind {
-                Kind::Message => tx("Cancelled, nothing was sent"),
-                Kind::Permit => tx("Nothing decided, the agent keeps waiting"),
-                Kind::Stop => tx("Cancelled, the agent keeps working"),
+                Kind::Message => tx("Canceled. Nothing was sent"),
+                Kind::Permit => tx("No decision made. The agent is still waiting"),
+                Kind::Stop => tx("Canceled. The agent keeps working"),
             };
             if ask.kind == Kind::Message {
                 self.draft = Some((whose(&ask.agent), ask.text));

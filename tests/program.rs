@@ -73,7 +73,7 @@ fn options() {
     let file: &Path = &home.0.join(".config/whodo/config.ini");
     assert!(fs::read_to_string(file).unwrap().contains("[machine.server]"));
     fs::write(file, "[lod.x]").unwrap();
-    assert!(text(&home.run(&["--init-config"]).stdout).contains("was not changed"));
+    assert!(text(&home.run(&["--init-config"]).stdout).contains("not changed"));
     let done = home.run(&[]);
     assert!(done.status.code() == Some(2) && text(&done.stderr).contains("[lod.x]"));
     let demo = home.run(&["--demo"]); // no terminal

@@ -103,12 +103,12 @@ fn go_to_rex(block: &str) -> Option<(bool, String)> {
     if switched > 0 {
         return Some((true, tf!("Rex, session %s", Some(str_of(&session, "label")).filter(|l| !l.is_empty()).unwrap_or("?"))));
     }
-    Some((false, tx("Rex. To let p switch its tabs, turn on Remote Control in Rex: Settings, General").into()))
+    Some((false, tx("Rex. To switch to its tab with p, turn on Remote Control in Rex under Settings > General").into()))
 }
 
 /// Bring the terminal of a process to the front: did it work, and where the process is, in words.
 pub fn go_to(pid: i32) -> (bool, String) {
-    find(pid).unwrap_or_else(|| (false, tx("a terminal that is closed").into())) // it has just ended
+    find(pid).unwrap_or_else(|| (false, tx("a terminal that has since closed").into())) // it has just ended
 }
 
 fn find(pid: i32) -> Option<(bool, String)> {
