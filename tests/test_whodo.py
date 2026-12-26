@@ -69,8 +69,8 @@ class States(Files):
         waits = [TASK, said(2400), started("a", "wait", 2400)]
         self.assertEqual(self.state(waits, busy=True), ("waiting", "Waiting for its background job", False))
         self.assertEqual(self.state(waits, subs=["X"])[1], "Waiting for its subagents")
-        self.assertEqual(self.state(waits), ("waiting", "Waiting for news (40 min)", True))
-        self.assertEqual(self.state([TASK, said(360, "stop")]), ("waiting", "Turn over, no job left (6 min)", True))
+        self.assertEqual(self.state(waits), ("waiting", "Waiting for an update (40 min)", True))
+        self.assertEqual(self.state([TASK, said(360, "stop")]), ("waiting", "Turn ended, no jobs running (6 min)", True))
         self.assertEqual(self.state([TASK, said(20, "stop")])[2], False)
 
     def test_silent_model(self):
@@ -109,6 +109,19 @@ class States(Files):
         self.write("s.jsonl", [TASK, said(1, "stop", "Fresh.")])
         session.update()
         self.assertEqual((session.task, session.note, session.turn_over), ("Fix the cart", "Fresh.", True))
+
+    def test_a_last_record_longer_than_the_tail_is_read(self):
+        with mock.patch.object(whodo, "TAIL", 2000):
+            session = whodo.Session(self.write("s.jsonl", [TASK, said(900), "x" * 3000, said(9, text="y" * 9000)]))
+            session.update()
+        self.assertEqual((session.task, session.note), ("Fix the cart", "y" * len(session.note)))
+        self.assertTrue(session.note)
+
+    def test_a_pipe_is_not_waited_for(self):
+        path = os.path.join(self.folder, "pipe.jsonl")
+        os.mkfifo(path)
+        with self.assertRaises(OSError):
+            whodo.Session(path).update()
 
     def test_configured_wait(self):
         process = lambda parent, args, age=5: dict(ppid=parent, args=args, age=age)
@@ -257,6 +270,57 @@ class WithoutPaseo(Files):
         c.guessed["e"] = "Edit", 1
         self.assertFalse(c.told([dict(id="e", tool="Edit", text="")], session)[0]["complete"])
 
+    def test_a_command_from_before_the_request_is_not_the_one_asked_for(self):
+        path = self.write("c.jsonl", [claude("assistant", 30, [dict(type="tool_use", id="a", name="Bash", input=dict(command="sleep 99"))])])
+        session, c = whodo.ClaudeSession(path), whodo.Collector()
+        c.guessed["r"] = "sleep 99", time.monotonic() - 2
+        ask = lambda: c.told([dict(id="r", tool="Bash", text="")], session)[0]["complete"]
+        self.assertTrue(ask())
+        asked = json.dumps([dict(id="r", agentId="p1", name="Bash", description="-")])
+        c.asked_at = time.time() - 40  # nothing was asked then, and the command began after that
+        for answer in ("", "broken", asked):
+            with mock.patch.object(whodo, "run", lambda *cmd: answer):
+                c.questions()
+            self.assertTrue(ask())
+        c.absent, c.asked_at = {}, time.time() - 10  # it ran already while nothing was asked
+        for _ in range(100):
+            with mock.patch.object(whodo, "run", lambda *cmd: asked):
+                c.questions()
+        self.assertFalse(ask())
+        c.absent = {}
+        os.remove(path)
+        self.assertFalse(ask())  # the log cannot be read again
+
+    def test_paseo_is_asked_rarely_its_files_always(self):
+        row, asked, meta = self.paseo("omp"), [], {}
+        self.write("agents/shop/p1.json", [])
+        with mock.patch.object(whodo, "PASEO", self.folder):
+            c = whodo.Collector()
+            c.ask_listing = lambda: asked.append(1) or ([row], "")
+            c.agent_meta = lambda i: meta
+            self.assertEqual(c.listing(), ([row], ""))
+            meta["lastStatus"] = "idle"
+            self.assertEqual((c.listing()[0][0]["status"], len(asked)), ("idle", 1))
+            meta["archivedAt"] = at(1)
+            self.assertEqual((c.listing()[0], len(asked)), ([], 1))
+            self.write("agents/shop/p2.json", [])  # a new agent
+            c.listing()
+            self.assertEqual(len(asked), 2)
+            c.listed_at -= 11
+            c.listing()
+            self.assertEqual(len(asked), 3)
+
+    def test_the_latest_codex_limits_count(self):
+        limits = lambda ago, used, resets=3600: dict(timestamp=at(ago), type="event_msg", payload=dict(type="token_count", rate_limits=dict(
+            primary=dict(used_percent=used, window_minutes=300, resets_at=time.time() + resets))))
+        for one, two, expected in ((limits(9, 80), limits(600, 30), 80), (limits(600, 30), limits(9, 80), 80), (limits(9, 80, -5), limits(600, 30), 0)):
+            for i, record in ((self.ID, one), (self.OTHER, two)):
+                self.write("codex/sessions/2026/01/01/rollout-%s.jsonl" % i, [record])
+            metas = {i: dict(persistence=dict(nativeHandle=i)) for i in (self.ID, self.OTHER)}
+            with mock.patch.object(whodo, "CODEX", self.folder + "/codex"):
+                s = self.look([TASK], ([self.paseo("codex", i) for i in (self.ID, self.OTHER)], ""), metas=metas)
+            self.assertEqual([w["used"] for w in s["limits"][0]["accounts"][0]["windows"]], [expected])
+
     def test_a_session_known_before_its_first_message(self):
         self.assertEqual(self.look([])["agents"], [])
         self.write(self.log, [TASK, said(5)], "a")
@@ -292,6 +356,8 @@ class WithoutPaseo(Files):
         self.assertEqual([a for a in asked if "do" in a], 2 * [["-C", "mac", "do", "session.select", "session_id=S", "window_id=W"]])
 
     def test_passwords_stay_out_of_the_steps(self):
+        self.assertNotIn("hunter22", whodo.job_name("deploy --password hunter22 web"))
+        self.assertNotIn("hunter22", whodo.job_name("deploy --token=hunter22 web"))
         for command, shown in (("curl -H 'Authorization: Bearer abc123def456' x", "curl -H 'Authorization: Bearer •••' x"), ("API_KEY=abcdef123 run", "API_KEY=••• run"),
                                ("gh auth ghp_abcdefghijklmnop123", "gh auth •••"), ("TOKEN=$TOKEN run", "TOKEN=$TOKEN run"), ("npm test tokenizer", "npm test tokenizer")):
             self.assertEqual(whodo.discreet(command), shown)
@@ -322,6 +388,22 @@ class Costs(Files):
         collector.spent([main], "")  # reading again adds nothing
         collector.spent([fork], "")
         self.assertEqual(sum(collector.ledger.hours.values()), 15.25)  # the record both share is counted once
+
+    def test_today_begins_at_midnight_in_every_zone(self):
+        """In Kathmandu a day begins at 18:15 UTC."""
+        c = whodo.Costs(self.write("s.jsonl", []), whodo.Ledger())
+        c.update()
+        day = at(86400)[:10]
+        for i, (clock, usd) in enumerate((("18:14:59", 1), ("18:15:00", 2), ("23:59:59", 4))):
+            c.add(dict(id=str(i), timestamp="%sT%s.5Z" % (day, clock), usage=dict(cost=dict(total=usd))))
+        for wrong in ("9999", "2026-13-01T00:00:00Z", 5, None):
+            c.add(dict(id="x", timestamp=wrong, usage=dict(cost=dict(total=100))))
+        self.assertEqual(sum(usd for when, usd in c.ledger.hours.items() if when >= whodo.quarter(day + "T18:15")), 6)
+        self.assertEqual(sum(c.ledger.by_hour(whodo.quarter(day + "T18:15"))), 6)
+        old = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=3)).strftime("%Y-%m-%dT%H:00")
+        c.ledger.hours[old], c.ledger.seen[old] = 5, {1}
+        c.ledger.roll()
+        self.assertFalse(old in c.ledger.hours or old in c.ledger.seen)
 
     def test_only_open_turns_are_at_work(self):
         self.assertTrue(whodo.at_work(self.write("a.jsonl", [said(5), started("a", "bash", 4)])))
@@ -384,7 +466,9 @@ class Limits(unittest.TestCase):
         self.assertEqual(whodo.notices(look([(5, 1, 1)], [(5, .1, 1)])), [])
         with mock.patch.object(whodo.time, "time", lambda: 1000):
             self.assertEqual(whodo.notices(look([(5, 1, 3)], [(5, .9, 2)])),
-                             [(True, "Claude limit almost used up", "95% of 5 h, some renews in 2 h")])
+                             [(True, "Claude 5 h limit almost used up", "95% used, next reset in 2 h")])
+            both = whodo.news(look([(5, .95, 3), (168, .95, 90)]))
+        self.assertEqual(len(both), 2)  # one does not hide the other
 
     def test_a_missing_omp_is_no_problem(self):
         collector = whodo.Collector()
@@ -467,7 +551,7 @@ class System(unittest.TestCase):
     def test_a_closed_paseo_is_told_from_a_broken_one(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
-        for said, expected in (('{"error": {"code": "DAEMON_NOT_RUNNING"}}', "not running"), ("boom", "does not answer")):
+        for said, expected in (('{"error": {"code": "DAEMON_NOT_RUNNING"}}', "not running"), ("boom", "not responding")):
             with open(folder.name + "/paseo", "w") as f:
                 f.write("#!/bin/sh\necho '%s' >&2\nexit 1\n" % said)
             os.chmod(folder.name + "/paseo", 0o755)
@@ -493,7 +577,7 @@ class Actions(unittest.TestCase):
                   for i, g in (("a", "working"), ("b", "working"), ("c", "idle"))]
         s.view = s.data = dict(agents=agents, others=[])
         s.detail = s.ask = s.draft = s.summary = s.away = None
-        s.help, s.typing, s.answered, s.machines = False, False, set(), {}
+        s.help, s.typing, s.answered, s.machines, s.collector = False, False, set(), {}, types.SimpleNamespace()
         s.groups, s.fresh, s.welcome = {}, {}, False
         s.query, s.selected, s.moved, s.scroll, s.said_until = "", "b", True, 0, 0
         s.kept, s.wake = dict(sort=0, idle=True, alerts=False, last=time.time(), lang=""), threading.Event()
@@ -614,6 +698,30 @@ class Actions(unittest.TestCase):
         self.keys("a")
         self.assertEqual(self.screen.ask["request"]["id"], "req-1")
 
+    def test_a_request_shows_every_character(self):
+        for hidden, shown in (("rm \u202eab", "\\u202e"), ("a\u200bb", "\\u200b"), ("a\ufe0fb", "\\ufe0f"), ("\U0001f5a5", "\\u1f5a5"), ("a\x1b[2J", "\\x1b"), ("a\rb", "\\x0d")):
+            self.assertIn(shown, whodo.visible(hidden))
+            self.assertEqual(whodo.steady(whodo.visible(hidden)), whodo.visible(hidden))
+        self.assertEqual(whodo.visible("çığ 店 é\n🎉"), "çığ 店 é\n🎉")
+
+    def test_drafts_and_answers_belong_to_one_machine(self):
+        one, two = (dict(machine=m, full="same") for m in ("one", "two"))
+        self.assertNotEqual(self.screen.whose(one, "r"), self.screen.whose(two, "r"))
+
+    def test_a_notification_is_sent_once_and_names_no_command(self):
+        agent = dict(id="a", name="Pay", group="needs", doing="Needs your permission", question="rm -r secret", failing=False)
+        s = dict(agents=[agent], others=[], limits=[], mem_free=50, disk_free=50, disk_total=100)
+        self.assertEqual(whodo.news(s), {("a", "Needs your permission"): "Pay: Needs your permission"})
+        full = [whodo.news(dict(s, disk_free=free)).keys() for free in (1.0, .9)]
+        self.assertEqual(full[0], full[1])
+
+    def test_two_windows_keep_each_others_choices(self):
+        for change in (dict(sort=2, last=9e9), dict(alerts=True, last=8e9)):
+            whodo.save_state(change)
+        kept = whodo.load_state()
+        os.remove(whodo.STATE)
+        self.assertEqual((kept["sort"], kept["alerts"], kept["last"]), (2, True, 9e9))
+
     def test_a_question_cannot_be_allowed(self):
         listed = [dict(id="1", agentId="b", name="OMP ask", description="Which database?"),
                   dict(id="2", agentId="b", name="bash", description="Command: a\nb")]
@@ -636,6 +744,11 @@ class Actions(unittest.TestCase):
         self.assertFalse(self.screen.said_well)
         self.keys("m")
         self.assertEqual(self.screen.ask["text"], "hello")
+        self.code = 0
+        self.keys(*" world", "\n")
+        self.later()
+        self.keys("y", "m")
+        self.assertEqual((self.sent[-1][-2], self.screen.ask["text"]), ("--prompt=hello world", ""))
 
     def test_hidden_results_are_counted(self):
         s = self.screen
@@ -809,7 +922,7 @@ class Machines(unittest.TestCase):
                          [("one/0000", "Agent of one", "one"), ("two/0000", "Agent of two", "two")])
         for agent in view["agents"]:  # both have the same id in Paseo, as on a copied server
             screen = whodo.Screen.__new__(whodo.Screen)
-            screen.machines, screen.wake, screen.draft = machines, threading.Event(), None
+            screen.machines, screen.wake, screen.draft, screen.collector = machines, threading.Event(), None, types.SimpleNamespace()
             screen.carry_out(dict(kind="stop", agent=agent))
             self.assertEqual(screen.said_well, agent["machine"] == "one")  # it fails on "two", and that is told
         self.assertEqual(self.calls("stop"), ["one stop 0000-same", "two stop 0000-same"])
@@ -872,7 +985,7 @@ echo '{"reports":[{"provider":"anthropic","limits":[{"window":{"durationMs":1800
             f.write("# mine\n[load.x]\nmatch = a\nname = b")  # no line end
         code, said, text = self.add("me@web.example.com")
         self.assertEqual((code, text), (0, "# mine\n[load.x]\nmatch = a\nname = b\n\n[machine.web]\nssh = me@web.example.com\n"), said)
-        self.assertIn("open agents: 1", said)
+        self.assertIn("Open agents: 1", said)
         self.assertEqual(self.add("me@web.example.com")[::2], (0, text))  # once is enough
         for wrong in (("other", "web"), ("-oProxyCommand=boom",), ("a b",)):
             self.assertEqual(self.add(*wrong)[::2], (2, text))
@@ -885,13 +998,35 @@ echo '{"reports":[{"provider":"anthropic","limits":[{"window":{"durationMs":1800
 
     def test_unchanged_facts_are_sent_once_and_kept(self):
         one = whodo.Machine("one", "one")
-        look = lambda **row: json.dumps(dict(look=dict(cpu=1, others=[], agents=[dict(row, id="a")]))).encode()
-        one.hear(look(cpu=1, name="A", steps=[1]))
-        one.hear(look(cpu=2))
-        self.assertEqual(one.look()[0]["agents"], [dict(id="a", cpu=2, name="A", steps=[1], history=[2])])
+        full = dict.fromkeys(("name", "full", "server", "project", "doing", "question", "note", "task", "asked", "model"), "A")
+        full.update(dict.fromkeys(("mem", "quiet", "context", "subs_total"), 0), group="working", steps=[[None, "bash", "ls"]],
+                    **dict.fromkeys(("failing", "stuck", "found", "new", "alone", "priced"), False), **dict.fromkeys(whodo.NULLABLE + ("pid",)))
+        full.update({key: [] for key in ("jobs", "requests", "tools", "services", "subagents", "shared")})
+        look = lambda *agents: json.dumps(dict(look=dict(cpu=1, disk_free=1, disk_total=2, mem_free=50, today=None, limits=[], off="", omp=True, time="", hourly=[],
+                                                         others=[], agents=agents))).encode()
+        one.hear(look(dict(full, id="a", cpu=1)))
+        one.hear(look(dict(id="a", cpu=2)))
+        self.assertEqual(one.look()[0]["agents"], [dict(full, id="a", cpu=2, history=[2])])
         self.assertEqual(one.look()[0]["agents"][0]["history"], [2, 2])
-        one.hear(json.dumps(dict(look=dict(cpu=1, others=[], agents=[]))).encode())
+        for wrong in (dict(cpu="2"), dict(group="new"), dict(steps=[[1, 2]]), dict(name=None), dict(usd="1")):
+            with self.assertRaises((ValueError, TypeError)):  # another version, or a broken one
+                one.hear(look(dict(full, id="a", cpu=2, **wrong) if "cpu" not in wrong else dict(full, id="a", **wrong)))
+        broken = dict(full, id="b")
+        del broken["failing"]
+        with self.assertRaises(ValueError):
+            whodo.Machine("two", "two").hear(look(broken))
+        one.rows = {}
+        one.hear(look())
         self.assertEqual(one.look()[0]["agents"], [])
+
+    def test_a_silent_connection_is_given_up(self):
+        one = whodo.Machine("one", "one")
+        one.data, one.at, one.problem = dict(agents=[], others=[], cpu=0), 1000, ""
+        one.process, ended = types.SimpleNamespace(terminate=lambda: ended.append(1)), []
+        for now, shown, problem in ((1040, True, False), (1050, True, True), (1100, False, True)):
+            with mock.patch.object(whodo.time, "monotonic", lambda: now):
+                data, said = one.look()
+            self.assertEqual((bool(data), bool(said), bool(ended)), (shown, problem, now == 1100))
 
 
 class Words(unittest.TestCase):

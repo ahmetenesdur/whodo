@@ -1,40 +1,47 @@
 # whodo
 
-**Which of my agents is waiting for me?** One calm terminal screen that answers it.
+**Which of my agents is waiting for me?**
+
+A terminal dashboard for [omp](https://omp.sh) and [Paseo](https://paseo.sh) agents. See who needs you, what everyone is
+doing and what it costs, on one calm screen.
 
 ![whodo listing ten agents, with the details of the selected one beside the list](docs/main.svg)
 
-For agents you run with [omp](https://omp.sh) in your terminals, with [Paseo](https://paseo.sh), or both:
+```sh
+brew install ahmetenesdur/tap/whodo
+```
+
+macOS and Linux, one Python file, no dependencies, nothing to set up. [Other ways to install](#install).
 
 - **Who needs you.** Permission requests, questions and failures come first. Allow or deny a request on the spot, with the
   whole command in front of you.
 - **Who is stuck.** An agent that waits for a running job is told apart from one that waits for nothing.
-- **What came out.** The latest results you have not viewed stay on the list, and `p` takes you to the agent: in the Paseo
-  app, or in its terminal.
+- **What came out.** Results you have not viewed stay on the list, and `p` takes you to the agent: in the Paseo app, or in
+  its terminal.
 - **How far each one is** on its own to-do list, and whether two agents change the same file.
-- **On which machine.** Agents on your servers join the same list, [over SSH](#several-machines).
-- **From your phone.** A narrow terminal gets [its own layout](#on-a-phone).
-- **What each one does**, in plain words: "Running tests", "Waiting for its subagents".
-- **What each one uses.** CPU, memory and dollars, including its subagents and the jobs it started. Dollars are an estimate
-  at API prices; a subscription is billed differently.
-- **What is left of your subscriptions.** One line for all accounts together, and in the overview every account with the
-  time until it renews.
-
-> [!IMPORTANT]
-> whodo works on **macOS** and **Linux**. It reads files that these programs keep for themselves, so an update of one of them
-> can break parts of it until whodo catches up.
+- **What each one uses.** CPU, memory and dollars, including its subagents and the jobs it started.
+- **What is left of your subscriptions,** over all accounts, and when each one resets.
+- **On which machine.** Agents on your servers join the same list, [over SSH](#several-machines), and a phone gets
+  [its own layout](#on-a-phone).
 
 ## What works with what
 
 | | omp in a terminal | omp in Paseo | Claude Code, Codex in Paseo | other agents in Paseo |
 |---|:---:|:---:|:---:|:---:|
 | who needs you, who is done | ✓ | ✓ | ✓ | ✓ |
-| what it does, steps, last words | ✓ | ✓ | ✓ | |
+| what it does, its steps and latest reply | ✓ | ✓ | ✓ | |
 | CPU and memory | ✓ | ✓ | ✓ | |
 | cost | ✓ | ✓ | if Paseo knows it | if Paseo knows it |
 | allow, deny, message, stop | in its terminal | ✓ | ✓ | ✓ |
 
-You need only one of the two, omp or Paseo. Claude Code and Codex outside of Paseo are not listed.
+One of the two is enough. An omp in a terminal can be watched; to answer it, `p` takes you there. Claude Code and Codex
+outside of Paseo are not listed.
+
+Dollars are estimates at API prices; a subscription is billed differently.
+
+> [!NOTE]
+> whodo reads files that these programs keep for themselves, so an update of one of them can break parts of it until whodo
+> catches up. If something looks wrong, [tell me](https://github.com/ahmetenesdur/whodo/issues).
 
 ## Install
 
@@ -61,11 +68,29 @@ chmod +x ~/.local/bin/whodo
 
 `~/.local/bin` has to be on your `PATH`.
 
-Then run `whodo`. There is nothing to set up. To look around without any agents, try the demo with made-up ones:
+Then run `whodo`. It lists
+
+- an omp in a terminal, once you have sent it a first message;
+- the agents in Paseo, if Paseo is running and its `paseo` command is on your `PATH`.
+
+To look around without any agents, try the demo with made-up ones:
 
 ```sh
 git clone https://github.com/ahmetenesdur/whodo && python3 whodo/docs/demo.py
 ```
+
+<details>
+<summary>Update or remove it</summary>
+
+| Installed with | Update | Remove |
+|---|---|---|
+| Homebrew | `brew upgrade whodo` | `brew uninstall whodo` |
+| uv | `uv tool upgrade whodo` | `uv tool uninstall whodo` |
+| single file | run the `curl` line again | `rm ~/.local/bin/whodo` |
+
+Your settings stay in `~/.config/whodo` and `~/.local/state/whodo`; delete them if you no longer want them.
+
+</details>
 
 ## Several machines
 
@@ -93,26 +118,34 @@ Agents that run inside a container on the server are not found yet.
 | Key | |
 |---|---|
 | `↑` `↓` | select an agent |
-| `Enter` | its details: task, last words, steps, jobs, cost |
+| `Enter` | its details: task, latest reply, steps, jobs, cost |
 | `a` | allow or deny what it asks for (in Paseo) |
 | `m` | write it a message (in Paseo) |
 | `x` | stop it (in Paseo) |
-| `p` | go to it, to read all of it or to answer its question: opens the Paseo app, or brings its terminal to the front. The very tab or pane in tmux, Terminal, iTerm2 and Rex (which needs Remote Control turned on in its settings); elsewhere the app, with the name of the terminal |
+| `p` | [go to it](#where-p-takes-you), to read everything or to answer its question |
 | `o` | overview: what happened since you last looked, today's cost by hour, and your subscription limits by account |
 | `/` | search |
 | `s` | change the sorting |
-| `i` | show all idle agents, or only the latest results you have not viewed |
+| `i` | show all idle agents, or only the five latest results you have not viewed |
 | `n` | notifications on or off; a Linux machine without a desktop rings the terminal's bell instead |
 | `l` | English or Turkish |
 | `?` | every key, and what the words and colors mean |
 | `q` | quit |
 
-From 140 columns on, the details of the selected agent stand beside the list.
+In a window at least 140 columns wide and 20 rows high, the details of the selected agent stand beside the list.
+
+### Where `p` takes you
+
+- **An agent in Paseo** opens in the Paseo app on this computer.
+- **An omp in a terminal:** its very tab or pane comes to the front in tmux, Terminal, iTerm2 and
+  [Rex](https://superlogical.com/rex) (turn on Remote Control in its settings). In other terminals on a Mac, the app does. Where neither
+  is possible, whodo tells you which terminal it is.
 
 ## On a phone
 
-In a window under 76 columns, as in a terminal app on a phone, the table turns into cards. Where the app passes taps on,
-tap an agent to open it, tap the keys at the bottom, and swipe to scroll. Everything works with the keyboard too.
+Connect to your computer with a terminal app and run `whodo`. In a window under 76 columns the table turns into cards. If
+the app supports mouse events, tap an agent to open it, tap the keys at the bottom, and swipe to scroll. Everything works
+with the keyboard too.
 
 <img src="docs/phone.svg" alt="The list as cards in a narrow window" width="320">
 
@@ -132,16 +165,21 @@ tap an agent to open it, tap the keys at the bottom, and swipe to scroll. Everyt
 
 Light terminals get [their own colors](docs/light.svg).
 
-## What it touches
+## Privacy and safety
 
-whodo has no telemetry and makes no network connections, except over SSH to machines you add yourself. It reads the local
-session logs of omp, Claude Code and Codex and process information, and asks the `paseo` command for the list of agents.
-Subscription limits come from `omp usage`, which asks your providers with the accounts you gave omp; account names reach
-whodo shortened. Without omp, Codex's own log tells its limits.
+- **No telemetry, no server.** whodo itself connects only to machines you add, over SSH. For your subscription limits it
+  runs `omp usage`, which asks your providers with the accounts you gave omp; account names reach whodo shortened. Without
+  omp, Codex's own log tells its limits.
+- **What it reads:** the local session logs of omp, Claude Code and Codex, process information, and what the `paseo`
+  command says about your agents.
+- **What it shows** can be private: tasks, replies and commands. What looks like a password or a key is masked in lists,
+  steps and notifications, but no such filter is perfect, and a permission request is always shown in full. Look before
+  you share a screenshot or the output of `--json`.
+- **It acts only when you confirm.** Nothing reaches an agent unless you press `a`, `m` or `x` and then confirm. A
+  permission request that does not fit on the screen cannot be allowed before you have scrolled to its end. One that whodo
+  does not know in full, or for sure, cannot be allowed at all, only denied or decided in Paseo.
 
-It acts on an agent only when you press `a`, `m` or `x` **and** then confirm. A permission request that does not fit on the
-screen cannot be allowed before you have scrolled to its end, and one that omp cut short and whodo cannot complete cannot be
-allowed at all.
+Found a hole? See [SECURITY.md](SECURITY.md).
 
 ## Scripts
 
@@ -169,6 +207,17 @@ name = Waiting to run tests
 
 `whodo --help` lists the files and environment variables.
 
+## Questions
+
+**An agent is missing.** An omp shows up after its first message. For Paseo, `paseo ls` has to list the agent in the same
+terminal. Agents inside a container are not found.
+
+**It says "may be stuck", but the agent waits for something real.** whodo saw no running job. If your project has a command
+that waits for its turn, name it in the [configuration](#configuration).
+
+**Is it heavy?** It looks every three seconds and needs a few percent of one processor core, most of it for the system's list
+of processes. When it starts, it reads today's logs once, which takes some seconds if there are many.
+
 ## Development
 
 Everything is in `whodo.py`, with the standard library only.
@@ -178,6 +227,10 @@ python3 -m unittest discover -s tests   # the tests
 python3 docs/demo.py --machines         # the screen with made-up agents on three computers
 python3 docs/screenshot.py              # redraw the screenshots, needs tmux
 ```
+
+Bug reports and ideas are welcome as [issues](https://github.com/ahmetenesdur/whodo/issues). Before a larger change, open
+one first, so that no work is wasted. whodo stays one file without dependencies, and every text on the screen has a Turkish
+twin; the tests check that.
 
 ## License
 

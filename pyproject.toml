@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "whodo"
-description = "Which of my coding agents is waiting for me? A calm terminal screen for omp and Paseo"
+description = "Terminal dashboard for omp and Paseo agents: who needs you, what they do and what they cost"
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
@@ -24,6 +24,8 @@ classifiers = [
 
 [project.urls]
 Repository = "https://github.com/ahmetenesdur/whodo"
+Issues = "https://github.com/ahmetenesdur/whodo/issues"
+Changelog = "https://github.com/ahmetenesdur/whodo/releases"
 
 [project.scripts]
 whodo = "whodo:main"

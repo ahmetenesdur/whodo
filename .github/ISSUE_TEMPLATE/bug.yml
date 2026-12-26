@@ -1,0 +1,29 @@
+name: Something is wrong
+description: whodo shows something false, looks broken or stops
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please do not paste session logs or the output of `whodo --json`: they can contain private commands and texts.
+        Before you attach a screenshot, check what is on it.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: versions
+    attributes:
+      label: Versions
+      description: The output of `whodo --version`, `omp --version` and `paseo --version`, as far as you have them
+    validations:
+      required: true
+  - type: input
+    id: where
+    attributes:
+      label: System and terminal
+      placeholder: macOS 26, iTerm2; or Ubuntu 24.04 over SSH, tmux
+    validations:
+      required: true

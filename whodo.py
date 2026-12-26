@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Live terminal screen of coding agents in omp and Paseo: who does what, on which resources, and who waits for you.
+"""Terminal dashboard for omp and Paseo agents: who needs you, what they do and what they cost.
 
-It only watches, except for what its user confirms by hand: messaging or stopping an agent, and answering its
-permission requests.
+It lists an omp in a terminal once it got its first message, and the agents in Paseo if Paseo is running and its paseo
+command is on your PATH. It only watches, except for what you confirm by hand: messaging or stopping an agent, and
+answering its permission requests.
 
 whodo                               open the screen (q quits, ? explains it); prints a plain list when piped
 whodo --add-machine me@server [NAME]
@@ -21,12 +22,15 @@ Other machines need Python 3.9 or later, and Paseo or omp, but not whodo. To tak
 in config.ini.
 
 Language: English or Turkish, from the system's settings. The l key switches it; WHODO_LANG=en|tr overrides both.
-NO_COLOR=1 turns colors off.
+NO_COLOR=1 turns colors off. PASEO_HOME, CLAUDE_CONFIG_DIR and CODEX_HOME are respected. The window needs at least 32
+columns and 12 rows.
+
+Problems and ideas: https://github.com/ahmetenesdur/whodo/issues
 """
-import collections, configparser, ctypes, curses, datetime, glob, json, locale, os, re, resource, select, shlex, shutil, sqlite3, subprocess, sys, tempfile, termios, textwrap, threading, time, unicodedata, urllib.parse
+import collections, configparser, ctypes, curses, datetime, glob, json, locale, os, re, resource, select, shlex, shutil, signal, sqlite3, stat, subprocess, sys, tempfile, termios, textwrap, threading, time, unicodedata, urllib.parse
 from concurrent.futures import ThreadPoolExecutor, wait
 
-__version__ = "0.9.2"
+__version__ = "0.10.0"
 HOME = os.path.expanduser("~")
 DB = HOME + "/.omp/run/daemon/daemon.db"
 PASEO = os.environ.get("PASEO_HOME") or HOME + "/.paseo"
@@ -70,7 +74,7 @@ TURKISH = {
     "Allowed: ": "İzin verildi: ",
     "Denied: ": "Reddedildi: ",
     "Nothing decided, the agent keeps waiting": "Karar verilmedi, agent bekliyor",
-    "It does not ask for permission": "İzin istemiyor",
+    "It is not asking for permission": "İzin istemiyor",
     "It asks a question. Press p to answer it in Paseo": "Soru soruyor. p ile Paseo'da açıp cevapla",
     "answer in Paseo": "Paseo'da cevapla",
     "open in Paseo": "Paseo'da aç",
@@ -91,7 +95,7 @@ TURKISH = {
     ", now: %s": ", şu an: %s",
     "not known": "bilinmiyor",
     "omp session": "omp oturumu",
-    "It runs without Paseo, so only its own terminal reaches it. Press p to go there": "Paseo dışında çalışıyor, ona yalnızca kendi terminalinden ulaşılır. Gitmek için p",
+    "It runs outside Paseo, so you can only talk to it in its own terminal. Press p to go there": "Paseo dışında çalışıyor, ona yalnızca kendi terminalinden ulaşılır. Gitmek için p",
     "It runs in a terminal on %s": "%s üzerindeki bir terminalde çalışıyor",
     "In front now: %s": "Öne getirildi: %s",
     "It runs in %s": "Çalıştığı yer: %s",
@@ -102,12 +106,15 @@ TURKISH = {
     "a terminal that is closed": "kapanmış bir terminal",
     "Paseo is off, data %s": "Paseo kapalı, bilgi %s",
     "! No answer, data %s": "! Yanıt yok, bilgi %s",
+    "sends something whodo cannot read": "whodo'nun okuyamadığı bir şey gönderiyor",
+    "no news from it, trying again": "haber gelmiyor, yeniden deneniyor",
+    "This terminal (TERM=%s) cannot show the screen: %s. For a plain list: whodo | cat": "Bu terminal (TERM=%s) ekranı gösteremiyor: %s. Düz liste için: whodo | cat",
     "%d needs you": "%d seni bekliyor",
     "%d need you": "%d seni bekliyor",
     "%d working": "%d çalışıyor",
     "%d waiting": "%d bekliyor",
     "%d idle": "%d boşta",
-    "Enter for all of it": "Tamamı için Enter",
+    "Enter for more": "Tamamı için Enter",
     "Welcome. ↑ ↓ choose an agent, Enter looks inside, ? explains the rest.": "Hoş geldin. ↑ ↓ agent seçer, Enter içine bakar, ? gerisini anlatır.",
     "LOOK AROUND": "BAKMAK İÇİN",
     "ACT ON AN AGENT": "AGENT'A BİR ŞEY YAPMAK İÇİN",
@@ -157,15 +164,15 @@ TURKISH = {
     "Working": "Çalışıyor",
     "Needs your permission": "Senden izin bekliyor",
     "Failed and stopped": "Hata verdi ve durdu",
-    "Done, a job still runs": "Bitti, arka planda işi sürüyor",
+    "Done, a job is still running": "Bitti, arka planda işi sürüyor",
     "Done, not viewed (%s)": "Bitti, bakılmadı (%s)",
     "Idle (%s)": "Boşta (%s)",
     "Status: ": "Durumu: ",
     "Problem in %s": "%s dosyasında sorun var",
     "[%s]: sections are called [load.something], [wait.something] or [machine.something]": "[%s]: bölüm adları [load.birsey], [wait.birsey] ya da [machine.birsey] olmalı",
-    "[%s]: unknown setting '%s'; possible are %s": "[%s]: '%s' diye bir ayar yok; olabilecekler: %s",
+    "[%s]: unknown setting '%s'; valid ones are %s": "[%s]: '%s' diye bir ayar yok; olabilecekler: %s",
     "[%s]: '%s' is missing": "[%s]: '%s' eksik",
-    "Already there, left as it is: %s": "Zaten var, dokunulmadı: %s",
+    "It exists already and was not changed: %s": "Zaten var, dokunulmadı: %s",
     "Written: %s": "Yazıldı: %s",
     "Could not write %s: %s": "%s yazılamadı: %s",
     "Checking code for errors": "Kodu hatalara karşı denetliyor",
@@ -173,22 +180,22 @@ TURKISH = {
     "Waiting for its subagents": "Alt agent'larının işini bekliyor",
     "Its background job is running": "Arka planda işi sürüyor",
     "Waiting for its background job": "Arka plandaki işini bekliyor",
-    "Waiting for news (%s)": "Haber bekliyor (%s)",
-    "Turn over, no job left (%s)": "Turunu bitirdi, işi yok (%s)",
+    "Waiting for an update (%s)": "Haber bekliyor (%s)",
+    "Turn ended, no jobs running (%s)": "Turunu bitirdi, işi yok (%s)",
     "No answer from the model (%s)": "Modelden cevap gelmiyor (%s)",
     "Thinking": "Düşünüyor",
-    "Working, details unreadable": "Çalışıyor, ayrıntısı okunamadı",
+    "Working, details unavailable": "Çalışıyor, ayrıntısı okunamadı",
     " (app)": " (uygulama)",
     "iPhone simulator": "iPhone simülatörü",
     "macOS file indexing (Spotlight)": "macOS dosya arama dizini (Spotlight)",
     "omp (other sessions)": "omp (diğer oturumlar)",
-    "Node jobs without an owner": "Sahibi bulunamayan Node işleri",
-    "Failing again and again": "Arka arkaya hata alıyor",
+    "Node processes nobody here started": "Sahibi bulunamayan Node işleri",
+    "Failing repeatedly": "Arka arkaya hata alıyor",
     "Memory is low": "Bellek azaldı",
     "The computer may slow down": "Bilgisayar yavaşlayabilir",
     "Disk space is low": "Diskte yer azaldı",
     "%.0f GB left": "%.0f GB kaldı",
-    "Loads the computer most, %.0f%%": "Bilgisayarı en çok bu yoruyor, %%%.0f",
+    "Highest load, %.0f%%": "Bilgisayarı en çok bu yoruyor, %%%.0f",
     "Silent for %s, may be stuck": "%s sessiz, takılmış olabilir",
     "NEEDS YOU": "SENİ BEKLİYOR",
     "WORKING": "ÇALIŞIYOR",
@@ -205,7 +212,7 @@ TURKISH = {
     "Show all idle agents, or only the latest results you have not viewed": "Boştaki agent'ların hepsini veya yalnızca bakmadığın son sonuçları göster",
     "Write to the selected agent. Does not interrupt its work; asks before sending.": "Seçili agent'a mesaj yaz. Çalışmasını kesmez; göndermeden önce sorar.",
     "Stop the selected agent; asks first. It is not deleted, a message resumes it.": "Seçili agent'ın işini durdur; önce sorar. Agent silinmez, mesajla devam eder.",
-    "Overview: who finished and who got stuck since you last looked, meaning the last key you pressed here.": "Özet: son bakışından beri kim bitirdi, kim takıldı. Bakış, burada bastığın son tuştur.",
+    "Overview: who finished while you were away or in the last hour, who may be stuck, today's cost and your limits": "Özet: sen yokken veya son bir saatte kim bitirdi, kim takılmış olabilir, bugünkü harcama ve limitlerin",
     "Send a notification when an agent needs you (on, off)": "Biri seni beklerse bildirim gönder (aç, kapat)",
     "Refresh now": "Hemen yenile",
     "One step back; closes the program on the main screen. Agents keep working.": "Bir adım geri; ana ekranda programı kapatır. Agent'lar çalışmaya devam eder.",
@@ -227,13 +234,13 @@ TURKISH = {
     "Cost": "Harcama",
     "Since the session began, subagents included. An estimate at API prices; a subscription is billed differently.": "Oturumun başından beri, alt agent'larıyla birlikte. API fiyatıyla yaklaşıktır; abonelikte fatura farklıdır.",
     "Today": "Bugün",
-    "Cost of every omp session of a computer since midnight, archived and closed ones included": "Bilgisayardaki bütün omp oturumlarının gece yarısından beri harcaması; arşivlediklerin ve kapattıkların dahil",
+    "Estimated cost of every omp session on a computer since midnight, archived and closed ones included": "Bilgisayardaki bütün omp oturumlarının gece yarısından beri harcaması; arşivlediklerin ve kapattıkların dahil",
     "macOS makes new files searchable. Grows when agents write many files, and ends by itself.": "macOS yeni dosyaları aranabilir yapıyor. Agent'lar çok dosya yazınca artar, kendiliğinden biter.",
     "The system's own work.": "Sistemin kendi işleri.",
     "Everything too small to list alone, and the system kernel's own work.": "Tek tek küçük olan her şey ve sistem çekirdeğinin kendi işi.",
     "omp sessions opened in a terminal, outside Paseo.": "Paseo dışında, terminalde açılmış omp oturumları.",
     "Neither Paseo nor omp was found. Install one of them, then press r to try again.": "Paseo da omp de bulunamadı. Birini kur, sonra r ile yeniden dene.",
-    "Paseo does not answer. Trying again by itself.": "Paseo yanıt vermiyor. Kendiliğinden yeniden deneniyor.",
+    "Paseo is not responding. Retrying automatically.": "Paseo yanıt vermiyor. Kendiliğinden yeniden deneniyor.",
     "Paseo is not running": "Paseo kapalı",
     "Open the Paseo app, or run: paseo start": "Paseo uygulamasını aç veya şunu çalıştır: paseo start",
     "Your agents appear here as soon as it is up.": "Açılınca agent'ların burada kendiliğinden görünür.",
@@ -252,7 +259,7 @@ TURKISH = {
     "Connecting to %s…": "%s adresine bağlanılıyor…",
     "Not added. %s: %s": "Eklenmedi. %s: %s",
     "SSH works without a password": "SSH şifresiz çalışıyor",
-    "whodo can look there, open agents: %d": "whodo oraya bakabiliyor, açık agent: %d",
+    "Connected. Open agents: %d": "whodo oraya bakabiliyor, açık agent: %d",
     "Paseo is not running there; its agents appear once it is": "Orada Paseo kapalı; açılınca agent'ları görünür",
     "Added as '%s' to %s": "'%s' adıyla eklendi: %s",
     "Open whodo to see it. If it is open already, restart it.": "Görmek için whodo'yu aç. Zaten açıksa kapatıp yeniden aç.",
@@ -265,7 +272,7 @@ TURKISH = {
     "%.0f%%": "%%%.0f",
     "MY AGENTS": "AGENT'LARIM",
     "Neither Paseo nor omp was found. Install one of them first.": "Paseo da omp de bulunamadı. Önce birini kur.",
-    "! Paseo does not answer, data is from %s": "! Paseo yanıt vermiyor, bilgiler %s kalma",
+    "! Paseo is not responding, data is from %s": "! Paseo yanıt vermiyor, bilgiler %s kalma",
     "notifications on": "bildirim açık",
     "very busy": "çok yoğun",
     "busy": "yoğun",
@@ -299,7 +306,7 @@ TURKISH = {
     "message": "mesaj yaz",
     "stop": "durdur",
     "Asks for": "İstediği",
-    "Last said": "Son sözü",
+    "Reply": "Cevabı",
     "Task": "Görevi",
     "↓ PgDn, %d more": "↓ PgDn, %d satır daha",
     "↑ PgUp for more": "↑ PgUp ile yukarı",
@@ -321,8 +328,8 @@ TURKISH = {
     "Open services": "Açık servisi",
     "Paseo ID": "Paseo no",
     "TASK": "GÖREVİ",
-    "LATEST MESSAGE TO IT": "SON GELEN MESAJ",
-    "LAST SAID": "SON SÖZÜ",
+    "LATEST PROMPT": "SON GELEN MESAJ",
+    "LATEST REPLY": "SON CEVABI",
     "RUNNING JOBS": "ÇALIŞAN İŞLERİ",
     "INSIDE": "İÇİNDEKİLER",
     "time, load, memory": "süre, yük, bellek",
@@ -335,9 +342,9 @@ TURKISH = {
     "▲ NEEDS YOU": "▲ SENİ BEKLİYOR",
     "! MAY BE STUCK": "! TAKILMIŞ OLABİLİR",
     "○ FINISHED": "○ BİTİRENLER",
-    "Left no last words": "Son bir söz bırakmadı",
+    "No final message": "Son bir söz bırakmadı",
     "No agent finished or got stuck in this time.": "Bu sürede biten ya da takılan agent yok.",
-    "Its current work is cut off. The agent is not deleted; a message resumes it.": "Şu anki işi yarıda kalır. Agent silinmez; mesaj yazarsan devam eder.",
+    "Its current work is interrupted. The agent is kept, and a message resumes it.": "Şu anki işi yarıda kalır. Agent silinmez; mesaj yazarsan devam eder.",
     "Idle, your message starts it again": "Boşta, mesajınla yeniden başlar",
     "Does not interrupt its work": "Çalışmasını kesmez, araya alır",
     "STOP: ": "DURDUR: ",
@@ -358,13 +365,13 @@ TURKISH = {
     ", %d not viewed": ", %d bakılmadı",
     ", i to show": ", b ile göster",
     "LIMITS": "LİMİTLER",
-    "used, and time until it renews": "dolan kısım ve yenilenmesine kalan süre",
+    "used, and time until reset": "dolan kısım ve sıfırlanmasına kalan süre",
     "%d accounts": "%d hesap",
-    "used, renews in": "dolan, yenilenmesi",
+    "used, resets in": "dolan, sıfırlanması",
     "%dh": "%dsa",
     "%dd": "%dgn",
     "%s limit almost used up": "%s limiti dolmak üzere",
-    "%s of %s, some renews in %s": "%s, süre %s; ilk yenilenme %s sonra",
+    "%s used, next reset in %s": "%s doldu, ilk sıfırlanma %s sonra",
     "How much of your subscriptions is used, all accounts of a provider together: of 5 hours and of 7 days. Each account is in the overview (o).":
         "Aboneliklerinin ne kadarı doldu; bir sağlayıcıdaki bütün hesapların ortalaması, 5 saatlik ve 7 günlük. Hesap hesap görmek için özet (o).",
     "Needs at least 32×12": "En az 32×12 gerekli",
@@ -392,7 +399,7 @@ TURKISH = {
     "Showing only the latest results": "Yalnızca son sonuçlar gösteriliyor",
     "URGENT": "ACİL",
     "Note": "Not",
-    "Paseo does not answer.": "Paseo yanıt vermiyor.",
+    "Paseo is not responding.": "Paseo yanıt vermiyor.",
 }
 
 
@@ -521,7 +528,7 @@ def read_config(text=None):
         values = {key: value.strip() for key, value in parser[section].items()}
         for key in values:
             if key not in KEYS[kind]:
-                raise ConfigError(tx("[%s]: unknown setting '%s'; possible are %s") % (section, key, ", ".join(KEYS[kind])))
+                raise ConfigError(tx("[%s]: unknown setting '%s'; valid ones are %s") % (section, key, ", ".join(KEYS[kind])))
         for key in ("ssh",) if kind == "machine" else ("match", "name"):
             if not values.get(key):
                 raise ConfigError(tx("[%s]: '%s' is missing") % (section, key))
@@ -549,7 +556,7 @@ def write_example():
         with open(CONFIG, "x", encoding="utf-8") as f:
             f.write(EXAMPLE)
     except FileExistsError:
-        print(tx("Already there, left as it is: %s") % CONFIG)
+        print(tx("It exists already and was not changed: %s") % CONFIG)
     except OSError as e:
         print(tx("Could not write %s: %s") % (CONFIG, e.strerror), file=sys.stderr)
         return 1
@@ -561,7 +568,7 @@ def write_example():
 # ---------------------------------------------------------------- collecting
 
 def run(*cmd):
-    return subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+    return subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                           timeout=40).stdout.decode("utf-8", "replace")
 
 
@@ -840,14 +847,28 @@ def words_of(message):
     return texts[-1][:900] if texts else ""
 
 
+STAMP = re.compile(r"\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])T([01]\d|2[0-3]):[0-5]\d:[0-5]\d")
+LINE_LIMIT = 50_000_000  # bytes; a longer record is not one of these programs'
+
+
+def stamp(d, key="timestamp"):
+    """The time a record carries, if it is one."""
+    at = d.get(key)
+    return at if isinstance(at, str) and STAMP.match(at) else None
+
+
 class Log:
     """A growing .jsonl file, read forward: each update hands add() only the lines written since the last."""
 
     def __init__(self, path):
         self.path, self.inode, self.offset = path, None, 0
+        self.used = time.monotonic()  # when somebody asked for it last
 
     def update(self):
+        self.used = time.monotonic()
         st = os.stat(self.path)
+        if not stat.S_ISREG(st.st_mode):  # a pipe would never end
+            raise OSError("not a file")
         if st.st_ino != self.inode or st.st_size < self.offset:
             self.inode, self.offset = st.st_ino, 0
             self.reset(st.st_size)
@@ -855,8 +876,11 @@ class Log:
             return
         with open(self.path, "rb") as f:
             f.seek(self.offset)
-            for line in f:
+            for line in iter(lambda: f.readline(LINE_LIMIT), b""):
                 if not line.endswith(b"\n"):
+                    if len(line) == LINE_LIMIT:
+                        self.offset += len(line)
+                        continue
                     break
                 self.offset += len(line)
                 if self.wants(line):
@@ -866,21 +890,42 @@ class Log:
                         continue
 
 
+def quarter(at):
+    """The quarter of an hour of a UTC time, as text that sorts. Every time zone's midnight begins one."""
+    return "%s%02d" % (at[:14], int(at[14:16]) // 15 * 15)
+
+
 class Ledger:
-    """What every session together spent, by UTC hour, since the day before this program started."""
+    """What every session together spent, by quarter of an hour, for the last two days."""
 
     def __init__(self):
-        start = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=1)
-        self.since, self.hours, self.seen = start.strftime("%Y-%m-%dT%H"), collections.Counter(), set()
+        self.hours, self.seen = collections.Counter(), collections.defaultdict(set)
+        self.roll()
 
-    def add(self, key, hour, usd):
-        if hour >= self.since and key not in self.seen:  # a forked session repeats its parent's records
-            self.seen.add(key)
-            self.hours[hour] += usd
+    def roll(self):
+        """Forget what is over."""
+        start = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=2)
+        self.since = quarter(start.strftime("%Y-%m-%dT%H:%M"))
+        for kept in (self.hours, self.seen):
+            for old in [at for at in kept if at < self.since]:
+                del kept[old]
+
+    def add(self, key, at, usd):
+        if at >= self.since and key not in self.seen[at]:  # a forked session repeats its parent's records
+            self.seen[at].add(key)
+            self.hours[at] += usd
+
+    def by_hour(self, since):
+        """24 sums, by the hour on the user's clock."""
+        out = [0.0] * 24
+        for at, usd in list(self.hours.items()):
+            if at >= since:
+                out[moment(at + ":00").astimezone().hour] += usd
+        return out
 
 
 class Costs(Log):
-    """What a session spent, by UTC hour."""
+    """What a session spent, by quarter of an hour."""
 
     def __init__(self, path, ledger):
         super().__init__(path)
@@ -895,9 +940,10 @@ class Costs(Log):
     def add(self, d):
         # Side calls (type model_usage) carry their usage at the top level.
         usage = (d.get("message") or {}).get("usage") or d.get("usage") or {}
-        when, usd = d.get("timestamp") or "", (usage.get("cost") or {}).get("total") or 0
-        self.hours[when[:13]] += usd
-        self.ledger.add((d.get("id"), when), when[:13], usd)
+        when, usd = stamp(d), (usage.get("cost") or {}).get("total") or 0
+        if when:
+            self.hours[quarter(when)] += usd
+            self.ledger.add((d.get("id"), when), quarter(when), usd)
 
 
 SECRET = re.compile(r"""(?ix)( (?:token|secret|passw(?:or)?d|api[_-]?key|access[_-]?key|authorization) ["']? \s* [=:]\s* ["']? (?:bearer\s+|basic\s+)?
@@ -942,19 +988,26 @@ class Session(Log):
         self.approvals = set()  # tool calls that wait for the user's permission
         self.plan = None  # see plan_of()
         self.edits, self.touching = {}, {}  # file -> when it was changed; tool call -> the files it is about to change
-        self.usd, self.limits = None, []  # where the log itself tells them
+        self.usd, self.limits, self.limits_at = None, [], None  # where the log itself tells them
         self.error = ""  # why the model's last answer failed
         with open(self.path, "rb") as f:
-            for line in f:
+            for line in iter(lambda: f.readline(LINE_LIMIT), b""):
+                if f.tell() > LINE_LIMIT:
+                    break
                 try:
                     self.task = self.opening(line) or ""
                 except (ValueError, TypeError, AttributeError, KeyError):
                     continue
                 if self.task:
                     break
-            if size > TAIL:
-                f.seek(size - TAIL)
-                self.offset = size - TAIL + len(f.readline())
+            back = TAIL
+            while size > back:  # begin with a whole record, and with at least one: the last may be longer than the tail
+                f.seek(size - back)
+                skipped = len(f.readline(back))
+                if skipped < back:
+                    self.offset = size - back + skipped
+                    break
+                back *= 4
 
     def wants(self, line):
         return True
@@ -983,13 +1036,13 @@ class Session(Log):
             self.edits[os.path.join(self.cwd, os.path.expanduser(path))] = when
 
     def add(self, d):
-        self.when = d.get("timestamp") or self.when
+        self.when = stamp(d) or self.when
         self.about(d)
         kind, data = d.get("customType"), d.get("data") or {}
         if kind == "tool_execution_start":
             a = data.get("args") or {}
             detail = a.get("i") or a.get("title") or a.get("command") or a.get("path") or ""
-            step = (d.get("timestamp"), data.get("toolName") or "", discreet(" ".join(str(detail).split())[:400]))
+            step = (stamp(d), data.get("toolName") or "", discreet(" ".join(str(detail).split())[:400]))
             self.steps.append(step)
             self.running[data.get("toolCallId")] = step
         elif kind == "tool_approval_requested":
@@ -1046,7 +1099,7 @@ class ClaudeSession(Session):
     def add(self, d):
         if d.get("isSidechain"):
             return
-        self.when = d.get("timestamp") or self.when
+        self.when = stamp(d) or self.when
         self.cwd = d.get("cwd") or self.cwd
         self.usd = d.get("totalCostUSD") or self.usd
         msg = d.get("message") or {}
@@ -1112,7 +1165,7 @@ class CodexSession(Session):
         self.steps.append((self.when, tool, discreet(" ".join(str(detail).split())[:400])))
 
     def add(self, d):
-        self.when = d.get("timestamp") or self.when
+        self.when = stamp(d) or self.when
         p = d.get("payload") or {}
         kind = p.get("type")
         if d.get("type") == "turn_context":
@@ -1131,6 +1184,7 @@ class CodexSession(Session):
                        for w in (limits.get("primary"), limits.get("secondary"))
                        if w and w.get("window_minutes") and isinstance(w.get("used_percent"), (int, float))]
             if windows and limits.get("limit_id") in (None, "codex"):
+                self.limits_at = self.when
                 self.limits = [dict(name="Codex", accounts=[dict(name="", plan=str(limits.get("plan_type") or ""), windows=windows)])]
         elif kind == "item_completed":
             self.item(p.get("item") or {})
@@ -1247,7 +1301,8 @@ def child_logs(base):
 def at_work(path):
     """True while a subagent's turn is open: its log does not end with a final answer or an exit."""
     try:
-        if time.time() - os.path.getmtime(path) > 1800:
+        st = os.stat(path)
+        if time.time() - st.st_mtime > 1800 or not stat.S_ISREG(st.st_mode):
             return False
         with open(path, "rb") as f:
             f.seek(max(0, os.path.getsize(path) - 65536))
@@ -1324,6 +1379,9 @@ class Collector:
     def __init__(self):
         self.pool = ThreadPoolExecutor(3)
         self.limits, self.asking, self.asked = [], None, 0  # subscriptions, the running question about them, when it began
+        self.listed, self.listed_at, self.known_files = ([], ""), None, set()  # see listing()
+        self.alive = {}  # key of self.history -> when it was needed last
+        self.asked_at, self.absent = 0, {}  # when Paseo last told all requests; request -> when it surely was not there yet
         self.meta, self.sessions, self.costs = {}, {}, {}
         self.history = collections.defaultdict(lambda: collections.deque(maxlen=240))
         self.owners, self.known, self.owners_at = {}, set(), 0
@@ -1378,9 +1436,33 @@ class Collector:
         return self.owners
 
     def listing(self):
-        """(Paseo's agents, why there are none: "", "closed" or "missing")."""
+        """(Paseo's agents, why there are none: "", "closed" or "missing"). The paseo command costs a third of a second
+        of processor time, so in between, its files tell what each agent does and whether there is a new one."""
+        files = set()
+        for folder in glob.glob(glob.escape(PASEO) + "/agents/*/"):
+            try:
+                files.update(os.listdir(folder))
+            except OSError:
+                pass
+        if self.listed_at is None or files - self.known_files or time.monotonic() - self.listed_at > (4 if self.listed[1] else 10):
+            self.listed_at, self.known_files = time.monotonic(), files  # first: a wish to look again may come meanwhile
+            try:
+                self.listed = self.ask_listing()
+            except Exception:
+                self.listed_at = None
+                raise
+            return self.listed
+        rows = []
+        for a in self.listed[0]:
+            meta = self.agent_meta(a["id"])
+            status = meta.get("lastStatus") or a["status"]
+            if status != "closed" and not meta.get("archivedAt"):
+                rows.append(dict(a, status=status))
+        return rows, self.listed[1]
+
+    def ask_listing(self):
         try:
-            done = subprocess.run(["paseo", "ls", "--json"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=40)
+            done = subprocess.run(["paseo", "ls", "--json"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=40)
         except FileNotFoundError:
             return [], "missing"
         if done.returncode:
@@ -1405,6 +1487,7 @@ class Collector:
                 return None, []
         s = self.log(kind, self.sessions, path)
         if not s:
+            self.paths.pop(handle, None)  # it may have moved
             return None, []
         return s, child_logs(path[:-6] + ("/subagents" if kind is ClaudeSession else ""))
 
@@ -1442,24 +1525,46 @@ class Collector:
         return s
 
     def spent(self, paths, since):
-        """(all, since that UTC hour) in dollars."""
+        """(all, since that quarter of an hour) in dollars."""
         logs = [c for c in (self.log(lambda p: Costs(p, self.ledger), self.costs, p) for p in paths) if c]
         return (sum(sum(c.hours.values()) for c in logs),
                 sum(usd for c in logs for hour, usd in c.hours.items() if hour >= since))
 
     def spent_by_all(self, midnight, since):
-        """Dollars of every omp session on this computer since that UTC hour; once a minute it also reads the unlisted ones."""
+        """Dollars of every omp session on this computer since then; once a minute it also reads the unlisted ones."""
         if self.scanned is None or time.monotonic() - self.scanned > 60:
             self.scanned = time.monotonic()
             for folder in glob.glob(HOME + "/.omp/agent/sessions/*/") + glob.glob(HOME + "/.omp/profiles/*/agent/sessions/*/"):
                 try:
-                    paths = [e.path for e in os.scandir(folder)
-                             if e.name.endswith(".jsonl") and e.stat().st_mtime >= midnight]
+                    paths = []
+                    for e in os.scandir(folder):
+                        if e.name.endswith(".jsonl") and e.stat().st_mtime >= midnight:
+                            paths += [e.path] + child_logs(e.path[:-6])
+                        elif e.is_dir() and e.stat().st_mtime >= midnight - 172800:  # a subagent may work on while its parent rests
+                            paths += [p for p in child_logs(e.path) if os.path.getmtime(p) >= midnight]
                 except OSError:  # removed while looking
                     continue
-                for path in paths:
-                    self.spent([path] + child_logs(path[:-6]), since)
+                self.spent(dict.fromkeys(paths), since)
+            self.tidy_up()
         return sum(usd for hour, usd in self.ledger.hours.items() if hour >= since)
+
+    def tidy_up(self):
+        """Forget what nobody asked for in a while, so that weeks of running do not add up."""
+        now = time.monotonic()
+        self.ledger.roll()
+        for kept in (self.sessions, self.costs):
+            for path in [path for path, log in kept.items() if now - log.used > 900]:
+                del kept[path]
+        for key in [key for key in self.history if now - self.alive.setdefault(key, now) > 900]:
+            del self.history[key], self.alive[key]
+        for request in [r for r, (_, since) in self.guessed.items() if now - since > 86400]:
+            del self.guessed[request]
+
+    def past(self, key, value):
+        """The latest loads of an agent or another program, with this one."""
+        self.alive[key] = time.monotonic()
+        self.history[key].append(value)
+        return list(self.history[key])
 
     def ask_limits(self):
         """Keep self.limits fresh without waiting for it. omp answers from its own cache and asks the providers rarely."""
@@ -1478,12 +1583,14 @@ class Collector:
     def told(self, asks, session):
         """Fill in the texts of an agent's requests. One that Paseo names only by its tool may be allowed here if it is
         the only one, and if the log, read again after Paseo was asked, points to the same single command for a while:
-        a call that is not written down yet must not be mistaken for one that already runs."""
+        a call that is not written down yet must not be mistaken for one that already runs. One that ran before, while
+        nothing was asked, is not the one either."""
+        read = bool(session)
         if any(not ask["text"] for ask in asks) and session:
             try:
                 session.update()
             except OSError:
-                pass
+                read = False
         for ask in asks:
             if ask["text"]:
                 ask["text"], ask["complete"] = uncut(ask["text"], session.commands.values() if session else ())
@@ -1493,16 +1600,20 @@ class Collector:
             if before != ask["text"]:
                 since = time.monotonic()
                 self.guessed[ask["id"]] = ask["text"], since
-            ask["complete"] = single and len(asks) == 1 and time.monotonic() - since >= 1.5
+            began = [step[0] for step in session.running.values() if step[1] == CLAUDE_TOOLS.get(ask["tool"], ask["tool"])] if single else []
+            ask["complete"] = (read and single and len(asks) == 1 and time.monotonic() - since >= 1.5
+                               and bool(began[0]) and moment(began[0]).timestamp() > self.absent.get(ask["id"], 0) - 2)
         return asks
 
     def questions(self):
         """agent id -> what it asks the user, in Paseo's words: a list of dict(id, tool, text), oldest first."""
-        found = collections.defaultdict(list)
+        found, asked = collections.defaultdict(list), time.time()
         try:
-            for p in json.loads(run("paseo", "permit", "ls", "--json") or "[]"):
+            for p in json.loads(run("paseo", "permit", "ls", "--json")):
                 text = re.sub(r"^Command: ", "", str(p.get("description") or ""))
                 found[p["agentId"]].append(dict(id=p["id"], tool=str(p.get("name") or ""), text="" if text == "-" else text))
+            self.absent = {r["id"]: self.absent.get(r["id"], self.asked_at) for asks in found.values() for r in asks}
+            self.asked_at = asked
         except (ValueError, KeyError, TypeError, AttributeError, subprocess.TimeoutExpired):  # the state still shows without the words
             pass
         self.questions_at, self.questions_known = time.monotonic(), found
@@ -1521,8 +1632,8 @@ class Collector:
         if off and not rows and (off == "closed" or not omp):
             raise Closed() if off == "closed" else FileNotFoundError("paseo, omp")
         server = server_id()
-        midnight = datetime.datetime.now().replace(hour=0, minute=0, second=0).astimezone(datetime.timezone.utc)
-        today = midnight.strftime("%Y-%m-%dT%H")
+        midnight = datetime.datetime.now().replace(hour=0, minute=0, second=0, microsecond=0).astimezone(datetime.timezone.utc)
+        today = quarter(midnight.strftime("%Y-%m-%dT%H:%M"))
         taken, agents, questions, edits, limits = set(), [], None, collections.defaultdict(dict), []
         for a in rows:
             alone = "pid" in a  # an omp without Paseo
@@ -1546,10 +1657,9 @@ class Collector:
             cpu = sum(procs[p]["cpu"] for p in own) / CORES
             tools = [n for n, _ in use.most_common(3)]
             # Without a readable log Paseo still knows when a finished agent was last at work.
-            when = s.when if s else meta.get("lastActivityAt") if a["status"] == "idle" else None
+            when = s.when if s else stamp(meta, "lastActivityAt") if a["status"] == "idle" else None
             quiet = seconds_since(when) if s or when else 0
-            history = self.history[a["id"]]
-            history.append(cpu)
+            history = self.past(a["id"], cpu)
             attention, status = meta.get("attentionReason") if meta.get("requiresAttention") else None, a["status"]
             if alone and s.turn_over and not subs:  # its prompt is free again
                 attention, status = "reply", "idle"
@@ -1570,7 +1680,8 @@ class Collector:
             elif self.costed:
                 (usd, day), (subs_usd, subs_day) = self.spent([s.path], today), self.spent(children, today)
                 usd, day = usd + subs_usd, day + subs_day
-            limits = s.limits if s and s.limits else limits
+            if s and s.limits and (not limits or (s.limits_at or "") > limits[0]):
+                limits = [s.limits_at or "", s.limits]
             if group == "needs" and questions is None and not alone:
                 questions = self.questions()
             asks = [dict(ask) for ask in (questions or {}).get(a["id"], [])]  # copies: the answer may be used again next round
@@ -1578,17 +1689,18 @@ class Collector:
                 asks = [dict(id="", tool="", text=s.commands[c]) for c in s.approvals if s.commands.get(c)]
             asks = self.told(asks, s)
             project, name = title(a["name"], (a.get("labels") or {}).get("project") or os.path.basename(a["cwd"]))
+            name = discreet(name)  # it may be the first words of a message
             agents.append(dict(
                 id=a["shortId"], full=a["id"], server=server, alone=alone, pid=pid, name=name, project=project, group=group, doing=text, stuck=stuck,
                 new=group == "idle" and attention == "finished",  # its result was not opened in Paseo yet
-                question=" ".join(asks[0]["text"].split()) + (" (+%d)" % (len(asks) - 1) if len(asks) > 1 else "") if asks else "",
+                question=discreet(" ".join(asks[0]["text"].split())) + (" (+%d)" % (len(asks) - 1) if len(asks) > 1 else "") if asks else "",
                 # A question ("OMP ask", "AskUserQuestion") wants more than yes or no.
                 requests=[] if alone else [r for r in asks if not re.search(r"(?i)\bask", r["tool"])], ended=when,
                 failing=status == "running" and bool(s) and sum(s.failed) >= 3, plan=s.plan if s else None,
                 priced=usd is not None or type(s) is Session,
                 jobs=jobs(own, procs), task=s.task if s else "", asked=s.asked if s else "",
                 model=a["provider"].split("/")[-1], thinking=a["thinking"], found=bool(pid), cpu=cpu,
-                history=list(history), mem=sum(procs[p]["mem"] for p in own), tools=tools,
+                history=history, mem=sum(procs[p]["mem"] for p in own), tools=tools,
                 services=[l for l, _ in svc], steps=list(s.steps) if s else [], note=(s.error or s.note) if s else "",
                 quiet=quiet, context=s.context if s else 0, usd=usd, today=day, subs_usd=subs_usd, subagents=subs,
                 subs_total=len(children)))
@@ -1610,21 +1722,21 @@ class Collector:
         if small >= 1:
             others.append(self.other(tx("Kernel and small jobs"), small,
                                      [p for n in rest if n not in big for p in rest[n]], procs))
-        self.history["total"].append(total)
-        return dict(time=time.strftime("%H:%M:%S"), cpu=total, history=list(self.history["total"]), limits=self.ask_limits() or limits,
+        if limits:  # Codex wrote them down when it was used last; what has been reset since is free again
+            limits = [dict(p, accounts=[dict(a, windows=[dict(w, used=0 if 0 < w["resets"] <= time.time() else w["used"]) for w in a["windows"]])
+                                        for a in p["accounts"]]) for p in limits[1]]
+        return dict(time=time.strftime("%H:%M:%S"), cpu=total, history=self.past("total", total), limits=self.ask_limits() or limits,
                     omp=omp, off=off if listing or off == "closed" else "",
                     shared=[(path, sorted(names.values())) for path, names in sorted(edits.items()) if len(names) > 1],
                     today=self.spent_by_all(midnight.timestamp(), today) if self.costed > 1 else None,
-                    hourly=[self.ledger.hours[(midnight + datetime.timedelta(hours=i)).strftime("%Y-%m-%dT%H")]
-                            for i in range(24)] if self.costed > 1 else [],
+                    hourly=self.ledger.by_hour(today) if self.costed > 1 else [],
                     mem_free=memory.result(), disk_free=shutil.disk_usage(HOME).free / 1e9,
                     disk_total=shutil.disk_usage(HOME).total / 1e9, agents=agents, others=others)
 
     def other(self, name, cpu, pids, procs):
-        history = self.history["other " + name]
-        history.append(cpu)
+        history = self.past("other " + name, cpu)
         return dict(id="other " + name, name=name, cpu=cpu, mem=sum(procs[p]["mem"] for p in pids),
-                    history=list(history), jobs=jobs(pids, procs))
+                    history=history, jobs=jobs(pids, procs))
 
 
 # Asks Terminal or iTerm2 for the tab with this terminal; macOS lets the user agree to that once.
@@ -1785,6 +1897,7 @@ def serve(orders):
 
     def carry_out(order):
         send(done=order["id"], well=act(order["command"]))
+        collector.listed_at = None
         wake.set()
 
     def listen():
@@ -1835,6 +1948,41 @@ def refusal(said, ssh):
     return tx("not reachable, trying again")
 
 
+NUMBER = (int, float)
+ROW = dict(id=str, name=str, cpu=NUMBER, mem=NUMBER, jobs=list)
+AGENT = dict(ROW, full=str, server=str, project=str, group=str, doing=str, question=str, note=str, task=str, asked=str, model=str, quiet=NUMBER,
+             context=NUMBER, subs_total=NUMBER, requests=list, steps=list, tools=list, services=list, subagents=list, shared=list,
+             failing=bool, stuck=bool, found=bool, new=bool, alone=bool, priced=bool)
+NULLABLE = ("thinking", "ended", "plan", "usd", "today", "subs_usd")  # there, but maybe empty
+
+
+def sound(s):
+    """A snapshot from another machine, if it has everything the screen counts on; else ValueError. A machine with a
+    changed program or another idea of this format must not take the others down with it."""
+    texts = lambda values: all(isinstance(v, str) for v in values)
+    maybe = lambda v: v is None or isinstance(v, NUMBER)
+    if not (set(s) >= {"mem_free", "today", "limits", "off", "omp", "time"} and all(set(a) >= {"pid", *NULLABLE} for a in s["agents"])):
+        raise ValueError("not a snapshot")
+    right = (all(isinstance(s.get(key), NUMBER) for key in ("cpu", "disk_free", "disk_total")) and maybe(s.get("mem_free")) and maybe(s.get("today"))
+             and all(isinstance(usd, NUMBER) for usd in s["hourly"]) and len(s["hourly"]) in (0, 24)
+             and all(isinstance(path, str) and texts(names) for path, names in s.get("shared") or ()))
+    for kind, rows in ((ROW, s["others"]), (AGENT, s["agents"])):
+        for a in rows:
+            right = right and all(isinstance(a.get(key), sort) for key, sort in kind.items()) and all(
+                isinstance(name, str) and all(isinstance(n, NUMBER) for n in rest) and len(rest) == 3 for name, *rest in a["jobs"])
+            if kind is AGENT and right:
+                right = (a["group"] in COLORS and all(map(maybe, (a.get("usd"), a.get("today"), a.get("subs_usd")))) and texts(a["tools"] + a["services"] + a["subagents"])
+                         and all(isinstance(r["complete"], bool) and texts((r["id"], r["tool"], r["text"])) for r in a["requests"])
+                         and all((at is None or STAMP.match(at)) and texts((tool, text)) for at, tool, text in a["steps"])
+                         and (a.get("ended") is None or STAMP.match(a["ended"])) and all(isinstance(path, str) and texts(names) for path, names in a["shared"])
+                         and (not a.get("plan") or len(a["plan"]) == 3 and maybe(a["plan"][0]) and maybe(a["plan"][1]) and isinstance(a["plan"][2], str)))
+    for p in s.get("limits") or ():
+        right = right and isinstance(p["name"], str) and all(texts((a["name"], a["plan"])) and used_together(p) is not None for a in p["accounts"])
+    if not right:
+        raise ValueError("not a snapshot")
+    return s
+
+
 class Machine:
     """Another computer, watched over one SSH connection that comes back by itself."""
 
@@ -1844,10 +1992,12 @@ class Machine:
         self.rows, self.history = {}, collections.defaultdict(lambda: collections.deque(maxlen=240))
         self.limits = []
         self.pipe, self.lock, self.orders, self.count = None, threading.Lock(), {}, 0
+        self.process, self.began = None, 0  # ssh, and when it was started
         self.retry = threading.Event()
 
     def command(self, size):
-        offset = -int(datetime.datetime.now().astimezone().utcoffset().total_seconds()) // 60
+        self.offset = datetime.datetime.now().astimezone().utcoffset()
+        offset = -int(self.offset.total_seconds()) // 60
         zone = "<LOC>%s%d:%02d" % ("-" if offset < 0 else "+", abs(offset) // 60, abs(offset) % 60)  # "today" is this user's day
         far = " ".join(["python3 -c"] + [shlex.quote(a) for a in (START, LANG, zone, str(size))])
         return ["ssh", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=10", "-o", "ServerAliveCountMax=3",
@@ -1875,16 +2025,22 @@ class Machine:
         """Hold one connection until it ends."""
         with open(os.path.abspath(__file__), "rb") as f:
             program = f.read()
+        odd = False
         with tempfile.TemporaryFile() as errors:
             ssh = subprocess.Popen(self.command(len(program)), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=errors, start_new_session=True)
+            self.process, self.began = ssh, time.monotonic()
             try:
                 self.rows = {}
                 ssh.stdin.write(program + json.dumps(dict(RULES, machine=[])).encode() + b"\n")
                 ssh.stdin.flush()
                 with self.lock:
                     self.pipe = ssh.stdin
-                for line in ssh.stdout:
+                for line in iter(lambda: ssh.stdout.readline(LINE_LIMIT), b""):
                     self.hear(line)
+                    if self.offset != datetime.datetime.now().astimezone().utcoffset():
+                        break  # summer time began or ended; its "today" has to follow
+            except (ValueError, KeyError, TypeError, AttributeError):
+                odd, self.data = True, None
             except OSError:  # it ended while the program was being sent; why is read below
                 pass
             finally:
@@ -1901,8 +2057,8 @@ class Machine:
                 ssh.terminate()
                 code = ssh.wait()
                 errors.seek(0)
-                self.problem = (tx("needs Python 3.9 or later") if code in (9, 127) else
-                                refusal(errors.read().decode("utf-8", "replace"), self.ssh))
+                self.problem = (tx("sends something whodo cannot read") if odd else tx("needs Python 3.9 or later") if code in (9, 127) else
+                                refusal(errors.read(100_000).decode("utf-8", "replace"), self.ssh))
 
     def hear(self, line):
         """One line from serve(); anything else, like a greeting of the shell, is skipped."""
@@ -1919,12 +2075,13 @@ class Machine:
                 order["over"].set()
         elif "problem" in kinds:
             self.data, self.problem = None, {"closed": tx("Paseo is not running"), "missing": tx("neither Paseo nor omp was found")}.get(
-                message["problem"], tx("Paseo does not answer."))
+                message["problem"], tx("Paseo is not responding."))
         elif "look" in kinds:
             s = message["look"]
             self.rows = {a["id"]: {**self.rows.get(a["id"], {}), **a} for a in s["agents"]}
             self.limits = s.get("limits", self.limits)
-            self.data, self.at, self.problem = dict(s, agents=list(self.rows.values()), limits=self.limits), time.monotonic(), ""
+            self.data = sound(dict(s, agents=list(self.rows.values()), limits=self.limits))
+            self.at, self.problem = time.monotonic(), ""
         if "done" not in kinds:
             with self.lock:
                 try:
@@ -1936,7 +2093,11 @@ class Machine:
     def look(self):
         """(latest snapshot or None, what is wrong or ""). Called once per refresh, which is what the graphs count in."""
         s, problem = self.data, self.problem
-        if not s or problem and time.monotonic() - self.at > 60:
+        if self.process and time.monotonic() - max(self.at, self.began) > 90:
+            self.process.terminate()  # it hangs; run() connects again
+        if s and not problem and time.monotonic() - self.at > 45:  # connected, but it stopped looking
+            problem = tx("no news from it, trying again")
+        if not s or problem and time.monotonic() - self.at > 90:
             return None, problem
         rows = {key: [dict(row) for row in s[key]] for key in ("agents", "others")}
         for row in rows["agents"] + rows["others"] + [dict(id="total", cpu=s["cpu"])]:
@@ -2001,7 +2162,7 @@ def add_machine(ssh, name=""):
     while machine.data is None and machine.problem == tx("connecting…") and time.monotonic() < end:
         time.sleep(.1)
     if machine.data:
-        print("✓ " + tx("whodo can look there, open agents: %d") % len(machine.data["agents"]))
+        print("✓ " + tx("Connected. Open agents: %d") % len(machine.data["agents"]))
     elif machine.problem == tx("Paseo is not running"):
         print("○ " + tx("Paseo is not running there; its agents appear once it is"))
     else:
@@ -2050,7 +2211,10 @@ def seconds_since(ts):
 
 
 def moment(ts):
-    return datetime.datetime.strptime(ts[:19], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=datetime.timezone.utc)
+    try:
+        return datetime.datetime.strptime(ts[:19], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=datetime.timezone.utc)
+    except ValueError:  # the 31st of a short month
+        return datetime.datetime.fromtimestamp(0, datetime.timezone.utc)
 
 
 def lasted(s):
@@ -2104,8 +2268,9 @@ def job_name(args):
     app = re.match(r"/Applications/([^/]+)\.app/", args)
     if app:
         return app.group(1)
-    kept = [w.rstrip("/").rpartition("/")[2] for w in args[:2000].split() if not w.startswith("-")]
-    return discreet(" ".join(kept)[:200] or args[:200])
+    args = discreet(args[:2000])  # before the options go: they tell what is a password
+    kept = [w.rstrip("/").rpartition("/")[2] for w in args.split() if not w.startswith("-") and w != "•••"]
+    return " ".join(kept)[:200] or args[:200]
 
 
 def tool_name(args):
@@ -2195,7 +2360,7 @@ def doing(status, attention, session, tools, cpu, quiet, queue, subs, busy):
     loaded = cpu * CORES >= 20
     if status == "idle":
         if loaded:
-            return "idle", tx("Done, a job still runs"), False
+            return "idle", tx("Done, a job is still running"), False
         return "idle", (tx("Done, not viewed (%s)") if attention == "finished" else tx("Done, your turn (%s)") if attention == "reply" else
                         tx("Idle (%s)")) % ago(quiet), False
     if status not in ("running", "initializing"):
@@ -2224,12 +2389,12 @@ def doing(status, attention, session, tools, cpu, quiet, queue, subs, busy):
         if busy:
             return "waiting", tx("Waiting for its background job"), False
         if running:
-            return "waiting", tx("Waiting for news (%s)") % lasted(quiet), quiet > 1800
-        return "waiting", tx("Turn over, no job left (%s)") % lasted(quiet), quiet > 300
+            return "waiting", tx("Waiting for an update (%s)") % lasted(quiet), quiet > 1800
+        return "waiting", tx("Turn ended, no jobs running (%s)") % lasted(quiet), quiet > 300
     if quiet > 600:
         return "waiting", tx("No answer from the model (%s)") % lasted(quiet), True
     # Without a readable log the state is all Paseo tells; say so instead of guessing.
-    return "working", tx("Thinking") if session and session.when else tx("Working, details unreadable"), False
+    return "working", tx("Thinking") if session and session.when else tx("Working, details unavailable"), False
 
 
 def other_name(v, procs):
@@ -2253,19 +2418,28 @@ def other_name(v, procs):
         return "macOS"
     if re.match(r"\[.*\]$", v["args"]):  # no command line; the name may hold a slash: [kworker/0:1]
         return tx("Linux kernel")
-    return {"omp": tx("omp (other sessions)"), "node": tx("Node jobs without an owner")}.get(base, base)
+    return {"omp": tx("omp (other sessions)"), "node": tx("Node processes nobody here started")}.get(base, base)
 
 
 def notices(s):
     """(is urgent, who or what, text), most urgent first."""
     out = [(True, a["name"] + at_machine(a), a["doing"] + (": " + a["question"] if a["question"] else ""))
            for a in s["agents"] if a["group"] == "needs"]
-    out += [(True, a["name"] + at_machine(a), tx("Failing again and again")) for a in s["agents"] if a["failing"]]
+    out += [(True, a["name"] + at_machine(a), tx("Failing repeatedly")) for a in s["agents"] if a["failing"]]
     out += alarms(s)
     top = max(s["agents"] + s["others"], key=lambda a: a["cpu"], default=None)
     if top and top["cpu"] >= 20:
-        out.append((False, top["name"] + at_machine(top), tx("Loads the computer most, %.0f%%") % top["cpu"]))
+        out.append((False, top["name"] + at_machine(top), tx("Highest load, %.0f%%") % top["cpu"]))
     out += [(False, a["name"] + at_machine(a), tx("Silent for %s, may be stuck") % lasted(a["quiet"])) for a in s["agents"] if a["stuck"]]
+    return out
+
+
+def news(s):
+    """{what it is: text} of what deserves a notification. The text says who and why, but not the command an agent asks
+    for: a locked screen may show it. The key stays the same while the matter does, so it is told once."""
+    out = {(a["id"], a["doing"]): "%s: %s" % (a["name"] + at_machine(a), a["doing"]) for a in s["agents"] if a["group"] == "needs"}
+    out.update({(a["id"], "failing"): "%s: %s" % (a["name"] + at_machine(a), tx("Failing repeatedly")) for a in s["agents"] if a["failing"]})
+    out.update({what: "%s: %s" % (what, text) for urgent, what, text in alarms(s) if urgent})
     return out
 
 
@@ -2281,8 +2455,8 @@ def alarms(s):
         for key, tier, used, renews in used_together(p):
             if used >= 90:
                 left = lasted(max(60, int(renews - time.time()))) if renews else "?"
-                out.append((True, tx("%s limit almost used up") % (p["name"] + (" " + tier.title() if tier else "")),
-                            tx("%s of %s, some renews in %s") % (tx("%.0f%%") % used, span(key), left)))
+                out.append((True, tx("%s limit almost used up") % (p["name"] + (" " + tier.title() if tier else "") + " " + span(key)),
+                            tx("%s used, next reset in %s") % (tx("%.0f%%") % used, left)))
     for look, where in [(m["look"], " · " + m["name"]) for m in s["machines"] if m["look"]] if "machines" in s else [(s, "")]:
         shared = look.get("shared") or ()
         for path, names in shared[:1]:  # each agent's details have all of its own
@@ -2316,7 +2490,7 @@ HELP = (
     (tx("LOOK AROUND"), ""), ("↑ ↓", tx("Select a row (PgUp / PgDn to go faster)")), ("Enter", tx("Open or close the selected row's details")),
     ("Esc", tx("Go back, clear the search")), ("/", tx("Search by name, project, machine, activity or tool")),
     ("s", tx("Sort by name, load or cost")), (tx("i"), tx("Show all idle agents, or only the latest results you have not viewed")),
-    ("o", tx("Overview: who finished and who got stuck since you last looked, meaning the last key you pressed here.")), ("", ""),
+    ("o", tx("Overview: who finished while you were away or in the last hour, who may be stuck, today's cost and your limits")), ("", ""),
     (tx("ACT ON AN AGENT"), ""), ("a", tx("Allow or deny what the selected agent asks for. Shows the whole request first.")),
     ("m", tx("Write to the selected agent. Does not interrupt its work; asks before sending.")),
     ("x", tx("Stop the selected agent; asks first. It is not deleted, a message resumes it.")),
@@ -2332,7 +2506,7 @@ HELP = (
     (tx("COLUMNS"), ""), (tx("Load"), tx("Share of its computer's whole processor. The small graph is the last half minute.")),
     (tx("Memory"), tx("RAM in use")),
     (tx("Cost"), tx("Since the session began, subagents included. An estimate at API prices; a subscription is billed differently.")),
-    (tx("Today"), tx("Cost of every omp session of a computer since midnight, archived and closed ones included")),
+    (tx("Today"), tx("Estimated cost of every omp session on a computer since midnight, archived and closed ones included")),
     (tx("Limits"), tx("How much of your subscriptions is used, all accounts of a provider together: of 5 hours and of 7 days. Each account is in the overview (o).")),
 )
 ABOUT = {
@@ -2416,8 +2590,9 @@ def clip(text, room):
 
 
 def visible(text):
-    """Text with nothing hidden in it: characters that print nothing or reorder a line are spelled out."""
-    return "".join(c if c.isprintable() or c == "\n" else "\\x%02x" % ord(c) if ord(c) < 256 else "\\u%04x" % ord(c)
+    """Text with nothing hidden in it: characters that print nothing, reorder a line or would be left out by steady()
+    are spelled out."""
+    return "".join(c if c == "\n" or c.isprintable() and steady(c) == c else "\\x%02x" % ord(c) if ord(c) < 256 else "\\u%04x" % ord(c)
                    for c in text.replace("\r\n", "\n").expandtabs(4))
 
 
@@ -2477,7 +2652,10 @@ def load_state():
         return dict(sort=0, idle=False, alerts=False, last=0.0, lang="")
 
 
-def save_state(kept):
+def save_state(changes):
+    """Write down what changed. The rest is read again: another window may have changed it."""
+    kept = load_state()
+    kept.update(changes, last=max(kept["last"], changes.get("last", 0)))
     part = "%s.%d" % (STATE, os.getpid())
     try:
         os.makedirs(os.path.dirname(STATE), exist_ok=True)
@@ -2502,8 +2680,8 @@ class Screen:
         self.query, self.typing, self.kept = "", False, load_state()
         self.said, self.said_until, self.said_well = "", 0, True  # what the last key did, shown for a moment
         self.ask = None  # the message, stop or permission being prepared: kind, agent, text or request, sure, at
-        self.answered = set()  # permission requests answered here
-        self.draft = None  # (agent, text) of a message that was given up or failed
+        self.answered = set()  # permission requests answered here, see whose()
+        self.draft = None  # (agent, text) of a message that was given up or failed, see whose()
         self.problem, self.closed = "", False  # why there is no fresh data; is it only that Paseo is not running?
         self.tab = None  # the terminal title last set
         self.restart = False  # start again in another language
@@ -2537,14 +2715,19 @@ class Screen:
         win.timeout(250)
         threading.Thread(target=self.refresh, daemon=True).start()
 
+    @staticmethod
+    def whose(agent, request=""):
+        """What tells an agent and its requests from all others: copies of a machine share the ids."""
+        return agent.get("machine", ""), agent["full"], request
+
     def refresh(self):
         urgent = None
         while True:
             self.wake.clear()
             try:
                 self.data, self.error, self.at = self.look(), False, time.monotonic()
-                now = {"%s: %s" % (what, text) for is_urgent, what, text in notices(self.data) if is_urgent}
-                fresh, urgent = now - urgent if urgent is not None else set(), now
+                now = news(self.data)
+                fresh, urgent = [now[key] for key in now if key not in urgent] if urgent is not None else [], now
                 self.version += 1
                 if self.collector.costed < 2:
                     self.collector.costed += 1
@@ -2554,7 +2737,7 @@ class Screen:
                         notify(text)
             except Exception as e:  # shown on screen; the next round tries again
                 self.problem = (tx("Neither Paseo nor omp was found. Install one of them, then press r to try again.") if isinstance(e, FileNotFoundError)
-                                else tx("Paseo does not answer. Trying again by itself."))
+                                else tx("Paseo is not responding. Retrying automatically."))
                 self.error, self.closed = True, isinstance(e, Closed)
                 self.version += 1
             self.wake.wait(EVERY)
@@ -2571,7 +2754,7 @@ class Screen:
         except Closed:
             looks.append((tx("here"), None, tx("Paseo is not running")))
         except Exception:  # shown on this computer's line; the others go on
-            looks.append((tx("here"), None, tx("Paseo does not answer.")))
+            looks.append((tx("here"), None, tx("Paseo is not responding.")))
         return merged(looks + [(m.name,) + m.look() for m in self.machines.values()])
 
     def stale(self):
@@ -2686,7 +2869,7 @@ class Screen:
         if stale and self.error and self.closed:
             self.put_right(0, w - 2, tx("Paseo is not running, data is from %s") % s["time"], WAIT)
         else:
-            self.put_right(0, w - 2, tx("! Paseo does not answer, data is from %s") % s["time"] if stale else s["time"], BAD if stale else DIM)
+            self.put_right(0, w - 2, tx("! Paseo is not responding, data is from %s") % s["time"] if stale else s["time"], BAD if stale else DIM)
         if not stale:
             x, end, phone = 5 + cells(tx("MY AGENTS")), w - 4 - len(s["time"]), w < PHONE
             count = collections.Counter(a["group"] for a in s["agents"])
@@ -2822,7 +3005,7 @@ class Screen:
                         if v["resets"] and v["used"]:
                             parts.append((first + i * column + 6, lasted(max(60, int(v["resets"] - time.time()))), DIM, 0))
                 lines.append(parts)
-        more = tx("used, renews in") if w < PHONE else tx("used, and time until it renews")
+        more = tx("used, resets in") if w < PHONE else tx("used, and time until reset")
         return [[], self.heading(tx("LIMITS"), HEAD, more, w)] + lines if lines else []
 
     def phone_line(self, y, x, s):
@@ -2973,7 +3156,7 @@ class Screen:
             for x, text, color, attr in parts:
                 self.put(top + y, x, text, color, attr)
         if len(lines) > room:
-            self.put_right(h - 2, w - left - 3, tx("Enter for all of it"), DIM)
+            self.put_right(h - 2, w - left - 3, tx("Enter for more"), DIM)
         self.left = 0
 
     def list_view(self):
@@ -3141,7 +3324,7 @@ class Screen:
 
     def requests(self, a):
         """The permission requests of an agent that were not answered here yet."""
-        return [r for r in a["requests"] if r["id"] not in self.answered]
+        return [r for r in a["requests"] if self.whose(a, r["id"]) not in self.answered]
 
     def peek(self, a, w):
         """A few lines on the selected row, for the space under a short list."""
@@ -3149,7 +3332,7 @@ class Screen:
         if "group" not in a:
             return lines + [[(2, text, 0, 0)] for text in self.wrapped(2, about(a["name"]), 2)] + self.job_lines(a, w)[:4]
         said = a["question"] or a["note"] or a["task"]
-        label = tx("Asks for") if a["question"] else tx("Last said") if a["note"] else tx("Task")
+        label = tx("Asks for") if a["question"] else tx("Reply") if a["note"] else tx("Task")
         for i, text in enumerate(self.wrapped(12, said, 3)):
             lines.append([(2, label if i == 0 else "", DIM, 0), (12, text, 0, 0)])
         return lines + ([[]] if said else []) + self.step_lines(a, w)[:4]
@@ -3158,7 +3341,7 @@ class Screen:
         lines = []
         for name, cpu, mem, age in a["jobs"]:
             long, size = lasted(age), gigabytes(mem)
-            lines.append([(2, clip(name, max(10, w - 34)), 0, 0), (w - 18 - len(long), long, DIM, 0)] +
+            lines.append(([(2, clip(name, w - 34), 0, 0), (w - 18 - len(long), long, DIM, 0)] if w >= 46 else [(2, clip(name, w - 24), 0, 0)]) +
                          [(w - 26 + x, t, c, m) for x, t, c, m in self.load(cpu)] + [(w - 2 - len(size), size, DIM, 0)])
         return lines
 
@@ -3247,7 +3430,7 @@ class Screen:
                 lines += head(tx("ASKS FOR"), request["tool"]) + [[(2, text, 0, 0)] for text in self.whole(request["text"], w)]
             if self.asks_more(a) and a["question"]:
                 lines += head(tx("ASKS FOR")) + [[(2, text, 0, 0)] for text in self.wrapped(2, a["question"], 9, w)]
-            for label, value, limit in ((tx("LAST SAID"), a["note"], 6), (tx("LATEST MESSAGE TO IT"), a["asked"] if a["asked"] != a["task"] else "", 3),
+            for label, value, limit in ((tx("LATEST REPLY"), a["note"], 6), (tx("LATEST PROMPT"), a["asked"] if a["asked"] != a["task"] else "", 3),
                                         (tx("TASK"), a["task"], 4)):
                 if value:
                     lines += head(label) + [[(2, text, 0, 0)] for text in self.wrapped(2, value, limit, w)]
@@ -3325,8 +3508,8 @@ class Screen:
             lines += [[], self.heading(label, color, str(len(rows)), w)]
             for a in rows:
                 at = moment(a["ended"]).astimezone().strftime("%H:%M") if a["ended"] else ""
-                what = a["question"] or a["doing"] if a["group"] == "needs" else tx("Failing again and again") if a["failing"] else (
-                    a["doing"] if a["stuck"] else a["note"] or tx("Left no last words"))
+                what = a["question"] or a["doing"] if a["group"] == "needs" else tx("Failing repeatedly") if a["failing"] else (
+                    a["doing"] if a["stuck"] else a["note"] or tx("No final message"))
                 lines.append([(2, at, DIM, 0), (9, a["name"], 0, curses.A_BOLD), (11 + cells(a["name"]), a["project"] + at_machine(a), DIM, 0)])
                 lines += [[(9, text, DIM, 0)] for text in self.wrapped(9, what, 2)]
         if not (needs or stuck or ended):
@@ -3342,7 +3525,7 @@ class Screen:
                               tx("Allow this?") if ask["request"]["complete"] else
                               tx("Only a part of it is known here, so it cannot be allowed. Decide in Paseo, or deny it."), 3)
         if stop:
-            text, hint = self.wrapped(2, tx("Its current work is cut off. The agent is not deleted; a message resumes it."), 3), ""
+            text, hint = self.wrapped(2, tx("Its current work is interrupted. The agent is kept, and a message resumes it."), 3), ""
         elif permit:
             text, hint = self.request_page(ask), ask["request"]["tool"] + ask["place"]
         else:
@@ -3359,7 +3542,7 @@ class Screen:
             self.put(top + 1, x, part, tint, attr)
         for i, line in enumerate(text):
             self.put(top + 2 + i, 2, line)
-        self.said_until = 0
+        held, self.said_until = self.said_until, 0  # the keys come first; news of an earlier action wait
         for i, line in enumerate(prompt if ask["sure"] else []):
             self.put(h - 1 - len(prompt) + i, 2, line, color, curses.A_BOLD)
         if permit:
@@ -3369,6 +3552,7 @@ class Screen:
             self.footer((tx("y"), tx("yes, stop") if stop else tx("yes, send")), ("Esc", tx("cancel")))
         else:
             self.footer(("Enter", tx("continue")), ("Esc", tx("cancel, keep my text")))
+        self.said_until = held
 
     def help_view(self):
         whole = self.win.getmaxyx()[1]
@@ -3518,7 +3702,7 @@ class Screen:
         if not row or "group" not in row:
             self.say(tx("Select an agent first"), False)
         elif row.get("alone"):
-            self.say(tx("It runs without Paseo, so only its own terminal reaches it. Press p to go there"), False, 4)
+            self.say(tx("It runs outside Paseo, so you can only talk to it in its own terminal. Press p to go there"), False, 4)
         elif kind == "stop" and row["group"] == "idle":
             self.say(tx("It is not running"), False)
         elif kind == "permit":
@@ -3528,9 +3712,11 @@ class Screen:
                                 top=0, read=False, sure=True, at=time.monotonic())
             else:
                 self.say(tx("It asks a question. Press p to answer it in Paseo") if self.asks_more(row)
-                         else tx("It does not ask for permission"), False)
+                         else tx("It is not asking for permission"), False)
         else:  # the agent is fixed here, whatever the list does meanwhile
-            kept = self.draft[1] if self.draft and self.draft[0] == row["full"] else ""
+            kept = ""
+            if kind == "message" and self.draft and self.draft[0] == self.whose(row):
+                kept, self.draft = self.draft[1], None  # it lives in the question now
             self.ask = dict(kind=kind, agent=row, text=kept, sure=kind == "stop", at=time.monotonic())
 
     def visit(self):
@@ -3576,7 +3762,7 @@ class Screen:
         ask = self.ask
         if key == "\x1b":
             if ask["kind"] == "message":
-                self.draft = ask["agent"]["full"], ask["text"]
+                self.draft = self.whose(ask["agent"]), ask["text"]
             self.ask = None
             self.say(tx("Cancelled, nothing was sent") if ask["kind"] == "message" else
                      tx("Nothing decided, the agent keeps waiting") if ask["kind"] == "permit" else tx("Cancelled, the agent keeps working"))
@@ -3587,7 +3773,7 @@ class Screen:
             elif time.monotonic() - ask["at"] > 0.5 and (key in (tx("n"), tx("n").upper()) or
                                                          ask["read"] and key in (tx("y"), tx("y").upper())):
                 self.ask, ask["allow"] = None, key in (tx("y"), tx("y").upper())
-                self.answered.add(ask["request"]["id"])  # not asked again while Paseo still lists it
+                self.answered.add(self.whose(ask["agent"], ask["request"]["id"]))  # not asked again while Paseo still lists it
                 self.say(tx("Sending…"))
                 threading.Thread(target=self.carry_out, args=(ask,), daemon=True).start()
         elif ask["sure"]:
@@ -3633,16 +3819,18 @@ class Screen:
         # A failure stays until the next key, so it cannot go unseen.
         if ask["kind"] == "permit":
             if not done:
-                self.answered.discard(ask["request"]["id"])
+                self.answered.discard(self.whose(agent, ask["request"]["id"]))
             self.say((tx("Allowed: ") if ask["allow"] else tx("Denied: ")) + agent["name"] if done else
                      tx("Could not answer %s. If it still asks, press a to try again") % agent["name"], done, 4 if done else 1e9)
         elif ask["kind"] == "stop":
             self.say(tx("Stopped: ") + agent["name"] if done else
                      tx("Could not stop %s. It may still be running, press x to try again") % agent["name"], done, 4 if done else 1e9)
         else:
-            self.draft = None if done else (agent["full"], ask["text"])
+            if not done:
+                self.draft = self.whose(agent), ask["text"]
             self.say(tx("Message sent: ") + agent["name"] if done else
                      tx("Message not sent: %s. Your text is kept, press m to try again") % agent["name"], done, 4 if done else 1e9)
+        self.collector.listed_at = None  # ask Paseo itself what came of it
         self.wake.set()
 
     def press(self, key):
@@ -3684,10 +3872,11 @@ class Screen:
                 self.summary, self.scroll = None, 0
         elif key in ("l", "L"):
             # Every text is chosen at the start, so the program starts itself again in the other language.
-            self.keep(lang="en" if LANG == "tr" else "tr")
-            self.restart = True
+            self.restart = "en" if LANG == "tr" else "tr"
+            self.keep(lang=self.restart)
             return False
         elif key in ("r", "R"):
+            self.collector.listed_at = None
             self.wake.set()
             for machine in self.machines.values():
                 machine.retry.set()
@@ -3735,7 +3924,7 @@ class Screen:
 
     def keep(self, **choice):
         self.kept.update(choice)
-        save_state(self.kept)
+        save_state(dict(choice, last=self.kept["last"]))
 
     def loop(self):
         seen = None
@@ -3765,13 +3954,16 @@ SCROLLS = {curses.KEY_PPAGE: -10, curses.KEY_NPAGE: 10, curses.KEY_HOME: -10**6,
            "g": -10**6, "G": 10**6, " ": 10}
 
 
+RELAUNCH = []  # what starts this program again, if it is not this file
+
+
 def plain(s):
     lines = ["%s: %s: %s" % (tx("URGENT") if urgent else tx("Note"), what, text) for urgent, what, text in notices(s)]
     for group, label in GROUPS:
         for a in sorted((a for a in s["agents"] if a["group"] == group), key=SORTS[0][1]):
             lines.append("%-13s  %-10s  %-40s  %-38s  %4s  %7s  %s" % (
-                label, a["project"], a["name"], a["doing"], tx("%.0f%%") % a["cpu"], gigabytes(a["mem"]), money(a["usd"])))
-    return "\n".join(lines)
+                label, a["project"], a["name"], a["doing"], tx("%.0f%%") % a["cpu"], gigabytes(a["mem"]), money(a["usd"]) if a.get("priced", True) else "–"))
+    return "\n".join(visible(" ".join(line.split("\n"))) for line in lines)  # names must not steer the terminal
 
 
 def main():
@@ -3786,7 +3978,7 @@ def main():
         return write_example()
     adding = args[:1] == ["--add-machine"] and len(args) in (2, 3)
     if args and args != ["--json"] and not adding:
-        print(__doc__.strip(), file=sys.stderr)
+        print("whodo: cannot make sense of: %s\nTry: whodo --help" % " ".join(args), file=sys.stderr)
         return 2
     try:
         read_config()
@@ -3813,12 +4005,21 @@ def main():
             print(tx("Neither Paseo nor omp was found. Install one of them first."), file=sys.stderr)
             return 1
         except (RuntimeError, OSError, ValueError, subprocess.TimeoutExpired):
-            print(tx("Paseo does not answer."), file=sys.stderr)
+            print(tx("Paseo is not responding."), file=sys.stderr)
             return 1
         print(json.dumps(s, ensure_ascii=False, indent=1) if args else plain(s))
         return 0
-    locale.setlocale(locale.LC_ALL, "")
+    try:
+        locale.setlocale(locale.LC_ALL, "")
+    except locale.Error:  # the user's, brought along by ssh, is not installed here
+        for name in ("C.UTF-8", "en_US.UTF-8"):
+            try:
+                locale.setlocale(locale.LC_ALL, name)
+                break
+            except locale.Error:
+                pass
     os.environ.setdefault("ESCDELAY", "25")
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))  # leaves the terminal as it was
     try:
         light = light_background()
 
@@ -3833,12 +4034,15 @@ def main():
         sys.stdout.flush()
         try:
             restart = curses.wrapper(show)
+        except curses.error as e:
+            print("whodo: %s" % (tx("This terminal (TERM=%s) cannot show the screen: %s. For a plain list: whodo | cat") % (os.environ.get("TERM", ""), e)), file=sys.stderr)
+            return 1
         finally:
             sys.stdout.write("\x1b[23;0t")
             sys.stdout.flush()
         if restart:
-            os.environ.pop("WHODO_LANG", None)
-            os.execv(sys.executable, [sys.executable, os.path.abspath(__file__)])
+            os.environ["WHODO_LANG"] = restart
+            os.execv(sys.executable, RELAUNCH or [sys.executable, os.path.abspath(__file__)])
     except KeyboardInterrupt:
         pass
     return 0

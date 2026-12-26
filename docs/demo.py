@@ -79,14 +79,14 @@ def snapshot(self):
               note="Old tiles are never deleted, so the cache only grows. I am looking for the place that should do it.",
               steps=((12, "grep", "tileCache"), (31, "read", "src/map/cache.ts"), (64, "bash", "git log --oneline src/map"))),
         agent(6, "Crash on rotation", "Atlas", "waiting", tx("Waiting for its background job"), cpu=2.2, mem=.5, usd=4.55, quiet=130,
-              note="I can repeat the crash. A build with the fix is running, I test it on the tablet next.",
+              note="I can repeat the crash. A build with the fix is running. I'll test it on the tablet next.",
               steps=((130, "bash", "pnpm build:android"), (190, "edit", "src/map/view.ts"))),
-        agent(7, "Invoice PDF export", "Ledger", "waiting", tx("Turn over, no job left (%s)") % whodo.lasted(1500), usd=2.31, quiet=1500,
+        agent(7, "Invoice PDF export", "Ledger", "waiting", tx("Turn ended, no jobs running (%s)") % whodo.lasted(1500), usd=2.31, quiet=1500,
               stuck=True, note="I started the export job and will continue when it reports back."),
         agent(8, "Tax rules for 2027", "Ledger", "idle", tx("Done, not viewed (%s)") % whodo.ago(240), usd=5.6, quiet=240,
               note="All 31 rules are in, each with its source. One needs a decision from you: rounding on split invoices."),
         agent(9, "Dark mode contrast", "Shop", "idle", tx("Done, not viewed (%s)") % whodo.ago(1080), usd=1.92, quiet=1080,
-              note="Every text now reaches 4.5:1. I changed seven colors and no layout."),
+              note="All text now meets the 4.5:1 contrast target. I changed seven colors and left the layout alone."),
         agent(10, "Flaky login test", "Atlas", "idle", tx("Idle (%s)") % whodo.ago(5400), usd=.66, quiet=5400,
               note="It was a race in the test helper. Fixed, and it passed 200 runs in a row."),
     ]
@@ -109,7 +109,8 @@ def machines(self):
     for name, project, cpu, free, disk, today in (("here", "Shop", 34, 48, 212.0, 31.2), ("studio", "Atlas", 58, 61, 1480.0, 24.9),
                                                   ("frankfurt", "Ledger", 9, 37, 61.0, 9.4)):
         looks.append((tx(name), dict(s, cpu=cpu, history=wave(cpu, cpu * .5, 4 + len(name)), mem_free=free, disk_free=disk, today=today,
-                                     agents=[a for a in s["agents"] if a["project"] == project], others=s["others"][:2] if name == "here" else []), ""))
+                                     agents=[a for a in s["agents"] if a["project"] == project], others=s["others"][:2] if name == "here" else [],
+                                     shared=s["shared"] if name == "here" else []), ""))
     return whodo.merged(looks + [("old-laptop", None, tx("not reachable, trying again"))])
 
 
@@ -124,6 +125,7 @@ def main():
     whodo.notify = lambda text: None
     whodo.load_state = lambda: dict(sort=0, idle=False, alerts=False, last=time.time() - 2400, lang="")
     whodo.save_state = lambda kept: None
+    whodo.RELAUNCH = [sys.executable, os.path.abspath(__file__)] + sys.argv[1:]
     sys.argv[1:] = []
     return whodo.main()
 
