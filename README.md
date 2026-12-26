@@ -59,7 +59,7 @@ mkdir -p ~/.local/bin
 curl -fsSL "https://github.com/ahmetenesdur/whodo/releases/latest/download/whodo-$(uname -s)-$(uname -m).tar.gz" | tar -xz -C ~/.local/bin whodo
 ```
 
-Or build it with [Rust](https://rustup.rs) 1.88 or later: `cargo install --git https://github.com/ahmetenesdur/whodo`
+Or build it with [Rust](https://rustup.rs) 1.89 or later: `cargo install --git https://github.com/ahmetenesdur/whodo`
 
 Then run `whodo`. It lists
 

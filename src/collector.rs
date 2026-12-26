@@ -484,7 +484,9 @@ impl Collector {
             session = Some(&*s);
         }
         let only = asks.len() == 1;
-        for ask in asks {
+        // Two that were cut alike cannot be told apart.
+        let twins: Vec<bool> = asks.iter().map(|ask| asks.iter().filter(|other| other.text == ask.text).count() > 1).collect();
+        for (ask, twin) in asks.iter_mut().zip(twins) {
             if is_whole(&ask.text) {
                 ask.complete = true;
                 continue;
@@ -497,7 +499,8 @@ impl Collector {
             } else {
                 let waits = |s: &Session, call: &String, at| if s.approvals.is_empty() { later(at) } else { s.approvals.contains(call) };
                 let commands = session.into_iter().flat_map(|s| s.commands.iter().filter(|(call, c)| waits(s, call, &c.at)));
-                uncut(&ask.text, commands.map(|(_, command)| &command.text))
+                let (text, sure) = uncut(&ask.text, commands.map(|(_, command)| &command.text));
+                if twin { (ask.text.clone(), false) } else { (text, sure) }
             };
             ask.text = text;
             let guess = self.guessed.entry(ask.id.clone()).or_default();

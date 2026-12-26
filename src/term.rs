@@ -100,6 +100,13 @@ pub fn restore() {
     }
 }
 
+/// End now, without waiting for the terminal to take anything.
+pub fn abandon(code: i32) -> ! {
+    let _ = terminal::disable_raw_mode();
+    // SAFETY: ends the process; whatever is worth keeping was written when it was chosen.
+    unsafe { libc::_exit(code) }
+}
+
 impl Term {
     /// Why it cannot be used, if it cannot.
     pub fn problem() -> Option<&'static str> {

@@ -2,7 +2,7 @@
 name = "whodo"
 version = "1.0.0-dev"
 edition = "2024"
-rust-version = "1.88"
+rust-version = "1.89"
 description = "Terminal dashboard for omp and Paseo agents: who needs you, what they do and what they cost"
 license = "MIT"
 repository = "https://github.com/ahmetenesdur/whodo"

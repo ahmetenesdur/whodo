@@ -24,11 +24,12 @@ pub fn run_for(seconds: u64, command: &mut Command) -> io::Result<Done> {
     let mut buffer = vec![0; 65536];
     let mut status = None;
     loop {
+        let over = status.is_some(); // then this round reads what it said last
         let fd = |pipe: Option<i32>| libc::pollfd { fd: pipe.unwrap_or(-1), events: libc::POLLIN, revents: 0 };
         let mut ready = [fd(out.as_ref().map(AsRawFd::as_raw_fd)), fd(err.as_ref().map(AsRawFd::as_raw_fd))];
         let open = out.is_some() || err.is_some();
         // SAFETY: two valid entries; the pipes stay open during the call, and -1 is skipped.
-        let said = unsafe { libc::poll(ready.as_mut_ptr(), 2, if open { 20 } else { 2 }) } > 0;
+        let said = unsafe { libc::poll(ready.as_mut_ptr(), 2, if open { 20 } else { 2 }) };
         if ready[0].revents != 0 && !take(&mut out, &mut buffer, &mut done.out) {
             out = None;
         }
@@ -38,7 +39,7 @@ pub fn run_for(seconds: u64, command: &mut Command) -> io::Result<Done> {
         if status.is_none() {
             status = child.try_wait()?;
         }
-        if let Some(status) = status.filter(|_| !said || !open) {
+        if let Some(status) = status.filter(|_| over && said == 0 || !open) {
             done.well = status.success();
             return Ok(done);
         }
@@ -115,6 +116,7 @@ mod tests {
         assert_eq!(run(1, "exec sleep 9").err().map(|e| e.kind()), Some(ErrorKind::TimedOut));
         let since = Instant::now();
         let done = run(9, "sleep 5 & echo out").unwrap(); // what stays behind keeps the output open
+        assert!((0..50).all(|_| run(9, "echo out").unwrap().out == b"out\n"));
         assert!(done.well && done.out == b"out\n" && since.elapsed().as_secs() < 4);
         assert!(starts(Command::new("/bin/sleep").arg("30"), 0) && !starts(&mut Command::new("/usr/bin/false"), 5));
         assert_eq!(output("/no/such/program", &[]), "");

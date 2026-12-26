@@ -92,7 +92,7 @@ struct State {
     rows: IndexMap<String, Map<String, Value>>,
     limits: Value,
     /// What the thread that writes to ssh takes; it may wait for a slow line, nobody else does.
-    pipe: Option<mpsc::SyncSender<Vec<u8>>>,
+    pipe: Option<mpsc::SyncSender<Letter>>,
     /// Orders without an answer yet.
     orders: HashMap<u64, mpsc::Sender<bool>>,
     count: u64,
@@ -226,7 +226,7 @@ impl Link {
             } else {
                 return Ok(Some(tf!("runs %s, for which this build of whodo has no part", kind)));
             }
-            state.write(reply);
+            state.write(reply, None);
             return Ok(None);
         }
         if let Some(number) = message["done"].as_u64() {
@@ -252,7 +252,7 @@ impl Link {
             return Ok(None);
         }
         // Tells the far end that someone still listens.
-        state.write(b"\n".to_vec());
+        state.write(b"\n".to_vec(), None);
         Ok(None)
     }
 
@@ -265,20 +265,39 @@ impl Link {
             let number = state.count;
             let mut order = json!({"id": number, "command": command}).to_string();
             order.push('\n');
-            if !state.write(order.into_bytes()) {
+            if !state.write(order.into_bytes(), Some(clock::mono() + 10.0)) {
                 return false;
             }
             state.orders.insert(number, to);
         }
-        from.recv_timeout(Duration::from_secs(40)).unwrap_or(false)
+        match from.recv_timeout(Duration::from_secs(PATIENCE)) {
+            Ok(well) => well,
+            Err(mpsc::RecvTimeoutError::Disconnected) => false,
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                self.state().hang_up(); // nothing of it may arrive later
+                false
+            }
+        }
     }
 }
 
+/// What goes to the far end, and until when it makes sense.
+struct Letter {
+    bytes: Vec<u8>,
+    until: Option<f64>,
+}
+
+/// Seconds after which an order counts as failed; whatever paseo does over there ends sooner.
+const PATIENCE: u64 = 40;
+
 /// Write to ssh from a thread of its own, until there is nobody left to send anything.
-fn writer(mut to: ChildStdin) -> mpsc::SyncSender<Vec<u8>> {
-    let (send, from) = mpsc::sync_channel::<Vec<u8>>(64);
+fn writer(mut to: ChildStdin) -> mpsc::SyncSender<Letter> {
+    let (send, from) = mpsc::sync_channel::<Letter>(64);
     std::thread::spawn(move || {
-        while let Ok(bytes) = from.recv() {
+        while let Ok(Letter { bytes, until }) = from.recv() {
+            if until.is_some_and(|until| clock::mono() > until) {
+                continue; // the user was told that it failed, so it must not arrive later
+            }
             if to.write_all(&bytes).and_then(|()| to.flush()).is_err() {
                 return;
             }
@@ -289,8 +308,17 @@ fn writer(mut to: ChildStdin) -> mpsc::SyncSender<Vec<u8>> {
 
 impl State {
     /// Whether it is on its way; not if there is no connection, or one that takes nothing any more.
-    fn write(&self, bytes: Vec<u8>) -> bool {
-        self.pipe.as_ref().is_some_and(|pipe| pipe.try_send(bytes).is_ok())
+    fn write(&self, bytes: Vec<u8>, until: Option<f64>) -> bool {
+        self.pipe.as_ref().is_some_and(|pipe| pipe.try_send(Letter { bytes, until }).is_ok())
+    }
+
+    /// End a connection that hangs; its thread makes a new one.
+    fn hang_up(&mut self) {
+        self.pipe = None;
+        if let Some((pid, _)) = self.process.take() {
+            // SAFETY: only sends a signal. The process is not waited for before `process` is emptied, so the number is its own.
+            unsafe { libc::kill(pid as i32, libc::SIGTERM) };
+        }
     }
 
     /// A snapshot out of a look that carries only what changed, or None if it lacks what the screen counts on: a machine
@@ -353,13 +381,8 @@ impl Machine {
         let now = clock::mono();
         let (data, at, mut problem) = {
             let mut state = self.link.state();
-            if let Some((pid, began)) = state.process
-                && now - state.at.unwrap_or(began).max(began) > 90.0
-            {
-                // It hangs; the thread connects again.
-                // SAFETY: only sends a signal, and the process was not waited for yet, so the number is still its own.
-                unsafe { libc::kill(pid as i32, libc::SIGTERM) };
-                state.process = None;
+            if state.process.is_some_and(|(_, began)| now - state.at.unwrap_or(began).max(began) > 90.0) {
+                state.hang_up();
             }
             (state.data.clone(), state.at.unwrap_or(f64::NEG_INFINITY), state.problem.clone())
         };
@@ -441,7 +464,16 @@ pub fn add(ssh: &str, name: &str) -> i32 {
         eprintln!("whodo: {}", tf!("[%s]: '%s' is missing", format!("machine.{name}"), "ssh"));
         return 2;
     }
-    if let Err(why) = config::parse(&section, rules().clone()) {
+    let before = std::fs::read_to_string(&*FILE).unwrap_or_default();
+    let gap = if before.is_empty() {
+        ""
+    } else if before.ends_with('\n') {
+        "\n"
+    } else {
+        "\n\n"
+    };
+    let addition = format!("{gap}{section}");
+    if let Err(why) = config::parse(&(before + &addition), Rules::default()) {
         eprintln!("whodo: {why}");
         return 2;
     }
@@ -484,17 +516,7 @@ pub fn add(ssh: &str, name: &str) -> i32 {
     let place = FILE.display().to_string();
     let write = || -> io::Result<()> {
         std::fs::create_dir_all(FILE.parent().unwrap_or(&FILE))?;
-        let mut file = std::fs::File::options().read(true).append(true).create(true).open(&*FILE)?;
-        let mut before = String::new();
-        file.read_to_string(&mut before)?;
-        let gap = if before.is_empty() {
-            ""
-        } else if before.ends_with('\n') {
-            "\n"
-        } else {
-            "\n\n"
-        };
-        file.write_all(format!("{gap}{section}").as_bytes())
+        std::fs::File::options().append(true).create(true).open(&*FILE)?.write_all(addition.as_bytes())
     };
     if let Err(e) = write() {
         eprintln!("{}", tf!("Could not write %s: %s", place, reason(&e)));

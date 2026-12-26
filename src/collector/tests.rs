@@ -324,6 +324,11 @@ fn a_cut_request_is_allowed_only_for_the_call_that_waits() {
     };
     let whole = ask(&mut home, &mark(&command("safe")));
     assert_eq!((whole.text, whole.complete), (command("safe"), true));
+    let two = json!([1, 2].map(|i| json!({"id": format!("r{i}"), "agentId": "p1", "name": "bash", "description": mark(&command("safe"))})));
+    home.facts().permits = two.to_string();
+    home.agent();
+    home.collector.guessed.values_mut().for_each(|guess| guess.1 -= 2.0);
+    assert!(home.agent().requests.iter().all(|r| !r.complete)); // one of them may end in another way
     // The log goes on to another command that begins the same and is as long, but does not wait.
     home.folder.append("s.jsonl", &crate::logs::tests::line(&bash("b", 100, &command("evil"))));
     home.collector.absent = Absent { asked: clock::now(), since: HashMap::from([("r".into(), clock::now() - 50.0)]) };

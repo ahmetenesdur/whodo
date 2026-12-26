@@ -143,8 +143,11 @@ pub fn events() -> io::Result<Events> {
     std::thread::spawn(move || {
         for signal in signals.forever() {
             let event = if signal == SIGCONT { Event::Continued } else { Event::Signal(signal) };
-            if signaled.send(event).is_err() {
-                return;
+            let _ = signaled.send(event);
+            if signal != SIGCONT {
+                // Enough to leave in order, unless a frozen terminal takes nothing more.
+                std::thread::sleep(Duration::from_secs(1));
+                term::abandon(128 + signal);
             }
         }
     });
