@@ -1,0 +1,202 @@
+//! What one look at a computer finds. `--json` prints it, and machines send it to each other.
+
+use std::sync::Arc;
+
+use serde::{Deserialize, Serialize};
+
+/// When, which tool, on what.
+pub type Step = (Option<String>, String, String);
+/// What, CPU share, GB, seconds alive.
+pub type Job = (String, f64, f64, f64);
+/// A file, and the agents that changed it.
+pub type Shared = (String, Vec<String>);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Group {
+    Needs,
+    Working,
+    Waiting,
+    Idle,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Request {
+    pub id: String,
+    pub tool: String,
+    pub text: String,
+    /// Whether `text` is surely all of it; only then it can be allowed.
+    pub complete: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Agent {
+    pub id: String,
+    pub full: String,
+    pub server: String,
+    /// An omp that runs without Paseo.
+    pub alone: bool,
+    pub pid: Option<i32>,
+    pub name: String,
+    pub project: String,
+    pub group: Group,
+    pub doing: String,
+    pub stuck: bool,
+    /// Its result was not opened in Paseo yet.
+    pub new: bool,
+    pub question: String,
+    pub requests: Vec<Request>,
+    pub ended: Option<String>,
+    pub failing: bool,
+    pub plan: Option<(i64, i64, String)>,
+    /// Whether its cost can be known.
+    pub priced: bool,
+    pub jobs: Vec<Job>,
+    pub task: String,
+    pub asked: String,
+    pub model: String,
+    pub thinking: String,
+    pub found: bool,
+    pub cpu: f64,
+    #[serde(default)]
+    pub history: Vec<f64>,
+    pub mem: f64,
+    pub tools: Vec<String>,
+    pub services: Vec<String>,
+    pub steps: Vec<Step>,
+    pub note: String,
+    pub quiet: i64,
+    pub context: i64,
+    pub usd: Option<f64>,
+    pub today: Option<f64>,
+    pub subs_usd: Option<f64>,
+    pub subagents: Vec<String>,
+    pub subs_total: usize,
+    pub shared: Vec<Shared>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine: Option<String>,
+    /// Its machine cannot be reached now; this is the last that was known.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub lost: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Other {
+    pub id: String,
+    pub name: String,
+    pub cpu: f64,
+    pub mem: f64,
+    #[serde(default)]
+    pub history: Vec<f64>,
+    pub jobs: Vec<Job>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Window {
+    /// Its length in seconds.
+    pub key: i64,
+    pub tier: String,
+    pub used: f64,
+    pub resets: f64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Account {
+    pub name: String,
+    pub plan: String,
+    pub windows: Vec<Window>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Provider {
+    pub name: String,
+    pub accounts: Vec<Account>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Off {
+    #[default]
+    #[serde(rename = "")]
+    No,
+    #[serde(rename = "closed")]
+    Closed,
+    #[serde(rename = "missing")]
+    Missing,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Snapshot {
+    pub time: String,
+    pub cpu: f64,
+    #[serde(default)]
+    pub history: Vec<f64>,
+    #[serde(default)]
+    pub limits: Vec<Provider>,
+    /// Whether omp is used on this computer.
+    pub omp: bool,
+    /// Why Paseo's agents are missing.
+    pub off: Off,
+    pub shared: Vec<Shared>,
+    pub today: Option<f64>,
+    pub hourly: Vec<f64>,
+    pub mem_free: Option<i64>,
+    pub disk_free: f64,
+    pub disk_total: f64,
+    pub agents: Vec<Agent>,
+    pub others: Vec<Other>,
+}
+
+/// Why there is no snapshot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Trouble {
+    /// Paseo is not running: the user's choice, not a fault.
+    Closed,
+    /// Neither Paseo nor omp is there.
+    Missing,
+    /// Paseo does not answer, or not as expected.
+    Broken,
+}
+
+#[derive(Clone, Debug)]
+pub struct MachineLook {
+    pub name: String,
+    pub problem: String,
+    pub look: Option<Arc<Snapshot>>,
+}
+
+/// What the screen draws: this computer, or, with `machines`, the agents of all of them.
+#[derive(Clone, Debug, Default)]
+pub struct View {
+    pub now: Snapshot,
+    pub machines: Vec<MachineLook>,
+}
+
+impl View {
+    /// The computers in it, with ` · name` behind what is said about them when there are several.
+    pub fn computers(&self) -> Vec<(&Snapshot, String)> {
+        if self.machines.is_empty() {
+            return vec![(&self.now, String::new())];
+        }
+        self.machines.iter().filter_map(|m| Some((&**m.look.as_ref()?, format!(" · {}", m.name)))).collect()
+    }
+}
+
+impl Agent {
+    /// ` · server` behind a name when there are several machines.
+    pub fn at_machine(&self) -> String {
+        self.machine.as_ref().map(|m| format!(" · {m}")).unwrap_or_default()
+    }
+}
+
+impl Other {
+    pub fn at_machine(&self) -> String {
+        self.machine.as_ref().map(|m| format!(" · {m}")).unwrap_or_default()
+    }
+}
+
+/// A sum that is 0 without anything to add; Rust's own is -0, which prints as `-0`.
+pub fn sum(values: impl IntoIterator<Item = f64>) -> f64 {
+    values.into_iter().fold(0.0, |all, v| all + v)
+}

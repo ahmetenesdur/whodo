@@ -1,0 +1,28 @@
+Terminal dashboard for omp and Paseo agents: who needs you, what they do and what they cost.
+
+It lists an omp in a terminal once it got its first message, and the agents in Paseo if Paseo is running and its paseo
+command is on your PATH. It only watches, except for what you confirm by hand: messaging or stopping an agent, and
+answering its permission requests.
+
+whodo                               open the screen (q quits, ? explains it); prints a plain list when piped
+whodo --add-machine me@server [NAME]
+                                    check a computer you reach with SSH, and show its agents too
+whodo --demo [--machines]           the screen with made-up agents; nothing is read or sent
+whodo --json                        machine-readable snapshot of this computer, always in English
+whodo --init-config                 write a commented example configuration, unless there is one
+whodo --version                     show the version
+whodo --help                        show this text
+
+Files, both optional:
+~/.config/whodo/config.ini         yours to edit: other machines, names for the jobs of your own projects
+~/.local/state/whodo/state.json    what whodo remembers: sorting, language, when you last looked
+XDG_CONFIG_HOME and XDG_STATE_HOME move them.
+
+Other machines need Paseo or omp, but not whodo: it brings a small part of itself, which it keeps in ~/.cache/whodo
+over there. To take a machine off the screen, delete its lines in config.ini.
+
+Language: English or Turkish, from the system's settings. The l key switches it; WHODO_LANG=en|tr overrides both.
+NO_COLOR=1 turns colors off. PASEO_HOME, CLAUDE_CONFIG_DIR and CODEX_HOME are respected. The window needs at least 32
+columns and 12 rows.
+
+Problems and ideas: https://github.com/ahmetenesdur/whodo/issues

@@ -1,0 +1,130 @@
+use std::io::IsTerminal;
+use std::os::unix::process::CommandExt;
+use std::process::{Command, exit};
+
+use whodo::app::{self, Computers, End, World};
+use whodo::collector::Collector;
+use whodo::lang::{self, Lang, tx};
+use whodo::model::{Trouble, View};
+use whodo::screen::{Flow, Screen};
+use whodo::term::{self, Colors, Term};
+use whodo::{config, demo, far, machine, state, tf, words};
+
+fn main() {
+    // A reader that goes away, like `head`, ends a program quietly.
+    // SAFETY: puts back the default for one signal before any thread is there.
+    unsafe { libc::signal(libc::SIGPIPE, libc::SIG_DFL) };
+    let args: Vec<String> = std::env::args_os().skip(1).map(|arg| arg.to_string_lossy().into_owned()).collect();
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    exit(match args[..] {
+        [] => configured(|| if on_terminal() { show(Computers::default(), state::load()) } else { print(false) }),
+        ["--json"] => {
+            lang::set(Lang::En); // scripts need words that do not change with the user
+            configured(|| print(true))
+        }
+        ["--add-machine", ssh] => configured(|| machine::add(ssh, "")),
+        ["--add-machine", ssh, name] => configured(|| machine::add(ssh, name)),
+        ["--init-config"] => config::write_example(),
+        ["--demo"] => show(demo::Demo::new(false), demo::state()),
+        ["--demo", "--machines"] => show(demo::Demo::new(true), demo::state()),
+        ["--far"] => far::serve(),
+        ["--version" | "-V"] => {
+            println!("whodo {}", env!("CARGO_PKG_VERSION"));
+            0
+        }
+        ["--help" | "-h"] => {
+            print!("{}", include_str!("help.txt"));
+            0
+        }
+        _ => {
+            eprintln!("whodo: cannot make sense of: {}\nTry: whodo --help", args.join(" "));
+            2
+        }
+    })
+}
+
+fn on_terminal() -> bool {
+    std::io::stdout().is_terminal() && std::io::stdin().is_terminal()
+}
+
+/// Go on with the user's configuration, unless there is a mistake in it.
+fn configured(run: impl FnOnce() -> i32) -> i32 {
+    match config::read() {
+        Ok(rules) => {
+            config::set(rules);
+            run()
+        }
+        Err(why) => {
+            eprintln!("whodo: {}\n{why}", tf!("Problem in %s", config::FILE.display().to_string()));
+            2
+        }
+    }
+}
+
+/// The list, or everything as JSON.
+fn print(json: bool) -> i32 {
+    let mut collector = Collector::default();
+    let look = collector.snapshot().and_then(|_| {
+        collector.costed = 2;
+        collector.wait_for_limits();
+        collector.snapshot()
+    });
+    let text = match look {
+        Ok(now) if json => serde_json::to_string_pretty(&now).unwrap_or_default(),
+        Ok(now) => words::plain(&View { now, machines: vec![] }),
+        Err(why) => {
+            let (what, how) = match why {
+                Trouble::Closed => (tx("Paseo is not running"), tx("Open the Paseo app, or run: paseo start")),
+                Trouble::Missing => (tx("Neither Paseo nor omp was found. Install one of them first."), ""),
+                Trouble::Broken => (tx("Paseo is not responding."), ""),
+            };
+            eprintln!("{what}{}{how}", if how.is_empty() { "" } else { ". " });
+            return 1;
+        }
+    };
+    println!("{text}");
+    0
+}
+
+/// The screen.
+fn show(mut world: impl World, kept: state::State) -> i32 {
+    let failed = |why: &str| {
+        let term = std::env::var("TERM").unwrap_or_default();
+        eprintln!("whodo: {}", tf!("This terminal (TERM=%s) cannot show the screen: %s. For a plain list: whodo | cat", term, why));
+        1
+    };
+    if !on_terminal() {
+        return failed("it is not a terminal");
+    }
+    if let Some(why) = Term::problem() {
+        return failed(why);
+    }
+    let told = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |panic| {
+        term::restore(); // so that the user can read it
+        told(panic);
+    }));
+    let mut term = match Term::new(Colors::of_terminal()) {
+        Ok(term) => term,
+        Err(e) => return failed(&config::reason(&e)),
+    };
+    let mut screen = Screen::new(kept);
+    let end = app::run(&mut term, &mut screen, &mut world);
+    drop(term);
+    world.leave(screen.last());
+    match end {
+        Ok(End::Flow(Flow::Speak(lang))) => {
+            // Every text was chosen at the start, so the program starts itself again in the other language.
+            let me = std::env::current_exe().unwrap_or_else(|_| "whodo".into());
+            let failed = Command::new(me).args(std::env::args_os().skip(1)).env("WHODO_LANG", lang.code()).exec();
+            eprintln!("whodo: {failed}");
+            1
+        }
+        Ok(End::Flow(_)) => 0,
+        Ok(End::Signal(signal)) => 128 + signal,
+        Err(e) => {
+            eprintln!("whodo: {}", config::reason(&e));
+            1
+        }
+    }
+}

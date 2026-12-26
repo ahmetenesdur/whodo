@@ -1,0 +1,38 @@
+[package]
+name = "whodo"
+version = "1.0.0-dev"
+edition = "2024"
+rust-version = "1.88"
+description = "Terminal dashboard for omp and Paseo agents: who needs you, what they do and what they cost"
+license = "MIT"
+repository = "https://github.com/ahmetenesdur/whodo"
+readme = "README.md"
+keywords = ["tui", "dashboard", "agents", "omp", "paseo"]
+categories = ["command-line-utilities", "development-tools"]
+exclude = ["docs/*.svg", ".github", "tests/parity"]
+
+[dependencies]
+crossterm = { version = "0.29", default-features = false, features = ["events", "bracketed-paste"] }
+indexmap = { version = "2", features = ["serde"] }
+libc = "0.2"
+memchr = "2"
+regex = "1"
+rusqlite = { version = "0.44", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+signal-hook = "0.3"
+unicode-width = "0.2"
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "warn"
+unused_must_use = "deny"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+type_complexity = "allow"
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+strip = true
+panic = "unwind"

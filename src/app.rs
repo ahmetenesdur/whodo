@@ -1,0 +1,221 @@
+//! whodo while it is open: threads look at the computers and carry out what the user confirmed, one loop draws.
+
+use std::collections::{HashMap, VecDeque};
+use std::io;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, mpsc};
+use std::time::Duration;
+
+use crate::canvas::Canvas;
+use crate::collector::Collector;
+use crate::config::rules;
+use crate::lang::tx;
+use crate::machine::{Link, Machine, merged};
+use crate::model::{MachineLook, Trouble, View};
+use crate::screen::{Ask, Choice, EVERY, Flow, Key, PHONE, Screen, Task};
+use crate::term::{self, Input, Term};
+use crate::{act, state, sys};
+
+pub enum Event {
+    Input(Input),
+    Look(Result<Box<View>, Trouble>),
+    Acted(Box<Ask>, bool),
+    Went(bool, String),
+    NotOpened(String),
+    /// Asked to end by a signal.
+    Signal(i32),
+    /// Continued after it was stopped from outside.
+    Continued,
+}
+
+/// Where the views come from and what is done with the user's wishes; the demo has its own.
+pub trait World {
+    /// Look at the computers from now on, and send what is found.
+    fn start(&mut self, to: mpsc::Sender<Event>);
+    fn carry_out(&mut self, task: Task, last: f64);
+    /// The screen was closed; a key was pressed last then.
+    fn leave(&mut self, last: f64);
+}
+
+/// The real one.
+#[derive(Default)]
+pub struct Computers {
+    links: HashMap<String, Link>,
+    look_again: Arc<AtomicBool>,
+    wake: Option<mpsc::Sender<()>>,
+    to: Option<mpsc::Sender<Event>>,
+}
+
+/// This computer's view, or one of all machines.
+fn look(collector: &mut Collector, machines: &mut [Machine]) -> Result<View, Trouble> {
+    let here = collector.snapshot();
+    if machines.is_empty() {
+        return here.map(|now| View { now, machines: vec![] });
+    }
+    let line = |look, problem: &str| MachineLook { name: tx("here").into(), problem: problem.into(), look };
+    let mut looks = match here {
+        Ok(s) => vec![line(Some(Arc::new(s)), "")],
+        Err(Trouble::Missing) => vec![], // no agents here: only the others count
+        Err(Trouble::Closed) => vec![line(None, tx("Paseo is not running"))],
+        Err(Trouble::Broken) => vec![line(None, tx("Paseo is not responding."))], // the others go on
+    };
+    looks.extend(machines.iter_mut().map(Machine::look));
+    Ok(merged(looks))
+}
+
+impl World for Computers {
+    fn start(&mut self, to: mpsc::Sender<Event>) {
+        let mut machines: Vec<Machine> = rules().machine.iter().map(|rule| Machine::new(rule).start()).collect();
+        self.links = machines.iter().map(|m| (m.name.clone(), m.link.clone())).collect();
+        let mut collector = Collector::default();
+        self.look_again = collector.look_again.clone();
+        let (wake, woken) = mpsc::channel();
+        (self.wake, self.to) = (Some(wake), Some(to.clone()));
+        std::thread::spawn(move || {
+            loop {
+                while woken.try_recv().is_ok() {}
+                let found = look(&mut collector, &mut machines);
+                let well = found.is_ok();
+                if to.send(Event::Look(found.map(Box::new))).is_err() {
+                    return;
+                }
+                if well && collector.costed < 2 {
+                    collector.costed += 1;
+                    continue;
+                }
+                let _ = woken.recv_timeout(Duration::from_secs_f64(EVERY));
+            }
+        });
+    }
+
+    fn carry_out(&mut self, task: Task, last: f64) {
+        let Some(to) = self.to.clone() else { return };
+        match task {
+            Task::Act(ask, command) => {
+                let link = ask.agent.machine.as_ref().filter(|name| *name != tx("here")).map(|name| self.links.get(name).cloned());
+                std::thread::spawn(move || {
+                    let done = match link {
+                        None => act::act(&command),
+                        Some(link) => link.is_some_and(|link| link.act(&command)),
+                    };
+                    to.send(Event::Acted(ask, done))
+                });
+            }
+            Task::GoTo(pid) => {
+                std::thread::spawn(move || {
+                    let (there, place) = act::go_to(pid);
+                    to.send(Event::Went(there, place))
+                });
+            }
+            Task::Open(link, text) => {
+                std::thread::spawn(move || act::open(&link) || to.send(Event::NotOpened(text)).is_err());
+            }
+            Task::Notify(text) => sys::notify(&text),
+            Task::Refresh => {
+                self.look_again.store(true, Ordering::Release);
+                if let Some(wake) = &self.wake {
+                    let _ = wake.send(());
+                }
+                self.links.values().for_each(Link::retry);
+            }
+            Task::Save(choice) => state::save(last, |kept| match choice {
+                Choice::Sort(sort) => kept.sort = sort,
+                Choice::Idle(idle) => kept.idle = idle,
+                Choice::Alerts(alerts) => kept.alerts = alerts,
+                Choice::Lang(lang) => kept.lang = lang.code().into(),
+            }),
+        }
+    }
+
+    fn leave(&mut self, last: f64) {
+        state::save(last, |_| {});
+    }
+}
+
+/// Listen to the keyboard and to signals, each in a thread of its own.
+fn listen(to: &mpsc::Sender<Event>) -> io::Result<()> {
+    use signal_hook::consts::{SIGCONT, SIGHUP, SIGINT, SIGTERM};
+    let mut signals = signal_hook::iterator::Signals::new([SIGTERM, SIGHUP, SIGINT, SIGCONT])?;
+    let signaled = to.clone();
+    std::thread::spawn(move || {
+        for signal in signals.forever() {
+            let event = if signal == SIGCONT { Event::Continued } else { Event::Signal(signal) };
+            if signaled.send(event).is_err() {
+                return;
+            }
+        }
+    });
+    let to = to.clone();
+    std::thread::spawn(move || {
+        loop {
+            let input = term::read();
+            let over = input.is_err(); // the terminal is gone
+            if to.send(input.map_or(Event::Signal(SIGHUP), Event::Input)).is_err() || over {
+                return;
+            }
+        }
+    });
+    Ok(())
+}
+
+/// How the program goes on after the screen.
+pub enum End {
+    Flow(Flow),
+    Signal(i32),
+}
+
+/// Show the screen until the user leaves it.
+pub fn run(term: &mut Term, screen: &mut Screen, world: &mut impl World) -> io::Result<End> {
+    let (to, from) = mpsc::channel();
+    listen(&to)?;
+    world.start(to);
+    let mut waiting: VecDeque<Event> = VecDeque::new();
+    loop {
+        let (h, w) = Term::size();
+        let mut canvas = Canvas::new(h, w);
+        screen.draw(&mut canvas);
+        term.show(&canvas.grid)?;
+        term.set_touch(w < PHONE)?;
+        term.set_title(&screen.title())?;
+        // Every key is answered on the screen before the next one counts: nobody confirms what was not shown.
+        let event = match waiting.pop_front() {
+            Some(event) => event,
+            None => match from.recv_timeout(Duration::from_secs_f64(screen.next_change().min(3600.0))) {
+                Ok(event) => event,
+                Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                Err(mpsc::RecvTimeoutError::Disconnected) => return Ok(End::Signal(libc::SIGHUP)),
+            },
+        };
+        match event {
+            Event::Input(Input::Quit) => return Ok(End::Flow(Flow::Quit)),
+            Event::Input(Input::Suspend) => term.suspend()?,
+            Event::Input(Input::Key(mut key)) => {
+                if key == Key::Resize {
+                    term.forget();
+                } else if key == Key::Enter && screen.is_typing() {
+                    // More right behind it: a line break inside a text that a terminal pastes letter by letter.
+                    if let Ok(next) = from.recv_timeout(Duration::from_millis(20)) {
+                        if matches!(next, Event::Input(Input::Key(Key::Char(_) | Key::Enter))) {
+                            key = Key::Paste("\n".into());
+                        }
+                        waiting.push_back(next);
+                    }
+                }
+                let flow = screen.press(key, h, w);
+                if flow != Flow::GoOn {
+                    std::mem::take(&mut screen.tasks).into_iter().for_each(|task| world.carry_out(task, screen.last()));
+                    return Ok(End::Flow(flow));
+                }
+            }
+            Event::Look(found) => screen.looked(found.map(|view| *view)),
+            Event::Acted(ask, done) => screen.acted(*ask, done),
+            Event::Went(there, place) => screen.went(there, &place),
+            Event::NotOpened(text) => screen.not_opened(&text),
+            Event::Signal(signal) => return Ok(End::Signal(signal)),
+            Event::Continued => term.renew()?,
+        }
+        for task in std::mem::take(&mut screen.tasks) {
+            world.carry_out(task, screen.last());
+        }
+    }
+}

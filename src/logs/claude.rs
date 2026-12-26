@@ -1,0 +1,100 @@
+//! Logs of Claude Code.
+
+use memchr::memmem::find;
+use serde_json::Value;
+
+use super::session::{Session, files_of, keep, plan_of, words_of};
+use crate::json::{is_some, list, parse, stamp, str_of, text};
+
+/// Claude Code's tools by omp's names, which `words::action` knows; others keep their own.
+pub fn tool(name: &str) -> &str {
+    match name {
+        "Bash" => "bash",
+        "Edit" | "MultiEdit" | "NotebookEdit" => "edit",
+        "Write" => "write",
+        "Read" => "read",
+        "Grep" => "grep",
+        "Glob" => "glob",
+        "Task" | "Agent" => "task",
+        "WebSearch" | "WebFetch" => "web_search",
+        "TodoWrite" => "todo",
+        "AskUserQuestion" | "ExitPlanMode" => "ask",
+        other => other,
+    }
+}
+
+pub fn opening(s: &mut Session, line: &[u8]) -> Option<String> {
+    find(line, br#""type":"user""#)?;
+    let d = parse(line)?;
+    keep(&mut s.cwd, str_of(&d, "cwd"));
+    (!is_some(&d["isMeta"]) && !is_some(&d["isSidechain"])).then(|| words_of(&d["message"]["content"]))
+}
+
+pub fn add(s: &mut Session, d: &Value) {
+    if is_some(&d["isSidechain"]) {
+        return;
+    }
+    if let Some(at) = stamp(d, "timestamp") {
+        s.when = Some(at.into());
+    }
+    keep(&mut s.cwd, str_of(d, "cwd"));
+    s.usd = d["totalCostUSD"].as_f64().filter(|usd| *usd != 0.0).or(s.usd);
+    let msg = &d["message"];
+    let parts = |kind: &'static str| list(&msg["content"]).filter(move |c| c["type"] == kind);
+    match str_of(d, "type") {
+        "user" => {
+            let mut results = false;
+            for c in parts("tool_result") {
+                results = true;
+                let call = text(&c["tool_use_id"]);
+                let failed = is_some(&c["is_error"]);
+                s.attempt(failed);
+                if !failed {
+                    s.changed(&call);
+                }
+                s.running.shift_remove(&call);
+                s.commands.shift_remove(&call);
+            }
+            let words = words_of(&msg["content"]);
+            if words.starts_with("[Request interrupted") {
+                s.running.clear();
+                s.turn_over = true;
+            } else if results {
+                s.turn_over = false;
+                s.told(String::new());
+            } else if !words.is_empty() && !is_some(&d["isMeta"]) {
+                s.turn_over = false;
+                s.told(words);
+            }
+        }
+        "assistant" => {
+            for c in parts("tool_use") {
+                let (args, tool, call) = (&c["input"], tool(str_of(c, "name")), text(&c["id"]));
+                let keys = ["command", "file_path", "notebook_path", "pattern", "query", "url", "description"];
+                let detail = keys.iter().map(|key| &args[*key]).find(|v| is_some(v)).map(text).unwrap_or_default();
+                let step = Session::step_of(s.when.clone(), tool, &detail);
+                s.step(step.clone());
+                s.running.insert(call.clone(), step);
+                match tool {
+                    "bash" => {
+                        s.commands.insert(call, detail);
+                    }
+                    "edit" | "write" => {
+                        s.touching.insert(call, files_of(args));
+                    }
+                    "todo" => s.plan = plan_of(list(&args["todos"])),
+                    _ => {}
+                }
+            }
+            let keys = ["input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens", "output_tokens"];
+            let used: i64 = keys.iter().filter_map(|key| msg["usage"][*key].as_i64()).sum();
+            if used != 0 {
+                s.context = used;
+            }
+            keep(&mut s.model, str_of(msg, "model"));
+            keep(&mut s.note, words_of(&msg["content"]));
+            s.turn_over = matches!(str_of(msg, "stop_reason"), "end_turn" | "stop_sequence");
+        }
+        _ => {}
+    }
+}
