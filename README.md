@@ -20,6 +20,12 @@ One calm terminal screen for the agents you run with [Paseo](https://paseo.sh) a
 
 ## Install
 
+With [Homebrew](https://brew.sh), on macOS and Linux:
+
+```sh
+brew install ahmetenesdur/tap/whodo
+```
+
 With [uv](https://docs.astral.sh/uv/):
 
 ```sh
