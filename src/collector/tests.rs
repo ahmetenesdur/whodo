@@ -157,6 +157,10 @@ fn paseo_missing_closed_broken_or_there() {
     both.facts().listing = Some(Err("DAEMON_NOT_RUNNING"));
     both.collector.look_again.store(true, Ordering::Release);
     assert_eq!(both.look().off, Off::Closed);
+    both.facts().listing = Some(Err("boom"));
+    both.collector.look_again.store(true, Ordering::Release);
+    let s = both.look();
+    assert_eq!((s.off, s.agents.len()), (Off::Broken, 1)); // the omp in a terminal stays
     let mut none = home(&[]);
     assert!(none.collector.snapshot().is_ok()); // omp is there
     for (said, expected) in
@@ -168,7 +172,8 @@ fn paseo_missing_closed_broken_or_there() {
     }
     fs::remove_dir_all(none.folder.0.join(".omp")).unwrap();
     none.facts().listing = None;
-    assert_eq!(none.collector.snapshot().unwrap_err(), Trouble::Missing); // asked again at once after a failure
+    none.collector.look_again.store(true, Ordering::Release);
+    assert_eq!(none.collector.snapshot().unwrap_err(), Trouble::Missing);
 }
 
 #[test]
@@ -209,7 +214,9 @@ fn claude_waiting_for_permission() {
     // Its log cannot tell that from a command that runs, and Paseo's file does not say it.
     let request = Request { id: "r".into(), tool: "Bash".into(), text: "rm -r x".into(), complete: false };
     assert_eq!((a.group, a.requests, a.usd), (Group::Needs, vec![request], Some(1234.5)));
-    home.collector.guessed.get_mut("r").unwrap().1 -= 2.0; // the same for a while
+    home.collector.guessed.get_mut("r").unwrap().1 -= 2.0;
+    assert!(!home.agent().requests[0].complete); // it waited before whodo looked, so that has to hold for longer
+    home.collector.guessed.get_mut("r").unwrap().1 -= 4.0;
     assert!(home.agent().requests[0].complete);
     home.facts().permits = asks("Edit");
     home.collector.questions_at = None;
@@ -237,7 +244,7 @@ impl Guess {
             folder,
         };
         assert_eq!(guess.ask(&["r"]), [false]); // just seen: its own call may not be in the log yet
-        guess.collector.guessed.get_mut("r").unwrap().1 -= 2.0;
+        guess.collector.guessed.get_mut("r").unwrap().1 -= 6.0;
         guess
     }
 
@@ -319,7 +326,7 @@ fn a_cut_request_is_allowed_only_for_the_call_that_waits() {
     let ask = |home: &mut Home, text: &str| {
         home.facts().permits = json!([{"id": "r", "agentId": "p1", "name": "bash", "description": text}]).to_string();
         home.agent();
-        home.collector.guessed.values_mut().for_each(|guess| guess.1 -= 2.0);
+        home.collector.guessed.values_mut().for_each(|guess| guess.1 -= 6.0);
         home.agent().requests.remove(0)
     };
     let whole = ask(&mut home, &mark(&command("safe")));
@@ -327,7 +334,7 @@ fn a_cut_request_is_allowed_only_for_the_call_that_waits() {
     let two = json!([1, 2].map(|i| json!({"id": format!("r{i}"), "agentId": "p1", "name": "bash", "description": mark(&command("safe"))})));
     home.facts().permits = two.to_string();
     home.agent();
-    home.collector.guessed.values_mut().for_each(|guess| guess.1 -= 2.0);
+    home.collector.guessed.values_mut().for_each(|guess| guess.1 -= 6.0);
     assert!(home.agent().requests.iter().all(|r| !r.complete)); // one of them may end in another way
     // The log goes on to another command that begins the same and is as long, but does not wait.
     home.folder.append("s.jsonl", &crate::logs::tests::line(&bash("b", 100, &command("evil"))));

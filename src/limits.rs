@@ -73,6 +73,29 @@ pub fn together(provider: &Provider) -> Vec<Together> {
         .collect()
 }
 
+/// Add what another machine tells. The same account shows up on several of them; it is the same if one of its windows is reset
+/// at the same time.
+pub fn add(all: &mut Vec<Provider>, more: &[Provider]) {
+    let same = |a: &Account, b: &Account| {
+        let twins =
+            a.windows.iter().flat_map(|v| b.windows.iter().map(move |w| (v, w))).filter(|(v, w)| (v.key, &v.tier) == (w.key, &w.tier));
+        let mut told =
+            twins.filter(|(v, w)| v.resets != 0.0 && w.resets != 0.0).map(|(v, w)| (v.resets - w.resets).abs() < 120.0).peekable();
+        if told.peek().is_some() { told.any(|same| same) } else { (&a.name, &a.plan) == (&b.name, &b.plan) }
+    };
+    for p in more {
+        let Some(known) = all.iter_mut().find(|known| known.name == p.name) else {
+            all.push(p.clone());
+            continue;
+        };
+        for account in &p.accounts {
+            if !known.accounts.iter().any(|a| same(a, account)) {
+                known.accounts.push(account.clone());
+            }
+        }
+    }
+}
+
 /// Limits that a log told some time ago: what has been reset since is free again.
 pub fn renewed(mut limits: Vec<Provider>, now: f64) -> Vec<Provider> {
     for w in limits.iter_mut().flat_map(|p| &mut p.accounts).flat_map(|a| &mut a.windows) {
@@ -120,6 +143,15 @@ mod tests {
         for wrong in [json!(null), json!([1]), json!({"reports": [1, {"limits": 5}]})] {
             assert!(of_report(&wrong, 0.0).is_empty());
         }
+    }
+
+    #[test]
+    fn machines_share_accounts() {
+        let told = |provider, windows: &[&[(i64, f64, i64)]]| of_report(&report(provider, windows), 0.0);
+        let mut all = told("anthropic", &[&[(5, 0.5, 3)]]);
+        add(&mut all, &told("anthropic", &[&[(5, 0.4, 3)], &[(5, 0.9, 1)]])); // one is known, one is not
+        add(&mut all, &told("openai-codex", &[&[(5, 0.1, 1)]]));
+        assert_eq!(all.iter().map(|p| (p.name.as_str(), p.accounts.len())).collect::<Vec<_>>(), [("Claude", 2), ("Codex", 1)]);
     }
 
     #[test]

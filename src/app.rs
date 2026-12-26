@@ -3,9 +3,10 @@
 use std::collections::{HashMap, VecDeque};
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, mpsc};
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
+use crate::act::Outcome;
 use crate::canvas::Canvas;
 use crate::collector::Collector;
 use crate::config::rules;
@@ -18,14 +19,26 @@ use crate::{act, state, sys};
 
 pub enum Event {
     Input(Input),
-    Look(Result<Box<View>, Trouble>),
-    Acted(Box<Ask>, bool),
+    /// There is a new view in the box.
+    Look(Latest),
+    Acted(Box<Ask>, Outcome),
     Went(bool, String),
     NotOpened(String),
+    /// The demo opens nothing.
+    OnlyDemo,
     /// Asked to end by a signal.
     Signal(i32),
     /// Continued after it was stopped from outside.
     Continued,
+}
+
+/// The latest view, if it was not taken yet. A terminal that takes nothing for a while must not pile up the views since then.
+pub type Latest = Arc<Mutex<Option<Result<View, Trouble>>>>;
+
+/// Put a view into the box, and tell so unless the last one still waits there; false when nobody listens any more.
+pub fn show(latest: &Latest, to: &mpsc::Sender<Event>, found: Result<View, Trouble>) -> bool {
+    let waited = latest.lock().unwrap_or_else(|broken| broken.into_inner()).replace(found).is_some();
+    waited || to.send(Event::Look(latest.clone())).is_ok()
 }
 
 /// Where the views come from and what is done with the user's wishes; the demo has its own.
@@ -71,12 +84,13 @@ impl World for Computers {
         self.look_again = collector.look_again.clone();
         let (wake, woken) = mpsc::channel();
         (self.wake, self.to) = (Some(wake), Some(to.clone()));
+        let latest = Latest::default();
         std::thread::spawn(move || {
             loop {
                 while woken.try_recv().is_ok() {}
                 let found = look(&mut collector, &mut machines);
                 let well = found.is_ok();
-                if to.send(Event::Look(found.map(Box::new))).is_err() {
+                if !show(&latest, &to, found) {
                     return;
                 }
                 if well && collector.costed < 2 {
@@ -96,7 +110,7 @@ impl World for Computers {
                 std::thread::spawn(move || {
                     let done = match link {
                         None => act::act(&command),
-                        Some(link) => link.is_some_and(|link| link.act(&command)),
+                        Some(link) => link.map_or(Outcome::Failed, |link| link.act(&command)),
                     };
                     to.send(Event::Acted(ask, done))
                 });
@@ -215,10 +229,16 @@ pub fn run(term: &mut Term, screen: &mut Screen, world: &mut impl World, (to, fr
                     return Ok(End::Flow(flow));
                 }
             }
-            Event::Look(found) => screen.looked(found.map(|view| *view)),
-            Event::Acted(ask, done) => screen.acted(*ask, done),
+            Event::Look(latest) => {
+                let found = latest.lock().unwrap_or_else(|broken| broken.into_inner()).take();
+                if let Some(found) = found {
+                    screen.looked(found);
+                }
+            }
+            Event::Acted(ask, outcome) => screen.acted(*ask, outcome),
             Event::Went(there, place) => screen.went(there, &place),
             Event::NotOpened(text) => screen.not_opened(&text),
+            Event::OnlyDemo => screen.say(tx("This is only the demo, so nothing was opened"), false, 4.0),
             Event::Signal(signal) => return Ok(End::Signal(signal)),
             Event::Continued => term.renew()?,
         }

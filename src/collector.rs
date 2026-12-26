@@ -71,7 +71,7 @@ impl World for Here {
         sys::memory_free()
     }
     fn paseo(&self, args: &[&str]) -> Answer {
-        match run::run_for(40, Command::new("paseo").args(args)) {
+        match run::run_for(20, Command::new("paseo").args(args)) {
             Ok(done) if done.well => Answer::Said(String::from_utf8_lossy(&done.out).into_owned()),
             Ok(done) => Answer::Failed(String::from_utf8_lossy(&[done.err, done.out].concat()).into_owned()),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Answer::Missing,
@@ -130,9 +130,10 @@ pub struct Collector {
     asking: Option<mpsc::Receiver<String>>,
     asked: Option<f64>,
     absent: Absent,
-    meta: HashMap<String, PathBuf>,
+    /// Agent -> Paseo's file about it, and when it was needed last.
+    meta: HashMap<String, (PathBuf, f64)>,
     sessions: HashMap<PathBuf, Log>,
-    /// Session id -> its log and when it was looked for, for those that Paseo knows only by id.
+    /// Session id -> its log and when it was looked for or needed last, for those that Paseo knows only by id.
     found: HashMap<String, (Option<PathBuf>, f64)>,
     pub costs: Costs,
     /// The loads of the last minutes, and when they were needed last.
@@ -276,17 +277,26 @@ impl Collector {
     }
 
     /// Paseo's agents; `self.paseo.off` tells why there are none.
-    fn listing(&mut self) -> Result<Vec<Row>, Trouble> {
+    fn listing(&mut self) -> Vec<Row> {
         let folders = crate::paths::entries(self.folders.paseo.join("agents"));
         let files: HashSet<PathBuf> = folders.iter().flat_map(crate::paths::entries).collect();
         let now = clock::mono();
-        let patience = if self.paseo.off == Off::No { 30.0 } else { 5.0 };
+        let patience = match self.paseo.off {
+            Off::No => 30.0,
+            Off::Broken => 15.0, // asking may take long, and the other agents wait for that
+            _ => 5.0,
+        };
         let asked = self.look_again.swap(false, Ordering::AcqRel); // before asking: another wish may come meanwhile
         if asked || self.paseo.at.is_none_or(|at| now - at > patience) || !files.is_subset(&self.paseo.files) {
-            self.paseo.at = None; // stays so if Paseo does not answer
-            (self.paseo.rows, self.paseo.off) = self.ask_listing()?;
-            (self.paseo.at, self.paseo.files) = (Some(now), files);
-            return Ok(self.paseo.rows.clone());
+            let found = self.ask_listing();
+            (self.paseo.at, self.paseo.files) = (Some(clock::mono()), files);
+            match found {
+                Ok((rows, off)) => {
+                    (self.paseo.rows, self.paseo.off) = (rows, off);
+                    return self.paseo.rows.clone();
+                }
+                Err(_) => self.paseo.off = Off::Broken, // those it told last go on with what its files say
+            }
         }
         let mut rows = self.paseo.rows.clone();
         rows.retain_mut(|row| {
@@ -297,7 +307,7 @@ impl Collector {
             }
             row.status != "closed" && !is_some(&meta["archivedAt"])
         });
-        Ok(rows)
+        rows
     }
 
     fn ask_listing(&self) -> Result<(Vec<Row>, Off), Trouble> {
@@ -333,11 +343,13 @@ impl Collector {
             let name = format!("{id}.json");
             let folders = crate::paths::entries(self.folders.paseo.join("agents"));
             if let Some(path) = folders.into_iter().map(|folder| folder.join(&name)).find(|path| path.is_file()) {
-                self.meta.insert(id.into(), path);
+                self.meta.insert(id.into(), (path, 0.0));
             }
         }
         // While it is being rewritten there is nothing; the next round has it.
-        self.meta.get(id).and_then(|path| json::parse(&fs::read(path).ok()?)).unwrap_or_default()
+        let Some((path, used)) = self.meta.get_mut(id) else { return Value::Null };
+        *used = clock::mono();
+        fs::read(path).ok().and_then(|text| json::parse(&text)).unwrap_or_default()
     }
 
     /// Where the log of a session is, and of which kind it is.
@@ -353,8 +365,10 @@ impl Collector {
         if !UUID.find(handle).is_some_and(|m| m.as_str() == handle) {
             return None;
         }
-        let known = self.found.get(handle).filter(|(path, at)| path.is_some() || clock::mono() - at <= 10.0);
-        if let Some((path, _)) = known {
+        if let Some((path, at)) = self.found.get_mut(handle).filter(|(path, at)| path.is_some() || clock::mono() - *at <= 10.0) {
+            if path.is_some() {
+                *at = clock::mono();
+            }
             return Some((kind, path.clone()?));
         }
         let path = if kind == Kind::Claude {
@@ -434,7 +448,8 @@ impl Collector {
         let now = clock::mono();
         self.sessions.retain(|_, (tail, _)| now - tail.used <= 900.0);
         self.history.retain(|_, (_, used)| now - *used <= 900.0);
-        self.found.retain(|_, (path, at)| path.is_some() || now - *at <= 900.0);
+        self.found.retain(|_, (_, at)| now - *at <= 900.0);
+        self.meta.retain(|_, (_, used)| now - *used <= 900.0);
         self.guessed.retain(|_, (_, since)| now - *since <= 86400.0);
     }
 
@@ -507,7 +522,9 @@ impl Collector {
             if guess.0 != ask.text {
                 *guess = (ask.text.clone(), clock::mono());
             }
-            ask.complete = read && sure && clock::mono() - guess.1 >= 1.5;
+            // A request that was there before whodo looked may be older than the call, so that has to hold for longer.
+            let patience = if absent > 0.0 { 1.5 } else { 5.0 };
+            ask.complete = read && sure && clock::mono() - guess.1 >= patience;
         }
     }
 
@@ -541,16 +558,18 @@ impl Collector {
         let total = self.measure(&mut procs);
         self.find_owners(&procs);
         let units = services(&self.folders.home.join(".omp/run/daemon/daemon.db"));
-        let mut rows = self.listing()?;
-        let has_paseo = !rows.is_empty();
+        let mut rows = self.listing();
         let metas: HashMap<String, Value> =
             rows.iter().map(|row| row.id.clone()).collect::<Vec<_>>().into_iter().map(|id| (id.clone(), self.meta_of(&id))).collect();
         let sessions = metas.values().map(|meta| str_of(&meta["runtimeInfo"], "sessionId").to_owned()).collect();
         rows.extend(self.alone(&procs, &sessions));
         let omp = self.folders.home.join(".omp/agent").is_dir();
         let off = self.paseo.off;
-        if rows.is_empty() && (off == Off::Closed || off == Off::Missing && !omp) {
-            return Err(if off == Off::Closed { Trouble::Closed } else { Trouble::Missing });
+        match off {
+            Off::Closed if rows.is_empty() => return Err(Trouble::Closed),
+            Off::Broken if rows.is_empty() => return Err(Trouble::Broken),
+            Off::Missing if rows.is_empty() && !omp => return Err(Trouble::Missing),
+            _ => {}
         }
         let mut round = Round {
             server: server_id(&self.folders.paseo),
@@ -593,9 +612,9 @@ impl Collector {
             time: clock::wall(),
             cpu: total,
             history: self.past("total", total),
-            limits: if self.limits.is_empty() { told } else { self.limits.clone() },
+            limits: if self.limits.is_empty() { told } else { limits::renewed(self.limits.clone(), clock::now()) },
             omp,
-            off: if has_paseo || off == Off::Closed { off } else { Off::No },
+            off: if off == Off::Missing { Off::No } else { off },
             shared: shared.collect(),
             today,
             hourly,

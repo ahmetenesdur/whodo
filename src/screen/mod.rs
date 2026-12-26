@@ -4,11 +4,12 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+use crate::act::Outcome;
 use crate::canvas::{Canvas, Color, Parts, part, wide};
 use crate::lang::{Lang, tx};
 use crate::model::{Agent, Group, Job, Other, Request, Trouble, View, sum};
 use crate::state::State;
-use crate::text::{cells, fold, wrap};
+use crate::text::{fold, wrap};
 use crate::{clock, tf, words};
 
 mod cards;
@@ -343,8 +344,23 @@ impl Screen {
         self.urgent = now.into_iter().map(|(key, _)| key).collect();
         self.looks = self.looks.saturating_add(1);
         self.finished(&view);
+        self.check_request(&view);
         self.view = Some(Arc::new(view));
         self.follow();
+    }
+
+    /// A request that is on the screen may turn out to be another one, or only half known: then the question begins anew. What
+    /// was answered is forgotten once Paseo does not list it any more.
+    fn check_request(&mut self, view: &View) {
+        let listed: HashMap<(Who, &str), &Request> =
+            view.now.agents.iter().flat_map(|a| a.requests.iter().map(|r| ((whose(a), r.id.as_str()), r))).collect();
+        self.answered.retain(|(who, id)| listed.contains_key(&(who.clone(), id.as_str())));
+        let Some(ask) = &mut self.ask else { return };
+        let Some(shown) = &mut ask.request else { return };
+        if let Some(now) = listed.get(&(whose(&ask.agent), shown.id.as_str())).filter(|now| ***now != *shown) {
+            *shown = (*now).clone();
+            (ask.top, ask.read, ask.at) = (0, false, clock::mono());
+        }
     }
 
     /// An agent that finishes while the screen is open stays in sight for a minute, even if idle ones are hidden.
@@ -392,14 +408,17 @@ impl Screen {
     }
 
     /// What was confirmed is done, or could not be done. A failure stays until the next key, so it cannot go unseen.
-    pub fn acted(&mut self, ask: Ask, done: bool) {
-        let name = &ask.agent.name;
+    pub fn acted(&mut self, ask: Ask, outcome: Outcome) {
+        let (name, done) = (&ask.agent.name, outcome == Outcome::Done);
         let text = match ask.kind {
             Kind::Permit if done => (if ask.allow { tx("Allowed: ") } else { tx("Denied: ") }).to_owned() + name,
             Kind::Permit => tf!("Could not answer %s. If it still asks, press a to try again", name),
             Kind::Stop if done => tx("Stopped: ").to_owned() + name,
             Kind::Stop => tf!("Could not stop %s. It may still be running, press x to try again", name),
             Kind::Message if done => tx("Message sent: ").to_owned() + name,
+            Kind::Message if outcome == Outcome::Unknown => {
+                tf!("No answer, so the message may have reached %s. Look before you send it again with m", name)
+            }
             Kind::Message => tf!("Message not sent: %s. Your text is kept, press m to try again", name),
         };
         if !done && let Some(request) = &ask.request {
@@ -455,7 +474,7 @@ impl Screen {
         let now = clock::mono();
         let last = |a: &Agent| (a.ended.is_none(), a.quiet); // those that ended at an unknown time come last
         // The latest results nobody looked at are shown too: they wait for the user, if not urgently.
-        let mut results: Vec<&Agent> = view.now.agents.iter().filter(|a| a.new || a.alone).collect();
+        let mut results: Vec<&Agent> = view.now.agents.iter().filter(|a| a.group == Group::Idle && (a.new || a.alone)).collect();
         results.sort_by_key(|a| last(a));
         let results: HashSet<&str> = results.iter().take(5).map(|a| a.id.as_str()).collect();
         // An idle agent that still loads the machine is never hidden, and none disappears while it is looked at.
@@ -758,16 +777,10 @@ fn wrapped_in(x: i32, text: &str, limit: usize, width: i32) -> Vec<String> {
     wrap(text, room as usize, Some(limit), true)
 }
 
-/// All of a request, line by line as it was written.
+/// All of a request, line by line as it was written. Nothing is left out, and no line is wider than the screen.
 fn whole(text: &str, width: i32) -> Vec<String> {
     let room = (width.min(150) - 4).max(10) as usize;
-    let mut out = vec![];
-    for line in crate::text::visible(text).split('\n') {
-        let room = if cells(line) == line.chars().count() { room } else { room / 2 };
-        let parts = wrap(line, room, None, false);
-        if parts.is_empty() { out.push(String::new()) } else { out.extend(parts) }
-    }
-    out
+    crate::text::visible(text).split('\n').flat_map(|line| crate::text::broken(line, room)).collect()
 }
 
 fn text_lines(x: i32, lines: Vec<String>, color: Color) -> impl Iterator<Item = Parts> {

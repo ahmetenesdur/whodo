@@ -1,4 +1,4 @@
-Terminal dashboard for omp and Paseo agents: who needs you, what they do and what they cost.
+See which of your AI coding agents is waiting for you, and answer it from the terminal. For omp and Paseo.
 
 It lists an omp in a terminal once it got its first message, and the agents in Paseo if Paseo is running and its paseo
 command is on your PATH. It only watches, except for what you confirm by hand: messaging or stopping an agent, and
@@ -7,7 +7,7 @@ answering its permission requests.
 whodo                               open the screen (q quits, ? explains it); prints a plain list when piped
 whodo --add-machine me@server [NAME]
                                     check a computer you reach with SSH, and show its agents too
-whodo --demo [--machines]           the screen with made-up agents; nothing is read or sent
+whodo --demo [--machines]           the screen with made-up agents; no real one is read or messaged
 whodo --json                        machine-readable snapshot of this computer, always in English
 whodo --init-config                 write a commented example configuration, unless there is one
 whodo --version                     show the version

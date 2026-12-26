@@ -359,8 +359,10 @@ pub fn alarms(view: &View) -> Vec<Notice> {
             let more = if s.shared.len() > 1 { tf!(", and %d more files", s.shared.len() - 1) } else { String::new() };
             tell(false, tx("Same file").to_owned() + &place, tf!("%s, changed by %s", base_name(path), names.join(tx(" and "))) + &more);
         }
-        if s.off != Off::No {
-            tell(false, tx("Paseo is not running").to_owned() + &place, tx("Only what runs without it is listed").into());
+        match s.off {
+            Off::No => {}
+            Off::Broken => tell(false, tx("Paseo is not responding").to_owned() + &place, tx("Its agents may have changed since").into()),
+            _ => tell(false, tx("Paseo is not running").to_owned() + &place, tx("Only what runs without it is listed").into()),
         }
     }
     out

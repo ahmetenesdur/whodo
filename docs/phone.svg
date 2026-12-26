@@ -3,19 +3,20 @@
 <circle cx="20" cy="19" r="5.5" fill="#ff5f57"/>
 <circle cx="39" cy="19" r="5.5" fill="#febc2e"/>
 <circle cx="58" cy="19" r="5.5" fill="#28c840"/>
+<g class="f f0">
 <text x="30.8" y="51.5" fill="#5fc0c8" font-weight="700" textLength="75.6">MY AGENTS</text>
 <text x="131.6" y="51.5" fill="#e8806f" font-weight="700" textLength="16.8">▲1</text>
 <text x="165.2" y="51.5" fill="#c99a3b" font-weight="700" textLength="16.8">!1</text>
 <text x="198.8" y="51.5" fill="#5fb760" textLength="16.8">●4</text>
 <text x="232.4" y="51.5" fill="#e6e6e6" textLength="16.8">◐2</text>
 <text x="266.0" y="51.5" fill="#949494" textLength="16.8">○3</text>
-<text x="333.2" y="51.5" fill="#949494" textLength="67.2">23:33:15</text>
+<text x="333.2" y="51.5" fill="#949494" textLength="67.2">17:36:05</text>
 <text x="30.8" y="69.5" fill="#949494" textLength="25.2">CPU</text>
 <text x="64.4" y="69.5" fill="#5fb760" font-weight="700" textLength="25.2">39%</text>
 <text x="106.4" y="69.5" fill="#949494" textLength="50.4">Memory</text>
 <text x="165.2" y="69.5" fill="#e6e6e6" font-weight="700" textLength="25.2">52%</text>
 <text x="207.2" y="69.5" fill="#949494" textLength="42.0">Today</text>
-<text x="257.6" y="69.5" fill="#e6e6e6" font-weight="700" textLength="50.4">$75.60</text>
+<text x="257.6" y="69.5" fill="#e6e6e6" font-weight="700" textLength="50.4">$71.10</text>
 <text x="30.8" y="87.5" fill="#949494" textLength="50.4">Claude</text>
 <text x="89.6" y="87.5" fill="#e6e6e6" font-weight="700" textLength="25.2">40%</text>
 <text x="114.8" y="87.5" fill="#949494" textLength="25.2">/5h</text>
@@ -264,4 +265,5 @@
 <text x="232.4" y="789.5" fill="#949494" textLength="50.4">search</text>
 <text x="308.0" y="789.5" fill="#5fc0c8" font-weight="700" textLength="8.4">?</text>
 <text x="324.8" y="789.5" fill="#949494" textLength="67.2">all keys</text>
+</g>
 </svg>

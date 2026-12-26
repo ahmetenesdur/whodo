@@ -124,6 +124,9 @@ pub enum Off {
     Closed,
     #[serde(rename = "missing")]
     Missing,
+    /// It does not answer; its agents are those it told last.
+    #[serde(rename = "broken")]
+    Broken,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

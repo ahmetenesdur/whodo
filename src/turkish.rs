@@ -2,6 +2,10 @@
 
 #[rustfmt::skip]
 pub const TURKISH: &[(&str, &str)] = &[
+    ("Paseo is not responding", "Paseo yanıt vermiyor"),
+    ("Its agents may have changed since", "Agent'ları bu arada değişmiş olabilir"),
+    ("No answer, so the message may have reached %s. Look before you send it again with m", "Yanıt gelmedi, mesaj ulaşmış olabilir: %s. m ile yeniden göndermeden önce bak"),
+    ("This is only the demo, so nothing was opened", "Bu yalnızca bir demo, hiçbir şey açılmadı"),
     ("My agents", "Agent'larım"),
     ("COST TODAY", "BUGÜNKÜ HARCAMA"),
     ("by hour", "saat saat"),

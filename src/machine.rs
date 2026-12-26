@@ -15,6 +15,7 @@ use std::time::Duration;
 use indexmap::IndexMap;
 use serde_json::{Map, Value, json};
 
+use crate::act::Outcome;
 use crate::config::{MachineRule, Rules, rules};
 use crate::lang::{lang, tx};
 use crate::logs::LINE_LIMIT;
@@ -88,16 +89,19 @@ struct State {
     data: Option<Arc<Snapshot>>,
     /// When it arrived.
     at: Option<f64>,
+    /// When the far end said anything last, and whether it has begun to look: only then it takes orders.
+    heard: f64,
+    ready: bool,
     problem: String,
     rows: IndexMap<String, Map<String, Value>>,
     limits: Value,
     /// What the thread that writes to ssh takes; it may wait for a slow line, nobody else does.
     pipe: Option<mpsc::SyncSender<Letter>>,
     /// Orders without an answer yet.
-    orders: HashMap<u64, mpsc::Sender<bool>>,
+    orders: HashMap<u64, mpsc::Sender<Outcome>>,
     count: u64,
-    /// ssh and when it was started, while it runs.
-    process: Option<(u32, f64)>,
+    /// ssh, while it runs.
+    process: Option<u32>,
     /// Try again now.
     retry: bool,
 }
@@ -168,7 +172,8 @@ impl Link {
             let mut state = self.state();
             state.rows.clear();
             state.pipe = ssh.stdin.take().map(writer);
-            state.process = Some((ssh.id(), clock::mono()));
+            state.process = Some(ssh.id());
+            (state.heard, state.ready) = (clock::mono(), false);
         }
         let mut why = String::new();
         let mut lines = BufReader::new(out.expect("piped"));
@@ -197,7 +202,7 @@ impl Link {
         }
         {
             let mut state = self.state();
-            (state.pipe, state.process) = (None, None);
+            (state.pipe, state.process, state.ready) = (None, None, false);
             state.orders.clear(); // whoever waits for an answer hears that there is none
         }
         let _ = ssh.kill();
@@ -216,6 +221,7 @@ impl Link {
         let Some(mut message) = records::parse(line).filter(Value::is_object) else { return Ok(None) };
         let mut state = self.state();
         if let Some(kind) = message["far"].as_str() {
+            state.heard = clock::mono();
             let mut reply = vec![];
             if kind == "ready" {
                 reply = serde_json::to_vec(&Rules { machine: vec![], ..rules().clone() }).unwrap_or_default();
@@ -231,7 +237,11 @@ impl Link {
         }
         if let Some(number) = message["done"].as_u64() {
             if let Some(waiting) = state.orders.remove(&number) {
-                let _ = waiting.send(message["well"] == true);
+                let _ = waiting.send(match message["well"].as_bool() {
+                    Some(true) => Outcome::Done,
+                    Some(false) => Outcome::Failed,
+                    None => Outcome::Unknown,
+                });
             }
             return Ok(None);
         }
@@ -251,31 +261,35 @@ impl Link {
         } else {
             return Ok(None);
         }
+        (state.heard, state.ready) = (clock::mono(), true);
         // Tells the far end that someone still listens.
         state.write(b"\n".to_vec(), None);
         Ok(None)
     }
 
     /// Like `act::act`, on that machine.
-    pub fn act(&self, command: &[String]) -> bool {
+    pub fn act(&self, command: &[String]) -> Outcome {
         let (to, from) = mpsc::channel();
         {
             let mut state = self.state();
+            if !state.ready {
+                return Outcome::Failed; // the far end does not take orders yet
+            }
             state.count += 1;
             let number = state.count;
             let mut order = json!({"id": number, "command": command}).to_string();
             order.push('\n');
             if !state.write(order.into_bytes(), Some(clock::mono() + 10.0)) {
-                return false;
+                return Outcome::Failed;
             }
             state.orders.insert(number, to);
         }
         match from.recv_timeout(Duration::from_secs(PATIENCE)) {
-            Ok(well) => well,
-            Err(mpsc::RecvTimeoutError::Disconnected) => false,
+            Ok(outcome) => outcome,
+            Err(mpsc::RecvTimeoutError::Disconnected) => Outcome::Unknown, // the connection ended before the answer
             Err(mpsc::RecvTimeoutError::Timeout) => {
                 self.state().hang_up(); // nothing of it may arrive later
-                false
+                Outcome::Unknown
             }
         }
     }
@@ -315,7 +329,7 @@ impl State {
     /// End a connection that hangs; its thread makes a new one.
     fn hang_up(&mut self) {
         self.pipe = None;
-        if let Some((pid, _)) = self.process.take() {
+        if let Some(pid) = self.process.take() {
             // SAFETY: only sends a signal. The process is not waited for before `process` is emptied, so the number is its own.
             unsafe { libc::kill(pid as i32, libc::SIGTERM) };
         }
@@ -381,7 +395,7 @@ impl Machine {
         let now = clock::mono();
         let (data, at, mut problem) = {
             let mut state = self.link.state();
-            if state.process.is_some_and(|(_, began)| now - state.at.unwrap_or(began).max(began) > 90.0) {
+            if state.process.is_some() && now - state.heard > 90.0 {
                 state.hang_up();
             }
             (state.data.clone(), state.at.unwrap_or(f64::NEG_INFINITY), state.problem.clone())
@@ -430,9 +444,7 @@ pub fn merged(looks: Vec<MachineLook>) -> View {
         }));
         let big = s.others.iter().filter(|o| o.cpu >= 5.0 && o.name != small);
         now.others.extend(big.map(|o| Other { id: id(&o.id), machine: machine.clone(), ..o.clone() }));
-        if now.limits.is_empty() {
-            now.limits.clone_from(&s.limits); // usually the same accounts everywhere
-        }
+        crate::limits::add(&mut now.limits, &s.limits);
     }
     now.others.sort_by(|a, b| b.cpu.total_cmp(&a.cpu));
     let seen = || looks.iter().filter_map(|m| m.look.as_ref());

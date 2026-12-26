@@ -1,14 +1,16 @@
-//! whodo with made-up agents: to try the screen without any, and for screenshots. Nothing is read, and messaging or
-//! stopping does nothing.
+//! whodo with made-up agents: to try the screen without any, and for screenshots. No agent is read or messaged; what the
+//! user decides changes only the made-up ones.
 
-use std::sync::{Arc, mpsc};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
-use crate::app::{Event, World};
+use crate::act::Outcome;
+use crate::app::{Event, Latest, World, show};
 use crate::lang::{ago, lasted, tx};
 use crate::machine::merged;
 use crate::model::{Account, Agent, Group, Job, MachineLook, Off, Other, Provider, Request, Snapshot, View, Window, sum};
-use crate::screen::{EVERY, Task};
+use crate::screen::{EVERY, Kind, Task};
 use crate::state::State;
 use crate::{clock, tf};
 
@@ -17,32 +19,46 @@ pub fn state() -> State {
     State { last: clock::now() - 2400.0, ..State::default() }
 }
 
+/// What the user did with which agent last, and when.
+type Orders = HashMap<String, (Kind, i64)>;
+
 pub struct Demo {
     machines: bool,
+    orders: Arc<Mutex<Orders>>,
+    latest: Latest,
     to: Option<mpsc::Sender<Event>>,
 }
 
 impl Demo {
     pub fn new(machines: bool) -> Demo {
-        Demo { machines, to: None }
+        Demo { machines, orders: Arc::default(), latest: Latest::default(), to: None }
     }
 }
 
 impl World for Demo {
     fn start(&mut self, to: mpsc::Sender<Event>) {
         self.to = Some(to.clone());
-        let machines = self.machines;
+        let (machines, orders, latest) = (self.machines, self.orders.clone(), self.latest.clone());
         std::thread::spawn(move || {
-            while to.send(Event::Look(Ok(Box::new(if machines { several() } else { View { now: snapshot(), machines: vec![] } })))).is_ok()
-            {
+            while show(&latest, &to, Ok(view(machines, &orders.lock().unwrap()))) {
                 std::thread::sleep(Duration::from_secs_f64(EVERY));
             }
         });
     }
 
     fn carry_out(&mut self, task: Task, _: f64) {
-        if let (Task::Act(ask, _), Some(to)) = (task, &self.to) {
-            let _ = to.send(Event::Acted(ask, true));
+        let Some(to) = &self.to else { return };
+        match task {
+            Task::Act(ask, _) => {
+                let mut orders = self.orders.lock().unwrap();
+                orders.insert(ask.agent.full.clone(), (ask.kind, clock::now() as i64));
+                show(&self.latest, to, Ok(view(self.machines, &orders)));
+                let _ = to.send(Event::Acted(ask, Outcome::Done));
+            }
+            Task::Open(..) | Task::GoTo(_) => {
+                let _ = to.send(Event::OnlyDemo);
+            }
+            Task::Notify(_) | Task::Refresh | Task::Save(_) => {}
         }
     }
 
@@ -186,6 +202,7 @@ fn agents() -> Vec<Agent> {
         .steps(&[(40, "wait", ""), (75, "task", "Dates"), (76, "task", "Plurals"), (300, "edit", "locales/es.json")]),
         Agent {
             alone: true,
+            pid: Some(1),
             model: "gpt-6.3-astra".into(),
             ..agent(5, "Map tiles cache", "Atlas", Group::Working, tx("Reading code and logs"), 12)
         }
@@ -226,10 +243,32 @@ fn account(name: &str, plan: &str, used: [(i64, f64, f64); 2]) -> Account {
     Account { name: name.into(), plan: plan.into(), windows: used.map(window).to_vec() }
 }
 
-fn snapshot() -> Snapshot {
+/// What an agent does after the user's order.
+fn follow(a: &mut Agent, orders: &Orders) {
+    let Some((kind, at)) = orders.get(&a.full) else { return };
+    let since = clock::now() as i64 - at;
+    (a.requests, a.question, a.stuck, a.new) = (vec![], String::new(), false, false);
+    (a.quiet, a.ended) = (since, Some(self::at(since)));
+    (a.group, a.doing) = match kind {
+        Kind::Stop => (Group::Idle, tf!("Idle (%s)", ago(since))),
+        _ => (Group::Working, tx("Thinking").into()),
+    };
+    if *kind == Kind::Stop {
+        (a.cpu, a.jobs, a.tools, a.subagents) = (0.0, vec![], vec![], vec![]);
+    }
+}
+
+fn view(machines: bool, orders: &Orders) -> View {
+    let now = snapshot(orders);
+    if machines { several(now) } else { View { now, machines: vec![] } }
+}
+
+fn snapshot(orders: &Orders) -> Snapshot {
     const HOURS: [f64; 24] =
         [2.1, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.4, 6.8, 9.9, 7.2, 3.1, 8.4, 11.6, 9.3, 5.2, 6.1, 3.3, 1.2, 0.0, 0.0, 0.0, 0.0];
-    let agents = agents();
+    let mut agents = agents();
+    agents.iter_mut().for_each(|a| follow(a, orders));
+    agents.sort_by_key(|a| a.group);
     let others = vec![
         other(tx("macOS file indexing (Spotlight)"), 11.2, 0.4, &[("mds_stores", 8.1, 0.2, 90000.0), ("mds", 3.1, 0.1, 90000.0)]),
         other(&format!("Xcode{}", tx(" (app)")), 6.3, 2.1, &[("Xcode", 6.3, 2.1, 8000.0)]),
@@ -262,8 +301,7 @@ fn snapshot() -> Snapshot {
 }
 
 /// The same agents on three computers, by project; a fourth cannot be reached.
-fn several() -> View {
-    let whole = snapshot();
+fn several(whole: Snapshot) -> View {
     let mut looks = vec![];
     for (name, project, cpu, free, disk, today) in [
         (tx("here"), "Shop", 34.0, 48, 212.0, 31.2),
@@ -286,4 +324,20 @@ fn several() -> View {
     }
     looks.push(MachineLook { name: "old-laptop".into(), problem: tx("not reachable, trying again").into(), look: None });
     merged(looks)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_order_moves_the_agent() {
+        let find = |orders: &Orders, name| view(true, orders).now.agents.into_iter().find(|a| a.full == name).unwrap();
+        let mut orders = Orders::new();
+        assert_eq!(find(&orders, "demo-1").group, Group::Needs);
+        orders.insert("demo-1".into(), (Kind::Permit, clock::now() as i64));
+        orders.insert("demo-2".into(), (Kind::Stop, clock::now() as i64));
+        let (allowed, stopped) = (find(&orders, "demo-1"), find(&orders, "demo-2"));
+        assert!(allowed.group == Group::Working && allowed.requests.is_empty() && stopped.group == Group::Idle);
+    }
 }

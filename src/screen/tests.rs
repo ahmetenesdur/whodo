@@ -5,6 +5,7 @@ use serde_json::json;
 use super::*;
 use crate::canvas::Canvas;
 use crate::model::Snapshot;
+use crate::text::cells;
 
 const FULL: (i32, i32) = (40, 120);
 
@@ -163,8 +164,14 @@ fn an_answer_goes_to_the_request_on_the_screen() {
     d.asks(&["touch one", "touch two"]);
     d.letters("a");
     assert!(d.shows("touch one") && d.shows("1 / 2"));
-    d.asks(&["something else"]); // a refresh while the question is open
     d.later();
+    d.asks(&["something else"]); // the same request turns out to be another command: it has to be read first
+    d.letters("y");
+    assert!(d.sent().is_empty() && d.shows("something else"));
+    d.asks(&["touch one", "touch two"]);
+    assert!(d.shows("touch one"));
+    d.later();
+    d.asks(&["touch one", "touch two"]); // a refresh that changes nothing does not disturb
     d.letters("y");
     assert_eq!(d.sent(), ["paseo permit allow full-b req-1"]);
     d.asks(&["touch one", "touch two"]); // Paseo still lists the first
@@ -265,7 +272,7 @@ fn an_answer_that_failed_can_be_repeated() {
     d.later();
     d.letters("y");
     let Some(Task::Act(ask, _)) = d.screen.tasks.pop() else { panic!() };
-    d.screen.acted(*ask, false);
+    d.screen.acted(*ask, Outcome::Failed);
     assert!(d.shows("Could not answer Agent b"));
     d.letters("a");
     assert_eq!(d.screen.ask.as_ref().unwrap().request.as_ref().unwrap().id, "req-1");
@@ -292,7 +299,7 @@ fn a_failed_message_is_kept_and_a_sent_one_is_not() {
         d.later();
         d.letters("y");
         let Some(Task::Act(ask, command)) = d.screen.tasks.pop() else { panic!() };
-        d.screen.acted(*ask, well);
+        d.screen.acted(*ask, if well { Outcome::Done } else { Outcome::Unknown });
         d.screen.tasks.clear();
         (before, command[5].clone())
     };
@@ -420,7 +427,8 @@ fn taps() {
 #[test]
 fn a_notification_is_sent_once_and_names_no_command() {
     let mut d = Desk::new();
-    let mut told = |change: fn(&mut Agent)| {
+    let mut told = |alerts: bool, change: fn(&mut Agent)| {
+        d.screen.kept.alerts = alerts;
         change(&mut d.agents[1]);
         d.look();
         let texts = std::mem::take(&mut d.screen.tasks).into_iter().map(|task| match task {
@@ -430,18 +438,13 @@ fn a_notification_is_sent_once_and_names_no_command() {
         texts.collect::<Vec<_>>()
     };
     let needs = |a: &mut Agent| (a.group, a.doing, a.question) = (Group::Needs, "Needs your permission".into(), "rm -r secret".into());
-    assert!(told(needs).is_empty()); // not asked for
-    told(|a| a.group = Group::Working);
-    let _ = &mut told;
-    d.screen.kept.alerts = true;
-    assert!(d.screen.looks >= 2);
-    let mut told = |change: fn(&mut Agent)| {
-        change(&mut d.agents[1]);
-        d.look();
-        std::mem::take(&mut d.screen.tasks).len()
-    };
-    assert_eq!((told(needs), told(needs), told(|a| a.question = "ls".into())), (1, 0, 0));
-    assert_eq!((told(|a| a.group = Group::Working), told(needs)), (0, 1));
+    let works = |a: &mut Agent| a.group = Group::Working;
+    assert!(told(false, needs).is_empty()); // not asked for
+    told(false, works);
+    let texts = told(true, needs);
+    assert!(texts.len() == 1 && texts[0].contains("Agent b") && !texts[0].contains("secret"), "{texts:?}");
+    assert!(told(true, needs).is_empty() && told(true, |a| a.question = "ls".into()).is_empty() && told(true, works).is_empty());
+    assert_eq!(told(true, needs).len(), 1);
 }
 
 #[test]
@@ -461,4 +464,21 @@ fn enter_opens_details_and_q_goes_back() {
     assert!(d.screen.detail.is_none());
     d.letters("?q");
     assert_eq!(d.screen.press(Key::Char('q'), 40, 120), Flow::Quit);
+}
+
+#[test]
+fn projects_are_named_where_there_are_several() {
+    let mut d = Desk::new();
+    for (width, shown) in [(156, true), (120, true), (90, true)] {
+        d.size = (34, width);
+        (0..d.agents.len()).for_each(|i| d.agents[i].project = format!("proj{i}"));
+        d.look();
+        assert_eq!(d.shows("Project") && d.shows("proj0") && d.shows("proj1"), shown, "{width}");
+        d.agents.iter_mut().for_each(|a| a.project = "same".into());
+        d.look();
+        assert!(!d.shows("Project"));
+        d.agents[0].project = "p".repeat(90); // a long name leaves room for what the agent does
+        d.look();
+        assert!(d.shows("Project") && d.shows("Doing") && !d.shows(&"p".repeat(20)));
+    }
 }

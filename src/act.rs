@@ -14,10 +14,23 @@ use crate::run::{output, run_for, starts, which};
 use crate::sys::{MAC, variable};
 use crate::tf;
 
-/// Run a paseo command that changes something; whether it worked.
-pub fn act(command: &[String]) -> bool {
-    let Some((program, args)) = command.split_first() else { return false };
-    run_for(30, Command::new(program).args(args)).is_ok_and(|done| done.well)
+/// What came of an order to an agent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    Done,
+    Failed,
+    /// It was given, but the answer never came: it may have been carried out.
+    Unknown,
+}
+
+/// Run a paseo command that changes something.
+pub fn act(command: &[String]) -> Outcome {
+    let Some((program, args)) = command.split_first() else { return Outcome::Failed };
+    match run_for(30, Command::new(program).args(args)) {
+        Ok(done) if done.well => Outcome::Done,
+        Err(e) if e.kind() == std::io::ErrorKind::TimedOut => Outcome::Unknown,
+        _ => Outcome::Failed,
+    }
 }
 
 /// Open a link in its app; whether that worked. xdg-open may last as long as the app, so it is not stopped.
@@ -193,6 +206,7 @@ mod tests {
     #[test]
     fn a_command_that_fails_is_told() {
         let run = |script: &str| act(&["/bin/sh".into(), "-c".into(), script.into()]);
-        assert!(run("true") && !run("false") && !act(&["/no/such".into()]) && !act(&[]));
+        assert_eq!((run("true"), run("false")), (Outcome::Done, Outcome::Failed));
+        assert_eq!((act(&["/no/such".into()]), act(&[])), (Outcome::Failed, Outcome::Failed));
     }
 }

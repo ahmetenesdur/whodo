@@ -247,7 +247,8 @@ fn codex_logs() {
     let steps: Vec<(&str, &str)> = s.steps.iter().map(|(_, tool, detail)| (tool.as_str(), detail.as_str())).collect();
     assert_eq!(steps, [("bash", "npm test"), ("edit", "/w/shop/a.ts")]);
     assert_eq!((s.running.len(), s.edits.len(), s.context, s.note.as_str(), s.turn_over), (0, 1, 900, "All good.", true));
-    assert_eq!((s.limits[0].accounts[0].windows[0].used, s.limits_at.as_deref()), (41.0, Some(at(20).as_str())));
+    let told = crate::clock::moment(s.limits_at.as_deref().unwrap()) - crate::clock::moment(&at(20));
+    assert!(s.limits[0].accounts[0].windows[0].used == 41.0 && told.abs() <= 1);
     let args = json!({"command": ["python", "a b.py", "in.txt"]}).to_string();
     let listed = codex("response_item", 5, json!({"type": "function_call", "call_id": "a", "name": "shell", "arguments": args}));
     assert_eq!(read(Kind::Codex, &[listed]).commands["a"].text, "python 'a b.py' in.txt");

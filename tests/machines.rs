@@ -7,6 +7,7 @@ use std::process::Command;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
+use whodo::act::Outcome;
 use whodo::config::MachineRule;
 use whodo::lang::{self, Lang};
 use whodo::machine::{Machine, PROGRAM, merged};
@@ -41,6 +42,14 @@ exec sh -c "$far"
 fn folder() -> &'static Path {
     static FOLDER: OnceLock<PathBuf> = OnceLock::new();
     FOLDER.get_or_init(|| {
+        // Tests have no common end, so what the last run left goes now.
+        for old in fs::read_dir(std::env::temp_dir()).unwrap().flatten() {
+            let name = old.file_name().into_string().unwrap_or_default();
+            let pid = name.strip_prefix("whodo-machines-").and_then(|pid| pid.parse::<i32>().ok());
+            if pid.is_some_and(|pid| !Command::new("kill").args(["-0", &pid.to_string()]).output().unwrap().status.success()) {
+                let _ = fs::remove_dir_all(old.path());
+            }
+        }
         let folder = std::env::temp_dir().canonicalize().unwrap().join(format!("whodo-machines-{}", std::process::id()));
         fs::create_dir_all(&folder).unwrap();
         for (name, text) in [("ssh", SSH), ("paseo", PASEO), ("omp", "#!/bin/sh\nexit 1\n")] {
@@ -88,12 +97,12 @@ fn orders_reach_only_the_machine_of_the_agent() {
     let seen: Vec<(&str, &str)> = view.now.agents.iter().map(|a| (a.id.as_str(), a.name.as_str())).collect();
     // Both have the same id in Paseo, as on a copied server.
     assert_eq!(seen, [("one/0000", "Agent of one"), ("two/0000", "Agent of two")]);
-    assert!(machines[0].link.act(&command(&["paseo", "stop", "0000-same"])));
-    assert!(!machines[1].link.act(&command(&["paseo", "stop", "0000-same"]))); // it fails there, and that is told
+    assert_eq!(machines[0].link.act(&command(&["paseo", "stop", "0000-same"])), Outcome::Done);
+    assert_eq!(machines[1].link.act(&command(&["paseo", "stop", "0000-same"])), Outcome::Failed); // it fails there, and that is told
     assert_eq!(calls("stop"), ["one stop 0000-same", "two stop 0000-same"]);
-    assert!(machines[0].link.act(&command(&["paseo", "send", "--prompt=$(touch x); 'a' \"b\" çığ", "id"])));
+    assert_eq!(machines[0].link.act(&command(&["paseo", "send", "--prompt=$(touch x); 'a' \"b\" çığ", "id"])), Outcome::Done);
     assert_eq!(calls("send"), ["one send --prompt=$(touch x); 'a' \"b\" çığ id"]);
-    assert!(!machines[0].link.act(&command(&["touch", "x"]))); // nothing but paseo runs there
+    assert_eq!(machines[0].link.act(&command(&["touch", "x"])), Outcome::Failed); // nothing but paseo runs there
 }
 
 #[test]
@@ -108,7 +117,7 @@ fn the_program_is_brought_once_and_a_lost_connection_comes_back() {
     let far = cache.join(&before[0]);
     assert!(Command::new("pkill").args(["-9", "-f", far.to_str().unwrap()]).status().unwrap().success());
     until(|| !m.look().problem.is_empty());
-    assert!(!m.link.act(&command(&["paseo", "stop", "id"])));
+    assert_eq!(m.link.act(&command(&["paseo", "stop", "id"])), Outcome::Failed);
     assert!(m.look().look.is_some()); // for a while the last known agents stay
     m.link.retry();
     until(|| m.look().problem.is_empty());

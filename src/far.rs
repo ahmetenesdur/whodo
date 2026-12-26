@@ -10,6 +10,7 @@ use std::time::Duration;
 
 use serde_json::{Map, Value, json};
 
+use crate::act::Outcome;
 use crate::collector::Collector;
 use crate::config::{self, Rules};
 use crate::model::Trouble;
@@ -61,7 +62,12 @@ pub fn serve() -> ! {
             std::thread::spawn(move || {
                 let command: Vec<String> = records::list(&order["command"]).map(records::text).collect();
                 // Whoever is on the other side: only what whodo does to agents.
-                let well = command.first().is_some_and(|program| program == "paseo") && act::act(&command);
+                let known = command.first().is_some_and(|program| program == "paseo");
+                let well = match if known { act::act(&command) } else { Outcome::Failed } {
+                    Outcome::Done => Some(true),
+                    Outcome::Failed => Some(false),
+                    Outcome::Unknown => None,
+                };
                 send(&json!({"done": order["id"], "well": well}));
                 look_again.store(true, Ordering::Release);
                 let _ = wake.send(());

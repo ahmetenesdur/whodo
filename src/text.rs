@@ -154,6 +154,26 @@ pub fn titled(text: &str) -> String {
 
 const MORE: &str = " …";
 
+/// A line in parts of at most `room` cells, broken behind a space where there is one. Together they are the line.
+pub fn broken(line: &str, room: usize) -> Vec<String> {
+    let mut parts = vec![];
+    let (mut start, mut used, mut space) = (0, 0, None); // of the part; behind its latest space, and the cells up to there
+    for (i, c) in line.char_indices() {
+        let width = width_of(c);
+        if used + width > room && i > start {
+            let (end, cells) = space.unwrap_or((i, used));
+            parts.push(line[start..end].to_owned());
+            (start, used, space) = (end, used - cells, None);
+        }
+        used += width;
+        if c == ' ' {
+            space = Some((i + 1, used));
+        }
+    }
+    parts.push(line[start..].to_owned());
+    parts
+}
+
 /// Lines of at most `width` characters. With a limit, the last one says that there is more. Without `drop_spaces` every
 /// space stays, so that a command reads as it was written.
 pub fn wrap(text: &str, width: usize, limit: Option<usize>, drop_spaces: bool) -> Vec<String> {
@@ -273,6 +293,19 @@ mod tests {
         assert_eq!(shorten("Fix the checkout page, 12", 20), "Fix the checkou…, 12");
         assert_eq!(first("çığ", 2), "çı");
         assert_eq!(titled("openai CODEX-x"), "Openai Codex-X");
+    }
+
+    #[test]
+    fn breaking_hides_nothing() {
+        let mixed = "店".repeat(28) + &"e\u{301}".repeat(28);
+        for line in [mixed.as_str(), "", " ", "ab cd  efghijklmnop q", &"x".repeat(99), &"a ".repeat(50), "   lead"] {
+            for room in [2, 10, 28] {
+                let parts = broken(line, room);
+                assert_eq!(parts.concat(), line);
+                assert!(parts.iter().all(|part| cells(part) <= room), "{parts:?}");
+            }
+        }
+        assert_eq!(broken("git push origin", 9), ["git push ", "origin"]);
     }
 
     #[test]

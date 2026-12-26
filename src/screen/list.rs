@@ -34,18 +34,21 @@ impl Table {
     /// name | project | machine | doing | how long | load | memory | cost; narrow windows drop cost, project and the small
     /// graph.
     fn new(view: &View, shown: &[&crate::model::Agent], w: i32, sort: usize) -> Table {
-        // With several machines, which one matters more than the project, and in a narrow window more than the memory. What
-        // the list is sorted by is always there.
+        // Whose work it is matters more than its memory, which the details have too, so that goes first; but one project for
+        // all tells nothing. With several machines, which one matters more than the project. What the list is sorted by is
+        // always there.
+        let first = view.now.agents.first().map(|a| &a.project);
+        let projects = view.now.agents.iter().any(|a| Some(&a.project) != first);
         let names = || view.machines.iter().map(|m| wide(&m.name));
         let several = !view.machines.is_empty();
         let (wide_one, all, by_cost) = (w >= 100, w >= 112, sort == 2);
         let cost = all || by_cost;
-        let memory = (!several || w >= 90) && (all || !by_cost);
+        let memory = if several { w >= 90 } else { w >= 100 || !projects } && (all || !by_cost);
         let memory_end = w - if cost { 12 } else { 2 };
         let load = memory_end - if memory { 9 } else { 0 } - 15;
         let until = if wide_one { load } else { load + 10 };
-        let project_w = if if several { all } else { wide_one } {
-            shown.iter().map(|a| wide(&a.project)).chain([wide(tx("Project"))]).max().unwrap_or(0) + 2
+        let project_w = if projects && (!several || all) {
+            shown.iter().map(|a| wide(&a.project)).chain([wide(tx("Project"))]).max().unwrap_or(0).min(16) + 2
         } else {
             0
         };
