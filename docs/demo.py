@@ -28,7 +28,7 @@ def agent(number, name, project, group, doing, cpu=0.0, mem=0.3, usd=1.0, quiet=
           question="", stuck=False, failing=False, tools=(), subagents=(), subs_total=0, subs_usd=0.0, model="claude-opus-5-6"):
     history = [max(0.0, v) for v in wave(cpu, cpu * .9, 5 + number)] if cpu else [0.0] * 240
     return dict(id="%07x" % (0xa1b2c3 * (number + 3) % 0xfffffff), full="demo-%d" % number, name=name, project=project, group=group,
-                doing=doing, stuck=stuck, failing=failing, question=question, ended=ago(quiet), jobs=list(jobs), task=task,
+                new=number in (8, 9), doing=doing, stuck=stuck, failing=failing, question=question, ended=ago(quiet), jobs=list(jobs), task=task,
                 requests=[dict(id="demo", tool="bash", text=question, complete=True)] if question else [],
                 asked="", model=model, thinking="high", found=True, cpu=cpu, history=history, mem=mem, tools=list(tools),
                 services=[], steps=[(ago(s), tool, detail) for s, tool, detail in reversed(steps)], note=note, quiet=quiet,

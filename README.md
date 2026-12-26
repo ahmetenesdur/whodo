@@ -94,7 +94,7 @@ Agents that run inside a container on the server are not found yet.
 
 ## On a phone
 
-In a window under 60 columns, as in a terminal app on a phone, the table turns into cards. Where the app passes taps on,
+In a window under 76 columns, as in a terminal app on a phone, the table turns into cards. Where the app passes taps on,
 tap an agent to open it, tap the keys at the bottom, and swipe to scroll. Everything works with the keyboard too.
 
 <img src="docs/phone.svg" alt="The list as cards in a narrow window" width="320">

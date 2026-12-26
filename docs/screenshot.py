@@ -11,7 +11,7 @@ SHOTS = {  # file: (columns, lines, light?, language, keys[, option of the demo]
     "permission": (124, 31, False, "en", ("a",)),
     "details": (124, 39, False, "en", ("Down",) * 3 + ("Enter",)),
     "machines": (124, 34, False, "en", ("Down",) * 5, "--machines"),
-    "phone": (48, 36, False, "en", ()),
+    "phone": (48, 42, False, "en", ()),
     "overview": (124, 31, False, "en", ("o",)),
     "light": (124, 39, True, "en", ("Down",) * 3),
 }

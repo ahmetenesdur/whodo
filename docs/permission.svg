@@ -4,7 +4,7 @@
 <circle cx="39" cy="19" r="5.5" fill="#febc2e"/>
 <circle cx="58" cy="19" r="5.5" fill="#28c840"/>
 <text x="30.8" y="51.5" fill="#5fc0c8" font-weight="700" textLength="75.6">MY AGENTS</text>
-<text x="971.6" y="51.5" fill="#949494" textLength="67.2">20:20:02</text>
+<text x="971.6" y="51.5" fill="#949494" textLength="67.2">20:51:30</text>
 <text x="30.8" y="87.5" fill="#949494" textLength="25.2">CPU</text>
 <text x="106.4" y="87.5" fill="#5fb760" font-weight="700" textLength="25.2">39%</text>
 <text x="140.0" y="87.5" fill="#5fb760" textLength="33.6">calm</text>
@@ -207,6 +207,7 @@
 <text x="400.4" y="141.5" fill="#949494" textLength="25.2">/5h</text>
 <text x="442.4" y="141.5" fill="#e6e6e6" font-weight="700" textLength="25.2">24%</text>
 <text x="467.6" y="141.5" fill="#949494" textLength="25.2">/7d</text>
+<text x="518.0" y="141.5" fill="#949494" textLength="33.6">used</text>
 <text x="30.8" y="177.5" fill="#e8806f" font-weight="700" textLength="8.4">▲</text>
 <text x="47.6" y="177.5" fill="#e6e6e6" font-weight="700" textLength="176.4">Release notes for 2.4</text>
 <text x="240.8" y="177.5" fill="#e8806f" textLength="420.0">Needs your permission: git push origin release/2.4</text>

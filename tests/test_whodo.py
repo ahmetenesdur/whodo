@@ -430,6 +430,16 @@ class Actions(unittest.TestCase):
         self.keys("m")
         self.assertEqual(self.screen.ask["text"], "hello")
 
+    def test_hidden_results_are_counted(self):
+        s = self.screen
+        s.view["agents"] += [dict(s.view["agents"][2], id=i, new=new) for i, new in (("d", True), ("e", True))]
+        title = lambda w: "".join(part[1] for part in s.group_heading("idle", "IDLE", s.agents(), w)).rstrip("─")
+        self.assertEqual(title(100), "○ IDLE3")  # all of them are shown
+        s.kept["idle"] = False
+        self.assertEqual(title(100), "○ IDLE3  3 hidden, 2 not viewed, i to show")
+        self.assertEqual(title(48), "○ IDLE3  3 hidden, 2 not viewed")
+        self.assertIsNone(s.group_heading("needs", "NEEDS YOU", s.agents(), 100))
+
     def test_taps(self):
         s = self.screen
         s.zones = [(5, 0, 48, ("row", "a")), (9, 1, 12, "y"), (9, 12, 24, "n")]

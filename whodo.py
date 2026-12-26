@@ -26,7 +26,7 @@ NO_COLOR=1 turns colors off.
 import collections, configparser, ctypes, curses, datetime, glob, json, locale, os, re, resource, select, shlex, shutil, sqlite3, subprocess, sys, tempfile, termios, textwrap, threading, time, unicodedata
 from concurrent.futures import ThreadPoolExecutor, wait
 
-__version__ = "0.7.0"
+__version__ = "0.7.1"
 HOME = os.path.expanduser("~")
 DB = HOME + "/.omp/run/daemon/daemon.db"
 
@@ -244,7 +244,6 @@ TURKISH = {
     "Doing": "Ne yapıyor",
     "▾ Load": "▾ Yük",
     "▾ Cost": "▾ Harcama",
-    "  %d hidden, i to show": "  %d gizli, b ile göster",
     "Nothing matches “%s”. Esc clears the search.": "“%s” için sonuç yok. Esc ile temizle.",
     "No open agents. Start one in Paseo and it shows up here.": "Şu an açık agent yok. Paseo'da bir agent başlatınca burada görünür.",
     "OTHER LOAD": "AGENT DIŞI YÜKLER",
@@ -313,6 +312,11 @@ TURKISH = {
     "▲ %d waiting for you · whodo": "▲ %d seni bekliyor · whodo",
     "Window too small: %d×%d": "Pencere küçük: %d×%d",
     "Limits": "Limitler",
+    "used": "doldu",
+    "overview": "özet",
+    "  %d hidden": "  %d gizli",
+    ", %d not viewed": ", %d bakılmadı",
+    ", i to show": ", b ile göster",
     "LIMITS": "LİMİTLER",
     "used, and time until it renews": "dolan kısım ve yenilenmesine kalan süre",
     "%d accounts": "%d hesap",
@@ -1111,6 +1115,7 @@ class Collector:
             project, name = title(a["name"], (a.get("labels") or {}).get("project") or os.path.basename(a["cwd"]))
             agents.append(dict(
                 id=a["shortId"], full=a["id"], name=name, project=project, group=group, doing=text, stuck=stuck,
+                new=group == "idle" and attention == "finished",  # its result was not opened in Paseo yet
                 question=" ".join(asks[0]["text"].split()) + (" (+%d)" % (len(asks) - 1) if len(asks) > 1 else "") if asks else "",
                 # A question ("OMP ask", "AskUserQuestion") wants more than yes or no.
                 requests=[r for r in asks if not re.search(r"(?i)\bask", r["tool"])], ended=s.when if s else None,
@@ -2130,8 +2135,22 @@ class Screen:
                 self.put(y, x + cells(number), window, DIM)
                 x += cells(number + window) + gap
             x += 1 if phone else 3
+        if not phone:
+            self.put(y, x - 2, tx("used"), DIM)
         self.zones.append((y, 0, w, "o"))
         return y + 1
+
+    def group_heading(self, group, label, shown, w):
+        """The title line of a group, or None if it is empty. Hidden agents are counted, unseen results too."""
+        found = [a for a in self.view["agents"] if a["group"] == group]
+        hidden = [] if self.query else [a for a in found if a not in shown]
+        if not hidden and not any(a["group"] == group for a in shown):
+            return None
+        more = str(sum(a["group"] == group for a in shown) + len(hidden))
+        if hidden:
+            new = sum(bool(a.get("new")) for a in hidden)
+            more += tx("  %d hidden") % len(hidden) + (tx(", %d not viewed") % new if new else "") + ("" if w < PHONE else tx(", i to show"))
+        return self.heading("%s %s" % (MARKS[group], label), COLORS[group], more, w)
 
     def limit_lines(self, w):
         """The overview's table: one line per account."""
@@ -2218,7 +2237,7 @@ class Screen:
         """The list on a phone: two lines per agent instead of a table."""
         h, w = self.size()
         y = self.limits_line(self.header(w, False), w) + 1
-        first, rows = y, []  # rows: (agent or None, parts)
+        first, rows = y, []  # rows: (agent, key or None, parts)
         named = {a["name"] + at_machine(a) for a in self.view["agents"] + self.view["others"]}
         for _, what, text in [n for n in notices(self.view) if n[0] and n[1] not in named][:2]:  # the agents' own are on their cards
             self.put(y, 2, "▲", BAD, curses.A_BOLD)
@@ -2237,19 +2256,17 @@ class Screen:
         shown = self.agents()
         number = lambda a: [(w - 17 + x, text, tint, attr) for x, text, tint, attr in self.load(a["cpu"])]
         for group, label in GROUPS:
-            found = [a for a in shown if a["group"] == group]
-            hidden = 0 if self.query else sum(a["group"] == group for a in self.view["agents"]) - len(found)
-            if found or hidden:
-                more = str(len(found) + hidden) + (tx("  %d hidden, i to show") % hidden if hidden else "")
-                rows.append((None, self.heading("%s %s" % (MARKS[group], label), COLORS[group], more, w)))
-            for a in found:
+            title = self.group_heading(group, label, shown, w)
+            if title:
+                rows.append((tx("i") if group == "idle" else None, title))  # a tap on it shows or hides the idle ones
+            for a in [a for a in shown if a["group"] == group]:
                 place = clip(a.get("machine") or a["project"], w // 3)
                 doing = a["doing"] + (": " + a["question"] if a["question"] else "")
                 rows.append((a, [(4, shorten(a["name"], w - 8 - cells(place)), 0, curses.A_BOLD), (w - 2 - cells(place), place, DIM, 0)]
                              + ([(2, "!", BAD, curses.A_BOLD)] if a["failing"] else [])))
                 rows.append((a, [(4, clip(doing, w - 11), DIM if a.get("lost") or group == "idle" else BAD if group == "needs" else WAIT if a["stuck"] else 0, 0)]
                              + number(a)))
-            if found or hidden:
+            if title:
                 rows.append((None, []))
         if not shown and self.query:
             rows += [(None, [(2, line, 0, 0)]) for line in self.wrapped(2, tx("Nothing matches “%s”. Esc clears the search.") % self.query, 3)]
@@ -2259,11 +2276,11 @@ class Screen:
             rows.append((None, self.heading(tx("OTHER LOAD"), DIM, "", w)))
             rows += [(o, [(4, clip(o["name"] + at_machine(o), w - 11), 0, 0)] + number(o)) for o in self.view["others"]]
         room = max(2, h - y - 2)
-        mine = [i for i, (a, _) in enumerate(rows) if a and a["id"] == self.selected] or [0]
-        top = next((i for i, (a, _) in enumerate(rows) if a), 0)  # the first row that can be selected
+        mine = [i for i, (a, _) in enumerate(rows) if isinstance(a, dict) and a["id"] == self.selected] or [0]
+        top = next((i for i, (a, _) in enumerate(rows) if isinstance(a, dict)), 0)  # the first row that can be selected
         self.top = 0 if mine[0] <= top else min(max(self.top, mine[-1] - room + 1), mine[0], max(0, len(rows) - room))
         for a, parts in rows[self.top:self.top + room]:
-            self.lit = bool(a) and a["id"] == self.selected
+            self.lit = isinstance(a, dict) and a["id"] == self.selected
             if self.lit:
                 self.put(y, 1, " " * (w - 2))
                 self.put(y, 1, "▌", HEAD)
@@ -2271,8 +2288,15 @@ class Screen:
                 self.put(y, x, text, color, attr)
             self.lit = False
             if a:
-                self.zones.append((y, 0, w, ("row", a["id"])))
+                self.zones.append((y, 0, w, ("row", a["id"]) if isinstance(a, dict) else a))
             y += 1
+        chosen = next((a for a in self.rows() if a["id"] == self.selected), None)
+        free = room - len(rows)
+        if chosen and free >= 6 and not self.ask:  # only rows that would stay empty
+            peek = self.peek(chosen, w)[:min(free - 1, 12)]
+            for i, parts in enumerate(peek):
+                for x, text, color, attr in parts:
+                    self.put(h - 2 - len(peek) + i, x, text, color, attr)
         below = len(rows) - room - self.top
         if len(rows) > room:
             self.put_right(h - 2, w - 2, tx("↓ %d more") % below if below > 0 else tx("↑ more above"), DIM)
@@ -2280,9 +2304,8 @@ class Screen:
             self.put(h - 1, 2, tx("Search: %s▏") % self.query, HEAD, curses.A_BOLD)
             self.put(h, 2, tx("%d / %d agents   Enter done   Esc cancel") % (len(shown), len(self.view["agents"])), DIM)
         else:
-            chosen = next((a for a in shown if a["id"] == self.selected), None)
             self.footer(*([("Esc", tx("clear search (%s)") % clip(self.query, 10))] if self.query else []), ("Enter", tx("details")),
-                        *self.agent_keys(chosen), ("/", tx("search")), ("q", tx("quit")), ("?", tx("all keys")))
+                        *self.agent_keys(chosen), ("o", tx("overview")), ("/", tx("search")), ("q", tx("quit")), ("?", tx("all keys")))
 
     def list_view(self):
         h, w = self.win.getmaxyx()
@@ -2340,11 +2363,9 @@ class Screen:
             self.put_right(y, w - 2, tx("▾ Cost") if sort == 2 else tx("Cost"), DIM)
         y += 1
         for group, label in GROUPS:
-            rows = [a for a in shown if a["group"] == group]
-            hidden = 0 if self.query else sum(a["group"] == group for a in self.view["agents"]) - len(rows)
-            if rows or hidden:
-                more = str(len(rows) + hidden) + (tx("  %d hidden, i to show") % hidden if hidden else "")
-                lines += [self.heading("%s %s" % (MARKS[group], label), COLORS[group], more, w)] + rows + [[]]
+            title = self.group_heading(group, label, shown, w)
+            if title:
+                lines += [title] + [a for a in shown if a["group"] == group] + [[]]
         if not shown and self.query:
             lines.append([(2, tx("Nothing matches “%s”. Esc clears the search.") % self.query, 0, 0)])
         elif not self.view["agents"] and not any(m["problem"] for m in self.view.get("machines", ())):
@@ -2410,7 +2431,7 @@ class Screen:
             self.put(h - 1, 4 + cells(tx("Search: %s▏") % self.query), tx("%d / %d agents   Enter done   Esc cancel") % (len(shown), len(self.view["agents"])), DIM)
         else:
             self.footer(*([("Esc", tx("clear search (%s)") % self.query)] if self.query else []), ("Enter", tx("details")),
-                        *self.agent_keys(chosen), ("/", tx("search")), ("q", tx("quit")), ("?", tx("all keys")))
+                        *self.agent_keys(chosen), ("o", tx("overview")), ("/", tx("search")), ("q", tx("quit")), ("?", tx("all keys")))
 
     def agent_keys(self, a):
         """Hints for what can be done with this row right now."""
@@ -2575,16 +2596,19 @@ class Screen:
         lines = [[(2, tx("OVERVIEW"), HEAD, curses.A_BOLD), (4 + cells(tx("OVERVIEW")), tx("since %s, last %s") % (hour(self.summary), lasted(int(time.time() - self.summary))), DIM, 0)]]
         needs = [a for a in self.view["agents"] if a["group"] == "needs"]
         hourly = self.view["hourly"]
+        numbers = []  # what does not need the user comes after those who do
         if w >= 80 and any(hourly):
             now, top = datetime.datetime.now().hour, hourly.index(max(hourly))
-            lines += [[], self.heading(tx("COST TODAY"), HEAD, "%s  %s" % (money(self.view["today"]), tx("by hour")), w)]
+            numbers += [[], self.heading(tx("COST TODAY"), HEAD, "%s  %s" % (money(self.view["today"]), tx("by hour")), w)]
             for line in columns(hourly, 3):
-                lines.append([(2, line[:3 * now], HEAD, 0), (2 + 3 * now, line[3 * now:], HEAD, curses.A_BOLD)])
-            lines[-1] += [(2 + 3 * i, "▁▁", LINE, 0) for i, usd in enumerate(hourly) if line[3 * i] == " "]
-            lines.append([(2 + 3 * i, "%02d" % i, DIM, 0) for i in range(0, 24, 3)] +
+                numbers.append([(2, line[:3 * now], HEAD, 0), (2 + 3 * now, line[3 * now:], HEAD, curses.A_BOLD)])
+            numbers[-1] += [(2 + 3 * i, "▁▁", LINE, 0) for i, usd in enumerate(hourly) if line[3 * i] == " "]
+            numbers.append([(2 + 3 * i, "%02d" % i, DIM, 0) for i in range(0, 24, 3)] +
                          ([(77, tx("highest %s at %02d:00") % (money(hourly[top]), top), DIM, 0)] if w >= 106 else []))
-        lines += self.limit_lines(w)
+        numbers += self.limit_lines(w)
         for label, color, rows in ((tx("▲ NEEDS YOU"), BAD, needs), (tx("! MAY BE STUCK"), WAIT, stuck), (tx("○ FINISHED"), OK, ended)):
+            if rows is ended:
+                lines += numbers
             if not rows:
                 continue
             lines += [[], self.heading(label, color, str(len(rows)), w)]
@@ -2949,7 +2973,7 @@ class Screen:
             seen = None
 
 
-PHONE = 60  # columns under which the list becomes cards
+PHONE = 76  # columns under which the list becomes cards
 WHEEL_DOWN = getattr(curses, "BUTTON5_PRESSED", curses.REPORT_MOUSE_POSITION)  # what the old curses of macOS calls it
 MOVES = {curses.KEY_UP: -1, curses.KEY_DOWN: 1, "k": -1, "j": 1}
 SCROLLS = {curses.KEY_PPAGE: -10, curses.KEY_NPAGE: 10, curses.KEY_HOME: -10**6, curses.KEY_END: 10**6,
