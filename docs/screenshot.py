@@ -77,8 +77,8 @@ def drawn(c, x, y, color):
 
 def svg(text, columns, lines, theme):
     width, height = columns * W + 2 * PAD, lines * H + TOP + PAD
-    out = ['<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 %.0f %.0f" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'
-           'monospace" font-size="14">' % (width, height),
+    out = ['<svg xmlns="http://www.w3.org/2000/svg" width="%.0f" height="%.0f" viewBox="0 0 %.0f %.0f" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'
+           'monospace" font-size="14">' % (width, height, width, height),
            '<rect x=".5" y=".5" width="%.0f" height="%.0f" rx="10" fill="%s" stroke="#8b949e" stroke-opacity=".4"/>' % (width - 1, height - 1, theme[0])]
     out += ['<circle cx="%d" cy="19" r="5.5" fill="%s"/>' % (20 + 19 * i, c) for i, c in enumerate(("#ff5f57", "#febc2e", "#28c840"))]
     for row, line in enumerate(cells(text, theme)):
