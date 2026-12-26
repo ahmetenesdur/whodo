@@ -26,9 +26,10 @@ NO_COLOR=1 turns colors off.
 import collections, configparser, ctypes, curses, datetime, glob, json, locale, os, re, resource, select, shlex, shutil, sqlite3, subprocess, sys, tempfile, termios, textwrap, threading, time, unicodedata, urllib.parse
 from concurrent.futures import ThreadPoolExecutor, wait
 
-__version__ = "0.8.1"
+__version__ = "0.8.2"
 HOME = os.path.expanduser("~")
 DB = HOME + "/.omp/run/daemon/daemon.db"
+PASEO = os.environ.get("PASEO_HOME") or HOME + "/.paseo"
 
 
 def base_folder(variable, default):
@@ -74,6 +75,8 @@ TURKISH = {
     "Opening in Paseo: ": "Paseo'da açılıyor: ",
     "Could not open Paseo on this computer": "Bu bilgisayarda Paseo açılamadı",
     "Open the selected agent in the Paseo app, to read all of it or to answer its question": "Seçili agent'ı Paseo uygulamasında aç: hepsini okumak veya sorusunu cevaplamak için",
+    "Paseo is off, data %s": "Paseo kapalı, bilgi %s",
+    "! No answer, data %s": "! Yanıt yok, bilgi %s",
     "%d needs you": "%d seni bekliyor",
     "%d need you": "%d seni bekliyor",
     "%d working": "%d çalışıyor",
@@ -961,7 +964,7 @@ class Closed(RuntimeError):
 def server_id():
     """What Paseo calls this computer in its links, or nothing."""
     try:
-        with open(os.path.join(os.environ.get("PASEO_HOME") or HOME + "/.paseo", "server-id")) as f:
+        with open(PASEO + "/server-id") as f:
             return f.read(200).strip()
     except (OSError, ValueError):
         return ""
@@ -1020,7 +1023,7 @@ class Collector:
     def agent_meta(self, agent_id):
         path = self.meta.get(agent_id)
         if not path:
-            path = next(iter(glob.glob("%s/.paseo/agents/*/%s.json" % (HOME, agent_id))), None)
+            path = next(iter(glob.glob("%s/agents/*/%s.json" % (glob.escape(PASEO), agent_id))), None)
             if not path:
                 return {}
             self.meta[agent_id] = path
@@ -1118,7 +1121,9 @@ class Collector:
             subs = [os.path.basename(c)[:-6] for c in children if at_work(c)]
             cpu = sum(procs[p]["cpu"] for p in own) / CORES
             tools = [n for n, _ in use.most_common(3)]
-            quiet = seconds_since(s.when) if s else 0
+            # Without a readable log Paseo still knows when a finished agent was last at work.
+            when = s.when if s else meta.get("lastActivityAt") if a["status"] == "idle" else None
+            quiet = seconds_since(when) if s or when else 0
             history = self.history[a["id"]]
             history.append(cpu)
             attention = meta.get("attentionReason") if meta.get("requiresAttention") else None
@@ -1140,7 +1145,7 @@ class Collector:
                 new=group == "idle" and attention == "finished",  # its result was not opened in Paseo yet
                 question=" ".join(asks[0]["text"].split()) + (" (+%d)" % (len(asks) - 1) if len(asks) > 1 else "") if asks else "",
                 # A question ("OMP ask", "AskUserQuestion") wants more than yes or no.
-                requests=[r for r in asks if not re.search(r"(?i)\bask", r["tool"])], ended=s.when if s else None,
+                requests=[r for r in asks if not re.search(r"(?i)\bask", r["tool"])], ended=when,
                 failing=a["status"] == "running" and bool(s) and sum(s.failed) >= 3,
                 jobs=jobs(own, procs), task=s.task if s else "", asked=s.asked if s else "",
                 model=a["provider"].split("/")[-1], thinking=a["thinking"], found=bool(pid), cpu=cpu,
@@ -1691,6 +1696,17 @@ def notices(s):
     out = [(True, a["name"] + at_machine(a), a["doing"] + (": " + a["question"] if a["question"] else ""))
            for a in s["agents"] if a["group"] == "needs"]
     out += [(True, a["name"] + at_machine(a), tx("Failing again and again")) for a in s["agents"] if a["failing"]]
+    out += alarms(s)
+    top = max(s["agents"] + s["others"], key=lambda a: a["cpu"], default=None)
+    if top and top["cpu"] >= 20:
+        out.append((False, top["name"] + at_machine(top), tx("Loads the computer most, %.0f%%") % top["cpu"]))
+    out += [(False, a["name"] + at_machine(a), tx("Silent for %s, may be stuck") % lasted(a["quiet"])) for a in s["agents"] if a["stuck"]]
+    return out
+
+
+def alarms(s):
+    """The notices that are about no agent, so no row of the list tells them. All are urgent."""
+    out = []
     for look, where in [(m["look"], " · " + m["name"]) for m in s["machines"] if m["look"]] if "machines" in s else [(s, "")]:
         if look["mem_free"] is not None and look["mem_free"] < 15:
             out.append((True, tx("Memory is low") + where, tx("The computer may slow down")))
@@ -1702,10 +1718,6 @@ def notices(s):
                 left = lasted(max(60, int(renews - time.time()))) if renews else "?"
                 out.append((True, tx("%s limit almost used up") % (p["name"] + (" " + tier.title() if tier else "")),
                             tx("%s of %s, some renews in %s") % (tx("%.0f%%") % used, span(key), left)))
-    top = max(s["agents"] + s["others"], key=lambda a: a["cpu"], default=None)
-    if top and top["cpu"] >= 20:
-        out.append((False, top["name"] + at_machine(top), tx("Loads the computer most, %.0f%%") % top["cpu"]))
-    out += [(False, a["name"] + at_machine(a), tx("Silent for %s, may be stuck") % lasted(a["quiet"])) for a in s["agents"] if a["stuck"]]
     return out
 
 
@@ -1812,9 +1824,11 @@ def cells(text):
 def clip(text, room):
     if cells(text) <= room:
         return text
-    while cells(text) > room - 1:
-        text = text[:-1]
-    return text + "…"
+    used = 0
+    for i, c in enumerate(text):
+        used += cells(c)
+        if used > room - 1:
+            return text[:i] + "…"
 
 
 def visible(text):
@@ -2050,13 +2064,14 @@ class Screen:
         # An idle agent that still loads the machine is never hidden, and none disappears while it is looked at.
         # The latest results nobody looked at are shown too: they wait for the user, if not urgently.
         now = time.monotonic()
-        results = [a["id"] for a in sorted((a for a in self.view["agents"] if a.get("new")), key=lambda a: a["quiet"])[:5]]
+        last = lambda a: (not a["ended"], a["quiet"])  # those that ended at an unknown time come last
+        results = [a["id"] for a in sorted((a for a in self.view["agents"] if a.get("new")), key=last)[:5]]
         found = [a for a in self.view["agents"] if (a["group"] != "idle" or self.kept["idle"] or words or a["cpu"] >= 2 or a["id"] in results or
                                                     self.fresh.get(a["id"], 0) > now or self.moved and a["id"] == self.selected)
                  and all(w in fold(" ".join([a["name"], a["project"], a["doing"], a["id"]] + a["tools"])) for w in words)]  # the id has the machine
         by = SORTS[self.kept["sort"]]
         # Sorted by name, idle ones still start with the latest to finish.
-        key = lambda a: (a["quiet"],) if by is SORTS[0] and a["group"] == "idle" else by[1](a)
+        key = lambda a: last(a) if by is SORTS[0] and a["group"] == "idle" else by[1](a)
         return sorted(found, key=lambda a: (order.index(a["group"]), key(a), a["id"]))
 
     def rows(self):
@@ -2078,8 +2093,12 @@ class Screen:
     def header(self, w, tall):
         """Draw the top of the screen; returns the line after it."""
         s = self.view
-        self.put(0, 2, tx("MY AGENTS"), HEAD, curses.A_BOLD)
         stale = self.stale()
+        if stale and w < PHONE:  # no room for a title beside it
+            closed = self.error and self.closed
+            self.put(0, 2, (tx("Paseo is off, data %s") if closed else tx("! No answer, data %s")) % s["time"], WAIT if closed else BAD)
+            return self.machine_lines(w) if "machines" in s else self.phone_line(1, 2, s) + 1
+        self.put(0, 2, tx("MY AGENTS"), HEAD, curses.A_BOLD)
         if stale and self.error and self.closed:
             self.put_right(0, w - 2, tx("Paseo is not running, data is from %s") % s["time"], WAIT)
         else:
@@ -2158,7 +2177,7 @@ class Screen:
     def limits_line(self, y, w, x=0):
         """How much of the subscriptions is used, on line y if there are any; returns the line after it."""
         limits = self.view.get("limits")
-        if not limits:
+        if not limits or self.win.getmaxyx()[0] < 16:  # a low window is for the agents; the overview has them
             return y
         phone = w < PHONE
         if not phone:
@@ -2283,13 +2302,12 @@ class Screen:
         h, w = self.size()
         y = self.limits_line(self.header(w, False), w) + 1
         first, rows = y, []  # rows: (agent, key or None, parts)
-        named = {a["name"] + at_machine(a) for a in self.view["agents"] + self.view["others"]}
-        for _, what, text in [n for n in notices(self.view) if n[0] and n[1] not in named][:2]:  # the agents' own are on their cards
+        for _, what, text in alarms(self.view)[:2 if h >= 20 else 1 if h >= 14 else 0]:
             self.put(y, 2, "▲", BAD, curses.A_BOLD)
             self.put(y, 4, what, 0, curses.A_BOLD)
             self.put(y, 6 + cells(what), text, BAD)
             y += 1
-        since = self.absent()
+        since = self.absent() if h >= 14 else None
         for line in self.wrapped(2, tx("Welcome. ↑ ↓ choose an agent, Enter looks inside, ? explains the rest."), 2) if self.welcome else ():
             self.put(y, 2, line, HEAD)
             y += 1
@@ -2350,7 +2368,7 @@ class Screen:
             self.put(h - 1, 2, tx("Search: %s▏") % self.query, HEAD, curses.A_BOLD)
             self.put(h, 2, tx("%d / %d agents   Enter done   Esc cancel") % (len(shown), len(self.view["agents"])), DIM)
         else:
-            self.footer(*([("Esc", tx("clear search (%s)") % clip(self.query, 10))] if self.query else []), ("Enter", tx("details")),
+            self.footer(*([("Esc", tx("clear search (%s)") % clip(self.query, 10))] if self.query else []), *([("Enter", tx("details"))] if chosen else []),
                         *self.agent_keys(chosen), ("o", tx("overview")), ("/", tx("search")), ("q", tx("quit")), ("?", tx("all keys")))
 
     def sign(self, a):
@@ -2387,15 +2405,13 @@ class Screen:
         split = w >= SPLIT and h >= 20
         if split:  # the list keeps the room it needs, the rest shows the selected row
             w = self.edge = min(120, max(84, w * 11 // 20))
-        named = {a["name"] + at_machine(a) for a in self.view["agents"] + self.view["others"]}
-        notes = [n for n in notices(self.view) if n[1] not in named]  # what a row below says already is not said twice
+        notes = alarms(self.view)
         limit = 3 if h >= 24 else 1 if h >= 14 else 0
-        for i, (urgent, what, text) in enumerate(notes[:limit]):
-            color = BAD if urgent else WAIT
-            self.put(y, 2, "▲" if urgent else "!", color, curses.A_BOLD)
+        for i, (_, what, text) in enumerate(notes[:limit]):
+            self.put(y, 2, "▲", BAD, curses.A_BOLD)
             self.put(y, 4, what, 0, curses.A_BOLD, w - 48)
             x = 6 + min(cells(what), w - 48)
-            self.put(y, x, text, color)
+            self.put(y, x, text, BAD)
             if i == limit - 1 and len(notes) > limit:
                 self.put(y, x + cells(text) + 2, tx("and %d more") % (len(notes) - limit), DIM)
             y += 1
@@ -2516,7 +2532,7 @@ class Screen:
             self.put(h - 1, 2, tx("Search: %s▏") % self.query, HEAD, curses.A_BOLD)
             self.put(h - 1, 4 + cells(tx("Search: %s▏") % self.query), tx("%d / %d agents   Enter done   Esc cancel") % (len(shown), len(self.view["agents"])), DIM)
         else:
-            self.footer(*([("Esc", tx("clear search (%s)") % self.query)] if self.query else []), ("Enter", tx("details")),
+            self.footer(*([("Esc", tx("clear search (%s)") % self.query)] if self.query else []), *([("Enter", tx("details"))] if chosen else []),
                         *self.agent_keys(chosen), ("o", tx("overview")), ("/", tx("search")), ("q", tx("quit")),
                         *([("p", tx("open in Paseo"))] if chosen and "group" in chosen and not self.asks_more(chosen) else []), ("?", tx("all keys")))
 
@@ -2617,7 +2633,8 @@ class Screen:
         place = "%d / %d" % (ids.index(a["id"]) + 1, len(ids)) if a["id"] in ids else ""
         start = tx("MY AGENTS") + " › "
         x = 2 + cells(start)
-        lines = [[(2, start, HEAD, 0), (x, a["name"], 0, curses.A_BOLD), (w - 2 - len(place), place, DIM, 0)]]
+        name = shorten(a["name"], w - 6 - x - len(place) - (2 + cells(a["project"] + at_machine(a)) if agent else 0))
+        lines = [[(2, start, HEAD, 0), (x, name, 0, curses.A_BOLD), (w - 2 - len(place), place, DIM, 0)]]
         phone = w < PHONE
         if phone or pane:  # the name gets the whole line
             lines = [[(2, shorten(a["name"], w - 6 - len(place)), 0, curses.A_BOLD), (w - 2 - len(place), place, DIM, 0)]]
@@ -2626,9 +2643,10 @@ class Screen:
             if phone or pane:
                 lines.append([(2, a["project"] + at_machine(a), DIM, 0)])
             else:
-                lines[0].insert(2, (x + 2 + cells(a["name"]), a["project"] + at_machine(a), DIM, 0))
+                lines[0].insert(2, (x + 2 + cells(name), a["project"] + at_machine(a), DIM, 0))
+            since = since or tx("last active ") + ago(a["quiet"])
             lines.append([(2, MARKS[a["group"]] + " " + text, COLORS[a["group"]], curses.A_BOLD),
-                          (6 + cells(text), since or tx("last active ") + ago(a["quiet"]), DIM, 0)])
+                          (6 + cells(text), since if 6 + cells(text + since) < w else ago(a["quiet"]), DIM, 0)])
         else:
             lines += [[(2, text, DIM, 0)] for text in self.wrapped(2, about(a["name"]), 3, w)]
         steps = head(tx("LATEST STEPS"), tx("newest first")) + self.step_lines(a, w) if agent and a["steps"] else []
@@ -2800,6 +2818,7 @@ class Screen:
             elif self.groups.get(name, "idle") != "idle":
                 self.fresh[name] = time.monotonic() + 60
         self.groups = now
+        self.fresh = {name: until for name, until in self.fresh.items() if name in now and until > time.monotonic()}
 
     def draw(self):
         if self.data is not self.view:
@@ -2840,6 +2859,7 @@ class Screen:
                 if now is None and "group" not in self.detail:
                     now = dict(self.detail, cpu=0, jobs=[])  # a load that calmed down leaves the list
                 self.detail = now
+                self.place = next((i for i, row in enumerate(self.rows()) if row["id"] == self.selected), self.place)
             if self.detail:
                 self.detail_view(self.detail)
             else:
@@ -2932,14 +2952,15 @@ class Screen:
         except OSError:
             self.say(tx("Could not open Paseo on this computer"), False, 4)
             return
-        self.say(tx("Opening in Paseo: ") + row["name"], seconds=3)
+        text = tx("Opening in Paseo: ") + row["name"]
+        self.say(text, seconds=3)
 
         def check():
             try:
                 failed = opener.wait(10) != 0
             except subprocess.TimeoutExpired:  # xdg-open may last as long as the app
                 failed = False
-            if failed:
+            if failed and self.said == text:  # not over news of a later key
                 self.say(tx("Could not open Paseo on this computer"), False, 4)
         threading.Thread(target=check, args=(), daemon=True).start()
 
@@ -3097,8 +3118,8 @@ class Screen:
                 self.keep(idle=not self.kept["idle"])
                 if not self.kept["idle"]:
                     self.fresh.clear()
-                    if any(a["id"] == self.selected and a["group"] == "idle" for a in self.view["agents"]):
-                        self.moved = False  # it would stay in sight as long as it is selected
+                    held, self.moved = self.moved, False  # being selected alone does not keep one in sight now
+                    self.moved = held and any(a["id"] == self.selected for a in self.rows())
                 self.say(tx("Showing all idle agents") if self.kept["idle"] else tx("Showing only the latest results"))
         return True
 

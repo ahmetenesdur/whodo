@@ -283,7 +283,7 @@ class Actions(unittest.TestCase):
     def setUp(self):
         self.screen = s = whodo.Screen.__new__(whodo.Screen)
         agents = [dict(id=i, full="full-" + i, name="Agent " + i, project="Shop", group=g, doing="", tools=[], cpu=0, history=[0], usd=0, quiet=0,
-                       question="", requests=[])
+                       question="", requests=[], ended="2026-01-01T00:00:00Z")
                   for i, g in (("a", "working"), ("b", "working"), ("c", "idle"))]
         s.view = s.data = dict(agents=agents, others=[])
         s.detail = s.ask = s.draft = s.summary = s.away = None
@@ -438,6 +438,12 @@ class Actions(unittest.TestCase):
         self.assertEqual(title(100), "○ IDLE8")  # all of them are shown
         s.kept["idle"] = False
         self.assertEqual([a["id"] for a in s.agents()], ["a", "b", *"jihgf"])  # the latest results stay
+        s.view["agents"][3]["ended"] = None  # j: nobody knows when
+        self.assertEqual([a["id"] for a in s.agents()], ["a", "b", *"ihgfe"])
+        s.view["agents"][3]["ended"] = "2026-01-01T00:00:00Z"
+        s.selected, s.kept["idle"] = "h", True
+        self.keys("i")
+        self.assertTrue(s.moved)  # it is still there, so the next key means the same agent
         self.assertEqual(title(100), "○ IDLE8  3 hidden, 2 not viewed, i to show")
         self.assertEqual(title(48), "○ IDLE8  3 hidden, 2 not viewed")
         self.assertIsNone(s.group_heading("needs", "NEEDS YOU", s.agents(), 100))
