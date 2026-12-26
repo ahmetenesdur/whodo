@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """whodo with made-up agents: for screenshots, and for trying the screen without Paseo.
 
+    python3 docs/demo.py [--machines]        --machines spreads them over three computers
+
 Nothing here reads your sessions, and messaging or stopping does nothing.
 """
 import datetime, math, os, sys, tempfile, time
@@ -78,11 +80,24 @@ def snapshot(self):
     hours, now = [2.1, 0, 0, 0, 0, 0, 0, 0, 1.4, 6.8, 9.9, 7.2, 3.1, 8.4, 11.6, 9.3, 5.2, 6.1, 3.3, 1.2, 0, 0, 0, 0], time.localtime().tm_hour
     hourly = [usd if i <= now else 0 for i, usd in enumerate(hours)]
     return dict(time=time.strftime("%H:%M:%S"), cpu=total, history=wave(total, 14, 11), today=sum(hourly), hourly=hourly,
-                mem_free=48, disk_free=212.0, agents=agents, others=others)
+                mem_free=48, disk_free=212.0, disk_total=994.0, agents=agents, others=others)
+
+
+def machines(self):
+    """The same agents on three computers, by project; a fourth cannot be reached."""
+    s = self.collector.snapshot()
+    looks = []
+    for name, project, cpu, free, disk, today in (("here", "Shop", 34, 48, 212.0, 31.2), ("studio", "Atlas", 58, 61, 1480.0, 24.9),
+                                                  ("frankfurt", "Ledger", 9, 37, 61.0, 9.4)):
+        looks.append((tx(name), dict(s, cpu=cpu, history=wave(cpu, cpu * .5, 4 + len(name)), mem_free=free, disk_free=disk, today=today,
+                                     agents=[a for a in s["agents"] if a["project"] == project], others=s["others"][:2] if name == "here" else []), ""))
+    return whodo.merged(looks + [("old-laptop", None, tx("not reachable, trying again"))])
 
 
 def main():
     whodo.Collector.snapshot = snapshot
+    if "--machines" in sys.argv:
+        whodo.Screen.look = machines
     whodo.Screen.carry_out = lambda self, ask: self.say(
         tx({"stop": "Stopped: ", "message": "Message sent: "}.get(ask["kind"]) or ("Allowed: " if ask["allow"] else "Denied: "))
         + ask["agent"]["name"])

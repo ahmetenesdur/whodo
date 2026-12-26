@@ -6,10 +6,11 @@
 import html, os, re, subprocess, sys, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SHOTS = {  # file: (columns, lines, light?, language, keys)
+SHOTS = {  # file: (columns, lines, light?, language, keys[, option of the demo])
     "main": (124, 39, False, "en", ("Down",) * 3),
     "permission": (124, 31, False, "en", ("a",)),
     "details": (124, 39, False, "en", ("Down",) * 3 + ("Enter",)),
+    "machines": (124, 34, False, "en", ("Down",) * 5, "--machines"),
     "overview": (124, 31, False, "en", ("o",)),
     "light": (124, 39, True, "en", ("Down",) * 3),
 }
@@ -105,10 +106,10 @@ def svg(text, columns, lines, theme):
 
 def main():
     tmux = ["tmux", "-L", "whodo-shot", "-f", "/dev/null"]
-    for name, (columns, lines, light, language, keys) in SHOTS.items():
+    for name, (columns, lines, light, language, keys, *option) in SHOTS.items():
         theme = LIGHT if light else DARK
         subprocess.run(tmux + ["new-session", "-d", "-x", str(columns), "-y", str(lines), "sleep 1; exec env -u NO_COLOR TERM=xterm-256color "
-                               "WHODO_LANG=%s '%s' '%s/demo.py'" % (language, sys.executable, HERE)], check=True)
+                               "WHODO_LANG=%s '%s' '%s/demo.py' %s" % (language, sys.executable, HERE, " ".join(option))], check=True)
         try:
             subprocess.run(tmux + ["set", "-g", "window-style", "bg=%s,fg=%s" % theme[:2]], check=True)  # whodo asks for it
             time.sleep(3)

@@ -242,7 +242,7 @@ class Actions(unittest.TestCase):
                   for i, g in (("a", "working"), ("b", "working"), ("c", "idle"))]
         s.view = s.data = dict(agents=agents, others=[])
         s.detail = s.ask = s.draft = s.summary = s.away = None
-        s.help, s.typing, s.answered = False, False, set()
+        s.help, s.typing, s.answered, s.machines = False, False, set(), {}
         s.query, s.selected, s.moved, s.scroll, s.said_until = "", "b", True, 0, 0
         s.kept, s.wake = dict(sort=0, idle=True, alerts=False, last=time.time(), lang=""), threading.Event()
         s.win = types.SimpleNamespace(getmaxyx=lambda: (40, 120))
@@ -396,13 +396,14 @@ class Configuration(unittest.TestCase):
         with open(whodo.CONFIG, "w", encoding="utf-8") as f:
             f.write(text)
         self.addCleanup(lambda: os.path.exists(whodo.CONFIG) and os.remove(whodo.CONFIG))
-        with mock.patch.dict(whodo.RULES, load=[], wait=[]), mock.patch.object(whodo, "LANG", lang):
+        with mock.patch.dict(whodo.RULES, load=[], wait=[], machine=[]), mock.patch.object(whodo, "LANG", lang):
             whodo.read_config()
             return dict(whodo.RULES)
 
     def test_the_example_works_once_uncommented(self):
-        self.assertEqual(self.read(whodo.EXAMPLE), dict(load=[], wait=[]))
-        rules = self.read(re.sub(r"(?m)^# (?=\[|(?:match|name|about) = )|^#(?= +/)", "", whodo.EXAMPLE))
+        self.assertEqual(self.read(whodo.EXAMPLE), dict(load=[], wait=[], machine=[]))
+        rules = self.read(re.sub(r"(?m)^# (?=\[|(?:match|name|about|ssh) = )|^#(?= +/)", "", whodo.EXAMPLE))
+        self.assertEqual(rules["machine"], [dict(name="server", ssh="me@server.example.com")])
         self.assertEqual([r["name"] for r in rules["load"] + rules["wait"]], ["Nightly build", "Waiting to run tests"])
         self.assertEqual(rules["wait"][0]["match"], ["scripts/take-turn.sh", "/flock"])
 
@@ -411,10 +412,112 @@ class Configuration(unittest.TestCase):
         self.assertEqual([self.read(text, lang)["load"][0]["name"] for lang in ("en", "tr")], ["Build", "Derleme"])
 
     def test_mistakes_are_named(self):
-        for text, expected in (("[lod.x]\n", "lod.x"), ("[load.x]\nmatc = a\n", "matc"), ("[wait.x]\nmatch = a\n", "name"), ("oops\n", "line: 1")):
+        for text, expected in (("[lod.x]\n", "lod.x"), ("[load.x]\nmatc = a\n", "matc"), ("[wait.x]\nmatch = a\n", "name"), ("oops\n", "line: 1"),
+                               ("[machine.x]\nname = x\n", "ssh"), ("[machine.x]\nssh = -oProxyCommand=boom\n", "~/.ssh/config"),
+                               ("[machine.x]\nssh = a -p 22\n", "~/.ssh/config"), ("[machine.here]\nssh = a\n", "here"),
+                               ("[machine.x]\nssh = a\n[machine.y]\nssh = b\nname = x\n", "'x'")):
             with self.assertRaises(whodo.ConfigError) as caught:
                 self.read(text)
             self.assertIn(expected, str(caught.exception))
+
+
+PASEO = """#!/bin/sh
+echo "$MACHINE $*" >> "%(folder)s/calls"
+[ -e "%(folder)s/closed-$MACHINE" ] && { echo '{"error":{"code":"DAEMON_NOT_RUNNING"}}' >&2; exit 1; }
+case "$1" in
+ls) echo '[{"id":"0000-same","shortId":"0000","name":"Agent of '$MACHINE'","status":"running","provider":"omp/a/b","cwd":"/shop","thinking":"high"}]' ;;
+permit) [ "$2" = ls ] && echo '[]' ;;
+stop) [ "$MACHINE" != two ] ;;
+esac
+"""
+# Instead of connecting, runs what ssh would run over there; the greeting and the missing PATH are what real servers do.
+SSH = """#!/bin/sh
+for last; do target=$far; far=$last; done
+[ "$target" = refused ] && { echo "Permission denied (publickey)." >&2; exit 255; }
+[ "$target" = old ] && exit 127
+echo "Welcome to $target"
+MACHINE=$target exec sh -c "$far"
+"""
+
+
+class Machines(unittest.TestCase):
+    """The real far end, in a process of its own, behind a stand-in for ssh."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = folder.name
+        for name, text in (("ssh", SSH), ("paseo", PASEO % dict(folder=self.folder))):
+            with open(os.path.join(self.folder, name), "w") as f:
+                f.write(text)
+            os.chmod(f.name, 0o755)
+        for patch in (mock.patch.dict(os.environ, PATH=self.folder + ":" + os.environ["PATH"], HOME=self.folder), mock.patch.object(whodo, "EVERY", .2)):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def machine(self, name):
+        machine = whodo.Machine(name, name)
+        self.addCleanup(lambda: machine.pipe and machine.pipe.close())
+        return machine.start()
+
+    def until(self, condition, seconds=20):
+        end = time.monotonic() + seconds
+        while not condition():
+            self.assertLess(time.monotonic(), end, "took too long")
+            time.sleep(.05)
+
+    def calls(self, word):
+        with open(self.folder + "/calls") as f:
+            return [line.strip() for line in f if word in line]
+
+    def test_orders_reach_only_the_machine_of_the_agent(self):
+        machines = {name: self.machine(name) for name in ("one", "two")}
+        self.until(lambda: all(m.data for m in machines.values()))
+        view = whodo.merged([(m.name,) + m.look() for m in machines.values()])
+        self.assertEqual([(a["id"], a["name"], a["machine"]) for a in view["agents"]],
+                         [("one/0000", "Agent of one", "one"), ("two/0000", "Agent of two", "two")])
+        for agent in view["agents"]:  # both have the same id in Paseo, as on a copied server
+            screen = whodo.Screen.__new__(whodo.Screen)
+            screen.machines, screen.wake, screen.draft = machines, threading.Event(), None
+            screen.carry_out(dict(kind="stop", agent=agent))
+            self.assertEqual(screen.said_well, agent["machine"] == "one")  # it fails on "two", and that is told
+        self.assertEqual(self.calls("stop"), ["one stop 0000-same", "two stop 0000-same"])
+
+    def test_text_arrives_as_it_was_written(self):
+        one = self.machine("one")
+        self.until(lambda: one.data)
+        self.assertTrue(one.act(["paseo", "send", "--prompt=$(touch x); 'a' \"b\" çığ", "id"]))
+        self.assertEqual(self.calls("send"), ["one send --prompt=$(touch x); 'a' \"b\" çığ id"])
+
+    def test_a_lost_connection_comes_back(self):
+        one = self.machine("one")
+        self.until(lambda: one.data)
+        first = one.at
+        one.pipe.close()
+        self.until(lambda: one.problem)
+        self.assertFalse(one.act(["paseo", "stop", "id"]))
+        self.assertTrue(one.look()[0])  # for a minute the last known agents stay
+        with mock.patch.object(whodo.time, "monotonic", lambda: first + 100):
+            self.assertIsNone(one.look()[0])
+        self.until(lambda: not one.problem and one.at > first)
+
+    def test_problems_are_told_apart(self):
+        open(self.folder + "/closed-one", "w").close()
+        for name, expected in (("one", "Paseo is not running"), ("refused", "Try once in a terminal: ssh refused"), ("old", "Python 3.9")):
+            machine = self.machine(name)
+            self.until(lambda: machine.problem != "connecting…")
+            self.assertIsNone(machine.look()[0])
+            self.assertIn(expected, machine.problem)
+
+    def test_unchanged_facts_are_sent_once_and_kept(self):
+        one = whodo.Machine("one", "one")
+        look = lambda **row: json.dumps(dict(look=dict(cpu=1, others=[], agents=[dict(row, id="a")]))).encode()
+        one.hear(look(cpu=1, name="A", steps=[1]))
+        one.hear(look(cpu=2))
+        self.assertEqual(one.look()[0]["agents"], [dict(id="a", cpu=2, name="A", steps=[1], history=[2])])
+        self.assertEqual(one.look()[0]["agents"][0]["history"], [2, 2])
+        one.hear(json.dumps(dict(look=dict(cpu=1, others=[], agents=[]))).encode())
+        self.assertEqual(one.look()[0]["agents"], [])
 
 
 class Words(unittest.TestCase):

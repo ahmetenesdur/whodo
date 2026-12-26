@@ -9,6 +9,7 @@ One calm terminal screen for the agents you run with [Paseo](https://paseo.sh) a
 - **Who needs you.** Permission requests, questions and failures come first. Allow or deny a request on the spot, with the
   whole command in front of you.
 - **Who is stuck.** An agent that waits for a running job is told apart from one that waits for nothing.
+- **On which machine.** Agents on your servers join the same list, [over SSH](#several-machines).
 - **What each one does**, in plain words: "Running tests", "Waiting for its subagents".
 - **What each one uses.** CPU, memory and dollars, including its subagents and the jobs it started. Dollars are an estimate
   at API prices; a subscription is billed differently.
@@ -84,16 +85,33 @@ git clone https://github.com/ahmetenesdur/whodo && python3 whodo/docs/demo.py
 
 Light terminals get [their own colors](docs/light.svg).
 
+## Several machines
+
+Name your other computers in `~/.config/whodo/config.ini` and their agents join the same screen:
+
+```ini
+[machine.server]
+ssh = me@server.example.com
+```
+
+![Agents of three computers in one list, with a line on top for each computer](docs/machines.svg)
+
+`ssh` is what you type after `ssh` to get there. It has to work without a password; ports and keys belong in
+`~/.ssh/config`. The other computer needs Paseo, omp and Python 3.9 or later, but not whodo: it is sent along with every
+connection, runs in memory and ends with it. Messages, stops and answers to permission requests go to the machine the agent
+runs on.
+
 ## What it touches
 
-whodo makes no network connections and has no telemetry. It reads local session logs and process information, and asks the
-`paseo` command for the list of agents. It acts on an agent only when you press `a`, `m` or `x` **and** then confirm. A
-permission request that does not fit on the screen cannot be allowed before you have scrolled to its end, and one that omp
-cut short and whodo cannot complete cannot be allowed at all.
+whodo has no telemetry and makes no network connections, except over SSH to machines you name yourself. It reads local
+session logs and process information, and asks the `paseo` command for the list of agents. It acts on an agent only when you
+press `a`, `m` or `x` **and** then confirm. A permission request that does not fit on the screen cannot be allowed before you
+have scrolled to its end, and one that omp cut short and whodo cannot complete cannot be allowed at all.
 
 ## Scripts
 
-`whodo` prints a plain list when its output is not a terminal. `whodo --json` prints everything it knows, always in English:
+`whodo` prints a plain list when its output is not a terminal. `whodo --json` prints everything it knows, always in English.
+Both cover the computer they run on:
 
 ```sh
 whodo --json | jq -r '.agents[] | select(.group == "needs") | .name'

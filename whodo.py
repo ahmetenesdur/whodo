@@ -5,7 +5,7 @@ It only watches, except for what its user confirms by hand: messaging or stoppin
 permission requests.
 
 whodo                 open the screen (q quits, ? explains it); prints a plain list when piped
-whodo --json          machine-readable snapshot, always in English
+whodo --json          machine-readable snapshot of this computer, always in English
 whodo --init-config   write a commented example configuration, unless there is one
 whodo --version       show the version
 whodo --help          show this text
@@ -15,13 +15,16 @@ Files, both optional:
 ~/.local/state/whodo/state.json    what whodo remembers: sorting, language, when you last looked
 XDG_CONFIG_HOME and XDG_STATE_HOME move them.
 
+Other computers: name them in config.ini and their agents join the screen, over SSH. They need Paseo, omp and
+Python 3.9 or later, but not whodo.
+
 Language: English or Turkish, from the system's settings. The l key switches it; WHODO_LANG=en|tr overrides both.
 NO_COLOR=1 turns colors off.
 """
-import collections, configparser, ctypes, curses, datetime, glob, json, locale, os, re, select, shutil, sqlite3, subprocess, sys, termios, textwrap, threading, time, unicodedata
+import collections, configparser, ctypes, curses, datetime, glob, json, locale, os, re, resource, select, shlex, shutil, sqlite3, subprocess, sys, tempfile, termios, textwrap, threading, time, unicodedata
 from concurrent.futures import ThreadPoolExecutor
 
-__version__ = "0.3.1"
+__version__ = "0.4.0"
 HOME = os.path.expanduser("~")
 DB = HOME + "/.omp/run/daemon/daemon.db"
 
@@ -114,7 +117,7 @@ TURKISH = {
     "Idle (%s)": "Boşta (%s)",
     "Status: ": "Durumu: ",
     "Problem in %s": "%s dosyasında sorun var",
-    "[%s]: sections are called [load.something] or [wait.something]": "[%s]: bölüm adları [load.birsey] ya da [wait.birsey] olmalı",
+    "[%s]: sections are called [load.something], [wait.something] or [machine.something]": "[%s]: bölüm adları [load.birsey], [wait.birsey] ya da [machine.birsey] olmalı",
     "[%s]: unknown setting '%s'; possible are %s": "[%s]: '%s' diye bir ayar yok; olabilecekler: %s",
     "[%s]: '%s' is missing": "[%s]: '%s' eksik",
     "Already there, left as it is: %s": "Zaten var, dokunulmadı: %s",
@@ -191,6 +194,18 @@ TURKISH = {
     "Open the Paseo app, or run: paseo start": "Paseo uygulamasını aç veya şunu çalıştır: paseo start",
     "Your agents appear here as soon as it is up.": "Açılınca agent'ların burada kendiliğinden görünür.",
     "Paseo is not running, data is from %s": "Paseo kapalı, bilgiler %s kalma",
+    "here": "burada",
+    "Machine": "Makine",
+    "connecting…": "bağlanılıyor…",
+    "not reachable, trying again": "ulaşılamıyor, yeniden deneniyor",
+    "SSH was refused. Try once in a terminal: ssh %s": "SSH kabul etmedi. Bir kez terminalde dene: ssh %s",
+    "Python 3.9 or later is missing there": "Orada Python 3.9 veya üstü yok",
+    "The paseo command was not found there": "Orada paseo komutu bulunamadı",
+    "and %d more machines": "ve %d makine daha",
+    "Machines": "Makineler",
+    "Other computers whose agents join this screen over SSH. Name them in the configuration file: whodo --help": "Agent'ları SSH ile bu ekrana katılan başka bilgisayarlar. Ayar dosyasına yazılır: whodo --help",
+    "[%s]: '%s' takes one name or address, as in: ssh NAME. Ports and keys belong in ~/.ssh/config": "[%s]: '%s' tek bir ad veya adres alır; ssh AD yazarken kullandığın gibi. Port ve anahtar ~/.ssh/config dosyasına yazılır",
+    "[%s]: another machine is already called '%s'": "[%s]: '%s' adında başka bir makine zaten var",
     "%.0f%%": "%%%.0f",
     "MY AGENTS": "AGENT'LARIM",
     "The paseo command was not found. Install Paseo first.": "paseo komutu bulunamadı. Önce Paseo'yu kur.",
@@ -389,6 +404,13 @@ EXAMPLE = """\
 # name = Nightly build
 # about = Builds every package once a day. The load drops once it is done.
 
+# Another computer whose agents join the screen. `ssh` is what you type after ssh to get there without a password;
+# ports and keys belong in ~/.ssh/config. Nothing has to be installed there besides Paseo, omp and Python:
+#
+# [machine.server]
+# ssh = me@server.example.com
+# name = server
+
 # A command that waits for its turn, for example behind a lock. While it runs nothing but shells,
 # its agent is shown as waiting, with this name:
 #
@@ -397,8 +419,8 @@ EXAMPLE = """\
 #         /flock
 # name = Waiting to run tests
 """
-KEYS = {"load": ("match", "name", "name.tr", "about", "about.tr"), "wait": ("match", "name", "name.tr")}
-RULES = {"load": [], "wait": []}  # filled from the configuration file
+KEYS = {"load": ("match", "name", "name.tr", "about", "about.tr"), "wait": ("match", "name", "name.tr"), "machine": ("ssh", "name")}
+RULES = {"load": [], "wait": [], "machine": []}  # filled from the configuration file
 
 
 class ConfigError(Exception):
@@ -419,14 +441,22 @@ def read_config():
     for section in parser.sections():
         kind, _, label = section.partition(".")
         if kind not in KEYS or not label:
-            raise ConfigError(tx("[%s]: sections are called [load.something] or [wait.something]") % section)
+            raise ConfigError(tx("[%s]: sections are called [load.something], [wait.something] or [machine.something]") % section)
         values = {key: value.strip() for key, value in parser[section].items()}
         for key in values:
             if key not in KEYS[kind]:
                 raise ConfigError(tx("[%s]: unknown setting '%s'; possible are %s") % (section, key, ", ".join(KEYS[kind])))
-        for key in ("match", "name"):
+        for key in ("ssh",) if kind == "machine" else ("match", "name"):
             if not values.get(key):
                 raise ConfigError(tx("[%s]: '%s' is missing") % (section, key))
+        if kind == "machine":
+            name = values.get("name") or label
+            if values["ssh"].startswith("-") or len(values["ssh"].split()) > 1:
+                raise ConfigError(tx("[%s]: '%s' takes one name or address, as in: ssh NAME. Ports and keys belong in ~/.ssh/config") % (section, "ssh"))
+            if name in [tx("here")] + [m["name"] for m in RULES[kind]]:
+                raise ConfigError(tx("[%s]: another machine is already called '%s'") % (section, name))
+            RULES[kind].append(dict(name=name, ssh=values["ssh"]))
+            continue
         local = lambda key: LANG != "en" and values.get("%s.%s" % (key, LANG)) or values.get(key, "")
         RULES[kind].append(dict(match=[m.strip() for m in values["match"].splitlines() if m.strip()],
                                 name=local("name"), about=local("about")))
@@ -1020,13 +1050,240 @@ class Collector:
                     hourly=[self.ledger.hours[(midnight + datetime.timedelta(hours=i)).strftime("%Y-%m-%dT%H")]
                             for i in range(24)] if self.costed > 1 else [],
                     mem_free=memory.result(), disk_free=shutil.disk_usage(HOME).free / 1e9,
-                    agents=agents, others=others)
+                    disk_total=shutil.disk_usage(HOME).total / 1e9, agents=agents, others=others)
 
     def other(self, name, cpu, pids, procs):
         history = self.history["other " + name]
         history.append(cpu)
         return dict(id="other " + name, name=name, cpu=cpu, mem=sum(procs[p]["mem"] for p in pids),
                     history=list(history), jobs=jobs(pids, procs))
+
+
+# ---------------------------------------------------------------- other machines
+
+def act(command):
+    """Run a paseo command that changes something; True if it worked."""
+    try:
+        return subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                              timeout=30).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+# Runs on the other machine: takes this program from its standard input and calls serve(). Nothing is written there.
+START = ('import os,sys,time;sys.version_info<(3,9) and sys.exit(9);a=sys.argv;os.environ.update(WHODO_LANG=a[1],TZ=a[2]);'
+         'time.tzset();f=os.fdopen(os.dup(0),"rb");os.dup2(os.open(os.devnull,0),0);g={"__name__":"whodo"};'
+         'exec(compile(f.read(int(a[3])),"whodo","exec"),g);g["serve"](f)')
+SILENCE = 90  # seconds without a word from the other side after which serve() ends
+
+
+def serve(orders):
+    """The far end of Machine: writes a line of JSON for every look at this computer, and carries out orders.
+
+    It ends when the connection does. Rows carry only what changed since the last look."""
+    RULES.update(json.loads(orders.readline()))
+    if not shutil.which("paseo"):  # SSH starts without the user's own PATH; ask an interactive shell for it
+        try:
+            said = subprocess.run([os.environ.get("SHELL") or "/bin/sh", "-lic", 'printf "\\n%s=%s\\n" WHODO_PATH "$PATH"'], stdin=subprocess.DEVNULL,
+                                  stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=15, start_new_session=True).stdout
+            os.environ["PATH"] = re.findall(r"(?m)^WHODO_PATH=(.+)$", said.decode("utf-8", "replace"))[-1]
+        except (OSError, IndexError, subprocess.TimeoutExpired):
+            pass
+    lock, wake, heard = threading.Lock(), threading.Event(), [time.monotonic()]
+
+    def send(**message):
+        with lock:
+            try:
+                sys.stdout.write(json.dumps(message, separators=(",", ":")) + "\n")
+                sys.stdout.flush()
+            except OSError:
+                os._exit(0)
+
+    def carry_out(order):
+        send(done=order["id"], well=act(order["command"]))
+        wake.set()
+
+    def listen():
+        for line in orders:
+            heard[0] = time.monotonic()
+            if line.strip():
+                threading.Thread(target=carry_out, args=(json.loads(line),), daemon=True).start()
+        os._exit(0)
+
+    threading.Thread(target=listen, daemon=True).start()
+    collector, sent = Collector(), {}
+    while time.monotonic() - heard[0] < SILENCE:
+        wake.clear()
+        before = resource.getrusage(resource.RUSAGE_CHILDREN)
+        try:
+            s = collector.snapshot()
+            rows = {a["id"]: {k: v for k, v in a.items() if k != "history"} for a in s["agents"]}
+            changed = [{k: v for k, v in a.items() if k == "id" or k not in sent.get(i, {}) or sent[i][k] != v} for i, a in rows.items()]
+            others = [{k: v for k, v in o.items() if k != "history"} for o in s["others"]]
+            send(look=dict(s, agents=changed, others=others, history=[]))
+            sent = rows
+            if collector.costed < 2:
+                collector.costed += 1
+                continue
+        except Closed:
+            send(problem="closed")
+        except FileNotFoundError:
+            send(problem="missing")
+        except Exception:  # reported over there; the next round tries again
+            send(problem="broken")
+        after = resource.getrusage(resource.RUSAGE_CHILDREN)
+        used = after.ru_utime + after.ru_stime - before.ru_utime - before.ru_stime
+        wake.wait(min(15, max(EVERY, 20 * used / CORES)))  # looking may take a twentieth of a small server, not more
+    os._exit(0)
+
+
+class Machine:
+    """Another computer, watched over one SSH connection that comes back by itself."""
+
+    def __init__(self, name, ssh):
+        self.name, self.ssh = name, ssh
+        self.data, self.at, self.problem = None, 0, tx("connecting…")
+        self.rows, self.history = {}, collections.defaultdict(lambda: collections.deque(maxlen=240))
+        self.pipe, self.lock, self.orders, self.count = None, threading.Lock(), {}, 0
+        self.retry = threading.Event()
+
+    def command(self, size):
+        offset = -int(datetime.datetime.now().astimezone().utcoffset().total_seconds()) // 60
+        zone = "<LOC>%s%d:%02d" % ("-" if offset < 0 else "+", abs(offset) // 60, abs(offset) % 60)  # "today" is this user's day
+        far = " ".join(["python3 -c"] + [shlex.quote(a) for a in (START, LANG, zone, str(size))])
+        return ["ssh", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=10", "-o", "ServerAliveCountMax=3",
+                "-o", "Compression=yes", "--", self.ssh, far]
+
+    def start(self):
+        threading.Thread(target=self.run, daemon=True).start()
+        return self
+
+    def run(self):
+        pause = EVERY
+        while True:
+            began = time.monotonic()
+            self.retry.clear()
+            try:
+                self.connect()
+            except OSError:  # no ssh on this computer
+                self.problem = tx("not reachable, trying again")
+            if time.monotonic() - began > 60:
+                pause = EVERY
+            self.retry.wait(pause)
+            pause = min(60, 2 * pause)
+
+    def connect(self):
+        """Hold one connection until it ends."""
+        with open(os.path.abspath(__file__), "rb") as f:
+            program = f.read()
+        with tempfile.TemporaryFile() as errors:
+            ssh = subprocess.Popen(self.command(len(program)), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=errors, start_new_session=True)
+            try:
+                self.rows = {}
+                ssh.stdin.write(program + json.dumps(dict(RULES, machine=[])).encode() + b"\n")
+                ssh.stdin.flush()
+                with self.lock:
+                    self.pipe = ssh.stdin
+                for line in ssh.stdout:
+                    self.hear(line)
+            except OSError:  # it ended while the program was being sent; why is read below
+                pass
+            finally:
+                with self.lock:
+                    self.pipe = None
+                    lost, self.orders = self.orders, {}
+                for order in lost.values():
+                    order["over"].set()
+                try:
+                    ssh.stdin.close()
+                except OSError:
+                    pass
+                ssh.stdout.close()
+                ssh.terminate()
+                code = ssh.wait()
+                errors.seek(0)
+                said = errors.read()
+                self.problem = (tx("Python 3.9 or later is missing there") if code in (9, 127) else
+                                tx("SSH was refused. Try once in a terminal: ssh %s") % self.ssh
+                                if b"Permission denied" in said or b"verification failed" in said else tx("not reachable, trying again"))
+
+    def hear(self, line):
+        """One line from serve(); anything else, like a greeting of the shell, is skipped."""
+        try:
+            message = json.loads(line)
+            kinds = message.keys() & {"look", "done", "problem"}
+        except (ValueError, AttributeError):
+            return
+        if "done" in kinds:
+            with self.lock:
+                order = self.orders.pop(message["done"], None)
+            if order:
+                order["well"] = message["well"]
+                order["over"].set()
+        elif "problem" in kinds:
+            self.data, self.problem = None, {"closed": tx("Paseo is not running"), "missing": tx("The paseo command was not found there")}.get(
+                message["problem"], tx("Paseo does not answer."))
+        elif "look" in kinds:
+            s = message["look"]
+            self.rows = {a["id"]: {**self.rows.get(a["id"], {}), **a} for a in s["agents"]}
+            self.data, self.at, self.problem = dict(s, agents=list(self.rows.values())), time.monotonic(), ""
+        if "done" not in kinds:
+            with self.lock:
+                try:
+                    self.pipe.write(b"\n")  # tells serve() that someone still listens
+                    self.pipe.flush()
+                except (OSError, AttributeError):
+                    pass
+
+    def look(self):
+        """(latest snapshot or None, what is wrong or ""). Called once per refresh, which is what the graphs count in."""
+        s, problem = self.data, self.problem
+        if not s or problem and time.monotonic() - self.at > 60:
+            return None, problem
+        rows = {key: [dict(row) for row in s[key]] for key in ("agents", "others")}
+        for row in rows["agents"] + rows["others"] + [dict(id="total", cpu=s["cpu"])]:
+            self.history[row["id"]].append(row["cpu"])
+            row["history"] = list(self.history[row["id"]])
+        for gone in self.history.keys() - {row["id"] for row in rows["agents"] + rows["others"]} - {"total"}:
+            del self.history[gone]
+        return dict(s, history=list(self.history["total"]), **rows), problem
+
+    def act(self, command):
+        """Like act(), on that machine."""
+        order = dict(over=threading.Event(), well=False)
+        with self.lock:
+            if not self.pipe:
+                return False
+            self.count += 1
+            number, self.orders[self.count] = self.count, order
+            try:
+                self.pipe.write(json.dumps(dict(id=number, command=command)).encode() + b"\n")
+                self.pipe.flush()
+            except OSError:
+                self.orders.pop(number)
+                return False
+        order["over"].wait(40)
+        return order["well"]
+
+
+def merged(looks):
+    """One snapshot of all machines, from (name, snapshot or None, problem) of each."""
+    machines, agents, others = [], [], []
+    for name, s, problem in looks:
+        machines.append(dict(name=name, problem=problem, look=s))
+        if s:
+            agents += [dict(a, machine=name, id="%s/%s" % (name, a["id"])) for a in s["agents"]]
+            others += [dict(o, machine=name, id="%s/%s" % (name, o["id"])) for o in s["others"]
+                       if o["cpu"] >= 5 and o["name"] != tx("Kernel and small jobs")]
+    seen = [m["look"] for m in machines if m["look"]]
+    today = [s["today"] for s in seen if s["today"] is not None]
+    return dict(time=time.strftime("%H:%M:%S"), machines=machines, agents=agents, others=sorted(others, key=lambda o: -o["cpu"]),
+                today=sum(today) if today else None, hourly=[sum(hour) for hour in zip(*(s["hourly"] for s in seen if s["hourly"]))])
+
+
+def at_machine(a):
+    """' · server' behind a name when there are several machines."""
+    return " · " + a["machine"] if a.get("machine") else ""
 
 
 # ---------------------------------------------------------------- plain words
@@ -1245,17 +1502,18 @@ def other_name(v, procs):
 
 def notices(s):
     """(is urgent, who or what, text), most urgent first."""
-    out = [(True, a["name"], a["doing"] + (": " + a["question"] if a["question"] else ""))
+    out = [(True, a["name"] + at_machine(a), a["doing"] + (": " + a["question"] if a["question"] else ""))
            for a in s["agents"] if a["group"] == "needs"]
-    out += [(True, a["name"], tx("Failing again and again")) for a in s["agents"] if a["failing"]]
-    if s["mem_free"] is not None and s["mem_free"] < 15:
-        out.append((True, tx("Memory is low"), tx("The computer may slow down")))
-    if s["disk_free"] < 30:
-        out.append((True, tx("Disk space is low"), tx("%.0f GB left") % s["disk_free"]))
+    out += [(True, a["name"] + at_machine(a), tx("Failing again and again")) for a in s["agents"] if a["failing"]]
+    for look, where in [(m["look"], " · " + m["name"]) for m in s["machines"] if m["look"]] if "machines" in s else [(s, "")]:
+        if look["mem_free"] is not None and look["mem_free"] < 15:
+            out.append((True, tx("Memory is low") + where, tx("The computer may slow down")))
+        if look["disk_free"] < min(30, look["disk_total"] / 10):
+            out.append((True, tx("Disk space is low") + where, tx("%.0f GB left") % look["disk_free"]))
     top = max(s["agents"] + s["others"], key=lambda a: a["cpu"], default=None)
     if top and top["cpu"] >= 20:
-        out.append((False, top["name"], tx("Loads the computer most, %.0f%%") % top["cpu"]))
-    out += [(False, a["name"], tx("Silent for %s, may be stuck") % lasted(a["quiet"])) for a in s["agents"] if a["stuck"]]
+        out.append((False, top["name"] + at_machine(top), tx("Loads the computer most, %.0f%%") % top["cpu"]))
+    out += [(False, a["name"] + at_machine(a), tx("Silent for %s, may be stuck") % lasted(a["quiet"])) for a in s["agents"] if a["stuck"]]
     return out
 
 
@@ -1292,7 +1550,8 @@ HELP = (
     (tx("GROUPS"), ""), (tx("Needs you"), tx("Asks for permission, has a question, or failed and stopped. Look here first.")),
     (tx("Working"), tx("Doing something right now")), (tx("Waiting"), tx("Has a task but waits for its turn, for news or for another job")),
     (tx("Idle"), tx("Finished. 'Not viewed': its result was not opened in Paseo yet.")),
-    (tx("Other load"), tx("What else keeps the computer busy. Press Enter to see what is inside.")), ("", ""),
+    (tx("Other load"), tx("What else keeps the computer busy. Press Enter to see what is inside.")),
+    (tx("Machines"), tx("Other computers whose agents join this screen over SSH. Name them in the configuration file: whodo --help")), ("", ""),
     (tx("COLUMNS"), ""), (tx("Load"), tx("Share of the whole processor. All rows add up to the CPU figure at the top. The small graph is the last half minute.")),
     (tx("Memory"), tx("RAM in use")),
     (tx("Cost"), tx("Since the session began, subagents included. An estimate at API prices; a subscription is billed differently.")),
@@ -1441,8 +1700,9 @@ AWAY = 600  # seconds without a key after which the user counts as away
 
 
 class Screen:
-    def __init__(self, win, collector, light):
+    def __init__(self, win, collector, light, machines=()):
         self.win, self.collector = win, collector
+        self.machines = {m.name: m for m in machines}  # the others; empty when only this computer is watched
         self.data, self.error, self.version, self.at = None, False, 0, time.monotonic()
         self.view = None  # the data being drawn; the refresh thread only replaces self.data
         self.selected, self.moved, self.top = None, False, 0  # until a key moves it, the first row stays selected
@@ -1484,7 +1744,7 @@ class Screen:
         while True:
             self.wake.clear()
             try:
-                self.data, self.error, self.at = self.collector.snapshot(), False, time.monotonic()
+                self.data, self.error, self.at = self.look(), False, time.monotonic()
                 now = {"%s: %s" % (what, text) for is_urgent, what, text in notices(self.data) if is_urgent}
                 fresh, urgent = now - urgent if urgent is not None else set(), now
                 self.version += 1
@@ -1500,6 +1760,21 @@ class Screen:
                 self.error, self.closed = True, isinstance(e, Closed)
                 self.version += 1
             self.wake.wait(EVERY)
+
+    def look(self):
+        """This computer's snapshot, or one of all machines."""
+        if not self.machines:
+            return self.collector.snapshot()
+        looks = []
+        try:
+            looks.append((tx("here"), self.collector.snapshot(), ""))
+        except FileNotFoundError:  # no Paseo here: only the others count
+            pass
+        except Closed:
+            looks.append((tx("here"), None, tx("Paseo is not running")))
+        except Exception:  # shown on this computer's line; the others go on
+            looks.append((tx("here"), None, tx("Paseo does not answer.")))
+        return merged(looks + [(m.name,) + m.look() for m in self.machines.values()])
 
     def stale(self):
         return self.error or time.monotonic() - self.at > 20
@@ -1555,7 +1830,7 @@ class Screen:
         order = [g for g, _ in GROUPS]
         # An idle agent that still loads the machine is never hidden.
         found = [a for a in self.view["agents"] if (a["group"] != "idle" or self.kept["idle"] or words or a["cpu"] >= 2)
-                 and all(w in fold(" ".join([a["name"], a["project"], a["doing"], a["id"]] + a["tools"])) for w in words)]
+                 and all(w in fold(" ".join([a["name"], a["project"], a["doing"], a["id"]] + a["tools"])) for w in words)]  # the id has the machine
         by = SORTS[self.kept["sort"]]
         # Sorted by name, idle ones still start with the latest to finish.
         key = lambda a: (a["quiet"],) if by is SORTS[0] and a["group"] == "idle" else by[1](a)
@@ -1588,6 +1863,8 @@ class Screen:
             self.put_right(0, w - 2, tx("! Paseo does not answer, data is from %s") % s["time"] if stale else s["time"], BAD if stale else DIM)
         if self.kept["alerts"] and not stale:
             self.put_right(0, w - 4 - len(s["time"]), tx("notifications on"), DIM)
+        if "machines" in s:
+            return self.machine_lines(w)
         word, color = (tx("very busy"), BAD) if s["cpu"] >= 85 else (tx("busy"), WAIT) if s["cpu"] >= 60 else (tx("calm"), OK)
         share = tx("agents %.0f%%") % sum(a["cpu"] for a in s["agents"])
         today = tx("counting") if s["today"] is None else money(s["today"])
@@ -1640,6 +1917,44 @@ class Screen:
                 x += len(label) + len(value) + 3
         return 3
 
+    def machine_lines(self, w):
+        """One line per machine at the top of the screen; returns the line after them."""
+        machines, room = self.view["machines"], max(2, self.win.getmaxyx()[0] // 4)
+        if len(machines) > room:  # those with a problem first
+            machines = sorted(machines, key=lambda m: not m["problem"])[:room - 1]
+        name_w = min(20, max(cells(m["name"]) for m in machines))
+        y = 2
+        for m in machines:
+            s = m["look"]
+            self.put(y, 2, shorten(m["name"], name_w), 0, curses.A_BOLD)
+            x = 4 + name_w
+            if m["problem"]:
+                self.put(y, x, m["problem"], DIM if m["problem"] == tx("connecting…") else WAIT)
+            elif s:
+                word, color = (tx("very busy"), BAD) if s["cpu"] >= 85 else (tx("busy"), WAIT) if s["cpu"] >= 60 else (tx("calm"), OK)
+                used = None if s["mem_free"] is None else 100 - s["mem_free"]
+                self.put(y, x, tx("CPU"), DIM)
+                x += cells(tx("CPU")) + 5
+                self.put_right(y, x, tx("%.0f%%") % s["cpu"], color, curses.A_BOLD)
+                self.put(y, x + 1, word, color)
+                x += 13
+                if w >= 112:
+                    self.put(y, x, trail(s["history"][-10:], 100, 10), color)
+                    x += 13
+                for label, value, width, tint in (
+                        (tx("Memory"), "?" if used is None else tx("%d%% used") % used, 20, 0 if used is None or used <= 70 else WAIT if used <= 85 else BAD),
+                        (tx("Today "), tx("counting") if s["today"] is None else money(s["today"]), 18, 0),
+                        ("Disk", tx("%.0f GB free") % s["disk_free"], 19, 0)):
+                    if x + width <= w - 2:
+                        self.put(y, x, label, DIM)
+                        self.put_right(y, x + width, value, tint, curses.A_BOLD)
+                    x += width + 3
+            y += 1
+        if len(machines) < len(self.view["machines"]):
+            self.put(y, 2, tx("and %d more machines") % (len(self.view["machines"]) - len(machines)), DIM)
+            y += 1
+        return y
+
     def list_view(self):
         h, w = self.win.getmaxyx()
         w = min(w, 150)  # wider rows are hard to follow with the eye
@@ -1672,13 +1987,18 @@ class Screen:
         until = load_x if wide else load_x + 10
         project_w = max([len(a["project"]) for a in shown] + [len(tx("Project"))]) + 2 if wide else 0
         longest = max([cells(a["name"]) for a in shown] + [20])
-        name_w = max(8, min(longest, until - 4 - project_w - (36 if wide else 35)))
+        names = [m["name"] for m in self.view.get("machines", ())]
+        machine_w = min(18, max(map(cells, names + [tx("Machine")])) + 2) if wide and names else 0
+        name_w = max(8, min(longest, until - 4 - project_w - machine_w - (36 if wide else 35)))
         project_x = 6 + name_w
-        doing_x = project_x + project_w
+        machine_x = project_x + project_w
+        doing_x = machine_x + machine_w
         sort = self.kept["sort"]
         self.put(y, 4, "Agent" + (" ▴" if sort == 0 else ""), DIM)
         if wide:
             self.put(y, project_x, tx("Project"), DIM)
+        if machine_w:
+            self.put(y, machine_x, tx("Machine"), DIM)
         self.put(y, doing_x, tx("Doing"), DIM)
         self.put_right(y, load_x + 15, tx("▾ Load") if sort == 1 else tx("Load"), DIM)
         self.put_right(y, memory_end, tx("Memory"), DIM)
@@ -1693,7 +2013,7 @@ class Screen:
                 lines += [self.heading("%s %s" % (MARKS[group], label), COLORS[group], more, w)] + rows + [[]]
         if not shown and self.query:
             lines.append([(2, tx("Nothing matches “%s”. Esc clears the search.") % self.query, 0, 0)])
-        elif not self.view["agents"]:
+        elif not self.view["agents"] and not any(m["problem"] for m in self.view.get("machines", ())):
             lines += [[(2, tx("No open agents. Start one in Paseo and it shows up here."), 0, 0)], []]
         if self.view["others"] and not self.query:
             lines += [self.heading(tx("OTHER LOAD"), DIM, "", w)] + self.view["others"]
@@ -1712,6 +2032,8 @@ class Screen:
             if self.lit:
                 self.put(y, 1, " " * (w - 2))
                 self.put(y, 1, "▌", HEAD)
+            if machine_w:
+                self.put(y, machine_x, a["machine"], DIM, 0, machine_w - 2)
             if "group" in a:
                 if a["failing"]:
                     self.put(y, 2, "!", BAD, curses.A_BOLD)
@@ -1731,7 +2053,7 @@ class Screen:
                 if cost:
                     self.put_right(y, w - 2, money(a["usd"]), DIM)
             else:
-                self.put(y, 4, a["name"], 0, mark, until - 5)
+                self.put(y, 4, a["name"], 0, mark, machine_x - 6 if machine_w else until - 5)
             for x, text, tint, attr in self.load(a["cpu"], a["history"][-10:] if wide else (), peak):
                 self.put(y, load_x + x, text, tint, attr)
             self.put_right(y, memory_end, gigabytes(a["mem"]), DIM)
@@ -1767,7 +2089,7 @@ class Screen:
 
     def peek(self, a, w):
         """A few lines on the selected row, for the space under a short list."""
-        lines = [self.heading(a["name"], HEAD, "", w)]
+        lines = [self.heading(a["name"], HEAD, a.get("machine", ""), w)]
         if "group" not in a:
             return lines + [[(2, text, 0, 0)] for text in self.wrapped(2, about(a["name"]), 2)] + self.job_lines(a, w)[:4]
         said = a["question"] or a["note"] or a["task"]
@@ -1838,7 +2160,7 @@ class Screen:
         lines = [[(2, start, HEAD, 0), (x, a["name"], 0, curses.A_BOLD), (w - 2 - len(place), place, DIM, 0)]]
         if agent:
             text, since = split_time(a["doing"])
-            lines[0].insert(2, (x + 2 + cells(a["name"]), a["project"], DIM, 0))
+            lines[0].insert(2, (x + 2 + cells(a["name"]), a["project"] + at_machine(a), DIM, 0))
             lines.append([(2, MARKS[a["group"]] + " " + text, COLORS[a["group"]], curses.A_BOLD),
                           (6 + cells(text), since or tx("last active ") + ago(a["quiet"]), DIM, 0)])
         else:
@@ -1865,7 +2187,7 @@ class Screen:
                                else tx("none working, %d in total") % a["subs_total"]) if a["subs_total"] else ""),
                 (tx("Tools"), ", ".join(a["tools"])),
                 (tx("Open services"), ", ".join(a["services"])),
-                (tx("Paseo ID"), a["id"])]
+                (tx("Paseo ID"), a["id"].rpartition("/")[2])]
         for label, value in facts:
             for i, text in enumerate(self.wrapped(17, value, 3)):
                 lines.append([(2, label if i == 0 else "", BAD if label == tx("Warning") else DIM, 0), (17, text, 0, 0)])
@@ -1915,7 +2237,7 @@ class Screen:
                 at = moment(a["ended"]).astimezone().strftime("%H:%M") if a["ended"] else ""
                 what = a["question"] or a["doing"] if a["group"] == "needs" else tx("Failing again and again") if a["failing"] else (
                     a["doing"] if a["stuck"] else a["note"] or tx("Left no last words"))
-                lines.append([(2, at, DIM, 0), (9, a["name"], 0, curses.A_BOLD), (11 + cells(a["name"]), a["project"], DIM, 0)])
+                lines.append([(2, at, DIM, 0), (9, a["name"], 0, curses.A_BOLD), (11 + cells(a["name"]), a["project"] + at_machine(a), DIM, 0)])
                 lines += [[(9, text, DIM, 0)] for text in self.wrapped(9, what, 2)]
         if not (needs or stuck or ended):
             lines += [[], [(2, tx("No agent finished or got stuck in this time."), 0, 0)]]
@@ -1939,7 +2261,7 @@ class Screen:
             self.win.clrtoeol()
         color = BAD if stop else WAIT if permit else HEAD
         what = tx("STOP: ") if stop else tx("PERMISSION: ") if permit else tx("MESSAGE: ")
-        for x, part, tint, attr in self.heading(what + a["name"], color, hint, min(w, 150)):
+        for x, part, tint, attr in self.heading(what + a["name"] + at_machine(a), color, hint, min(w, 150)):
             self.put(top + 1, x, part, tint, attr)
         for i, line in enumerate(text):
             self.put(top + 2 + i, 2, line)
@@ -2116,11 +2438,8 @@ class Screen:
         cmd = (["paseo", "stop", agent["full"]] if ask["kind"] == "stop" else
                ["paseo", "permit", "allow" if ask["allow"] else "deny", agent["full"], ask["request"]["id"]] if ask["kind"] == "permit" else
                ["paseo", "send", "--no-wait", "--behavior", "steer", "--prompt=" + ask["text"].strip(), agent["full"]])
-        try:
-            done = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                                  timeout=30).returncode == 0
-        except (OSError, subprocess.TimeoutExpired):
-            done = False
+        where = agent.get("machine", tx("here"))
+        done = act(cmd) if where == tx("here") else self.machines[where].act(cmd)
         # A failure stays until the next key, so it cannot go unseen.
         if ask["kind"] == "permit":
             if not done:
@@ -2179,6 +2498,8 @@ class Screen:
             return False
         elif key in ("r", "R"):
             self.wake.set()
+            for machine in self.machines.values():
+                machine.retry.set()
             self.say(tx("Refreshing"))
         elif key in ("n", "N"):
             self.keep(alerts=not self.kept["alerts"])
@@ -2268,6 +2589,7 @@ def main():
         print("whodo: %s\n%s" % (tx("Problem in %s") % CONFIG, e), file=sys.stderr)
         return 2
     collector = Collector()
+    machines = [Machine(**m) for m in RULES["machine"]]
     if args or not (sys.stdout.isatty() and sys.stdin.isatty()):
         try:
             collector.snapshot()
@@ -2290,7 +2612,7 @@ def main():
         light = light_background()
 
         def show(win):
-            screen = Screen(win, collector, light)
+            screen = Screen(win, collector, light, [m.start() for m in machines])
             try:
                 screen.loop()
             finally:
