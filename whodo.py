@@ -26,7 +26,7 @@ NO_COLOR=1 turns colors off.
 import collections, configparser, ctypes, curses, datetime, glob, json, locale, os, re, resource, select, shlex, shutil, sqlite3, subprocess, sys, tempfile, termios, textwrap, threading, time, unicodedata, urllib.parse
 from concurrent.futures import ThreadPoolExecutor, wait
 
-__version__ = "0.8.0"
+__version__ = "0.8.1"
 HOME = os.path.expanduser("~")
 DB = HOME + "/.omp/run/daemon/daemon.db"
 
@@ -2380,7 +2380,10 @@ class Screen:
         tall = w >= 104 and h >= 30
         names = [m["name"] for m in self.view.get("machines", ())]
         beside = 4 + min(20, max(map(cells, names))) if names else 11 if tall else 0  # in line with what is above
-        first = y = self.limits_line(self.header(w, tall), w, beside) + 1
+        y = self.header(w, tall)
+        if tall and self.view.get("limits"):  # a subject of its own, not one more line about the computer
+            y += 1
+        first = y = self.limits_line(y, w, beside) + 1
         split = w >= SPLIT and h >= 20
         if split:  # the list keeps the room it needs, the rest shows the selected row
             w = self.edge = min(120, max(84, w * 11 // 20))
