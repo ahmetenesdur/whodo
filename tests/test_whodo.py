@@ -434,6 +434,11 @@ esac
 SSH = """#!/bin/sh
 for last; do target=$far; far=$last; done
 [ "$target" = refused ] && { echo "Permission denied (publickey)." >&2; exit 255; }
+[ "$target" = stranger ] && { echo "Host key verification failed." >&2; exit 255; }
+[ "$target" = changed ] && { echo "@ WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! @
+Host key verification failed." >&2; exit 255; }
+[ "$target" = away ] && { echo "connect to host away port 22: Operation timed out" >&2; exit 255; }
+[ "$target" = typo ] && { echo "ssh: Could not resolve hostname typo: Name or service not known" >&2; exit 255; }
 [ "$target" = old ] && exit 127
 echo "Welcome to $target"
 MACHINE=$target exec sh -c "$far"
@@ -493,7 +498,7 @@ class Machines(unittest.TestCase):
         one = self.machine("one")
         self.until(lambda: one.data)
         first = one.at
-        one.pipe.close()
+        self.assertFalse(one.act(["sh", "-c", "kill -9 $PPID"]))  # the far end dies while it works on an order
         self.until(lambda: one.problem)
         self.assertFalse(one.act(["paseo", "stop", "id"]))
         self.assertTrue(one.look()[0])  # for a minute the last known agents stay
@@ -503,11 +508,41 @@ class Machines(unittest.TestCase):
 
     def test_problems_are_told_apart(self):
         open(self.folder + "/closed-one", "w").close()
-        for name, expected in (("one", "Paseo is not running"), ("refused", "Try once in a terminal: ssh refused"), ("old", "Python 3.9")):
+        for name, expected in (("one", "Paseo is not running"), ("refused", "ssh-copy-id refused"), ("old", "Python 3.9"), ("away", "not reachable"), ("typo", "not reachable"),
+                               ("stranger", "Connect once: ssh stranger"), ("changed", "identity changed")):
             machine = self.machine(name)
             self.until(lambda: machine.problem != "connecting…")
             self.assertIsNone(machine.look()[0])
             self.assertIn(expected, machine.problem)
+
+    def add(self, *args):
+        """(exit code, what it said, the configuration afterwards) of whodo --add-machine."""
+        done = subprocess.run([sys.executable, SOURCE, "--add-machine"] + list(args), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                              env=dict(os.environ, XDG_CONFIG_HOME=self.folder))
+        path = self.folder + "/whodo/config.ini"
+        if not os.path.exists(path):
+            return done.returncode, done.stdout.decode(), None
+        with open(path) as f:
+            return done.returncode, done.stdout.decode(), f.read()
+
+    def test_adding_a_machine(self):
+        self.assertEqual(self.add("refused")[::2], (1, None))  # nothing is written for a machine that does not work
+        self.assertIn("no computer has this address: typo", self.add("typo")[1])
+        os.mkdir(self.folder + "/whodo")
+        with open(self.folder + "/whodo/config.ini", "w") as f:
+            f.write("# mine\n[load.x]\nmatch = a\nname = b")  # no line end
+        code, said, text = self.add("me@web.example.com")
+        self.assertEqual((code, text), (0, "# mine\n[load.x]\nmatch = a\nname = b\n\n[machine.web]\nssh = me@web.example.com\n"), said)
+        self.assertIn("open agents: 1", said)
+        self.assertEqual(self.add("me@web.example.com")[::2], (0, text))  # once is enough
+        for wrong in (("other", "web"), ("-oProxyCommand=boom",), ("a b",)):
+            self.assertEqual(self.add(*wrong)[::2], (2, text))
+        open(self.folder + "/closed-me@10.0.0.7", "w").close()  # Paseo may be started later
+        code, said, text = self.add("me@10.0.0.7", "my.server")
+        self.assertTrue(text.endswith("\n\n[machine.my.server]\nssh = me@10.0.0.7\n"), said)
+        with open(self.folder + "/whodo/config.ini") as f, mock.patch.dict(whodo.RULES, load=[], wait=[], machine=[]):
+            whodo.read_config(f.read())
+            self.assertEqual([m["name"] for m in whodo.RULES["machine"]], ["web", "my.server"])
 
     def test_unchanged_facts_are_sent_once_and_kept(self):
         one = whodo.Machine("one", "one")

@@ -4,19 +4,21 @@
 It only watches, except for what its user confirms by hand: messaging or stopping an agent, and answering its
 permission requests.
 
-whodo                 open the screen (q quits, ? explains it); prints a plain list when piped
-whodo --json          machine-readable snapshot of this computer, always in English
-whodo --init-config   write a commented example configuration, unless there is one
-whodo --version       show the version
-whodo --help          show this text
+whodo                               open the screen (q quits, ? explains it); prints a plain list when piped
+whodo --add-machine me@server [NAME]
+                                    check a computer you reach with SSH, and show its agents too
+whodo --json                        machine-readable snapshot of this computer, always in English
+whodo --init-config                 write a commented example configuration, unless there is one
+whodo --version                     show the version
+whodo --help                        show this text
 
 Files, both optional:
-~/.config/whodo/config.ini         yours to edit: names for the jobs of your own projects; never changed by whodo
+~/.config/whodo/config.ini         yours to edit: other machines, names for the jobs of your own projects
 ~/.local/state/whodo/state.json    what whodo remembers: sorting, language, when you last looked
 XDG_CONFIG_HOME and XDG_STATE_HOME move them.
 
-Other computers: name them in config.ini and their agents join the screen, over SSH. They need Paseo, omp and
-Python 3.9 or later, but not whodo.
+Other machines need Paseo, omp and Python 3.9 or later, but not whodo. To take one off the screen, delete its lines
+in config.ini.
 
 Language: English or Turkish, from the system's settings. The l key switches it; WHODO_LANG=en|tr overrides both.
 NO_COLOR=1 turns colors off.
@@ -24,7 +26,7 @@ NO_COLOR=1 turns colors off.
 import collections, configparser, ctypes, curses, datetime, glob, json, locale, os, re, resource, select, shlex, shutil, sqlite3, subprocess, sys, tempfile, termios, textwrap, threading, time, unicodedata
 from concurrent.futures import ThreadPoolExecutor
 
-__version__ = "0.4.0"
+__version__ = "0.5.0"
 HOME = os.path.expanduser("~")
 DB = HOME + "/.omp/run/daemon/daemon.db"
 
@@ -156,7 +158,7 @@ TURKISH = {
     "Select a row (PgUp / PgDn to go faster)": "Satır seç (PgUp / PgDn ile hızlı)",
     "Open or close the selected row's details": "Seçili satırın ayrıntısını aç, kapat",
     "Go back, clear the search": "Geri dön, aramayı temizle",
-    "Search by name, project, activity or tool": "Ara: ad, proje, yaptığı iş veya araç",
+    "Search by name, project, machine, activity or tool": "Ara: ad, proje, makine, yaptığı iş veya araç",
     "Sort by name, load or cost": "Sırala: ada, yüke, harcamaya göre",
     "Show or hide idle agents": "Boştakileri göster, gizle",
     "Write to the selected agent. Does not interrupt its work; asks before sending.": "Seçili agent'a mesaj yaz. Çalışmasını kesmez; göndermeden önce sorar.",
@@ -177,13 +179,13 @@ TURKISH = {
     "What else keeps the computer busy. Press Enter to see what is inside.": "Bilgisayarı yoran diğer işler. Enter ile içinde ne olduğunu gör.",
     "COLUMNS": "SÜTUNLAR",
     "Load": "Yük",
-    "Share of the whole processor. All rows add up to the CPU figure at the top. The small graph is the last half minute.": "İşlemcinin yüzde kaçını kullandığı. Hepsinin toplamı üstteki İşlemci sayısını verir. Küçük grafik son yarım dakikadır.",
+    "Share of its computer's whole processor. The small graph is the last half minute.": "Bilgisayarının işlemcisinin yüzde kaçını kullandığı. Küçük grafik son yarım dakikadır.",
     "Memory": "Bellek",
     "RAM in use": "Kullandığı RAM",
     "Cost": "Harcama",
     "Since the session began, subagents included. An estimate at API prices; a subscription is billed differently.": "Oturumun başından beri, alt agent'larıyla birlikte. API fiyatıyla yaklaşıktır; abonelikte fatura farklıdır.",
     "Today": "Bugün",
-    "Cost of every omp session on this computer since midnight, archived and closed ones included": "Bu bilgisayardaki bütün omp oturumlarının gece yarısından beri harcaması; arşivlediklerin ve kapattıkların dahil",
+    "Cost of every omp session of a computer since midnight, archived and closed ones included": "Bilgisayardaki bütün omp oturumlarının gece yarısından beri harcaması; arşivlediklerin ve kapattıkların dahil",
     "macOS makes new files searchable. Grows when agents write many files, and ends by itself.": "macOS yeni dosyaları aranabilir yapıyor. Agent'lar çok dosya yazınca artar, kendiliğinden biter.",
     "The system's own work.": "Sistemin kendi işleri.",
     "Everything too small to list alone, and the system kernel's own work.": "Tek tek küçük olan her şey ve sistem çekirdeğinin kendi işi.",
@@ -197,13 +199,25 @@ TURKISH = {
     "here": "burada",
     "Machine": "Makine",
     "connecting…": "bağlanılıyor…",
+    "not reachable": "ulaşılamıyor",
     "not reachable, trying again": "ulaşılamıyor, yeniden deneniyor",
-    "SSH was refused. Try once in a terminal: ssh %s": "SSH kabul etmedi. Bir kez terminalde dene: ssh %s",
-    "Python 3.9 or later is missing there": "Orada Python 3.9 veya üstü yok",
-    "The paseo command was not found there": "Orada paseo komutu bulunamadı",
+    "no computer has this address: %s": "bu adreste bilgisayar yok: %s",
+    "wants a password. Give it your key, once: ssh-copy-id %s": "şifre istiyor. Anahtarını bir kez ver: ssh-copy-id %s",
+    "not confirmed yet. Connect once: ssh %s": "henüz onaylanmadı. Bir kez bağlan: ssh %s",
+    "its identity changed! Check why before you go on: ssh %s": "kimliği değişmiş! Devam etmeden nedenine bak: ssh %s",
+    "needs Python 3.9 or later": "Python 3.9 veya üstü gerekiyor",
+    "the paseo command was not found": "paseo komutu bulunamadı",
+    "Connecting to %s…": "%s adresine bağlanılıyor…",
+    "Not added. %s: %s": "Eklenmedi. %s: %s",
+    "SSH works without a password": "SSH şifresiz çalışıyor",
+    "Paseo answers, open agents: %d": "Paseo yanıt veriyor, açık agent: %d",
+    "Paseo is not running there; its agents appear once it is": "Orada Paseo kapalı; açılınca agent'ları görünür",
+    "Added as '%s' to %s": "'%s' adıyla eklendi: %s",
+    "Open whodo to see it. If it is open already, restart it.": "Görmek için whodo'yu aç. Zaten açıksa kapatıp yeniden aç.",
+    "This machine is already there, as '%s'": "Bu makine zaten ekli, adı '%s'",
     "and %d more machines": "ve %d makine daha",
     "Machines": "Makineler",
-    "Other computers whose agents join this screen over SSH. Name them in the configuration file: whodo --help": "Agent'ları SSH ile bu ekrana katılan başka bilgisayarlar. Ayar dosyasına yazılır: whodo --help",
+    "Other computers whose agents join this screen. Add one with: whodo --add-machine me@server": "Agent'ları bu ekrana katılan başka bilgisayarlar. Eklemek için: whodo --add-machine ben@sunucu",
     "[%s]: '%s' takes one name or address, as in: ssh NAME. Ports and keys belong in ~/.ssh/config": "[%s]: '%s' tek bir ad veya adres alır; ssh AD yazarken kullandığın gibi. Port ve anahtar ~/.ssh/config dosyasına yazılır",
     "[%s]: another machine is already called '%s'": "[%s]: '%s' adında başka bir makine zaten var",
     "%.0f%%": "%%%.0f",
@@ -404,8 +418,8 @@ EXAMPLE = """\
 # name = Nightly build
 # about = Builds every package once a day. The load drops once it is done.
 
-# Another computer whose agents join the screen. `ssh` is what you type after ssh to get there without a password;
-# ports and keys belong in ~/.ssh/config. Nothing has to be installed there besides Paseo, omp and Python:
+# Another computer whose agents join the screen. `whodo --add-machine me@server` checks it and writes this for you.
+# `ssh` is what you type after ssh to get there without a password; ports and keys belong in ~/.ssh/config:
 #
 # [machine.server]
 # ssh = me@server.example.com
@@ -427,13 +441,17 @@ class ConfigError(Exception):
     pass
 
 
-def read_config():
-    """Fill RULES. A mistake stops the program with its place named; a missing file is fine."""
+def read_config(text=None):
+    """Fill RULES from the configuration file, or from this text. A mistake stops the program with its place named; a
+    missing file is fine."""
     parser = configparser.ConfigParser(delimiters=("=",), comment_prefixes=("#",), interpolation=None)
     parser.optionxform = str
     try:
-        with open(CONFIG, encoding="utf-8") as f:
-            parser.read_file(f)
+        if text is None:
+            with open(CONFIG, encoding="utf-8") as f:
+                parser.read_file(f)
+        else:
+            parser.read_string(text)
     except FileNotFoundError:
         return
     except (configparser.Error, OSError, UnicodeDecodeError) as e:
@@ -1137,6 +1155,16 @@ def serve(orders):
     os._exit(0)
 
 
+def refusal(said, ssh):
+    """What ssh's own words mean for the user, and what to do about it."""
+    for sign, text in (("IDENTIFICATION HAS CHANGED", tx("its identity changed! Check why before you go on: ssh %s")),
+                       ("verification failed", tx("not confirmed yet. Connect once: ssh %s")),
+                       ("Permission denied", tx("wants a password. Give it your key, once: ssh-copy-id %s"))):
+        if sign in said:
+            return text % ssh
+    return tx("not reachable, trying again")
+
+
 class Machine:
     """Another computer, watched over one SSH connection that comes back by itself."""
 
@@ -1202,10 +1230,8 @@ class Machine:
                 ssh.terminate()
                 code = ssh.wait()
                 errors.seek(0)
-                said = errors.read()
-                self.problem = (tx("Python 3.9 or later is missing there") if code in (9, 127) else
-                                tx("SSH was refused. Try once in a terminal: ssh %s") % self.ssh
-                                if b"Permission denied" in said or b"verification failed" in said else tx("not reachable, trying again"))
+                self.problem = (tx("needs Python 3.9 or later") if code in (9, 127) else
+                                refusal(errors.read().decode("utf-8", "replace"), self.ssh))
 
     def hear(self, line):
         """One line from serve(); anything else, like a greeting of the shell, is skipped."""
@@ -1221,7 +1247,7 @@ class Machine:
                 order["well"] = message["well"]
                 order["over"].set()
         elif "problem" in kinds:
-            self.data, self.problem = None, {"closed": tx("Paseo is not running"), "missing": tx("The paseo command was not found there")}.get(
+            self.data, self.problem = None, {"closed": tx("Paseo is not running"), "missing": tx("the paseo command was not found")}.get(
                 message["problem"], tx("Paseo does not answer."))
         elif "look" in kinds:
             s = message["look"]
@@ -1266,13 +1292,69 @@ class Machine:
         return order["well"]
 
 
+def add_machine(ssh, name=""):
+    """Check a computer step by step and write it to the configuration; says what to do when something is missing."""
+    name = " ".join(name.split())
+    if not name:  # me@web.example.com:22 -> web, but a whole IP address
+        host = re.sub(r"^(ssh://)?([^@]*@)?|:\d+$", "", ssh)
+        name = host if re.match(r"[\d.]+$", host) else host.split(".")[0]
+    section = "[machine.%s]\nssh = %s\n" % (name, ssh)
+    known = next((m["name"] for m in RULES["machine"] if m["ssh"] == ssh), None)
+    if known:
+        print(tx("This machine is already there, as '%s'") % known)
+        return 0
+    try:
+        read_config(section)
+    except ConfigError as e:
+        print("whodo: %s" % e, file=sys.stderr)
+        return 2
+
+    def failed(why):
+        print(tx("Not added. %s: %s") % (name, why.replace(tx("not reachable, trying again"), tx("not reachable"))), file=sys.stderr)
+        return 1
+
+    print(tx("Connecting to %s…") % ssh, flush=True)
+    try:  # with the terminal, so that ssh can ask whether to trust a computer it does not know
+        tried = subprocess.run(["ssh", "-T", "-o", "ConnectTimeout=10", "-o", "PreferredAuthentications=publickey", "--", ssh, "exit 0"],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    except OSError as e:
+        return failed(e.strerror)
+    if tried.returncode:
+        said = tried.stderr.decode("utf-8", "replace")
+        # Later the same words more often mean that this computer is offline, so only this check blames the address.
+        return failed(tx("no computer has this address: %s") % ssh if "Could not resolve" in said else refusal(said, ssh))
+    print("✓ " + tx("SSH works without a password"), flush=True)
+    machine = Machine(name, ssh).start()
+    end = time.monotonic() + 45
+    while machine.data is None and machine.problem == tx("connecting…") and time.monotonic() < end:
+        time.sleep(.1)
+    if machine.data:
+        print("✓ " + tx("Paseo answers, open agents: %d") % len(machine.data["agents"]))
+    elif machine.problem == tx("Paseo is not running"):
+        print("○ " + tx("Paseo is not running there; its agents appear once it is"))
+    else:
+        return failed(machine.problem)
+    try:
+        os.makedirs(os.path.dirname(CONFIG), exist_ok=True)
+        with open(CONFIG, "a+", encoding="utf-8") as f:
+            f.seek(0)
+            before = f.read()
+            f.write(("" if not before or before.endswith("\n") else "\n") + ("\n" if before else "") + section)
+    except OSError as e:
+        print(tx("Could not write %s: %s") % (CONFIG, e.strerror), file=sys.stderr)
+        return 1
+    print("✓ " + tx("Added as '%s' to %s") % (name, CONFIG))
+    print(tx("Open whodo to see it. If it is open already, restart it."))
+    return 0
+
+
 def merged(looks):
     """One snapshot of all machines, from (name, snapshot or None, problem) of each."""
     machines, agents, others = [], [], []
     for name, s, problem in looks:
         machines.append(dict(name=name, problem=problem, look=s))
         if s:
-            agents += [dict(a, machine=name, id="%s/%s" % (name, a["id"])) for a in s["agents"]]
+            agents += [dict(a, machine=name, id="%s/%s" % (name, a["id"]), lost=bool(problem)) for a in s["agents"]]
             others += [dict(o, machine=name, id="%s/%s" % (name, o["id"])) for o in s["others"]
                        if o["cpu"] >= 5 and o["name"] != tx("Kernel and small jobs")]
     seen = [m["look"] for m in machines if m["look"]]
@@ -1538,7 +1620,7 @@ COLORS = {"needs": BAD, "working": OK, "waiting": WAIT, "idle": DIM}
 MARKS = {"needs": "▲", "working": "●", "waiting": "◐", "idle": "○"}
 HELP = (
     (tx("KEYS"), ""), ("↑ ↓", tx("Select a row (PgUp / PgDn to go faster)")), ("Enter", tx("Open or close the selected row's details")),
-    ("Esc", tx("Go back, clear the search")), ("/", tx("Search by name, project, activity or tool")),
+    ("Esc", tx("Go back, clear the search")), ("/", tx("Search by name, project, machine, activity or tool")),
     ("s", tx("Sort by name, load or cost")), (tx("i"), tx("Show or hide idle agents")),
     ("a", tx("Allow or deny what the selected agent asks for. Shows the whole request first.")),
     ("m", tx("Write to the selected agent. Does not interrupt its work; asks before sending.")),
@@ -1551,11 +1633,11 @@ HELP = (
     (tx("Working"), tx("Doing something right now")), (tx("Waiting"), tx("Has a task but waits for its turn, for news or for another job")),
     (tx("Idle"), tx("Finished. 'Not viewed': its result was not opened in Paseo yet.")),
     (tx("Other load"), tx("What else keeps the computer busy. Press Enter to see what is inside.")),
-    (tx("Machines"), tx("Other computers whose agents join this screen over SSH. Name them in the configuration file: whodo --help")), ("", ""),
-    (tx("COLUMNS"), ""), (tx("Load"), tx("Share of the whole processor. All rows add up to the CPU figure at the top. The small graph is the last half minute.")),
+    (tx("Machines"), tx("Other computers whose agents join this screen. Add one with: whodo --add-machine me@server")), ("", ""),
+    (tx("COLUMNS"), ""), (tx("Load"), tx("Share of its computer's whole processor. The small graph is the last half minute.")),
     (tx("Memory"), tx("RAM in use")),
     (tx("Cost"), tx("Since the session began, subagents included. An estimate at API prices; a subscription is billed differently.")),
-    (tx("Today"), tx("Cost of every omp session on this computer since midnight, archived and closed ones included")),
+    (tx("Today"), tx("Cost of every omp session of a computer since midnight, archived and closed ones included")),
 )
 ABOUT = {
     tx("macOS file indexing (Spotlight)"): tx("macOS makes new files searchable. Grows when agents write many files, and ends by itself."),
@@ -1981,27 +2063,30 @@ class Screen:
         # name | project | doing | how long | load | memory | cost; narrow windows drop cost, project and the small graph
         shown, lines = self.agents(), []
         peak = max([25] + [v for a in shown + self.view["others"] for v in a["history"][-10:]])  # one scale for all rows
-        wide, cost = w >= 100, w >= 112
-        memory_end = w - (12 if cost else 2)
-        load_x = memory_end - 9 - 15
-        until = load_x if wide else load_x + 10
-        project_w = max([len(a["project"]) for a in shown] + [len(tx("Project"))]) + 2 if wide else 0
-        longest = max([cells(a["name"]) for a in shown] + [20])
+        # With several machines, which one matters more than the project, and in a narrow window more than the memory.
         names = [m["name"] for m in self.view.get("machines", ())]
-        machine_w = min(18, max(map(cells, names + [tx("Machine")])) + 2) if wide and names else 0
-        name_w = max(8, min(longest, until - 4 - project_w - machine_w - (36 if wide else 35)))
+        wide, cost = w >= 100, w >= 112
+        memory = not names or w >= 90
+        memory_end = w - (12 if cost else 2)
+        load_x = memory_end - (9 if memory else 0) - 15
+        until = load_x if wide else load_x + 10
+        project_w = max([len(a["project"]) for a in shown] + [len(tx("Project"))]) + 2 if (cost if names else wide) else 0
+        longest = max([cells(a["name"]) for a in shown] + [20])
+        machine_w = min(18, max(map(cells, names + [tx("Machine")])) + 2) if names and w >= 76 else 0
+        name_w = max(8, min(longest, until - 4 - project_w - machine_w - (36 if wide else 32 if machine_w else 35)))
         project_x = 6 + name_w
         machine_x = project_x + project_w
         doing_x = machine_x + machine_w
         sort = self.kept["sort"]
         self.put(y, 4, "Agent" + (" ▴" if sort == 0 else ""), DIM)
-        if wide:
+        if project_w:
             self.put(y, project_x, tx("Project"), DIM)
         if machine_w:
             self.put(y, machine_x, tx("Machine"), DIM)
         self.put(y, doing_x, tx("Doing"), DIM)
         self.put_right(y, load_x + 15, tx("▾ Load") if sort == 1 else tx("Load"), DIM)
-        self.put_right(y, memory_end, tx("Memory"), DIM)
+        if memory:
+            self.put_right(y, memory_end, tx("Memory"), DIM)
         if cost:
             self.put_right(y, w - 2, tx("▾ Cost") if sort == 2 else tx("Cost"), DIM)
         y += 1
@@ -2043,11 +2128,12 @@ class Screen:
                     found = fold(name).find(word)
                     if found >= 0:
                         self.put(y, 4 + cells(name[:found]), name[found:found + len(word)], HEAD, curses.A_BOLD | curses.A_UNDERLINE)
-                if wide:
+                if project_w:
                     self.put(y, project_x, a["project"], DIM, 0, project_w - 2)
                 text, since = split_time(a["doing"])
                 room_left = until - doing_x - 1
-                self.put(y, doing_x, text, BAD if a["group"] == "needs" else WAIT if a["stuck"] else 0, mark, room_left)
+                # Without a connection it is only what the agent did last.
+                self.put(y, doing_x, text, DIM if a.get("lost") else BAD if a["group"] == "needs" else WAIT if a["stuck"] else 0, mark, room_left)
                 if since and cells(text) + 2 + cells(since) <= room_left:
                     self.put(y, doing_x + cells(text) + 2, since, DIM)
                 if cost:
@@ -2056,7 +2142,8 @@ class Screen:
                 self.put(y, 4, a["name"], 0, mark, machine_x - 6 if machine_w else until - 5)
             for x, text, tint, attr in self.load(a["cpu"], a["history"][-10:] if wide else (), peak):
                 self.put(y, load_x + x, text, tint, attr)
-            self.put_right(y, memory_end, gigabytes(a["mem"]), DIM)
+            if memory:
+                self.put_right(y, memory_end, gigabytes(a["mem"]), DIM)
             self.lit = False
             y += 1
         if len(lines) > room:
@@ -2134,7 +2221,7 @@ class Screen:
     def wrapped(self, x, value, limit, width=150):
         """Lines of text that fit right of x; double-width text wraps at fewer letters."""
         room = max(10, (min(width, self.win.getmaxyx()[1]) - x - 2) * len(value) // max(1, cells(value)))
-        return textwrap.wrap(value, room, max_lines=limit, placeholder=" …")
+        return textwrap.wrap(value, room, max_lines=limit, placeholder=" …", break_on_hyphens=False)
 
     def whole(self, text):
         """All of a request, line by line as it was written."""
@@ -2580,7 +2667,8 @@ def main():
         return 0
     if args == ["--init-config"]:
         return write_example()
-    if args and args != ["--json"]:
+    adding = args[:1] == ["--add-machine"] and len(args) in (2, 3)
+    if args and args != ["--json"] and not adding:
         print(__doc__.strip(), file=sys.stderr)
         return 2
     try:
@@ -2588,6 +2676,11 @@ def main():
     except ConfigError as e:
         print("whodo: %s\n%s" % (tx("Problem in %s") % CONFIG, e), file=sys.stderr)
         return 2
+    if adding:
+        try:
+            return add_machine(*args[1:])
+        except KeyboardInterrupt:
+            return 130
     collector = Collector()
     machines = [Machine(**m) for m in RULES["machine"]]
     if args or not (sys.stdout.isatty() and sys.stdin.isatty()):

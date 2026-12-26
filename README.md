@@ -42,14 +42,34 @@ curl -fsSL https://raw.githubusercontent.com/ahmetenesdur/whodo/main/whodo.py -o
 chmod +x ~/.local/bin/whodo
 ```
 
-`~/.local/bin` has to be on your `PATH`. Then run `whodo`, on the computer where the agents run: for a server, connect with
-SSH and start it there.
+`~/.local/bin` has to be on your `PATH`.
 
-To look around without any agents, try the demo with made-up ones:
+Then run `whodo`. There is nothing to set up. To look around without any agents, try the demo with made-up ones:
 
 ```sh
 git clone https://github.com/ahmetenesdur/whodo && python3 whodo/docs/demo.py
 ```
+
+## Several machines
+
+Agents on your servers join the same list:
+
+```sh
+whodo --add-machine me@server.example.com
+```
+
+![Agents of three computers in one list, with a line on top for each computer](docs/machines.svg)
+
+- **Use what you type after `ssh`** to get there. whodo checks the connection step by step, says what is missing, and
+  remembers the machine only if it works. A name of your choice can follow: `whodo --add-machine me@10.0.0.7 frankfurt`.
+- **It has to work without a password.** If it does not yet, `ssh-copy-id me@server.example.com` hands over your key.
+  Ports and other options belong in `~/.ssh/config`.
+- **Nothing gets installed there.** The machine needs Paseo, omp and Python 3.9 or later. whodo is sent along with every
+  connection, runs in memory and ends with it.
+- **Messages, stops and permissions** go to the machine the agent runs on. Its name is part of every question.
+- **To take a machine off the screen,** delete its lines in `~/.config/whodo/config.ini`.
+
+Agents that run inside a container on the server are not found yet.
 
 ## Keys
 
@@ -85,25 +105,9 @@ git clone https://github.com/ahmetenesdur/whodo && python3 whodo/docs/demo.py
 
 Light terminals get [their own colors](docs/light.svg).
 
-## Several machines
-
-Name your other computers in `~/.config/whodo/config.ini` and their agents join the same screen:
-
-```ini
-[machine.server]
-ssh = me@server.example.com
-```
-
-![Agents of three computers in one list, with a line on top for each computer](docs/machines.svg)
-
-`ssh` is what you type after `ssh` to get there. It has to work without a password; ports and keys belong in
-`~/.ssh/config`. The other computer needs Paseo, omp and Python 3.9 or later, but not whodo: it is sent along with every
-connection, runs in memory and ends with it. Messages, stops and answers to permission requests go to the machine the agent
-runs on.
-
 ## What it touches
 
-whodo has no telemetry and makes no network connections, except over SSH to machines you name yourself. It reads local
+whodo has no telemetry and makes no network connections, except over SSH to machines you add yourself. It reads local
 session logs and process information, and asks the `paseo` command for the list of agents. It acts on an agent only when you
 press `a`, `m` or `x` **and** then confirm. A permission request that does not fit on the screen cannot be allowed before you
 have scrolled to its end, and one that omp cut short and whodo cannot complete cannot be allowed at all.
@@ -119,7 +123,7 @@ whodo --json | jq -r '.agents[] | select(.group == "needs") | .name'
 
 ## Configuration
 
-Optional. It teaches whodo the names of jobs that only your projects have:
+Optional. Besides your machines, it teaches whodo the names of jobs that only your projects have:
 
 ```sh
 whodo --init-config   # writes a commented example to ~/.config/whodo/config.ini
@@ -140,6 +144,7 @@ Everything is in `whodo.py`, with the standard library only.
 
 ```sh
 python3 -m unittest discover -s tests   # the tests
+python3 docs/demo.py --machines         # the screen with made-up agents on three computers
 python3 docs/screenshot.py              # redraw the screenshots, needs tmux
 ```
 
