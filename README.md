@@ -1,15 +1,17 @@
 # whodo
 
-**See what every one of your AI coding agents is doing, and which one needs you.**
+**Which of my agents is waiting for me?** One calm terminal screen that answers it.
 
 ![whodo listing ten agents, with the details of the selected one beside the list](docs/main.svg)
 
-One calm terminal screen for the agents you run with [Paseo](https://paseo.sh) and [omp](https://omp.sh):
+For agents you run with [omp](https://omp.sh) in your terminals, with [Paseo](https://paseo.sh), or both:
 
 - **Who needs you.** Permission requests, questions and failures come first. Allow or deny a request on the spot, with the
   whole command in front of you.
 - **Who is stuck.** An agent that waits for a running job is told apart from one that waits for nothing.
-- **What came out.** The latest results you have not viewed stay on the list, and `p` opens the agent in the Paseo app.
+- **What came out.** The latest results you have not viewed stay on the list, and `p` takes you to the agent: in the Paseo
+  app, or in its terminal.
+- **How far each one is** on its own to-do list, and whether two agents change the same file.
 - **On which machine.** Agents on your servers join the same list, [over SSH](#several-machines).
 - **From your phone.** A narrow terminal gets [its own layout](#on-a-phone).
 - **What each one does**, in plain words: "Running tests", "Waiting for its subagents".
@@ -19,9 +21,20 @@ One calm terminal screen for the agents you run with [Paseo](https://paseo.sh) a
   time until it renews.
 
 > [!IMPORTANT]
-> whodo works on **macOS** and **Linux**, with agents that run in **Paseo** on the **omp** provider. Agents of other
-> providers are listed, but without their steps, cost and load. It reads files that Paseo and omp keep for themselves, so
-> an update of either can break parts of it until whodo catches up.
+> whodo works on **macOS** and **Linux**. It reads files that these programs keep for themselves, so an update of one of them
+> can break parts of it until whodo catches up.
+
+## What works with what
+
+| | omp in a terminal | omp in Paseo | Claude Code, Codex in Paseo | other agents in Paseo |
+|---|:---:|:---:|:---:|:---:|
+| who needs you, who is done | ✓ | ✓ | ✓ | ✓ |
+| what it does, steps, last words | ✓ | ✓ | ✓ | |
+| CPU and memory | ✓ | ✓ | ✓ | |
+| cost | ✓ | ✓ | if Paseo knows it | if Paseo knows it |
+| allow, deny, message, stop | in its terminal | ✓ | ✓ | ✓ |
+
+You need only one of the two, omp or Paseo. Claude Code and Codex outside of Paseo are not listed.
 
 ## Install
 
@@ -68,7 +81,7 @@ whodo --add-machine me@server.example.com
   remembers the machine only if it works. A name of your choice can follow: `whodo --add-machine me@10.0.0.7 frankfurt`.
 - **It has to work without a password.** If it does not yet, `ssh-copy-id me@server.example.com` hands over your key.
   Ports and other options belong in `~/.ssh/config`.
-- **Nothing gets installed there.** The machine needs Paseo, omp and Python 3.9 or later. whodo is sent along with every
+- **Nothing gets installed there.** The machine needs Python 3.9 or later, and Paseo or omp. whodo is sent along with every
   connection, runs in memory and ends with it.
 - **Messages, stops and permissions** go to the machine the agent runs on. Its name is part of every question.
 - **To take a machine off the screen,** delete its lines in `~/.config/whodo/config.ini`.
@@ -81,10 +94,10 @@ Agents that run inside a container on the server are not found yet.
 |---|---|
 | `↑` `↓` | select an agent |
 | `Enter` | its details: task, last words, steps, jobs, cost |
-| `a` | allow or deny what it asks for |
-| `m` | write it a message |
-| `x` | stop it |
-| `p` | open it in the Paseo app, to read all of it or to answer its question |
+| `a` | allow or deny what it asks for (in Paseo) |
+| `m` | write it a message (in Paseo) |
+| `x` | stop it (in Paseo) |
+| `p` | go to it, to read all of it or to answer its question: opens the Paseo app, or brings its terminal to the front. In tmux it selects the very pane; elsewhere it names the terminal |
 | `o` | overview: what happened since you last looked, today's cost by hour, and your subscription limits by account |
 | `/` | search |
 | `s` | change the sorting |
@@ -121,9 +134,10 @@ Light terminals get [their own colors](docs/light.svg).
 
 ## What it touches
 
-whodo has no telemetry and makes no network connections, except over SSH to machines you add yourself. It reads local
-session logs and process information, and asks the `paseo` command for the list of agents. Subscription limits come from
-`omp usage`, which asks your providers with the accounts you gave omp; account names reach whodo shortened.
+whodo has no telemetry and makes no network connections, except over SSH to machines you add yourself. It reads the local
+session logs of omp, Claude Code and Codex and process information, and asks the `paseo` command for the list of agents.
+Subscription limits come from `omp usage`, which asks your providers with the accounts you gave omp; account names reach
+whodo shortened. Without omp, Codex's own log tells its limits.
 
 It acts on an agent only when you press `a`, `m` or `x` **and** then confirm. A permission request that does not fit on the
 screen cannot be allowed before you have scrolled to its end, and one that omp cut short and whodo cannot complete cannot be

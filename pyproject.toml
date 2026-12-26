@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "whodo"
-description = "See what every one of your AI coding agents is doing, and which one needs you"
+description = "Which of my coding agents is waiting for me? A calm terminal screen for omp and Paseo"
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]

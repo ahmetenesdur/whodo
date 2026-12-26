@@ -1,5 +1,5 @@
 """What whodo tells its user must be true: states, costs, load, and who a message goes to."""
-import ast, datetime, json, os, re, subprocess, sys, tempfile, threading, time, types, unittest
+import ast, datetime, fcntl, json, os, re, subprocess, sys, tempfile, termios, threading, time, types, unittest
 from unittest import mock
 
 FOLDER = tempfile.mkdtemp()
@@ -118,6 +118,169 @@ class States(Files):
             self.assertEqual(whodo.queued([1, 2], waiting, {1: [2]}), ("Waiting to run tests", 90))
             waiting[2] = process(1, "node --test a.js")
             self.assertIsNone(whodo.queued([1, 2], waiting, {1: [2]}))
+
+
+def claude(kind, seconds, content, **more):
+    return dict(type=kind, timestamp=at(seconds), cwd="/w/shop", message=dict(role=kind, content=content, **more))
+
+
+def codex(kind, seconds, **payload):
+    return dict(type=kind, timestamp=at(seconds), payload=payload)
+
+
+class OtherLogs(Files):
+    def read(self, kind, records):
+        session = kind(self.write("s.jsonl", records))
+        session.update()
+        return session
+
+    def test_plan_files_and_name(self):
+        tasks = [dict(content="Find it", status="completed"), dict(content="Mend it", status="in_progress"), dict(content="Dropped", status="abandoned")]
+        calls = [dict(type="toolCall", id=i, name=name, arguments=args) for i, name, args in (
+            ("a", "edit", dict(input="@@:open src/a.ts\n@@:find\nx\n*** Update File: b.ts")), ("b", "write", dict(path="/w/c.ts", content="")),
+            ("c", "write", dict(path="proc://x/kill", content="")))]
+        result = lambda i, wrong=False, **more: message("toolResult", 4, toolCallId=i, isError=wrong, **more)
+        s = self.read(whodo.Session, [dict(type="title", title="Old"), dict(type="session", cwd="/w/shop"), TASK, message("assistant", 9, stopReason="toolUse", content=calls),
+                                      result("a"), result("b", True), result("c"), result("d", toolName="todo", details=dict(phases=[dict(tasks=tasks)])),
+                                      dict(type="title_change", title="Mend the cart", timestamp=at(3))])
+        self.assertEqual((s.title, s.cwd, s.plan), ("Mend the cart", "/w/shop", (1, 2, "Mend it")))
+        self.assertEqual(sorted(s.edits), ["/w/shop/b.ts", "/w/shop/src/a.ts"])  # b failed, c is no file
+
+    def test_claude_code(self):
+        use = lambda i, name, **args: dict(type="tool_use", id=i, name=name, input=args)
+        log = [claude("user", 60, "Fix the cart"), claude("assistant", 50, [use("a", "Bash", command="npm test", description="Run tests")], stop_reason="tool_use",
+                                                          model="claude-x", usage=dict(input_tokens=2, cache_read_input_tokens=40, output_tokens=8))]
+        s = self.read(whodo.ClaudeSession, log)
+        self.assertEqual((s.task, s.cwd, s.context, s.model, s.turn_over), ("Fix the cart", "/w/shop", 50, "claude-x", False))
+        self.assertEqual(whodo.doing("running", None, s, (), 0, 50, None, (), False)[1], "Running tests")
+        self.assertEqual(whodo.unsaid("Bash", s), ("npm test", True))
+        self.assertEqual(whodo.unsaid("Edit", s), ("Edit", False))
+        log += [claude("user", 40, [dict(type="tool_result", tool_use_id="a", is_error=True)]),
+                claude("assistant", 30, [use("b", "Edit", file_path="/w/shop/a.ts"), use("c", "Edit", file_path="/w/shop/b.ts")], stop_reason="tool_use")]
+        s = self.read(whodo.ClaudeSession, log)
+        self.assertEqual((list(s.running), list(s.failed), whodo.unsaid("Edit", s)), (["b", "c"], [True], ("Edit", False)))  # either may be meant
+        s = self.read(whodo.ClaudeSession, log + [claude("user", 20, [dict(type="tool_result", tool_use_id="b")]), dict(claude("assistant", 15, "aside"), isSidechain=True)])
+        self.assertEqual((whodo.unsaid("Edit", s), list(s.edits), s.note), (("Edit /w/shop/b.ts", False), ["/w/shop/a.ts"], ""))
+        s = self.read(whodo.ClaudeSession, log + [claude("assistant", 10, [dict(type="text", text="**Done.**")], stop_reason="end_turn"), dict(type="cost-state", totalCostUSD=1.5)])
+        self.assertEqual((s.turn_over, s.note, s.usd), (True, "Done.", 1.5))
+
+    def test_codex(self):
+        said = lambda kind, text: dict(type="item_completed", item=dict(type=kind, content=[dict(type="text", text=text)]))
+        meta, begin = codex("session_meta", 90, cwd="/w/shop"), codex("event_msg", 89, type="task_started")
+        call = codex("response_item", 50, type="custom_tool_call", call_id="a", name="exec", input='tools.exec_command({cmd:"npm test -- \\"cart\\"", x:1})')
+        s = self.read(whodo.CodexSession, [meta, begin, codex("event_msg", 80, **said("UserMessage", "<environment_context>")), codex("event_msg", 80, **said("UserMessage", "Fix the cart")), call])
+        self.assertEqual((s.task, s.cwd, s.commands, len(s.steps)), ("Fix the cart", "/w/shop", {}, 0))  # a script may run more than what is found in it
+        self.assertEqual(s.running["a"][1:], ("bash", 'npm test -- "cart"'))
+        done = [codex("response_item", 40, type="custom_tool_call_output", call_id="a"),
+                codex("event_msg", 40, type="item_completed", item=dict(type="CommandExecution", command=["zsh", "-lc", "npm test"], exit_code=1)),
+                codex("event_msg", 30, type="item_completed", item=dict(type="FileChange", changes={"/w/shop/a.ts": {}})),
+                codex("event_msg", 20, type="token_count", info=dict(last_token_usage=dict(total_tokens=900)),
+                      rate_limits=dict(limit_id="codex", primary=dict(used_percent=41, window_minutes=300, resets_at=5), secondary=None)),
+                codex("event_msg", 10, type="task_complete", last_agent_message="All **good**.")]
+        s = self.read(whodo.CodexSession, [meta, begin, codex("event_msg", 80, **said("UserMessage", "Fix the cart")), call] + done)
+        self.assertEqual(([step[1:] for step in s.steps], s.running, list(s.failed), list(s.edits)), ([("bash", "npm test"), ("edit", "/w/shop/a.ts")], {}, [True], ["/w/shop/a.ts"]))
+        self.assertEqual((s.context, s.note, s.turn_over, s.limits[0]["accounts"][0]["windows"][0]["used"]), (900, "All good.", True, 41))
+        listed = lambda **args: self.read(whodo.CodexSession, [codex("response_item", 5, type="function_call", call_id="a", name="shell", arguments=json.dumps(args))]).commands
+        self.assertEqual(listed(command=["python", "a b.py", "in.txt"]), {"a": "python 'a b.py' in.txt"})
+        old = codex("response_item", 80, type="message", role="user", content=[dict(type="input_text", text="Fix the cart")])
+        s = self.read(whodo.CodexSession, [meta, old, call])
+        self.assertEqual((s.task, [step[1] for step in s.steps]), ("Fix the cart", ["bash"]))  # before Codex wrote items
+
+
+class WithoutPaseo(Files):
+    """whodo's look at a home folder of its own, with the processes made up."""
+    ID, OTHER = "01a2b3a6-fe7e-727d-8b76-732b8c883830", "01a2b3a6-fe7e-727d-8b76-732b8c883831"
+
+    def look(self, log, listing=([], "missing"), processes=None, metas=None, answers="[]", age=600):
+        path = self.write(".omp/agent/sessions/-shop/2026_%s.jsonl" % self.ID, [dict(type="session", cwd="/w/shop")] + log)
+        self.write(".omp/agent/terminal-sessions/ttys001", ["/w/shop", path])
+        one = lambda args, ppid=1: dict(ppid=ppid, cpu=0, spent=0, age=age, reaped=0, mem=.1, args=args)
+        procs = {n: one(*v) for n, v in (processes or {10: ("omp", 1)}).items()}
+        c = whodo.Collector()
+        for name, value in dict(HOME=self.folder, DB=self.folder + "/none", processes=lambda known: (procs, {1: list(procs)}), open_files=lambda pids: [],
+                                agent_ids=lambda pids: {}, terminals=lambda pids: {10: "ttys001"} if 10 in pids else {}, run=lambda *cmd: answers if cmd[0] == "paseo" else "{}").items():
+            patch = mock.patch.object(whodo, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+        c.listing, c.agent_meta = lambda: listing, lambda i: (metas or {}).get(i, {})
+        self.collector, self.log = c, path
+        return c.snapshot()
+
+    def test_an_omp_in_a_terminal(self):
+        a, = self.look([TASK, said(9), started("a", "bash", 5, command="npm test")])["agents"]
+        self.assertEqual((a["alone"], a["full"], a["name"], a["project"], a["group"], a["pid"]), (True, self.ID, "Fix the cart", "Shop", "working", 10))
+        a, = self.look([TASK, said(9, "stop", "Done.")])["agents"]
+        self.assertEqual((a["group"], a["doing"], a["new"]), ("idle", "Done, your turn (just now)", False))
+        a, = self.look([TASK, message("assistant", 60, stopReason="error", errorMessage="No credit", content=[])])["agents"]
+        self.assertEqual((a["group"], a["doing"], a["note"]), ("needs", "Failed and stopped", "No credit"))
+        call = dict(type="toolCall", id="a", name="bash", arguments=dict(command="git push"))
+        a, = self.look([TASK, message("assistant", 9, stopReason="toolUse", content=[call]), event("tool_approval_requested", 5, toolCallId="a")])["agents"]
+        self.assertEqual((a["group"], a["question"], a["requests"]), ("needs", "git push", []))  # only its terminal can answer
+
+    def test_what_is_no_session_of_its_own_is_left_out(self):
+        self.assertEqual(self.look([TASK], processes={10: ("omp --extension /tmp/paseo-omp-integration", 1)})["agents"], [])
+        self.assertEqual(self.look([])["agents"], [])  # nothing asked yet
+        self.assertEqual(self.look([TASK], age=-60)["agents"], [])  # the note is from an omp that ran there before
+
+    def test_paseo_missing_closed_or_there(self):
+        self.assertEqual(self.look([TASK])["off"], "")
+        self.assertEqual([what for _, what, _ in whodo.alarms(self.look([TASK], ([], "closed")))], ["Paseo is not running"])
+        with self.assertRaises(whodo.Closed):
+            self.look([], ([], "closed"))
+
+    def paseo(self, provider, i="p1"):
+        return dict(id=i, shortId=i, status="running", name="Pay", cwd="/w/shop", provider=provider + "/x", thinking="high")
+
+    def test_claude_waiting_for_permission(self):
+        """Its log cannot tell that from a command that runs, and Paseo's file does not say it."""
+        meta = {"p1": dict(provider="claude", persistence=dict(nativeHandle=self.OTHER), sessionMetrics=[dict(label="Cost", value="$1,234.5")])}
+        with mock.patch.object(whodo, "CLAUDE", self.folder + "/claude"):
+            self.write("claude/projects/w/%s.jsonl" % self.OTHER, [claude("user", 60, "Pay"), claude("assistant", 50, [dict(type="tool_use", id="a", name="Bash", input=dict(command="rm -r x"))])])
+            see = lambda answers: next(a for a in self.look([TASK], ([self.paseo("claude")], ""), metas=meta, answers=answers)["agents"] if not a["alone"])
+            asked = json.dumps([dict(id="r", agentId="p1", name="Bash", description="-")])
+            a = see(asked)
+            self.assertEqual((a["group"], a["requests"], a["usd"]), ("needs", [dict(id="r", tool="Bash", text="rm -r x", complete=False)], 1234.5))
+            self.assertEqual(see("[]")["group"], "working")
+            self.assertFalse(see(asked.replace("Bash", "Edit"))["requests"][0]["complete"])
+
+    def test_a_command_can_be_allowed_only_when_it_surely_is_the_one_asked_for(self):
+        use = lambda i, command: claude("assistant", 5, [dict(type="tool_use", id=i, name="Bash", input=dict(command=command))])
+        path = self.write("c.jsonl", [claude("user", 60, "Pay"), use("a", "sleep 99")])
+        session, c = whodo.ClaudeSession(path), whodo.Collector()
+        ask = lambda *ids: [r["complete"] for r in c.told([dict(id=i, tool="Bash", text="") for i in ids], session)]
+        self.assertEqual(ask("r"), [False])  # just seen: its own call may not be in the log yet
+        c.guessed["r"] = "sleep 99", time.monotonic() - 2
+        self.assertEqual(ask("r"), [True])
+        self.assertEqual(ask("r", "q"), [False, False])  # which is which?
+        self.write("c.jsonl", [use("b", "rm -r x")], "a")
+        self.assertEqual(ask("r"), [False])  # the log is read again: two calls now
+        c.guessed["e"] = "Edit", 1
+        self.assertFalse(c.told([dict(id="e", tool="Edit", text="")], session)[0]["complete"])
+
+    def test_a_session_known_before_its_first_message(self):
+        self.assertEqual(self.look([])["agents"], [])
+        self.write(self.log, [TASK, said(5)], "a")
+        self.assertEqual([a["name"] for a in self.collector.snapshot()["agents"]], ["Fix the cart"])
+
+    def test_a_terminal_that_needs_the_user_does_not_ask_paseo(self):
+        with mock.patch.object(whodo.Collector, "questions", side_effect=FileNotFoundError):
+            self.assertEqual(self.look([TASK, said(9), started("a", "ask", 5)])["agents"][0]["group"], "needs")
+
+    def test_a_word_about_paseo_hides_nobody(self):
+        self.assertEqual(len(self.look([TASK], processes={10: ("omp review the paseo integration", 1)})["agents"]), 1)
+
+    def test_passwords_stay_out_of_the_steps(self):
+        for command, shown in (("curl -H 'Authorization: Bearer abc123def456' x", "curl -H 'Authorization: Bearer •••' x"), ("API_KEY=abcdef123 run", "API_KEY=••• run"),
+                               ("gh auth ghp_abcdefghijklmnop123", "gh auth •••"), ("TOKEN=$TOKEN run", "TOKEN=$TOKEN run"), ("npm test tokenizer", "npm test tokenizer")):
+            self.assertEqual(whodo.discreet(command), shown)
+
+    def test_two_agents_on_one_file(self):
+        call = dict(type="toolCall", id="a", name="write", arguments=dict(path="cart.ts", content=""))
+        edit = lambda seconds: [message("assistant", seconds, stopReason="toolUse", content=[call]), message("toolResult", seconds, toolCallId="a", isError=False)]
+        for seconds, expected in ((60, [("/w/shop/cart.ts", ["Fix the cart", "Pay"])]), (4000, [])):
+            other = self.write("other_%s.jsonl" % self.OTHER, [dict(type="session", cwd="/w/shop"), TASK] + edit(seconds))
+            meta = {"p1": dict(provider="omp", persistence=dict(nativeHandle=other))}
+            self.assertEqual(self.look([TASK] + edit(60), ([self.paseo("omp")], ""), metas=meta)["shared"], expected)
 
 
 class Costs(Files):
@@ -244,7 +407,28 @@ class System(unittest.TestCase):
         self.assertGreater(sum(whodo.cpu_ticks()), sum(first))
         self.assertTrue(0 < whodo.memory_free() <= 100)
 
-    @unittest.skipIf(whodo.MAC, "macOS does not show it")
+    def test_the_terminal_of_a_process(self):
+        ours, theirs = os.openpty()
+        self.addCleanup(os.close, ours)
+        with tempfile.TemporaryDirectory() as home:
+            inside = subprocess.Popen(["/bin/sleep", "60"], stdin=theirs, stdout=theirs, stderr=theirs, start_new_session=True,
+                                      preexec_fn=lambda: fcntl.ioctl(0, termios.TIOCSCTTY, 0))
+            self.addCleanup(lambda: (inside.kill(), inside.wait()))
+            device = os.ttyname(theirs)
+            os.close(theirs)
+            outside = self.start(["/bin/sleep", "60"], stdin=subprocess.DEVNULL, start_new_session=True)
+            time.sleep(.2)
+            ttys = whodo.terminals([inside.pid, outside.pid])
+            self.assertEqual(ttys, {inside.pid: device[5:]})
+            note = home + "/.omp/agent/terminal-sessions/" + device[5:].replace("/", "-")  # as omp names it
+            os.makedirs(os.path.dirname(note))
+            log = home + "/s_%s.jsonl" % WithoutPaseo.ID
+            with open(note, "w") as f:
+                f.write("/w/shop\n%s\n" % log)
+            with mock.patch.object(whodo, "HOME", home):
+                self.assertEqual(whodo.noted_sessions(ttys, {inside.pid: dict(age=5)}), {inside.pid: log})
+
+    @unittest.skipIf(whodo.MAC, "macOS does not show it for its own programs")
     def test_an_idle_omp_is_found_by_its_agent_id(self):
         first = self.start(["omp", "60"], executable="/bin/sleep", env=dict(PASEO_AGENT_ID="agent-1"))
         time.sleep(.1)
@@ -266,7 +450,7 @@ class System(unittest.TestCase):
                 f.write("#!/bin/sh\necho '%s' >&2\nexit 1\n" % said)
             os.chmod(folder.name + "/paseo", 0o755)
             done = subprocess.run([sys.executable, SOURCE], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                  env=dict(os.environ, PATH=folder.name + ":/usr/bin:/bin"))
+                                  env=dict(os.environ, PATH=folder.name + ":/usr/bin:/bin", HOME=folder.name))
             self.assertEqual((done.returncode, done.stdout), (1, b""))
             self.assertIn(expected, done.stderr.decode())
 
@@ -479,6 +663,15 @@ class Actions(unittest.TestCase):
             self.keys("p")
         self.assertEqual(opened, [["paseo://h/srv_1/agent/full-b"], ["paseo://h/..%2Fx%3Fa%23b/agent/full-b"]])
         self.assertEqual(self.sent, [])
+
+    def test_an_agent_without_paseo_gets_no_orders(self):
+        agent = self.screen.view["agents"][1]
+        agent.update(alone=True, pid=5, group="needs")
+        with mock.patch.object(whodo, "go_to", lambda pid: (pid == 5, "tmux main:1")):
+            self.keys("m", "x", "a", "p")
+        self.assertIsNone(self.screen.ask)
+        self.assertEqual(self.sent, [])
+        self.assertIn("tmux main:1", self.screen.said)
 
     def test_taps(self):
         s = self.screen

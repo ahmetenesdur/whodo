@@ -25,12 +25,13 @@ def wave(level, swing, speed, n=240):
 
 
 def agent(number, name, project, group, doing, cpu=0.0, mem=0.3, usd=1.0, quiet=20, note="", task="", steps=(), jobs=(),
-          question="", stuck=False, failing=False, tools=(), subagents=(), subs_total=0, subs_usd=0.0, model="claude-opus-5-6"):
+          question="", stuck=False, failing=False, tools=(), subagents=(), subs_total=0, subs_usd=0.0, model="claude-opus-5-6",
+          plan=None, alone=False):
     history = [max(0.0, v) for v in wave(cpu, cpu * .9, 5 + number)] if cpu else [0.0] * 240
-    return dict(id="%07x" % (0xa1b2c3 * (number + 3) % 0xfffffff), full="demo-%d" % number, server="", name=name, project=project, group=group,
+    return dict(id="%07x" % (0xa1b2c3 * (number + 3) % 0xfffffff), full="demo-%d" % number, server="", alone=alone, pid=1, plan=plan, name=name, project=project, group=group,
                 new=number in (8, 9), doing=doing, stuck=stuck, failing=failing, question=question, ended=ago(quiet), jobs=list(jobs), task=task,
                 requests=[dict(id="demo", tool="bash", text=question, complete=True)] if question else [],
-                asked="", model=model, thinking="high", found=True, cpu=cpu, history=history, mem=mem, tools=list(tools),
+                asked="", model=model, thinking="high", found=True, cpu=cpu, history=history, mem=mem, tools=list(tools), shared=[("api.ts", ["Search results page"])] if number == 2 else [],
                 services=[], steps=[(ago(s), tool, detail) for s, tool, detail in reversed(steps)], note=note, quiet=quiet,
                 context=84000 + 9000 * number, usd=usd, today=usd * .8, subs_usd=subs_usd, subagents=list(subagents),
                 subs_total=subs_total)
@@ -66,15 +67,15 @@ def snapshot(self):
               question="git push origin release/2.4", note="The notes are ready. I need your permission to push the branch.",
               steps=((95, "bash", "git push origin release/2.4"), (130, "write", "CHANGELOG.md"))),
         agent(2, "Offline checkout", "Shop", "working", tx("Running tests"), cpu=9.7, mem=1.2, usd=6.42, quiet=8,
-              tools=(tx("Tests"), "Node"), **CHECKOUT),
+              tools=(tx("Tests"), "Node"), plan=(3, 5, "Fix the two tests that still fail"), **CHECKOUT),
         agent(3, "Search results page", "Shop", "working", tx("Editing files"), cpu=.7, usd=3.18, quiet=5,
               note="Results load as you scroll now. Next I keep the scroll position when someone comes back from a product.",
               steps=((5, "edit", "src/search/results.tsx"), (48, "read", "src/search/useResults.ts"), (110, "bash", "pnpm test search"))),
         agent(4, "Onboarding in Spanish", "Atlas", "working", tx("Waiting for its subagents"), cpu=1.6, mem=.6, usd=12.9, quiet=40,
-              subagents=("Dates", "Plurals"), subs_total=5, subs_usd=7.7,
+              subagents=("Dates", "Plurals"), subs_total=5, subs_usd=7.7, plan=(3, 6, "Check dates and plurals"),
               note="Three of five parts are translated. Dates and plurals are still being checked by two subagents.",
               steps=((40, "wait", ""), (75, "task", "Dates"), (76, "task", "Plurals"), (300, "edit", "locales/es.json"))),
-        agent(5, "Map tiles cache", "Atlas", "working", tx("Reading code and logs"), usd=1.07, quiet=12, model="gpt-6.3-astra",
+        agent(5, "Map tiles cache", "Atlas", "working", tx("Reading code and logs"), usd=1.07, quiet=12, model="gpt-6.3-astra", alone=True,
               note="Old tiles are never deleted, so the cache only grows. I am looking for the place that should do it.",
               steps=((12, "grep", "tileCache"), (31, "read", "src/map/cache.ts"), (64, "bash", "git log --oneline src/map"))),
         agent(6, "Crash on rotation", "Atlas", "waiting", tx("Waiting for its background job"), cpu=2.2, mem=.5, usd=4.55, quiet=130,
@@ -96,7 +97,8 @@ def snapshot(self):
     total = sum(x["cpu"] for x in agents + others)
     hours, now = [2.1, 0, 0, 0, 0, 0, 0, 0, 1.4, 6.8, 9.9, 7.2, 3.1, 8.4, 11.6, 9.3, 5.2, 6.1, 3.3, 1.2, 0, 0, 0, 0], time.localtime().tm_hour
     hourly = [usd if i <= now else 0 for i, usd in enumerate(hours)]
-    return dict(time=time.strftime("%H:%M:%S"), cpu=total, history=wave(total, 14, 11), today=sum(hourly), hourly=hourly, limits=LIMITS,
+    return dict(time=time.strftime("%H:%M:%S"), cpu=total, history=wave(total, 14, 11), today=sum(hourly), hourly=hourly, limits=LIMITS, omp=True, off="",
+                shared=[("src/checkout/api.ts", ["Offline checkout", "Search results page"])],
                 mem_free=48, disk_free=212.0, disk_total=994.0, agents=agents, others=others)
 
 
