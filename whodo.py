@@ -26,7 +26,7 @@ NO_COLOR=1 turns colors off.
 import collections, configparser, ctypes, curses, datetime, glob, json, locale, os, re, resource, select, shlex, shutil, sqlite3, subprocess, sys, tempfile, termios, textwrap, threading, time, unicodedata, urllib.parse
 from concurrent.futures import ThreadPoolExecutor, wait
 
-__version__ = "0.9.1"
+__version__ = "0.9.2"
 HOME = os.path.expanduser("~")
 DB = HOME + "/.omp/run/daemon/daemon.db"
 PASEO = os.environ.get("PASEO_HOME") or HOME + "/.paseo"
@@ -97,6 +97,7 @@ TURKISH = {
     "It runs in %s": "Çalıştığı yer: %s",
     "terminal %s": "terminal %s",
     "Rex, session %s": "Rex, %s oturumu",
+    "Rex. To let p switch its tabs, turn on Remote Control in Rex: Settings, General": "Rex. p'nin sekme değiştirmesi için Rex'te Remote Control'ü aç: Settings, General",
     "another program": "başka bir program",
     "a terminal that is closed": "kapanmış bir terminal",
     "Paseo is off, data %s": "Paseo kapalı, bilgi %s",
@@ -1675,23 +1676,26 @@ def variable(pid, name):
 
 
 def go_to_rex(block):
-    """Focus a pane of the Rex terminal: (is it in sight now, where it is), or None without Rex."""
+    """Show a pane of the Rex terminal: (is it in sight now, where it is or why not), or None without Rex. What the
+    Rex server focuses is not what its app shows; only the app can change that, if its user turned on Remote Control."""
     folder = "/Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS"
     rex = next(filter(None, (shutil.which("rex", path=p) for p in (os.environ.get("PATH"), os.environ.get("REX_BIN_DIR"), HOME + folder) if p)), None)
     if not rex or not re.fullmatch(r"block:%s" % UUID.pattern, block):
         return None
     ask = lambda *args: subprocess.run([rex, "--timeout", "5s"] + list(args), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                        stderr=subprocess.DEVNULL, timeout=8)
-    session = lambda pane: json.loads(ask("session", "inspect", pane, "--json").stdout or b"{}")
-    if ask("focus", block, "-s", block).returncode:
+    look = lambda *args: json.loads(ask(*args, "--json").stdout or b"{}")
+    if ask("focus", block, "-s", block).returncode:  # the pane within its tab
         return None
-    its, mine = session(block), os.environ.get("REX_BLOCK", "")
-    there = bool(mine) and session(mine).get("session_id") == its.get("session_id")
-    if not there:  # another session; Rex shows it only if its user turned on Remote Control
-        for client in json.loads(ask("client", "ls", "--json").stdout or b"{}").get("clients", ()):
-            if (client.get("info") or {}).get("kind") == "app":
-                there = not ask("-C", client["client_id"], "do", "session.select", "session_id=" + str(its.get("session_id"))).returncode or there
-    return there, tx("Rex, session %s") % its.get("label", "?")
+    session = look("session", "inspect", block)
+    place = ["session_id=%s" % session.get("session_id"), "window_id=%s" % (look("block", "inspect", block).get("block") or {}).get("window_id")]
+    apps = [c for c in look("client", "ls").get("clients", ()) if (c.get("info") or {}).get("kind") == "app"]
+    mine = os.environ.get("REX_BLOCK") and look("session", "inspect", os.environ["REX_BLOCK"]).get("session_id")
+    # The app whodo is looked at in; there may be one on a phone too.
+    apps = [c for c in apps if mine in (c.get("session_ids") or ())] or apps
+    if any([ask("-C", c["client_id"], "do", "session.select", *place).returncode == 0 for c in apps]):
+        return True, tx("Rex, session %s") % session.get("label", "?")
+    return False, tx("Rex. To let p switch its tabs, turn on Remote Control in Rex: Settings, General")
 
 
 def go_to(pid):
@@ -2386,12 +2390,19 @@ def columns(values, height):
 
 
 # Parts of an emoji on which terminals and curses disagree how wide they are: one such sign would shift the rest of its row.
-UNSTEADY = re.compile("[\u20e3\ufe00-\ufe0f\U0001f1e6-\U0001f1ff\U0001f3fb-\U0001f3ff]")
+UNSTEADY = re.compile("([\u00a9-\u3299]\ufe0f|[\U0001f000-\U0001f3fa\U0001f400-\U0001faff]\ufe0f?) ?|[\u20e3\ufe00-\ufe0f\U0001f3fb-\U0001f3ff]")
+
+
+def steady(text):
+    """Text without signs that would. Pictures that are two cells wide everywhere stay."""
+    if text.isascii():
+        return text
+    return UNSTEADY.sub(lambda m: m[0].replace("\ufe0f", "") if m[1] and unicodedata.east_asian_width(m[1][0]) in "WF" else "", text)
 
 
 def cells(text):
-    return len(text) if text.isascii() else sum(0 if UNSTEADY.match(c) or unicodedata.category(c) in ("Mn", "Me", "Cf") else
-                                                2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in text)
+    return len(text) if text.isascii() else sum(0 if unicodedata.category(c) in ("Mn", "Me", "Cf") else
+                                                2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in steady(text))
 
 
 def clip(text, room):
@@ -2574,7 +2585,7 @@ class Screen:
         room = min((self.edge or w) - x - 1, width if width is not None else w)
         if not 0 <= y < h or room <= 0:
             return
-        text = clip(UNSTEADY.sub("", "".join(c for c in text if c.isprintable())), room)
+        text = clip("".join(c for c in steady(text) if c.isprintable()), room)
         if self.lit:
             attr |= curses.color_pair(LIT + color) if self.shades else curses.A_REVERSE
         elif color in (DIM, LINE) and not self.gray:
@@ -3535,7 +3546,7 @@ class Screen:
 
             def go():
                 there, place = go_to(row["pid"])
-                self.say((tx("In front now: %s") if there else tx("It runs in %s")) % place, there, 5)
+                self.say((tx("In front now: %s") if there else tx("It runs in %s")) % place, there, 5 if there else 12)
             threading.Thread(target=go, args=(), daemon=True).start()
             return
         # The link is made here, so another machine cannot have anything else opened.

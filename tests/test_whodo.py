@@ -270,9 +270,26 @@ class WithoutPaseo(Files):
         self.assertEqual(len(self.look([TASK], processes={10: ("omp review the paseo integration", 1)})["agents"]), 1)
 
     def test_emoji_do_not_shift_a_row(self):
-        for text, width in (("🖥️ Mac", 5), ("🎉 done", 7), ("e\u0301te", 3), ("👍🏽", 2), ("店舗", 4), ("🇹🇷 tr", 3)):
-            self.assertEqual(whodo.cells(text), width, text)
-            self.assertEqual(whodo.cells(whodo.UNSTEADY.sub("", text)), width, text)  # what is drawn takes as much
+        for text, drawn, width in (("🖥️ Mac", "Mac", 3), ("🖥 Mac", "Mac", 3), ("⚠️ Mac", "Mac", 3), ("🎉 done", "🎉 done", 7), ("☕️ tea", "☕ tea", 6), ("👍🏽 ok", "👍 ok", 5),
+                                   ("🇹🇷 tr", "tr", 2), ("1️⃣ x", "1 x", 3), ("e\u0301te", "e\u0301te", 3), ("店舗", "店舗", 4), ("● ▲ ✓ ◐", "● ▲ ✓ ◐", 7)):
+            self.assertEqual((whodo.steady(text), whodo.cells(text), whodo.cells(drawn)), (drawn, width, width), text)
+
+    def test_rex_is_believed_only_when_its_app_switched(self):
+        block, asked = "block:" + self.ID, []
+        answers = {"session": dict(session_id="S", label="work"), "block": dict(block=dict(window_id="W")),
+                   "client": dict(clients=[dict(client_id="mac", info=dict(kind="app"), session_ids=["S"]), dict(client_id="far", info=dict(kind="app"), session_ids=[]),
+                                           dict(client_id="cli", info=dict(kind="cli"), session_ids=["S"])])}
+        for refused in (0, 1):
+            def answer(command, **options):
+                asked.append(command[3:])
+                return types.SimpleNamespace(returncode=refused if "do" in command else 0, stdout=json.dumps(answers.get(command[3], {})).encode())
+            with mock.patch.object(whodo.subprocess, "run", answer), mock.patch.object(whodo.shutil, "which", lambda *a, **k: "/rex"), \
+                    mock.patch.dict(os.environ, REX_BLOCK=block):
+                there, place = whodo.go_to_rex(block)
+                self.assertIsNone(whodo.go_to_rex("block:x; rm"))
+            self.assertEqual(there, not refused)
+            self.assertIn("Remote Control" if refused else "work", place)
+        self.assertEqual([a for a in asked if "do" in a], 2 * [["-C", "mac", "do", "session.select", "session_id=S", "window_id=W"]])
 
     def test_passwords_stay_out_of_the_steps(self):
         for command, shown in (("curl -H 'Authorization: Bearer abc123def456' x", "curl -H 'Authorization: Bearer •••' x"), ("API_KEY=abcdef123 run", "API_KEY=••• run"),
