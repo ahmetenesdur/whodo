@@ -4,7 +4,7 @@
 
 ![whodo listing ten agents: one needs permission, four work, two wait](docs/main.svg)
 
-One calm terminal screen for the agents you run with [Paseo](https://paseo.sh) and omp:
+One calm terminal screen for the agents you run with [Paseo](https://paseo.sh) and [omp](https://omp.sh):
 
 - **Who needs you.** Permission requests, questions and failures come first.
 - **Who is stuck.** An agent that waits for a running job is told apart from one that waits for nothing.
