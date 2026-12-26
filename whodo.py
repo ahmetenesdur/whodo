@@ -1183,7 +1183,7 @@ def other_name(v, procs):
         return tx("macOS file indexing (Spotlight)")
     if MAC and v["args"].startswith(("/System/", "/usr/")):
         return "macOS"
-    if base.startswith("["):
+    if re.match(r"\[.*\]$", v["args"]):  # no command line; the name may hold a slash: [kworker/0:1]
         return tx("Linux kernel")
     return {"omp": tx("omp (other sessions)"), "node": tx("Node jobs without an owner")}.get(base, base)
 

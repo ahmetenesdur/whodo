@@ -326,6 +326,11 @@ class Words(unittest.TestCase):
                                   ("cat > a.md <<'E'", "Preparing files"), ("ffmpeg -i a b", "Running a command")):
             self.assertEqual(whodo.purpose(command), expected, command)
 
+    def test_names_of_other_load(self):
+        for args, expected in (("[kworker/0:1-events]", "Linux kernel"), ("nginx: worker process", "nginx"), ("(Paseo Helper)", "Paseo"),
+                               ("omp -p", "omp (other sessions)"), ("/opt/google/chrome/chrome --type=gpu", "chrome")):
+            self.assertEqual(whodo.other_name(dict(args=args, ppid=0), {}), expected)
+
     def test_numbers_follow_the_region(self):
         for decimal, thousands, expected in ((".", ",", ("$1,818", "$9.15")), (",", ".", ("$1.818", "$9,15"))):
             with mock.patch.multiple(whodo, DECIMAL=decimal, THOUSANDS=thousands):
