@@ -501,3 +501,73 @@ fn subagents_at_work_are_seen_beside_the_list() {
     d.look();
     assert!(!d.shows("SUBAGENTS"));
 }
+
+#[test]
+fn an_answer_on_its_way_is_not_asked_for_again() {
+    let mut d = Desk::new();
+    d.asks(&["touch one"]);
+    d.letters("a");
+    d.later();
+    d.letters("y");
+    let Some(Task::Act(ask, _)) = d.screen.tasks.pop() else { panic!() };
+    d.asks(&[]); // Paseo did not tell its requests this time
+    d.asks(&["touch one"]);
+    d.letters("a");
+    assert!(d.screen.ask.is_none());
+    d.screen.acted(*ask, Outcome::Done);
+    d.asks(&["touch one"]); // still listed
+    d.letters("a");
+    assert!(d.screen.ask.is_none());
+    d.asks(&[]);
+    assert!(d.screen.answered.is_empty());
+}
+
+#[test]
+fn a_question_always_names_the_whole_machine() {
+    let mut d = Desk::new();
+    let name = "production-frankfurt-database-east-00001"; // 40, the longest there is
+    d.agents[1].machine = Some(name.into());
+    d.asks(&["touch one"]);
+    for (h, w) in [(12, 32), (20, 50), (30, 120)] {
+        d.size = (h, w);
+        for key in ["a", "x"] {
+            d.letters(key);
+            let screen: String = d.draw().lines().map(str::trim).collect();
+            assert!(screen.contains(name) && screen.contains("y yes"), "{w} {key}: {screen}");
+            d.keys([Key::Esc]);
+        }
+    }
+}
+
+#[test]
+fn a_silent_paseo_is_told_on_every_window() {
+    let mut d = Desk::new();
+    let mut view = View { now: Snapshot { agents: d.agents.clone(), time: "12:00:00".into(), ..Snapshot::default() }, machines: vec![] };
+    for size in [(10, 80), (12, 32), (40, 156)] {
+        d.size = size;
+        view.now.off = crate::model::Off::Broken;
+        d.screen.looked(Ok(view.clone()));
+        assert!(d.draw().lines().next().unwrap().contains("Paseo is not responding"), "{size:?}");
+        view.now.off = crate::model::Off::No;
+        d.screen.looked(Ok(view.clone()));
+        assert!(!d.shows("not responding"));
+    }
+}
+
+#[test]
+fn machines_with_problems_are_never_silently_left_out() {
+    let mut d = Desk::new();
+    let look = |off| Some(std::sync::Arc::new(Snapshot { off, ..Snapshot::default() }));
+    let machine = |i: i32, off| crate::model::MachineLook { name: format!("a-long-machine-{i}"), problem: String::new(), look: look(off) };
+    use crate::model::Off;
+    let now = Snapshot { agents: d.agents.clone(), ..Snapshot::default() };
+    d.size = (12, 32);
+    d.screen.looked(Ok(View { now: now.clone(), machines: vec![machine(1, Off::No), machine(2, Off::Broken)] }));
+    assert!(d.shows("no response"));
+    let silent = crate::model::MachineLook { problem: "Paseo is not responding.".into(), look: None, ..machine(1, Off::No) };
+    d.screen.looked(Ok(View { now: now.clone(), machines: vec![silent] }));
+    assert!(d.shows("no response"));
+    let machines = (1..=5).map(|i| machine(i, if i < 4 { Off::Broken } else { Off::No })).collect();
+    d.screen.looked(Ok(View { now, machines }));
+    assert!(d.shows("not shown: 3, problems: 1"));
+}

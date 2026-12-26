@@ -160,7 +160,8 @@ pub fn broken(line: &str, room: usize) -> Vec<String> {
     let (mut start, mut used, mut space) = (0, 0, None); // of the part; behind its latest space, and the cells up to there
     for (i, c) in line.char_indices() {
         let width = width_of(c);
-        if used + width > room && i > start {
+        while used + width > room && i > start {
+            // Once behind the space; if that is still too much, right here.
             let (end, cells) = space.unwrap_or((i, used));
             parts.push(line[start..end].to_owned());
             (start, used, space) = (end, used - cells, None);
@@ -298,7 +299,8 @@ mod tests {
     #[test]
     fn breaking_hides_nothing() {
         let mixed = "店".repeat(28) + &"e\u{301}".repeat(28);
-        for line in [mixed.as_str(), "", " ", "ab cd  efghijklmnop q", &"x".repeat(99), &"a ".repeat(50), "   lead"] {
+        let carried = format!(" {}漢漢", "a".repeat(27));
+        for line in [mixed.as_str(), carried.as_str(), "", " ", "ab cd  efghijklmnop q", &"x".repeat(99), &"a ".repeat(50), "   lead"] {
             for room in [2, 10, 28] {
                 let parts = broken(line, room);
                 assert_eq!(parts.concat(), line);

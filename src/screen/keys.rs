@@ -319,7 +319,7 @@ impl Screen {
                     && let Some(request) = ask.request.clone()
                 {
                     ask.allow = yes;
-                    self.answered.insert((whose(&ask.agent), request.id.clone())); // not asked again while Paseo still lists it
+                    self.answered.insert((whose(&ask.agent), request.id.clone()), false); // not asked again while Paseo still lists it
                     self.say(tx("Sending…"), true, 1.5);
                     let verb = if yes { "allow" } else { "deny" };
                     let command = ["paseo", "permit", verb, &ask.agent.full, &request.id].map(str::to_owned).to_vec();

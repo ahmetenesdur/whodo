@@ -19,8 +19,8 @@ Files, both optional:
 ~/.local/state/whodo/state.json    what whodo remembers: sort order, language, when you last looked
 XDG_CONFIG_HOME and XDG_STATE_HOME change their location.
 
-Other machines need Paseo or omp, but not whodo: it copies a small helper to ~/.cache/whodo there. To remove a machine,
-delete its section from config.ini.
+Other machines need Paseo or omp, but not whodo: it copies a small helper to ~/.cache/whodo there. Ports and other SSH
+options belong in ~/.ssh/config. To remove a machine, delete its section from config.ini.
 
 Language: English or Turkish. It follows the system's language until you press l to switch; WHODO_LANG=en|tr overrides
 both. NO_COLOR=1 turns colors off. whodo respects PASEO_HOME, CLAUDE_CONFIG_DIR and CODEX_HOME. The window needs at

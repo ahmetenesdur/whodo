@@ -18,7 +18,7 @@
 <text x="392.0" y="51.5" fill="#5fb760" textLength="75.6">4 working</text>
 <text x="492.8" y="51.5" fill="#e6e6e6" textLength="75.6">2 waiting</text>
 <text x="593.6" y="51.5" fill="#949494" textLength="50.4">3 idle</text>
-<text x="854.0" y="51.5" fill="#949494" textLength="67.2">17:59:38</text>
+<text x="854.0" y="51.5" fill="#949494" textLength="67.2">17:23:11</text>
 <text x="30.8" y="87.5" fill="#949494" textLength="25.2">CPU</text>
 <text x="64.4" y="87.5" fill="#5fb760" font-weight="700" textLength="33.6">━━━━</text>
 <rect x="98.0" y="83.0" width="8.5" height="1.0" fill="#4e4e4e"/>
@@ -647,7 +647,7 @@
 <text x="392.0" y="51.5" fill="#5fb760" textLength="75.6">4 working</text>
 <text x="492.8" y="51.5" fill="#e6e6e6" textLength="75.6">2 waiting</text>
 <text x="593.6" y="51.5" fill="#949494" textLength="50.4">3 idle</text>
-<text x="854.0" y="51.5" fill="#949494" textLength="67.2">17:59:38</text>
+<text x="854.0" y="51.5" fill="#949494" textLength="67.2">17:23:11</text>
 <text x="30.8" y="87.5" fill="#949494" textLength="25.2">CPU</text>
 <text x="64.4" y="87.5" fill="#5fb760" font-weight="700" textLength="33.6">━━━━</text>
 <rect x="98.0" y="83.0" width="8.5" height="1.0" fill="#4e4e4e"/>
@@ -1227,7 +1227,7 @@
 <text x="274.4" y="51.5" fill="#5fb760" textLength="75.6">5 working</text>
 <text x="375.2" y="51.5" fill="#e6e6e6" textLength="75.6">2 waiting</text>
 <text x="476.0" y="51.5" fill="#949494" textLength="50.4">3 idle</text>
-<text x="854.0" y="51.5" fill="#949494" textLength="67.2">17:59:41</text>
+<text x="854.0" y="51.5" fill="#949494" textLength="67.2">17:23:14</text>
 <text x="30.8" y="87.5" fill="#949494" textLength="25.2">CPU</text>
 <text x="64.4" y="87.5" fill="#5fb760" font-weight="700" textLength="33.6">━━━━</text>
 <rect x="98.0" y="83.0" width="8.5" height="1.0" fill="#4e4e4e"/>
@@ -2296,7 +2296,7 @@
 <g class="f f4">
 <text x="476" y="24" text-anchor="middle" font-weight="700" fill="#e6e6e6">Press o: today&#x27;s cost and your usage limits</text>
 <text x="30.8" y="51.5" fill="#5fc0c8" font-weight="700" textLength="67.2">OVERVIEW</text>
-<text x="114.8" y="51.5" fill="#949494" textLength="168.0">since 17:19 (40 min)</text>
+<text x="114.8" y="51.5" fill="#949494" textLength="168.0">since 16:43 (40 min)</text>
 <text x="30.8" y="87.5" fill="#c99a3b" font-weight="700" textLength="117.6">! MAY BE STUCK</text>
 <text x="156.8" y="87.5" fill="#949494" textLength="8.4">1</text>
 <rect x="173.6" y="83.0" width="8.5" height="1.0" fill="#4e4e4e"/>
@@ -2388,7 +2388,7 @@
 <rect x="896.0" y="83.0" width="8.5" height="1.0" fill="#4e4e4e"/>
 <rect x="904.4" y="83.0" width="8.5" height="1.0" fill="#4e4e4e"/>
 <rect x="912.8" y="83.0" width="8.5" height="1.0" fill="#4e4e4e"/>
-<text x="30.8" y="105.5" fill="#949494" textLength="42.0">17:34</text>
+<text x="30.8" y="105.5" fill="#949494" textLength="42.0">16:58</text>
 <text x="89.6" y="105.5" fill="#e6e6e6" font-weight="700" textLength="151.2">Invoice PDF export</text>
 <text x="257.6" y="105.5" fill="#949494" textLength="50.4">Ledger</text>
 <text x="89.6" y="123.5" fill="#949494" textLength="302.4">Turn ended, no jobs running (25 min)</text>
@@ -2745,11 +2745,11 @@
 <rect x="896.0" y="389.0" width="8.5" height="1.0" fill="#4e4e4e"/>
 <rect x="904.4" y="389.0" width="8.5" height="1.0" fill="#4e4e4e"/>
 <rect x="912.8" y="389.0" width="8.5" height="1.0" fill="#4e4e4e"/>
-<text x="30.8" y="411.5" fill="#949494" textLength="42.0">17:55</text>
+<text x="30.8" y="411.5" fill="#949494" textLength="42.0">17:19</text>
 <text x="89.6" y="411.5" fill="#e6e6e6" font-weight="700" textLength="151.2">Tax rules for 2027</text>
 <text x="257.6" y="411.5" fill="#949494" textLength="50.4">Ledger</text>
 <text x="89.6" y="429.5" fill="#949494" textLength="806.4">All 31 rules are in, each with its source. One needs your decision: how to round split invoices.</text>
-<text x="30.8" y="447.5" fill="#949494" textLength="42.0">17:41</text>
+<text x="30.8" y="447.5" fill="#949494" textLength="42.0">17:05</text>
 <text x="89.6" y="447.5" fill="#e6e6e6" font-weight="700" textLength="151.2">Dark mode contrast</text>
 <text x="257.6" y="447.5" fill="#949494" textLength="33.6">Shop</text>
 <text x="89.6" y="465.5" fill="#949494" textLength="798.0">All text now meets the 4.5:1 contrast target. I changed seven colors and left the layout alone.</text>

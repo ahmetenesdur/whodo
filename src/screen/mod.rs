@@ -268,7 +268,8 @@ pub struct Screen {
     said_well: bool,
     ask: Option<Ask>,
     /// Permission requests answered here: they are not asked again while Paseo still lists them.
-    answered: HashSet<(Who, String)>,
+    /// False while the answer is still on its way.
+    answered: HashMap<(Who, String), bool>,
     /// A message that was given up or failed.
     draft: Option<(Who, String)>,
     /// Start of an absence not looked at yet.
@@ -307,7 +308,7 @@ impl Screen {
             said_until: 0.0,
             said_well: true,
             ask: None,
-            answered: HashSet::new(),
+            answered: HashMap::new(),
             draft: None,
             away: Some(kept.last).filter(|last| *last != 0.0 && now - last > AWAY),
             welcome: kept.last == 0.0,
@@ -354,7 +355,7 @@ impl Screen {
     fn check_request(&mut self, view: &View) {
         let listed: HashMap<(Who, &str), &Request> =
             view.now.agents.iter().flat_map(|a| a.requests.iter().map(|r| ((whose(a), r.id.as_str()), r))).collect();
-        self.answered.retain(|(who, id)| listed.contains_key(&(who.clone(), id.as_str())));
+        self.answered.retain(|(who, id), arrived| !*arrived || listed.contains_key(&(who.clone(), id.as_str())));
         let Some(ask) = &mut self.ask else { return };
         let Some(shown) = &mut ask.request else { return };
         if let Some(now) = listed.get(&(whose(&ask.agent), shown.id.as_str())).filter(|now| ***now != *shown) {
@@ -421,8 +422,13 @@ impl Screen {
             }
             Kind::Message => tf!("Message not sent: %s. Your text is kept. Press m to try again", name),
         };
-        if !done && let Some(request) = &ask.request {
-            self.answered.remove(&(whose(&ask.agent), request.id.clone()));
+        if let Some(request) = &ask.request {
+            let key = (whose(&ask.agent), request.id.clone());
+            if done {
+                self.answered.insert(key, true)
+            } else {
+                self.answered.remove(&key)
+            };
         }
         if !done && ask.kind == Kind::Message {
             self.draft = Some((whose(&ask.agent), ask.text));
@@ -530,7 +536,7 @@ impl Screen {
 
     /// The permission requests of an agent that were not answered here yet.
     fn requests<'a>(&self, a: &'a Agent) -> Vec<&'a Request> {
-        a.requests.iter().filter(|r| !self.answered.contains(&(whose(a), r.id.clone()))).collect()
+        a.requests.iter().filter(|r| !self.answered.contains_key(&(whose(a), r.id.clone()))).collect()
     }
 
     /// Start of the absence whose news were not opened yet.

@@ -135,6 +135,9 @@ pub fn parse(text: &str, mut rules: Rules) -> Result<Rules, String> {
                     "ssh"
                 ));
             }
+            if crate::canvas::wide(name) > 40 {
+                return Err(tf!("[%s]: the name is too long; at most 40 columns", &title)); // questions show all of it
+            }
             if name == tx("here") || rules.machine.iter().any(|m| m.name == name) {
                 return Err(tf!("[%s]: another machine is already called '%s'", &title, name));
             }
@@ -226,6 +229,7 @@ mod tests {
             ("[machine.x]", "'ssh' is missing"),
             ("[machine.x]\nssh = -oProxyCommand=boom", "takes one name"),
             ("[machine.x]\nssh = a b", "takes one name"),
+            ("[machine.x]\nssh = a\nname = aaaaaaaaaabbbbbbbbbbccccccccccddddddddddx", "too long"),
             ("[machine.here]\nssh = a", "'here'"),
             ("[machine.x]\nssh = a\n[machine.y]\nssh = b\nname = x\n", "'x'"),
         ] {

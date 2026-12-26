@@ -6,7 +6,7 @@ For agents in [omp](https://omp.sh) and [Paseo](https://paseo.sh), on this compu
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/light.svg">
-  <img src="docs/dark.svg" alt="whodo lists ten agents. One asks for permission: its command is reviewed and allowed, and the agent resumes its work. Then come the details of an agent and an overview with today's cost.">
+  <img src="docs/dark.svg" alt="whodo lists agents in groups. One asks for permission: its command is reviewed and allowed, and the agent resumes its work. Then come the details of an agent and an overview with today's cost.">
 </picture>
 
 ```sh
@@ -35,7 +35,8 @@ You need either omp or Paseo. Claude Code and Codex are listed when they run in 
 | today's cost by hour | ✓ | ✓ | | |
 | allow, deny, message, stop | in its terminal; `p` finds it | ✓ | ✓ | ✓ |
 
-omp reports the usage limits of all the accounts you set up in it. Without omp, only Codex limits are shown. Costs are estimates at
+Usage limits come from omp, for the accounts you set up in it and as far as their providers report them. Without omp, whodo shows
+the limits that Codex wrote down last. Costs are estimates at
 API prices; subscriptions are billed differently.
 
 ## Install
@@ -81,7 +82,7 @@ your servers.
 | `p` | open it in the Paseo app, or switch to its tab in tmux, Terminal, iTerm2 or [Rex](https://superlogical.com/rex) |
 | `o` | overview: what happened, today's cost and your usage limits |
 | `n` | turn notifications on or off; they are off by default |
-| `?` | all keys, and what the labels and colors mean |
+| `?` | the other keys, and what the labels and colors mean |
 
 `p` works on the computer whodo runs on. On a Mac, it brings other terminal apps to the front. Where it cannot, it
 tells you which terminal the agent is in.
@@ -94,7 +95,8 @@ whodo --add-machine me@server.example.com
 
 ![Agents from three computers in one list, with a line at the top for each computer](docs/machines.svg)
 
-- **Use what you type after `ssh`.** It has to work without a password; if it does not yet, `ssh-copy-id` copies your public key there.
+- **Use the name or address you type after `ssh`.** Ports and other options belong in `~/.ssh/config`. It has to work without a
+  password; if it does not yet, `ssh-copy-id` copies your public key there.
 - **Nothing to install there** besides Paseo or omp. whodo copies a small helper, under 2 MB, to `~/.cache/whodo` on the
   server and runs it only while you are connected.
 - **Every confirmation names the machine,** and your answer goes only there.
@@ -136,7 +138,7 @@ projects. Run `whodo --help` for all other options.
 
 ## Questions
 
-**An agent is missing.** Paseo agents have to appear in `paseo ls` in the same terminal. An omp session appears after its first message.
+**An agent is missing.** Older idle agents are hidden until you press `i`. Paseo agents have to appear in `paseo ls` in the same terminal. An omp session appears after its first message.
 
 **It says "may be stuck," but the agent is waiting for something real.** whodo saw no running job. If your project has a command that
 waits for its turn, give it a name in the [configuration](#scripts-and-settings).

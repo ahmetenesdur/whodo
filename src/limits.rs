@@ -74,25 +74,44 @@ pub fn together(provider: &Provider) -> Vec<Together> {
 }
 
 /// Add what another machine tells. The same account shows up on several of them; it is the same if one of its windows is reset
-/// at the same time.
+/// at the same time, unless the names tell otherwise: they are the first letters, as many as omp needs to tell them apart.
 pub fn add(all: &mut Vec<Provider>, more: &[Provider]) {
-    let same = |a: &Account, b: &Account| {
+    // How well two fit: 0 for two accounts, else more for more windows in common.
+    let fit = |a: &Account, b: &Account| {
+        let (one, two) = (a.name.trim_end_matches('*'), b.name.trim_end_matches('*'));
+        if !one.starts_with(two) && !two.starts_with(one) {
+            return 0;
+        }
         let twins =
             a.windows.iter().flat_map(|v| b.windows.iter().map(move |w| (v, w))).filter(|(v, w)| (v.key, &v.tier) == (w.key, &w.tier));
-        let mut told =
-            twins.filter(|(v, w)| v.resets != 0.0 && w.resets != 0.0).map(|(v, w)| (v.resets - w.resets).abs() < 120.0).peekable();
-        if told.peek().is_some() { told.any(|same| same) } else { (&a.name, &a.plan) == (&b.name, &b.plan) }
+        let told: Vec<bool> =
+            twins.filter(|(v, w)| v.resets != 0.0 && w.resets != 0.0).map(|(v, w)| (v.resets - w.resets).abs() < 120.0).collect();
+        let named = a.name == b.name;
+        match told.iter().filter(|same| **same).count() {
+            0 if told.is_empty() => usize::from(named && a.plan == b.plan),
+            0 => 0,
+            n => 2 * n + usize::from(named),
+        }
     };
     for p in more {
         let Some(known) = all.iter_mut().find(|known| known.name == p.name) else {
             all.push(p.clone());
             continue;
         };
-        for account in &p.accounts {
-            if !known.accounts.iter().any(|a| same(a, account)) {
-                known.accounts.push(account.clone());
+        // A machine tells every account once, so each of the known ones is at most one of them; the best fit first.
+        let mut pairs: Vec<(usize, usize, usize)> = vec![];
+        for (i, a) in known.accounts.iter().enumerate() {
+            pairs.extend(p.accounts.iter().enumerate().map(|(j, b)| (fit(a, b), i, j)).filter(|(fit, ..)| *fit > 0));
+        }
+        pairs.sort_by_key(|(fit, ..)| std::cmp::Reverse(*fit));
+        let mut same: Vec<(usize, usize)> = vec![];
+        for (_, i, j) in pairs {
+            if !same.iter().any(|(a, b)| *a == i || *b == j) {
+                same.push((i, j));
             }
         }
+        let new = p.accounts.iter().enumerate().filter(|(j, _)| !same.iter().any(|(_, known)| known == j));
+        known.accounts.extend(new.map(|(_, account)| account.clone()));
     }
 }
 
@@ -152,6 +171,24 @@ mod tests {
         add(&mut all, &told("anthropic", &[&[(5, 0.4, 3)], &[(5, 0.9, 1)]])); // one is known, one is not
         add(&mut all, &told("openai-codex", &[&[(5, 0.1, 1)]]));
         assert_eq!(all.iter().map(|p| (p.name.as_str(), p.accounts.len())).collect::<Vec<_>>(), [("Claude", 2), ("Codex", 1)]);
+        let named = |name: &str, five: f64| {
+            let window = |key, resets| crate::model::Window { key, tier: String::new(), used: 1.0, resets };
+            Provider {
+                name: "Claude".into(),
+                accounts: vec![Account { name: name.into(), plan: "Max".into(), windows: vec![window(5, five), window(7, 9e5)] }],
+            }
+        };
+        let mut all = vec![named("wo*", 1e5)];
+        add(&mut all, &[named("ho*", 2e5)]); // both weeks end together, by chance
+        add(&mut all, &[named("wor*", 1e5), named("", 1e5)]); // the first again, told in other words
+        assert_eq!(all[0].accounts.len(), 2);
+        for order in [["wor*", "wom*"], ["wom*", "wor*"]] {
+            let mut all = vec![named("wo*", 1e5)];
+            let mut two = named(order[0], if order[0] == "wor*" { 1e5 } else { 2e5 });
+            two.accounts.extend(named(order[1], if order[1] == "wor*" { 1e5 } else { 2e5 }).accounts);
+            add(&mut all, &[two]); // one machine knows two where the other knows one
+            assert_eq!(all[0].accounts.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(), ["wo*", "wom*"]);
+        }
     }
 
     #[test]

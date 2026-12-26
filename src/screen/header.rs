@@ -4,7 +4,7 @@ use super::{EVERY, Group, Hit, Key, PHONE, Screen, mark};
 use crate::canvas::{Canvas, Color, Parts, Style, alarm, bar, bold, curve, heading, part, trail, wide};
 use crate::lang::{lasted, money, percent, span, tx};
 use crate::limits::together;
-use crate::model::{Snapshot, Trouble, View, sum};
+use crate::model::{MachineLook, Off, Snapshot, Trouble, View, sum};
 use crate::text::{clip, shorten, titled};
 use crate::{clock, tf};
 
@@ -36,7 +36,12 @@ impl Screen {
         let s = &view.now;
         let (stale, phone, closed) = (self.stale(), w < PHONE, self.error == Some(Trouble::Closed));
         let machines = !view.machines.is_empty();
-        if stale && phone {
+        // The agents are still listed, but nobody knows how they are now.
+        let broken = format!("! {}", tx("Paseo is not responding"));
+        let old = s.off == Off::Broken;
+        if old && phone && !stale {
+            c.put(0, 2, &broken, Color::Bad);
+        } else if stale && phone {
             // No room for a title beside it.
             let text = if closed { tf!("Paseo is off. Data: %s", &s.time) } else { tf!("! No response. Data: %s", &s.time) };
             c.put(0, 2, &text, if closed { Color::Wait } else { Color::Bad });
@@ -47,8 +52,9 @@ impl Screen {
             } else if stale {
                 c.put_right(0, w - 2, &tf!("! Paseo is not responding. Data from %s", &s.time), Color::Bad);
             } else {
-                c.put_right(0, w - 2, &s.time, Color::Dim);
-                self.counts(c, view, w);
+                let (text, color) = if old { (broken.as_str(), Color::Bad) } else { (s.time.as_str(), Color::Dim) };
+                c.put_right(0, w - 2, text, color);
+                self.counts(c, view, w - wide(text));
             }
         }
         if machines {
@@ -66,7 +72,7 @@ impl Screen {
         let agents = &view.now.agents;
         let count = |group| agents.iter().filter(|a| a.group == group).count();
         let needs = count(Group::Needs);
-        let (mut x, end, phone) = (5 + wide(tx("MY AGENTS")), w - 4 - wide(&view.now.time), w < PHONE);
+        let (mut x, end, phone) = (5 + wide(tx("MY AGENTS")), w - 4, c.grid.w < PHONE);
         let stuck = Self::stuck(view).len();
         for (n, sign, text, color) in [
             (needs, mark(Group::Needs), if needs == 1 { tf!("%d needs you", needs) } else { tf!("%d need you", needs) }, Color::Bad),
@@ -94,10 +100,13 @@ impl Screen {
     /// One line per machine; returns the line after them.
     fn machine_lines(&self, c: &mut Canvas, view: &View, w: i32) -> i32 {
         let room = (c.grid.h / 4).max(2) as usize;
+        let silent = |m: &MachineLook| m.look.as_ref().is_some_and(|s| s.off == Off::Broken);
+        let ill = |m: &MachineLook| !m.problem.is_empty() || silent(m);
         let mut machines: Vec<_> = view.machines.iter().collect();
+        let mut hidden = 0; // of those with a problem
         if machines.len() > room {
-            machines.sort_by_key(|m| m.problem.is_empty()); // those with a problem first
-            machines.truncate(room - 1);
+            machines.sort_by_key(|m| !ill(m)); // those with a problem first
+            hidden = machines.split_off(room - 1).into_iter().filter(|m| ill(m)).count();
         }
         let phone = w < PHONE;
         let name_w = machines.iter().map(|m| wide(&m.name)).max().unwrap_or(0).min(if phone { 12 } else { 20 });
@@ -107,7 +116,12 @@ impl Screen {
             let mut x = 4 + name_w;
             match &m.look {
                 _ if !m.problem.is_empty() => {
-                    c.put(y, x, &m.problem, if m.problem == tx("connecting…") { Color::Dim } else { Color::Wait });
+                    let short = phone && m.problem == tx("Paseo is not responding.");
+                    let problem = if short { tx("no response") } else { &m.problem };
+                    c.put(y, x, problem, if m.problem == tx("connecting…") { Color::Dim } else { Color::Wait });
+                }
+                Some(_) if silent(m) => {
+                    c.put(y, x, if phone { tx("no response") } else { tx("Paseo is not responding") }, Color::Wait);
                 }
                 Some(s) if phone => phone_line(c, y, x, s),
                 Some(s) => {
@@ -144,7 +158,12 @@ impl Screen {
             y += 1;
         }
         if machines.len() < view.machines.len() {
-            c.put(y, 2, &tf!("machines not shown: %d", view.machines.len() - machines.len()), Color::Dim);
+            let rest = view.machines.len() - machines.len();
+            if hidden > 0 {
+                c.put(y, 2, &tf!("not shown: %d, problems: %d", rest, hidden), Color::Wait);
+            } else {
+                c.put(y, 2, &tf!("machines not shown: %d", rest), Color::Dim);
+            }
             y += 1;
         }
         y

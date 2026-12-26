@@ -104,20 +104,28 @@ impl Screen {
                 (text, if idle { tx("Idle. Your message will start it again") } else { tx("Does not interrupt its work") }.into())
             }
         };
-        let top = h - text.len() as i32 - 4 - question.len() as i32;
+        let place = ask.agent.at_machine();
+        // Which machine it is must never be cut: without room behind the name, it gets lines of its own.
+        let own = ask.agent.machine.as_ref().filter(|_| wide(title) + wide(&place) + 14 > w);
+        let own = own.map_or(vec![], |name| crate::text::broken(name, (w - 4).max(1) as usize));
+        let place = if own.is_empty() { place } else { String::new() };
+        let top = h - (own.len() + text.len()) as i32 - 4 - question.len() as i32;
         self.zones.clear(); // what is under the question does not react
         for y in top.max(0)..c.grid.h {
             c.grid.clear_row(y);
         }
-        let place = ask.agent.at_machine();
         let room = (w - 6 - wide(title) - wide(&place)).max(8) as usize;
         let title = format!("{title}{}{place}", shorten(&ask.agent.name, room));
         c.parts(top + 1, &heading(&title, color, &hint, w.min(150)));
+        for (i, line) in own.iter().enumerate() {
+            c.put_bold(top + 2 + i as i32, 2, line, color);
+        }
+        let start = top + 2 + own.len() as i32;
         for (i, line) in text.iter().enumerate() {
-            c.put(top + 2 + i as i32, 2, line, Color::Plain);
+            c.put(start + i as i32, 2, line, Color::Plain);
         }
         if more > 0 {
-            c.put_right(top + 2 + text.len() as i32, w - 2, &super::below(more - ask.top), Color::Dim);
+            c.put_right(start + text.len() as i32, w - 2, &super::below(more - ask.top), Color::Dim);
         }
         if ask.sure {
             for (i, line) in question.iter().enumerate() {
@@ -189,8 +197,11 @@ impl Screen {
 fn cost_lines(view: &View, w: i32) -> Vec<Parts> {
     let hourly = &view.now.hourly;
     let most = hourly.iter().copied().fold(0.0, f64::max);
-    if w < 80 || most <= 0.0 {
+    if most <= 0.0 {
         return vec![];
+    }
+    if w < 80 {
+        return vec![vec![], heading(tx("COST TODAY"), Color::Head, &money(view.now.today), w)]; // no room for the hours
     }
     let now = clock::local(clock::now() as i64).hour as usize;
     let title = format!("{}  {}", money(view.now.today), tx("by hour"));
@@ -221,7 +232,7 @@ fn help() -> Vec<(&'static str, &'static str)> {
         ("Enter", tx("Open or close the selected row's details")),
         ("Esc", tx("Go back or clear the search")),
         ("/", tx("Search by name, project, machine, activity or tool")),
-        ("s", tx("Sort by name, load or cost")),
+        ("s", tx("Sort by project and name, by load or by cost")),
         (tx("i"), tx("Show all idle agents, or hide older ones")),
         ("o", tx("Overview: who finished while you were away or in the last hour, who may be stuck, today's cost and your limits")),
         ("", ""),
