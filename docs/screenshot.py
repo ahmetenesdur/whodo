@@ -8,6 +8,7 @@ import html, os, re, subprocess, sys, time
 HERE = os.path.dirname(os.path.abspath(__file__))
 SHOTS = {  # file: (columns, lines, light?, language, keys)
     "main": (124, 39, False, "en", ("Down",) * 3),
+    "permission": (124, 31, False, "en", ("a",)),
     "details": (124, 39, False, "en", ("Down",) * 3 + ("Enter",)),
     "overview": (124, 31, False, "en", ("o",)),
     "light": (124, 39, True, "en", ("Down",) * 3),

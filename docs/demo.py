@@ -27,6 +27,7 @@ def agent(number, name, project, group, doing, cpu=0.0, mem=0.3, usd=1.0, quiet=
     history = [max(0.0, v) for v in wave(cpu, cpu * .9, 5 + number)] if cpu else [0.0] * 240
     return dict(id="%07x" % (0xa1b2c3 * (number + 3) % 0xfffffff), full="demo-%d" % number, name=name, project=project, group=group,
                 doing=doing, stuck=stuck, failing=failing, question=question, ended=ago(quiet), jobs=list(jobs), task=task,
+                requests=[dict(id="demo", tool="bash", text=question, complete=True)] if question else [],
                 asked="", model=model, thinking="high", found=True, cpu=cpu, history=history, mem=mem, tools=list(tools),
                 services=[], steps=[(ago(s), tool, detail) for s, tool, detail in reversed(steps)], note=note, quiet=quiet,
                 context=84000 + 9000 * number, usd=usd, today=usd * .8, subs_usd=subs_usd, subagents=list(subagents),
@@ -83,7 +84,8 @@ def snapshot(self):
 def main():
     whodo.Collector.snapshot = snapshot
     whodo.Screen.carry_out = lambda self, ask: self.say(
-        tx("Stopped: " if ask["kind"] == "stop" else "Message sent: ") + ask["agent"]["name"])
+        tx({"stop": "Stopped: ", "message": "Message sent: "}.get(ask["kind"]) or ("Allowed: " if ask["allow"] else "Denied: "))
+        + ask["agent"]["name"])
     whodo.notify = lambda text: None
     whodo.load_state = lambda: dict(sort=0, idle=False, alerts=False, last=time.time() - 2400, lang="")
     whodo.save_state = lambda kept: None

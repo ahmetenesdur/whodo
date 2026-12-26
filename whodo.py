@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Live terminal screen of Paseo/omp agents: who does what, on which resources.
 
-It only watches, except for the two things its user confirms by hand: messaging and stopping an agent.
+It only watches, except for what its user confirms by hand: messaging or stopping an agent, and answering its
+permission requests.
 
 whodo                 open the screen (q quits, ? explains it); prints a plain list when piped
 whodo --json          machine-readable snapshot, always in English
@@ -20,7 +21,7 @@ NO_COLOR=1 turns colors off.
 import collections, configparser, ctypes, curses, datetime, glob, json, locale, os, re, select, shutil, sqlite3, subprocess, sys, termios, textwrap, threading, time, unicodedata
 from concurrent.futures import ThreadPoolExecutor
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 HOME = os.path.expanduser("~")
 DB = HOME + "/.omp/run/daemon/daemon.db"
 
@@ -49,6 +50,23 @@ TURKISH = {
     "highest %s at %02d:00": "en çok %s, saat %02d:00",
     "highest %.0f%% in the last %s": "en yüksek %%%.0f, son %s",
     "y": "e",
+    "n": "h",
+    "allow or deny": "izin ver / reddet",
+    "PERMISSION: ": "İZİN: ",
+    "Allow this?": "İzin veriyor musun?",
+    "yes, allow": "evet, izin ver",
+    "no, deny": "hayır, reddet",
+    "decide later": "sonra karar ver",
+    "read the rest first": "önce devamını oku",
+    "Only a part of it is known here, so it cannot be allowed. Decide in Paseo, or deny it.": "Burada yalnızca bir kısmı biliniyor, bu yüzden izin verilemez. Paseo'da karar ver veya reddet.",
+    "Allowed: ": "İzin verildi: ",
+    "Denied: ": "Reddedildi: ",
+    "Nothing decided, the agent keeps waiting": "Karar verilmedi, agent bekliyor",
+    "It does not ask for permission": "İzin istemiyor",
+    "It asks a question, answer it in Paseo": "Soru soruyor, Paseo'dan cevapla",
+    "Could not answer %s. If it still asks, press a to try again": "Cevap iletilemedi: %s. Hâlâ soruyorsa a ile yeniden dene",
+    "Allow or deny what the selected agent asks for. Shows the whole request first.": "Seçili agent'ın istediğine izin ver veya reddet. Önce isteğin tamamını gösterir.",
+    "ASKS FOR": "İSTEDİĞİ",
     "i": "b",
     "Switch to Turkish / Türkçe": "İngilizceye geç / English",
     "Kernel and small jobs": "Çekirdek ve küçük işler",
@@ -708,6 +726,7 @@ class Session(Log):
         self.steps = collections.deque(maxlen=60)
         self.failed = collections.deque(maxlen=5)
         self.running, self.turn_over = {}, False  # tool calls without a result yet
+        self.commands = {}  # the shell commands among them, complete
         self.approvals = set()  # tool calls that wait for the user's permission
         with open(self.path, "rb") as f:
             for line in f:
@@ -744,16 +763,35 @@ class Session(Log):
         if role == "toolResult":
             self.failed.append(bool(msg.get("isError")))
             self.running.pop(msg.get("toolCallId"), None)
+            self.commands.pop(msg.get("toolCallId"), None)
             self.approvals.discard(msg.get("toolCallId"))
             self.turn_over = False
         elif role == "user":
             self.asked, self.turn_over = words_of(msg) or self.asked, False
         elif role == "assistant":
             self.running.clear()
+            calls = [c for c in msg.get("content") or [] if isinstance(c, dict) and c.get("type") == "toolCall"]
+            self.commands = {c.get("id"): str(c["arguments"]["command"]) for c in calls
+                             if isinstance(c.get("arguments"), dict) and c["arguments"].get("command")}
             self.approvals.clear()
             self.turn_over = msg.get("stopReason") in ("stop", "aborted")
             self.context = (msg.get("usage") or {}).get("totalTokens") or self.context
             self.note = words_of(msg) or self.note
+
+
+CUT = re.compile(r"\[…(\d+)ch elided…\]")
+
+
+def uncut(text, commands):
+    """(text, is it complete) of a permission request. omp cuts what it asks after 2000 characters, but its log has
+    the whole command: the one that begins the same and is longer by what the mark says."""
+    mark = CUT.search(text)
+    if not mark:
+        return text, True
+    head, size = text[:mark.start()], lambda t: len(t.encode("utf-16-le", "surrogatepass")) // 2  # as JavaScript counts
+    whole = {c for c in commands if c.startswith(head) and size(c) - size(head) == int(mark[1])}
+    rest = text[mark.end():]
+    return (whole.pop() + rest, True) if head and len(whole) == 1 and not CUT.search(rest) else (text, False)
 
 
 def child_logs(base):
@@ -883,12 +921,15 @@ class Collector:
         return sum(usd for hour, usd in self.ledger.hours.items() if hour >= since)
 
     def questions(self):
-        """agent id -> what it asks the user, in Paseo's words."""
+        """agent id -> what it asks the user, in Paseo's words: a list of dict(id, tool, text), oldest first."""
+        found = collections.defaultdict(list)
         try:
-            return {p["agentId"]: " ".join(re.sub(r"^Command: ", "", str(p.get("description") or p.get("name") or "")).split())
-                    for p in json.loads(run("paseo", "permit", "ls", "--json") or "[]")}
-        except (ValueError, KeyError, TypeError, subprocess.TimeoutExpired):  # the state still shows without the words
-            return {}
+            for p in json.loads(run("paseo", "permit", "ls", "--json") or "[]"):
+                tool = str(p.get("name") or "")
+                found[p["agentId"]].append(dict(id=p["id"], tool=tool, text=re.sub(r"^Command: ", "", str(p.get("description") or tool))))
+        except (ValueError, KeyError, TypeError, AttributeError, subprocess.TimeoutExpired):  # the state still shows without the words
+            pass
+        return found
 
     def snapshot(self):
         listing = self.pool.submit(subprocess.run, ["paseo", "ls", "--json"], stdout=subprocess.PIPE,
@@ -937,10 +978,15 @@ class Collector:
                 usd, day = usd + subs_usd, day + subs_day
             if group == "needs" and questions is None:
                 questions = self.questions()
+            asks = (questions or {}).get(a["id"], [])
+            for ask in asks:
+                ask["text"], ask["complete"] = uncut(ask["text"], s.commands.values() if s else ())
             project, name = title(a["name"], (a.get("labels") or {}).get("project") or os.path.basename(a["cwd"]))
             agents.append(dict(
                 id=a["shortId"], full=a["id"], name=name, project=project, group=group, doing=text, stuck=stuck,
-                question=(questions or {}).get(a["id"], ""), ended=s.when if s else None,
+                question=" ".join(asks[0]["text"].split()) + (" (+%d)" % (len(asks) - 1) if len(asks) > 1 else "") if asks else "",
+                # A question ("OMP ask", "AskUserQuestion") wants more than yes or no.
+                requests=[r for r in asks if not re.search(r"(?i)\bask", r["tool"])], ended=s.when if s else None,
                 failing=a["status"] == "running" and bool(s) and sum(s.failed) >= 3,
                 jobs=jobs(own, procs), task=s.task if s else "", asked=s.asked if s else "",
                 model=a["provider"].split("/")[-1], thinking=a["thinking"], found=bool(pid), cpu=cpu,
@@ -1227,6 +1273,7 @@ HELP = (
     (tx("KEYS"), ""), ("↑ ↓", tx("Select a row (PgUp / PgDn to go faster)")), ("Enter", tx("Open or close the selected row's details")),
     ("Esc", tx("Go back, clear the search")), ("/", tx("Search by name, project, activity or tool")),
     ("s", tx("Sort by name, load or cost")), (tx("i"), tx("Show or hide idle agents")),
+    ("a", tx("Allow or deny what the selected agent asks for. Shows the whole request first.")),
     ("m", tx("Write to the selected agent. Does not interrupt its work; asks before sending.")),
     ("x", tx("Stop the selected agent; asks first. It is not deleted, a message resumes it.")),
     ("o", tx("Overview: who finished and who got stuck since you last looked, meaning the last key you pressed here.")),
@@ -1308,6 +1355,12 @@ def clip(text, room):
     return text + "…"
 
 
+def visible(text):
+    """Text with nothing hidden in it: characters that print nothing or reorder a line are spelled out."""
+    return "".join(c if c.isprintable() or c == "\n" else "\\x%02x" % ord(c) if ord(c) < 256 else "\\u%04x" % ord(c)
+                   for c in text.replace("\r\n", "\n").expandtabs(4))
+
+
 def shorten(name, room):
     """A name cut in the middle: its end, often a number, tells similar ones apart."""
     if cells(name) <= room or room < 12:
@@ -1387,7 +1440,8 @@ class Screen:
         self.detail, self.help, self.scroll, self.more = None, False, 0, False
         self.query, self.typing, self.kept = "", False, load_state()
         self.said, self.said_until, self.said_well = "", 0, True  # what the last key did, shown for a moment
-        self.ask = None  # the message or stop being prepared: kind, agent, text, sure, at
+        self.ask = None  # the message, stop or permission being prepared: kind, agent, text or request, sure, at
+        self.answered = set()  # permission requests answered here
         self.draft = None  # (agent, text) of a message that was given up or failed
         self.problem = ""  # why there is no fresh data
         self.tab = None  # the terminal title last set
@@ -1692,7 +1746,12 @@ class Screen:
         """Hints for what can be done with this row right now."""
         if not a or "group" not in a:
             return []
-        return [("m", tx("message"))] + ([("x", tx("stop"))] if a["group"] != "idle" else [])
+        return ([("a", tx("allow or deny"))] if self.requests(a) else []) + [("m", tx("message"))] + (
+            [("x", tx("stop"))] if a["group"] != "idle" else [])
+
+    def requests(self, a):
+        """The permission requests of an agent that were not answered here yet."""
+        return [r for r in a["requests"] if r["id"] not in self.answered]
 
     def peek(self, a, w):
         """A few lines on the selected row, for the space under a short list."""
@@ -1743,6 +1802,19 @@ class Screen:
         room = max(10, (min(width, self.win.getmaxyx()[1]) - x - 2) * len(value) // max(1, cells(value)))
         return textwrap.wrap(value, room, max_lines=limit, placeholder=" …")
 
+    def whole(self, text):
+        """All of a request, line by line as it was written."""
+        room = max(10, min(self.win.getmaxyx()[1], 150) - 4)
+        return [part for line in visible(text).split("\n")
+                for part in textwrap.wrap(line, room if cells(line) == len(line) else room // 2, drop_whitespace=False) or [""]]
+
+    def request_page(self, ask):
+        """The lines of a permission request that fit on the screen. A complete one can be allowed once its end was shown."""
+        lines, room = self.whole(ask["request"]["text"]), max(1, self.win.getmaxyx()[0] - 8)
+        ask["top"] = max(0, min(ask["top"], len(lines) - room))
+        ask["read"] = ask["read"] or ask["request"]["complete"] and ask["top"] + room >= len(lines)
+        return lines[ask["top"]:ask["top"] + room]
+
     def detail_view(self, a):
         w = min(self.win.getmaxyx()[1], 150)
         agent = "group" in a
@@ -1786,6 +1858,8 @@ class Screen:
             for i, text in enumerate(self.wrapped(17, value, 3)):
                 lines.append([(2, label if i == 0 else "", BAD if label == tx("Warning") else DIM, 0), (17, text, 0, 0)])
         if agent:
+            for request in self.requests(a):
+                lines += head(tx("ASKS FOR"), request["tool"]) + [[(2, text, 0, 0)] for text in self.whole(request["text"])]
             for label, value, limit in ((tx("TASK"), a["task"], 4), (tx("LATEST MESSAGE TO IT"), a["asked"] if a["asked"] != a["task"] else "", 3),
                                         (tx("LAST SAID"), a["note"], 5)):
                 if value:
@@ -1836,26 +1910,35 @@ class Screen:
         self.page(lines, ("Esc", tx("back")))
 
     def ask_view(self):
-        """The message or stop being prepared, over the bottom of the screen."""
+        """The message, stop or permission being prepared, over the bottom of the screen."""
         h, w = self.win.getmaxyx()
         ask, a = self.ask, self.ask["agent"]
-        stop = ask["kind"] == "stop"
+        stop, permit = ask["kind"] == "stop", ask["kind"] == "permit"
         if stop:
-            text = [tx("Its current work is cut off. The agent is not deleted; a message resumes it.")]
+            text, hint = [tx("Its current work is cut off. The agent is not deleted; a message resumes it.")], ""
+        elif permit:
+            text, hint = self.request_page(ask), ask["request"]["tool"] + ask["place"]
         else:
             text = self.wrapped(2, ask["text"] + ("" if ask["sure"] else "▏"), 100)[-max(1, h - 8):] or ["▏"]
-        hint = "" if stop else tx("Idle, your message starts it again") if a["group"] == "idle" else tx("Does not interrupt its work")
+            hint = tx("Idle, your message starts it again") if a["group"] == "idle" else tx("Does not interrupt its work")
         top = h - len(text) - 5
         for y in range(max(0, top), h):
             self.win.move(y, 0)
             self.win.clrtoeol()
-        color = BAD if stop else HEAD
-        for x, part, tint, attr in self.heading((tx("STOP: ") if stop else tx("MESSAGE: ")) + a["name"], color, hint, min(w, 150)):
+        color = BAD if stop else WAIT if permit else HEAD
+        what = tx("STOP: ") if stop else tx("PERMISSION: ") if permit else tx("MESSAGE: ")
+        for x, part, tint, attr in self.heading(what + a["name"], color, hint, min(w, 150)):
             self.put(top + 1, x, part, tint, attr)
         for i, line in enumerate(text):
             self.put(top + 2 + i, 2, line)
         self.said_until = 0
-        if ask["sure"]:
+        if permit:
+            complete = ask["request"]["complete"]
+            self.put(h - 2, 2, tx("Allow this?") if complete else
+                     tx("Only a part of it is known here, so it cannot be allowed. Decide in Paseo, or deny it."), color, curses.A_BOLD)
+            self.footer(*([(tx("y"), tx("yes, allow")) if ask["read"] else ("↓", tx("read the rest first"))] if complete else []),
+                        (tx("n"), tx("no, deny")), ("Esc", tx("decide later")))
+        elif ask["sure"]:
             self.put(h - 2, 2, tx("Stop this agent?") if stop else tx("Send this message?"), color, curses.A_BOLD)
             self.footer((tx("y"), tx("yes, stop") if stop else tx("yes, send")), ("Esc", tx("cancel")))
         else:
@@ -1945,18 +2028,37 @@ class Screen:
             self.say(tx("Select an agent first"), False)
         elif kind == "stop" and row["group"] == "idle":
             self.say(tx("It is not running"), False)
+        elif kind == "permit":
+            waiting = self.requests(row)
+            if waiting:  # the request is fixed here too: the answer can only reach the one on the screen
+                self.ask = dict(kind=kind, agent=row, request=waiting[0], place=" · 1 / %d" % len(waiting) if len(waiting) > 1 else "",
+                                top=0, read=False, sure=True, at=time.monotonic())
+            else:
+                self.say(tx("It asks a question, answer it in Paseo") if row["question"] and not row["requests"]
+                         else tx("It does not ask for permission"), False)
         else:  # the agent is fixed here, whatever the list does meanwhile
             kept = self.draft[1] if self.draft and self.draft[0] == row["full"] else ""
             self.ask = dict(kind=kind, agent=row, text=kept, sure=kind == "stop", at=time.monotonic())
 
     def answer(self, key):
-        """A key while a message or stop is being prepared."""
+        """A key while a message, stop or permission is being prepared."""
         ask = self.ask
         if key == "\x1b":
             if ask["kind"] == "message":
                 self.draft = ask["agent"]["full"], ask["text"]
             self.ask = None
-            self.say(tx("Cancelled, nothing was sent") if ask["kind"] == "message" else tx("Cancelled, the agent keeps working"))
+            self.say(tx("Cancelled, nothing was sent") if ask["kind"] == "message" else
+                     tx("Nothing decided, the agent keeps waiting") if ask["kind"] == "permit" else tx("Cancelled, the agent keeps working"))
+        elif ask["kind"] == "permit":
+            if key in MOVES or key in SCROLLS:
+                page = max(1, self.win.getmaxyx()[0] - 8)  # a page at most, so that no part is jumped over
+                ask["top"] += max(-page, min(page, MOVES[key] if key in MOVES else SCROLLS[key]))
+            elif time.monotonic() - ask["at"] > 0.5 and (key in (tx("n"), tx("n").upper()) or
+                                                         ask["read"] and key in (tx("y"), tx("y").upper())):
+                self.ask, ask["allow"] = None, key in (tx("y"), tx("y").upper())
+                self.answered.add(ask["request"]["id"])  # not asked again while Paseo still lists it
+                self.say(tx("Sending…"))
+                threading.Thread(target=self.carry_out, args=(ask,), daemon=True).start()
         elif ask["sure"]:
             # Keys right after the question are the rest of a paste, not an answer.
             if key in (tx("y"), tx("y").upper()) and time.monotonic() - ask["at"] > 0.5:
@@ -1993,6 +2095,7 @@ class Screen:
         agent = ask["agent"]
         # steer joins a running turn; Paseo's default would cut it off.
         cmd = (["paseo", "stop", agent["full"]] if ask["kind"] == "stop" else
+               ["paseo", "permit", "allow" if ask["allow"] else "deny", agent["full"], ask["request"]["id"]] if ask["kind"] == "permit" else
                ["paseo", "send", "--no-wait", "--behavior", "steer", "--prompt=" + ask["text"].strip(), agent["full"]])
         try:
             done = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
@@ -2000,7 +2103,12 @@ class Screen:
         except (OSError, subprocess.TimeoutExpired):
             done = False
         # A failure stays until the next key, so it cannot go unseen.
-        if ask["kind"] == "stop":
+        if ask["kind"] == "permit":
+            if not done:
+                self.answered.discard(ask["request"]["id"])
+            self.say((tx("Allowed: ") if ask["allow"] else tx("Denied: ")) + agent["name"] if done else
+                     tx("Could not answer %s. If it still asks, press a to try again") % agent["name"], done, 4 if done else 1e9)
+        elif ask["kind"] == "stop":
             self.say(tx("Stopped: ") + agent["name"] if done else
                      tx("Could not stop %s. It may still be running, press x to try again") % agent["name"], done, 4 if done else 1e9)
         else:
@@ -2058,8 +2166,8 @@ class Screen:
             self.say(tx("Notifications on: you will hear when an agent needs you") if self.kept["alerts"] else tx("Notifications off"))
         elif self.view is None:
             pass
-        elif key in ("m", "M", "x", "X"):
-            self.prepare("message" if key in "mM" else "stop")
+        elif key in ("a", "A", "m", "M", "x", "X"):
+            self.prepare(dict(a="permit", m="message", x="stop")[key.lower()])
         elif key in ("o", "O"):
             self.summary, self.away, self.scroll = self.away or time.time() - 3600, None, 0
         elif key in ("\n", "\r", curses.KEY_ENTER):

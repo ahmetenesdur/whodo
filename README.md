@@ -6,7 +6,8 @@
 
 One calm terminal screen for the agents you run with [Paseo](https://paseo.sh) and [omp](https://omp.sh):
 
-- **Who needs you.** Permission requests, questions and failures come first.
+- **Who needs you.** Permission requests, questions and failures come first. Allow or deny a request on the spot, with the
+  whole command in front of you.
 - **Who is stuck.** An agent that waits for a running job is told apart from one that waits for nothing.
 - **What each one does**, in plain words: "Running tests", "Waiting for its subagents".
 - **What each one uses.** CPU, memory and dollars, including its subagents and the jobs it started. Dollars are an estimate
@@ -49,6 +50,7 @@ git clone https://github.com/ahmetenesdur/whodo && python3 whodo/docs/demo.py
 |---|---|
 | `↑` `↓` | select an agent |
 | `Enter` | its details: task, last words, steps, jobs, cost |
+| `a` | allow or deny what it asks for |
 | `m` | write it a message |
 | `x` | stop it |
 | `o` | overview: what happened since you last looked, and today's cost by hour |
@@ -61,6 +63,10 @@ git clone https://github.com/ahmetenesdur/whodo && python3 whodo/docs/demo.py
 | `q` | quit |
 
 ## Screenshots
+
+`a` shows what an agent asks for, and lets you decide:
+
+![A permission request with the command and the keys to allow or deny it](docs/permission.svg)
 
 `Enter` shows the details of one agent:
 
@@ -75,7 +81,9 @@ Light terminals get [their own colors](docs/light.svg).
 ## What it touches
 
 whodo makes no network connections and has no telemetry. It reads local session logs and process information, and asks the
-`paseo` command for the list of agents. It acts on an agent only when you press `m` or `x` **and** confirm with `y`.
+`paseo` command for the list of agents. It acts on an agent only when you press `a`, `m` or `x` **and** then confirm. A
+permission request that does not fit on the screen cannot be allowed before you have scrolled to its end, and one that omp
+cut short and whodo cannot complete cannot be allowed at all.
 
 ## Scripts
 

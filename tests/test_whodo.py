@@ -79,6 +79,21 @@ class States(Files):
         result["timestamp"] = at(9)
         self.assertEqual(self.state([TASK, said(20), started("a", "read", 15), result])[1], "Thinking")
 
+    def test_a_request_cut_by_omp_is_completed_from_the_log(self):
+        command = "echo 😀; " * 300 + "rm -rf /precious"
+        size = len(command.encode("utf-16-le")) // 2
+        cut = lambda text, more=0: "%s[…%dch elided…]" % (text[:1000], size - len(text[:1000].encode("utf-16-le")) // 2 + more)
+        calls = [dict(type="toolCall", id=i, name="bash", arguments=dict(command=c)) for i, c in (("a", command), ("b", "ls"))]
+        session = whodo.Session(self.write("s.jsonl", [TASK, message("assistant", 9, stopReason="toolUse", content=calls),
+                                                       started("a", "bash", 5, command=command[:80] + "…")]))
+        session.update()
+        known = session.commands.values()
+        self.assertEqual(whodo.uncut(cut(command), known), (command, True))
+        self.assertEqual(whodo.uncut("ls", known), ("ls", True))
+        for unknown in (cut(command, 1), "x" + cut(command), "[…5ch elided…]"):
+            self.assertEqual(whodo.uncut(unknown, known), (unknown, False))
+        self.assertFalse(whodo.uncut(cut(command), list(known) + [command[:-1] + "!"])[1])  # two fit
+
     def test_records_it_does_not_know_are_skipped(self):
         odd = ["[1]", "{half", '"x"', '{"message":{"role":"assistant","content":[{"type":"text","text":null}]}}']
         self.assertEqual(self.state([TASK] + odd + [said(5), started("a", "edit", 4)])[1], "Editing files")
@@ -210,11 +225,12 @@ class Actions(unittest.TestCase):
 
     def setUp(self):
         self.screen = s = whodo.Screen.__new__(whodo.Screen)
-        agents = [dict(id=i, full="full-" + i, name="Agent " + i, project="Shop", group=g, doing="", tools=[], cpu=0, history=[0], usd=0, quiet=0)
+        agents = [dict(id=i, full="full-" + i, name="Agent " + i, project="Shop", group=g, doing="", tools=[], cpu=0, history=[0], usd=0, quiet=0,
+                       question="", requests=[])
                   for i, g in (("a", "working"), ("b", "working"), ("c", "idle"))]
         s.view = s.data = dict(agents=agents, others=[])
         s.detail = s.ask = s.draft = s.summary = s.away = None
-        s.help = s.typing = False
+        s.help, s.typing, s.answered = False, False, set()
         s.query, s.selected, s.moved, s.scroll, s.said_until = "", "b", True, 0, 0
         s.kept, s.wake = dict(sort=0, idle=True, alerts=False, last=time.time(), lang=""), threading.Event()
         s.win = types.SimpleNamespace(getmaxyx=lambda: (40, 120))
@@ -261,6 +277,85 @@ class Actions(unittest.TestCase):
         self.later()
         self.keys("y")
         self.assertEqual(self.sent, [["paseo", "stop", "full-b"]])
+
+    def asks(self, *texts):
+        self.screen.data["agents"][1]["requests"] = [dict(id="req-%d" % i, tool="bash", text=text, complete="elided" not in text) for i, text in enumerate(texts, 1)]
+
+    def test_an_answer_goes_to_the_request_on_the_screen(self):
+        self.asks("touch one", "touch two")
+        self.keys("a")
+        self.assertEqual(self.screen.request_page(self.screen.ask), ["touch one"])
+        self.asks("something else")  # a refresh while the question is open
+        self.later()
+        self.keys("y")
+        self.assertEqual(self.sent, [["paseo", "permit", "allow", "full-b", "req-1"]])
+        self.asks("touch one", "touch two")  # Paseo still lists the first
+        self.keys("a")
+        self.assertEqual(self.screen.request_page(self.screen.ask), ["touch two"])
+        self.later()
+        self.keys("n")
+        self.assertEqual(self.sent[1:], [["paseo", "permit", "deny", "full-b", "req-2"]])
+        self.keys("a")
+        self.assertIsNone(self.screen.ask)
+
+    def test_only_a_clear_yes_allows(self):
+        self.asks("touch one")
+        self.keys("a", "y")  # too fast to have read it
+        self.screen.request_page(self.screen.ask)
+        self.keys("y")
+        self.later()
+        self.keys("\n", " ", "a", "m", "x", "q", "\x1b")
+        self.assertEqual(self.sent, [])
+        self.assertIsNone(self.screen.ask)
+
+    def test_a_long_request_is_read_to_its_end_first(self):
+        self.asks("\n".join("echo %d" % i for i in range(60)) + "\nrm -rf /precious")
+        self.keys("a")
+        self.assertNotIn("rm -rf /precious", self.screen.request_page(self.screen.ask))
+        self.later()
+        self.keys("y")
+        self.assertEqual(self.sent, [])
+        self.keys(whodo.curses.KEY_END)  # goes one page, 32 lines; the last one is number 61
+        self.assertIn("rm -rf /precious", self.screen.request_page(self.screen.ask))
+        self.keys("y")
+        self.assertEqual(len(self.sent), 1)
+
+    def test_a_request_known_in_part_cannot_be_allowed(self):
+        self.asks("echo 1; echo[…4912ch elided…]")
+        self.keys("a")
+        self.screen.request_page(self.screen.ask)
+        self.later()
+        self.keys("y")
+        self.assertEqual(self.sent, [])
+        self.keys("n")
+        self.assertEqual(self.sent, [["paseo", "permit", "deny", "full-b", "req-1"]])
+
+    def test_nothing_hides_in_a_request(self):
+        self.screen.win.getmaxyx = lambda: (40, 60)
+        shown = self.screen.whole("# just a comment\nrm\x1b[8m a\u202eb\u200b\n" + "x" * 200 + "END\n" + "漢" * 100 + "END")
+        self.assertEqual(shown[:2], ["# just a comment", "rm\\x1b[8m a\\u202eb\\u200b"])
+        self.assertTrue(all(whodo.cells(line) <= 56 for line in shown))
+        self.assertEqual("".join(shown[2:]), "x" * 200 + "END" + "漢" * 100 + "END")
+
+    def test_an_answer_that_failed_can_be_repeated(self):
+        self.asks("touch one")
+        self.code = 1
+        self.keys("a")
+        self.screen.request_page(self.screen.ask)
+        self.later()
+        self.keys("y")
+        self.assertFalse(self.screen.said_well)
+        self.keys("a")
+        self.assertEqual(self.screen.ask["request"]["id"], "req-1")
+
+    def test_a_question_cannot_be_allowed(self):
+        listed = [dict(id="1", agentId="b", name="OMP ask", description="Which database?"),
+                  dict(id="2", agentId="b", name="bash", description="Command: a\nb")]
+        with mock.patch.object(whodo, "run", lambda *command: json.dumps(listed)):
+            self.assertEqual(whodo.Collector().questions()["b"][1], dict(id="2", tool="bash", text="a\nb"))
+        self.screen.data["agents"][1]["question"] = "Which database?"
+        self.keys("a")
+        self.assertIsNone(self.screen.ask)
 
     def test_idle_agents_cannot_be_stopped(self):
         self.screen.selected = "c"
