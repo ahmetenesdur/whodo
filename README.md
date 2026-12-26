@@ -13,9 +13,9 @@ One calm terminal screen for the agents you run with [Paseo](https://paseo.sh) a
   at API prices; a subscription is billed differently.
 
 > [!IMPORTANT]
-> whodo works on **macOS** only, with agents that run in **Paseo** on the **omp** provider. Agents of other providers are
-> listed, but without their steps, cost and load. It reads files that Paseo and omp keep for themselves, so an update of
-> either can break parts of it until whodo catches up.
+> whodo works on **macOS** and **Linux**, with agents that run in **Paseo** on the **omp** provider. Agents of other
+> providers are listed, but without their steps, cost and load. It reads files that Paseo and omp keep for themselves, so
+> an update of either can break parts of it until whodo catches up.
 
 ## Install
 
@@ -25,7 +25,8 @@ With [uv](https://docs.astral.sh/uv/):
 uv tool install git+https://github.com/ahmetenesdur/whodo
 ```
 
-Or as a single file. It needs nothing but Python 3.9 or later, which comes with Apple's command line tools:
+Or as a single file. It needs nothing but Python 3.9 or later, which most Linux systems and Apple's command line tools
+bring along:
 
 ```sh
 mkdir -p ~/.local/bin
@@ -33,7 +34,8 @@ curl -fsSL https://raw.githubusercontent.com/ahmetenesdur/whodo/main/whodo.py -o
 chmod +x ~/.local/bin/whodo
 ```
 
-`~/.local/bin` has to be on your `PATH`. Then run `whodo`.
+`~/.local/bin` has to be on your `PATH`. Then run `whodo`, on the computer where the agents run: for a server, connect with
+SSH and start it there.
 
 To look around without any agents, try the demo with made-up ones:
 
@@ -53,7 +55,7 @@ git clone https://github.com/ahmetenesdur/whodo && python3 whodo/docs/demo.py
 | `/` | search |
 | `s` | change the sorting |
 | `i` | show or hide idle agents |
-| `n` | macOS notifications on or off |
+| `n` | notifications on or off; a Linux machine without a desktop rings the terminal's bell instead |
 | `l` | English or Turkish |
 | `?` | every key, and what the words and colors mean |
 | `q` | quit |

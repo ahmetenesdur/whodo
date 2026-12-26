@@ -14,13 +14,13 @@ Files, both optional:
 ~/.local/state/whodo/state.json    what whodo remembers: sorting, language, when you last looked
 XDG_CONFIG_HOME and XDG_STATE_HOME move them.
 
-Language: English or Turkish, from the Mac's settings. The l key switches it; WHODO_LANG=en|tr overrides both.
+Language: English or Turkish, from the system's settings. The l key switches it; WHODO_LANG=en|tr overrides both.
 NO_COLOR=1 turns colors off.
 """
 import collections, configparser, ctypes, curses, datetime, glob, json, locale, os, re, select, shutil, sqlite3, subprocess, sys, termios, textwrap, threading, time, unicodedata
 from concurrent.futures import ThreadPoolExecutor
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 HOME = os.path.expanduser("~")
 DB = HOME + "/.omp/run/daemon/daemon.db"
 
@@ -33,6 +33,7 @@ def base_folder(variable, default):
 
 CONFIG = base_folder("XDG_CONFIG_HOME", "/.config") + "/config.ini"
 STATE = base_folder("XDG_STATE_HOME", "/.local/state") + "/state.json"
+MAC = sys.platform == "darwin"  # otherwise Linux
 EVERY = 3  # seconds between refreshes
 TAIL = 600_000  # bytes at the end of a session that tell what it is doing now
 UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
@@ -50,7 +51,8 @@ TURKISH = {
     "y": "e",
     "i": "b",
     "Switch to Turkish / Türkçe": "İngilizceye geç / English",
-    "macOS kernel and small jobs": "macOS çekirdeği ve küçük işler",
+    "Kernel and small jobs": "Çekirdek ve küçük işler",
+    "Linux kernel": "Linux çekirdeği",
     "%d s": "%d sn",
     "%d min": "%d dk",
     "%d h": "%d saat",
@@ -139,7 +141,7 @@ TURKISH = {
     "Write to the selected agent. Does not interrupt its work; asks before sending.": "Seçili agent'a mesaj yaz. Çalışmasını kesmez; göndermeden önce sorar.",
     "Stop the selected agent; asks first. It is not deleted, a message resumes it.": "Seçili agent'ın işini durdur; önce sorar. Agent silinmez, mesajla devam eder.",
     "Overview: who finished and who got stuck since you last looked, meaning the last key you pressed here.": "Özet: son bakışından beri kim bitirdi, kim takıldı. Bakış, burada bastığın son tuştur.",
-    "Send a Mac notification when an agent needs you (on, off)": "Biri seni beklerse Mac bildirimi gönder (aç, kapat)",
+    "Send a notification when an agent needs you (on, off)": "Biri seni beklerse bildirim gönder (aç, kapat)",
     "Refresh now": "Hemen yenile",
     "One step back; closes the program on the main screen. Agents keep working.": "Bir adım geri; ana ekranda programı kapatır. Agent'lar çalışmaya devam eder.",
     "Close the program from anywhere": "Nerede olursan ol programı kapat",
@@ -160,10 +162,10 @@ TURKISH = {
     "Cost": "Harcama",
     "Since the session began, subagents included. An estimate at API prices; a subscription is billed differently.": "Oturumun başından beri, alt agent'larıyla birlikte. API fiyatıyla yaklaşıktır; abonelikte fatura farklıdır.",
     "Today": "Bugün",
-    "Cost of every omp session on this Mac since midnight, archived and closed ones included": "Bu Mac'teki bütün omp oturumlarının gece yarısından beri harcaması; arşivlediklerin ve kapattıkların dahil",
+    "Cost of every omp session on this computer since midnight, archived and closed ones included": "Bu bilgisayardaki bütün omp oturumlarının gece yarısından beri harcaması; arşivlediklerin ve kapattıkların dahil",
     "macOS makes new files searchable. Grows when agents write many files, and ends by itself.": "macOS yeni dosyaları aranabilir yapıyor. Agent'lar çok dosya yazınca artar, kendiliğinden biter.",
     "The system's own work.": "Sistemin kendi işleri.",
-    "Everything too small to list alone. The macOS kernel has no line of its own below.": "Tek tek küçük olan her şeyin toplamı. macOS çekirdeği aşağıda ayrıca görünmez.",
+    "Everything too small to list alone, and the system kernel's own work.": "Tek tek küçük olan her şey ve sistem çekirdeğinin kendi işi.",
     "omp sessions opened in a terminal, outside Paseo.": "Paseo dışında, terminalde açılmış omp oturumları.",
     "The paseo command was not found. Install Paseo, then press r to try again.": "paseo komutu bulunamadı. Paseo'yu kur, sonra r ile yeniden dene.",
     "Paseo does not answer. Is it running? Trying again by itself.": "Paseo yanıt vermiyor. Paseo açık mı? Kendiliğinden yeniden deneniyor.",
@@ -285,7 +287,7 @@ TURKISH = {
 
 
 def language():
-    """WHODO_LANG, else the choice made with the l key, else the Mac's first language."""
+    """WHODO_LANG, else the choice made with the l key, else the system's language."""
     if "--json" in sys.argv[1:]:  # scripts need words that do not change with the user
         return "en"
     chosen = os.environ.get("WHODO_LANG", "")
@@ -295,6 +297,8 @@ def language():
                 chosen = json.load(f).get("lang") or ""
         except (OSError, ValueError, AttributeError):
             pass
+    if not chosen and not MAC:
+        chosen = os.environ.get("LC_ALL") or os.environ.get("LC_MESSAGES") or os.environ.get("LANG") or "en"
     if not chosen:
         asked = subprocess.run(["/usr/bin/defaults", "read", "-g", "AppleLanguages"], stdout=subprocess.PIPE,
                                stderr=subprocess.DEVNULL).stdout.decode("utf-8", "replace")
@@ -311,7 +315,16 @@ def tx(text):
 
 
 def separators():
-    """(decimal, thousands) from the Mac's region settings, as in the user's other apps."""
+    """(decimal, thousands) from the system's region settings, as in the user's other apps."""
+    if not MAC:
+        try:
+            locale.setlocale(locale.LC_NUMERIC, "")
+        except locale.Error:  # a language that is not installed here
+            return ".", ","
+        here = locale.localeconv()
+        locale.setlocale(locale.LC_NUMERIC, "C")
+        mark = here["thousands_sep"] or ("," if here["decimal_point"] == "." else " ")
+        return here["decimal_point"], " " if mark.isspace() else mark
     try:
         cf = ctypes.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
         cf.CFLocaleCopyCurrent.restype = cf.CFLocaleGetValue.restype = ctypes.c_void_p
@@ -331,7 +344,7 @@ DECIMAL, THOUSANDS = separators()
 
 
 def localized(number):
-    """'1,818.50' the way this Mac writes numbers."""
+    """'1,818.50' the way this computer writes numbers."""
     return number.translate({ord("."): DECIMAL, ord(","): THOUSANDS})
 
 
@@ -423,7 +436,20 @@ def run(*cmd):
                           timeout=40).stdout.decode("utf-8", "replace")
 
 
-def processes(known=()):
+def plain_args(args):
+    """A command line with every way to start omp written as 'omp'; Linux often runs it as 'bun /usr/local/bin/omp'."""
+    return re.sub(r"^(\S*/)?(bun(\.exe)? )?(\S*/)?(omp|(?<=/)pi-coding-agent/dist/cli\.js)(?= |$)", "omp", args)
+
+
+# What only the operating system knows. Both halves define the same functions:
+#   processes(known)   ({pid: ppid, cpu, spent, age, reaped, mem, args}, {pid: its children})
+#   cpu_ticks()        whole-machine counters since boot: user, system, idle, nice
+#   open_files(pids)   (pid, path) pairs
+#   agent_ids(pids)    {Paseo agent id: pid}, where the system lets us look
+#   memory_free()      percent, or None
+#   notify(text)
+
+def processes_mac(known=()):
     """`known`: PIDs of the last round. Their finished children are counted before ps looks, so that a child
     ending in between is missed for one round instead of counted twice."""
     seen = {p: usage(p) for p in known}
@@ -434,8 +460,33 @@ def processes(known=()):
             pid, ppid = int(p[0]), int(p[1])
             reaped, memory = seen[pid] if pid in seen else usage(pid)
             procs[pid] = dict(ppid=ppid, cpu=float(p[2]), spent=clock(p[3]), age=clock(p[4]), reaped=reaped,
-                              mem=memory or int(p[5]) / 1048576, args=p[6])
+                              mem=memory or int(p[5]) / 1048576, args=plain_args(p[6]))
             kids[ppid].append(pid)
+    return procs, kids
+
+
+def processes_linux(known=()):
+    procs, kids = {}, collections.defaultdict(list)
+    tick, page = os.sysconf("SC_CLK_TCK"), os.sysconf("SC_PAGE_SIZE")
+    with open("/proc/uptime") as f:
+        uptime = float(f.read().split()[0])
+    for pid in map(int, filter(str.isdigit, os.listdir("/proc"))):
+        try:
+            with open("/proc/%d/stat" % pid, encoding="utf-8", errors="replace") as f:
+                head, _, rest = f.read().rpartition(")")  # the name before it may hold anything
+            with open("/proc/%d/statm" % pid) as f:
+                _, resident, shared = map(int, f.read().split()[:3])
+            with open("/proc/%d/cmdline" % pid, encoding="utf-8", errors="replace") as f:
+                args = " ".join(f.read().replace("\0", " ").split())
+        except (OSError, ValueError):  # ended while looking, or hidden from this user
+            continue
+        v = rest.split()  # proc(5) counts fields from 1; v[0] is its field 3
+        ppid, spent, reaped = int(v[1]), (int(v[11]) + int(v[12])) / tick, (int(v[13]) + int(v[14])) / tick
+        age = max(0.01, uptime - int(v[19]) / tick)
+        args = args or "[%s]%s" % (head.partition("(")[2], " <defunct>" if v[0] == "Z" else "")
+        procs[pid] = dict(ppid=ppid, cpu=100 * spent / age, spent=spent, age=age, reaped=reaped,
+                          mem=(resident - shared) * page / 2**30, args=plain_args(args))
+        kids[ppid].append(pid)
     return procs, kids
 
 
@@ -448,12 +499,13 @@ def clock(text):
     return total + int(days or 0) * 86400
 
 
-libc = ctypes.CDLL(None)
-libc.mach_host_self.restype = ctypes.c_uint
-HOST = libc.mach_host_self()
-timebase = (ctypes.c_uint * 2)()
-libc.mach_timebase_info(timebase)
-SECONDS = timebase[0] / timebase[1] / 1e9  # per mach time unit
+if MAC:
+    libc = ctypes.CDLL(None)
+    libc.mach_host_self.restype = ctypes.c_uint
+    HOST = libc.mach_host_self()
+    timebase = (ctypes.c_uint * 2)()
+    libc.mach_timebase_info(timebase)
+    SECONDS = timebase[0] / timebase[1] / 1e9  # per mach time unit
 
 
 def usage(pid):
@@ -465,11 +517,83 @@ def usage(pid):
     return (info[12] + info[13]) * SECONDS, info[9] / 2**30
 
 
-def cpu_ticks():
-    """Whole-machine counters since boot: user, system, idle, nice."""
+def cpu_ticks_mac():
     ticks, count = (ctypes.c_uint * 4)(), ctypes.c_uint(4)
     libc.host_statistics(ctypes.c_uint(HOST), 3, ticks, ctypes.byref(count))  # 3 = HOST_CPU_LOAD_INFO
     return list(ticks)
+
+
+def cpu_ticks_linux():
+    with open("/proc/stat") as f:
+        user, nice, system, idle, iowait, irq, softirq = map(int, f.readline().split()[1:8])
+    return [user, system + irq + softirq, idle + iowait, nice]
+
+
+def open_files_mac(pids):
+    pid = None
+    for line in run("/usr/sbin/lsof", "-nP", "-Fpn", "-p", ",".join(map(str, pids))).splitlines():
+        if line[0] == "p":
+            pid = int(line[1:])
+        elif line[0] == "n":
+            yield pid, line[1:]
+
+
+def open_files_linux(pids):
+    for pid in pids:
+        for link in glob.glob("/proc/%d/fd/*" % pid):
+            try:
+                yield pid, os.readlink(link)
+            except OSError:  # closed while looking
+                pass
+
+
+def agent_ids_linux(pids):
+    """An idle omp may have no session file open, but it carries the id Paseo started it with. What it starts
+    inherits the id, so the first of `pids` with an id counts: callers pass the oldest first."""
+    found = {}
+    for pid in pids:
+        try:
+            with open("/proc/%d/environ" % pid, "rb") as f:
+                m = re.search(rb"(?:^|\0)PASEO_AGENT_ID=([^\0]+)", f.read())
+        except OSError:
+            continue
+        if m:
+            found.setdefault(m[1].decode("utf-8", "replace"), pid)
+    return found
+
+
+def memory_free_mac():
+    free = re.search(r"(\d+)%", run("/usr/bin/memory_pressure", "-Q"))
+    return int(free.group(1)) if free else None
+
+
+def memory_free_linux():
+    with open("/proc/meminfo") as f:
+        kb = {line.split(":")[0]: int(line.split()[1]) for line in f}
+    return round(100 * kb["MemAvailable"] / kb["MemTotal"])
+
+
+def notify_mac(text):
+    # Not waited for, so a stuck notification cannot hold up the screen.
+    subprocess.Popen(["osascript", "-e", "on run a", "-e", "display notification (item 1 of a) with title (item 2 of a)",
+                      "-e", "end run", text, tx("My agents")],
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def notify_linux(text):
+    if shutil.which("notify-send") and (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+        subprocess.Popen(["notify-send", "--app-name=whodo", "--", text],
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    else:  # a server: the bell reaches the terminal on the user's side
+        os.write(1, b"\a")
+
+
+processes = processes_mac if MAC else processes_linux
+cpu_ticks = cpu_ticks_mac if MAC else cpu_ticks_linux
+open_files = open_files_mac if MAC else open_files_linux
+agent_ids = (lambda pids: {}) if MAC else agent_ids_linux
+memory_free = memory_free_mac if MAC else memory_free_linux
+notify = notify_mac if MAC else notify_linux
 
 
 def tree(pid, kids):
@@ -482,15 +606,13 @@ def tree(pid, kids):
 
 
 def session_pids(pids):
-    """omp keeps its session lock/log open, so open files tie a PID to a session."""
-    found, pid = {}, None
+    """{session or agent id: pid}. omp keeps its session lock/log open, so open files tie a PID to a session."""
     if not pids:
-        return found
-    for line in run("/usr/sbin/lsof", "-nP", "-Fpn", "-p", ",".join(map(str, pids))).splitlines():
-        if line[0] == "p":
-            pid = int(line[1:])
-        elif line[0] == "n" and ("/session-owners/" in line or "/agent/sessions/" in line):
-            m = UUID.findall(line)
+        return {}
+    found = agent_ids(pids)
+    for pid, path in open_files(pids):
+        if "/session-owners/" in path or "/agent/sessions/" in path:
+            m = UUID.findall(path)
             if m:
                 found.setdefault(m[0], pid)
     return found
@@ -708,13 +830,15 @@ class Collector:
             if extra < 0 and shown[p]:
                 self.owed[p] = min(-extra, shown[p])
             v["cpu"] = 100 * (v["spent"] - old["spent"] + max(0, extra)) / (now - before[0])
-        spent = [(a - b) % 2**32 for a, b in zip(ticks, before[1])]
+        spent = [(a - b) % 2**32 for a, b in zip(ticks, before[1])]  # the Mac's counters start over at 2**32
+        spent = [s if s < 2**31 else 0 for s in spent]  # Linux's idle time can step back a little
         return 100 * (1 - spent[2] / max(1, sum(spent)))
 
     def owner_pids(self, procs):
-        omp = {p for p, v in procs.items() if v["args"].startswith("omp")}
+        omp = {p for p, v in procs.items() if re.match(r"omp(?! __omp)\b", v["args"])}
         if omp - self.known or time.monotonic() - self.owners_at > 30:
-            self.owners, self.known, self.owners_at = session_pids(omp), omp, time.monotonic()
+            oldest_first = sorted(omp, key=lambda p: -procs[p]["age"])
+            self.owners, self.known, self.owners_at = session_pids(oldest_first), omp, time.monotonic()
         return self.owners
 
     def agent_meta(self, agent_id):
@@ -745,7 +869,7 @@ class Collector:
                 sum(usd for c in logs for hour, usd in c.hours.items() if hour >= since))
 
     def spent_by_all(self, midnight, since):
-        """Dollars of every omp session on this Mac since that UTC hour; once a minute it also reads the unlisted ones."""
+        """Dollars of every omp session on this computer since that UTC hour; once a minute it also reads the unlisted ones."""
         if self.scanned is None or time.monotonic() - self.scanned > 60:
             self.scanned = time.monotonic()
             for folder in glob.glob(HOME + "/.omp/agent/sessions/*/"):
@@ -769,7 +893,7 @@ class Collector:
     def snapshot(self):
         listing = self.pool.submit(subprocess.run, ["paseo", "ls", "--json"], stdout=subprocess.PIPE,
                                    stderr=subprocess.DEVNULL, timeout=40)
-        memory = self.pool.submit(run, "/usr/bin/memory_pressure", "-Q")
+        memory = self.pool.submit(memory_free)
         procs, kids = processes(self.before[2] if self.before else ())
         total = self.measure(procs)
         owners, units = self.owner_pids(procs), services()
@@ -784,7 +908,7 @@ class Collector:
                 continue
             meta = self.agent_meta(a["id"])
             sid = (meta.get("runtimeInfo") or {}).get("sessionId")
-            pid = owners.get(sid)
+            pid = owners.get(a["id"]) or owners.get(sid)
             started = [p for p in tree(pid, kids) if p in procs] if pid else []
             svc = [(l, p) for l, p, o in units if p in procs and sid and o and sid in o]
             own = list(dict.fromkeys(started + [c for _, p in svc for c in tree(p, kids) if c in procs]))
@@ -833,15 +957,14 @@ class Collector:
         small = total - sum(a["cpu"] for a in agents) - sum(share[n] for n in big)
         others = [self.other(n, share[n], rest[n], procs) for n in big]
         if small >= 1:
-            others.append(self.other(tx("macOS kernel and small jobs"), small,
+            others.append(self.other(tx("Kernel and small jobs"), small,
                                      [p for n in rest if n not in big for p in rest[n]], procs))
-        free = re.search(r"(\d+)%", memory.result())
         self.history["total"].append(total)
         return dict(time=time.strftime("%H:%M:%S"), cpu=total, history=list(self.history["total"]),
                     today=self.spent_by_all(midnight.timestamp(), today) if self.costed > 1 else None,
                     hourly=[self.ledger.hours[(midnight + datetime.timedelta(hours=i)).strftime("%Y-%m-%dT%H")]
                             for i in range(24)] if self.costed > 1 else [],
-                    mem_free=int(free.group(1)) if free else None, disk_free=shutil.disk_usage(HOME).free / 1e9,
+                    mem_free=memory.result(), disk_free=shutil.disk_usage(HOME).free / 1e9,
                     agents=agents, others=others)
 
     def other(self, name, cpu, pids, procs):
@@ -898,7 +1021,7 @@ def fold(text):
 
 def helper(args):
     """True for processes that only carry others: shells, waits, omp's own workers, interpreters with nothing to run."""
-    return bool(re.match(r"omp\b|\S*/omp __omp|(\S*/)?((ba|z)?sh|sleep|tail|tee|lockf|caffeinate|uv|npm|pnpm)(\s|$)|-zsh|"
+    return bool(re.match(r"omp\b|(\S*/)?((ba|z)?sh|sleep|tail|tee|lockf|flock|caffeinate|uv|npm|pnpm)(\s|$)|-\w*sh\b|\[.*\] <defunct>|"
                          r"\S*esbuild|npm exec|\S*[Pp]ython[\d.]*(\s*$|.*/runner-\w+\.py)|\S*python\S* -c from multiprocessing", args))
 
 
@@ -934,7 +1057,7 @@ def queued(own, procs, kids):
     """(name, seconds) of a configured wait while nothing but shells runs under it; else None."""
     turns = [p for p in own if rule_for("wait", procs[p]["args"])]
     below = [c for p in turns for c in tree(p, kids) if c in procs]
-    if turns and all(re.match(r"(\S*/)?(bash|sh|sleep|lockf|flock|grep|ps)\b|\S*/omp __omp", procs[c]["args"]) for c in below):
+    if turns and all(re.match(r"(\S*/)?(bash|sh|sleep|lockf|flock|grep|ps)\b|omp __omp", procs[c]["args"]) for c in below):
         oldest = max(turns, key=lambda p: procs[p]["age"])
         return rule_for("wait", procs[oldest]["args"])["name"], procs[oldest]["age"]
     return None
@@ -1055,11 +1178,13 @@ def other_name(v, procs):
         return tx("iPhone simulator")
     if "qemu-system" in v["args"]:
         return tx("Android emulator")
-    base = os.path.basename(v["args"].split()[0])
+    base = os.path.basename(v["args"].split()[0]).strip("():")  # '(name)' has just ended; 'nginx: worker'
     if base.startswith(("mds", "mdworker")):
         return tx("macOS file indexing (Spotlight)")
-    if v["args"].startswith(("/System/", "/usr/")):
+    if MAC and v["args"].startswith(("/System/", "/usr/")):
         return "macOS"
+    if base.startswith("["):
+        return tx("Linux kernel")
     return {"omp": tx("omp (other sessions)"), "node": tx("Node jobs without an owner")}.get(base, base)
 
 
@@ -1105,7 +1230,7 @@ HELP = (
     ("m", tx("Write to the selected agent. Does not interrupt its work; asks before sending.")),
     ("x", tx("Stop the selected agent; asks first. It is not deleted, a message resumes it.")),
     ("o", tx("Overview: who finished and who got stuck since you last looked, meaning the last key you pressed here.")),
-    ("n", tx("Send a Mac notification when an agent needs you (on, off)")), ("l", tx("Switch to Turkish / Türkçe")), ("r", tx("Refresh now")),
+    ("n", tx("Send a notification when an agent needs you (on, off)")), ("l", tx("Switch to Turkish / Türkçe")), ("r", tx("Refresh now")),
     ("q", tx("One step back; closes the program on the main screen. Agents keep working.")),
     ("Ctrl+C", tx("Close the program from anywhere")), ("", ""),
     (tx("GROUPS"), ""), (tx("Needs you"), tx("Asks for permission, has a question, or failed and stopped. Look here first.")),
@@ -1115,12 +1240,12 @@ HELP = (
     (tx("COLUMNS"), ""), (tx("Load"), tx("Share of the whole processor. All rows add up to the CPU figure at the top. The small graph is the last half minute.")),
     (tx("Memory"), tx("RAM in use")),
     (tx("Cost"), tx("Since the session began, subagents included. An estimate at API prices; a subscription is billed differently.")),
-    (tx("Today"), tx("Cost of every omp session on this Mac since midnight, archived and closed ones included")),
+    (tx("Today"), tx("Cost of every omp session on this computer since midnight, archived and closed ones included")),
 )
 ABOUT = {
     tx("macOS file indexing (Spotlight)"): tx("macOS makes new files searchable. Grows when agents write many files, and ends by itself."),
     "macOS": tx("The system's own work."),
-    tx("macOS kernel and small jobs"): tx("Everything too small to list alone. The macOS kernel has no line of its own below."),
+    tx("Kernel and small jobs"): tx("Everything too small to list alone, and the system kernel's own work."),
     tx("omp (other sessions)"): tx("omp sessions opened in a terminal, outside Paseo."),
 }
 
@@ -1222,13 +1347,6 @@ def light_background():
         return None
     red, green, blue = (int(part, 16) / (16 ** len(part) - 1) for part in rgb.groups())
     return 0.299 * red + 0.587 * green + 0.114 * blue > 0.5
-
-
-def notify(text):
-    # Not waited for, so a stuck notification cannot hold up the screen.
-    subprocess.Popen(["osascript", "-e", "on run a", "-e", "display notification (item 1 of a) with title (item 2 of a)",
-                      "-e", "end run", text, tx("My agents")],
-                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 def about(name):

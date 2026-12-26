@@ -10,10 +10,11 @@ permissions:
 
 jobs:
   test:
-    runs-on: macos-latest
+    runs-on: ${{ matrix.system }}
     strategy:
       fail-fast: false
       matrix:
+        system: [macos-latest, ubuntu-latest]
         python: [/usr/bin/python3, python3]
     steps:
       - uses: actions/checkout@v5

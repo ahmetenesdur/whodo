@@ -1,5 +1,5 @@
 """What whodo tells its user must be true: states, costs, load, and who a message goes to."""
-import ast, datetime, json, os, re, sys, tempfile, threading, time, types, unittest
+import ast, datetime, json, os, re, subprocess, sys, tempfile, threading, time, types, unittest
 from unittest import mock
 
 FOLDER = tempfile.mkdtemp()
@@ -149,6 +149,60 @@ class Load(unittest.TestCase):
 
     def test_time_collected_a_round_late(self):
         self.assertEqual(self.rounds({1: (0, 0, 0), 2: (1, 60, 0)}, {1: (0, 0, 0)}, {1: (0, 0, 60)})[1:], [{1: 0}, {1: 0}])
+
+
+class System(unittest.TestCase):
+    """Against the real system the tests run on."""
+
+    def start(self, command, **options):
+        child = subprocess.Popen(command, **options)
+        self.addCleanup(child.wait)
+        self.addCleanup(child.kill)
+        return child
+
+    def test_a_process_and_what_it_leaves_to_its_parent(self):
+        reaped = lambda: whodo.processes()[0][os.getpid()]["reaped"]
+        before = reaped()
+        child = self.start([sys.executable, "-c", "import time\nwhile time.process_time() < .6: pass\nprint(1, flush=True)\ntime.sleep(60)"],
+                           stdout=subprocess.PIPE)
+        self.addCleanup(child.stdout.close)
+        child.stdout.readline()
+        procs, kids = whodo.processes()
+        seen = procs[child.pid]
+        self.assertEqual(seen["ppid"], os.getpid())
+        self.assertIn(child.pid, kids[os.getpid()])
+        self.assertAlmostEqual(seen["spent"], .6, delta=.2)
+        self.assertTrue(.001 < seen["mem"] < 1 and 0 <= seen["age"] < 60, seen)
+        self.assertIn("process_time", seen["args"])
+        child.kill()
+        child.wait()
+        self.assertAlmostEqual(reaped() - before, .6, delta=.3)
+
+    def test_the_machine(self):
+        first = whodo.cpu_ticks()
+        time.sleep(.3)
+        self.assertGreater(sum(whodo.cpu_ticks()), sum(first))
+        self.assertTrue(0 < whodo.memory_free() <= 100)
+
+    @unittest.skipIf(whodo.MAC, "macOS does not show it")
+    def test_an_idle_omp_is_found_by_its_agent_id(self):
+        first = self.start(["omp", "60"], executable="/bin/sleep", env=dict(PASEO_AGENT_ID="agent-1"))
+        time.sleep(.1)
+        self.start(["omp", "61"], executable="/bin/sleep", env=dict(PASEO_AGENT_ID="agent-1"))
+        self.assertEqual(whodo.Collector().owner_pids(whodo.processes()[0])["agent-1"], first.pid)
+
+    @unittest.skipIf(whodo.MAC, "ps does it")
+    def test_an_ended_process_is_not_a_job(self):
+        child = self.start(["/bin/true"])
+        time.sleep(.3)
+        args = whodo.processes()[0][child.pid]["args"]
+        self.assertEqual((args, whodo.helper(args)), ("[true] <defunct>", True))
+
+    def test_every_way_to_start_omp(self):
+        for args, expected in (("omp --mode rpc-ui", "omp --mode rpc-ui"), ("/opt/homebrew/bin/omp", "omp"), ("bun /usr/local/bin/omp -p", "omp -p"),
+                               ("/a/bun.exe /b/@oh-my-pi/pi-coding-agent/dist/cli.js __omp_worker_daemon", "omp __omp_worker_daemon"),
+                               ("bun /home/me/omp.ts", "bun /home/me/omp.ts"), ("cat /usr/local/bin/omp", "cat /usr/local/bin/omp")):
+            self.assertEqual(whodo.plain_args(args), expected)
 
 
 class Actions(unittest.TestCase):
