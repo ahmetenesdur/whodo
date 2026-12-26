@@ -1,0 +1,2064 @@
+#!/usr/bin/env python3
+"""Live terminal screen of Paseo/omp agents: who does what, on which resources.
+
+It only watches, except for the two things its user confirms by hand: messaging and stopping an agent.
+
+whodo                 open the screen (q quits, ? explains it); prints a plain list when piped
+whodo --json          machine-readable snapshot, always in English
+whodo --init-config   write a commented example configuration, unless there is one
+whodo --version       show the version
+whodo --help          show this text
+
+Files, both optional:
+~/.config/whodo/config.ini         yours to edit: names for the jobs of your own projects; never changed by whodo
+~/.local/state/whodo/state.json    what whodo remembers: sorting, language, when you last looked
+XDG_CONFIG_HOME and XDG_STATE_HOME move them.
+
+Language: English or Turkish, from the Mac's settings. The l key switches it; WHODO_LANG=en|tr overrides both.
+NO_COLOR=1 turns colors off.
+"""
+import collections, configparser, ctypes, curses, datetime, glob, json, locale, os, re, select, shutil, sqlite3, subprocess, sys, termios, textwrap, threading, time, unicodedata
+from concurrent.futures import ThreadPoolExecutor
+
+__version__ = "0.1.0"
+HOME = os.path.expanduser("~")
+DB = HOME + "/.omp/run/daemon/daemon.db"
+
+
+def base_folder(variable, default):
+    """whodo's folder under an XDG base directory; the standard says to ignore relative paths."""
+    path = os.environ.get(variable, "")
+    return os.path.join(path if os.path.isabs(path) else HOME + default, "whodo")
+
+
+CONFIG = base_folder("XDG_CONFIG_HOME", "/.config") + "/config.ini"
+STATE = base_folder("XDG_STATE_HOME", "/.local/state") + "/state.json"
+EVERY = 3  # seconds between refreshes
+TAIL = 600_000  # bytes at the end of a session that tell what it is doing now
+UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+CORES = os.cpu_count()
+
+
+# ---------------------------------------------------------------- language
+
+TURKISH = {
+    "My agents": "Agent'larım",
+    "COST TODAY": "BUGÜNKÜ HARCAMA",
+    "by hour": "saat saat",
+    "highest %s at %02d:00": "en çok %s, saat %02d:00",
+    "highest %.0f%% in the last %s": "en yüksek %%%.0f, son %s",
+    "y": "e",
+    "i": "b",
+    "Switch to Turkish / Türkçe": "İngilizceye geç / English",
+    "macOS kernel and small jobs": "macOS çekirdeği ve küçük işler",
+    "%d s": "%d sn",
+    "%d min": "%d dk",
+    "%d h": "%d saat",
+    "%d d": "%d gün",
+    "just now": "az önce",
+    " ago": " önce",
+    "Untitled session": "Adsız oturum",
+    "Android emulator": "Android emülatörü",
+    "Type check": "Kod denetimi",
+    "Tests": "Test",
+    "App server": "Uygulama sunucusu",
+    "iOS build": "iOS derlemesi",
+    "Rust build": "Rust derlemesi",
+    "Trying it on a phone": "Telefonda deniyor",
+    "Running tests": "Test çalıştırıyor",
+    "Building": "Derliyor",
+    "Checking code": "Kodu denetliyor",
+    "Saving its changes": "Değişikliklerini kaydediyor",
+    "Talking to other agents": "Diğer agent'larla konuşuyor",
+    "Preparing files": "Dosya hazırlıyor",
+    "Fetching from the web": "İnternetten veri alıyor",
+    "Working on GitHub": "GitHub'da çalışıyor",
+    "Running a script": "Betik çalıştırıyor",
+    "Reading code and logs": "Kod ve kayıt okuyor",
+    "Running a command": "Komut çalıştırıyor",
+    "Editing files": "Dosya düzenliyor",
+    "Reading code": "Kod okuyor",
+    "Running code": "Kod çalıştırıyor",
+    "Searching the web": "İnternette araştırıyor",
+    "Waiting": "Bekliyor",
+    "Asking you a question": "Sana soru soruyor",
+    "Updating its to-do list": "Yapılacakları güncelliyor",
+    "Using a terminal": "Terminal kullanıyor",
+    "Setting a reminder": "Hatırlatıcı ayarlıyor",
+    "Using a tool: ": "Araç kullanıyor: ",
+    "Working": "Çalışıyor",
+    "Needs your permission": "Senden izin bekliyor",
+    "Failed and stopped": "Hata verdi ve durdu",
+    "Done, a job still runs": "Bitti, arka planda işi sürüyor",
+    "Done, not viewed (%s)": "Bitti, bakılmadı (%s)",
+    "Idle (%s)": "Boşta (%s)",
+    "Status: ": "Durumu: ",
+    "Problem in %s": "%s dosyasında sorun var",
+    "[%s]: sections are called [load.something] or [wait.something]": "[%s]: bölüm adları [load.birsey] ya da [wait.birsey] olmalı",
+    "[%s]: unknown setting '%s'; possible are %s": "[%s]: '%s' diye bir ayar yok; olabilecekler: %s",
+    "[%s]: '%s' is missing": "[%s]: '%s' eksik",
+    "Already there, left as it is: %s": "Zaten var, dokunulmadı: %s",
+    "Written: %s": "Yazıldı: %s",
+    "Could not write %s: %s": "%s yazılamadı: %s",
+    "Checking code for errors": "Kodu hatalara karşı denetliyor",
+    "Building the iOS app": "iOS uygulamasını derliyor",
+    "Waiting for its subagents": "Alt agent'larının işini bekliyor",
+    "Its background job is running": "Arka planda işi sürüyor",
+    "Waiting for its background job": "Arka plandaki işini bekliyor",
+    "Waiting for news (%s)": "Haber bekliyor (%s)",
+    "Turn over, no job left (%s)": "Turunu bitirdi, işi yok (%s)",
+    "No answer from the model (%s)": "Modelden cevap gelmiyor (%s)",
+    "Thinking": "Düşünüyor",
+    "Working, details unreadable": "Çalışıyor, ayrıntısı okunamadı",
+    " (app)": " (uygulama)",
+    "iPhone simulator": "iPhone simülatörü",
+    "macOS file indexing (Spotlight)": "macOS dosya arama dizini (Spotlight)",
+    "omp (other sessions)": "omp (diğer oturumlar)",
+    "Node jobs without an owner": "Sahibi bulunamayan Node işleri",
+    "Failing again and again": "Arka arkaya hata alıyor",
+    "Memory is low": "Bellek azaldı",
+    "The computer may slow down": "Bilgisayar yavaşlayabilir",
+    "Disk space is low": "Diskte yer azaldı",
+    "%.0f GB left": "%.0f GB kaldı",
+    "Loads the computer most, %.0f%%": "Bilgisayarı en çok bu yoruyor, %%%.0f",
+    "Silent for %s, may be stuck": "%s sessiz, takılmış olabilir",
+    "NEEDS YOU": "SENİ BEKLİYOR",
+    "WORKING": "ÇALIŞIYOR",
+    "WAITING": "BEKLİYOR",
+    "IDLE": "BOŞTA",
+    "name": "ad",
+    "load": "yük",
+    "cost": "harcama",
+    "KEYS": "TUŞLAR",
+    "Select a row (PgUp / PgDn to go faster)": "Satır seç (PgUp / PgDn ile hızlı)",
+    "Open or close the selected row's details": "Seçili satırın ayrıntısını aç, kapat",
+    "Go back, clear the search": "Geri dön, aramayı temizle",
+    "Search by name, project, activity or tool": "Ara: ad, proje, yaptığı iş veya araç",
+    "Sort by name, load or cost": "Sırala: ada, yüke, harcamaya göre",
+    "Show or hide idle agents": "Boştakileri göster, gizle",
+    "Write to the selected agent. Does not interrupt its work; asks before sending.": "Seçili agent'a mesaj yaz. Çalışmasını kesmez; göndermeden önce sorar.",
+    "Stop the selected agent; asks first. It is not deleted, a message resumes it.": "Seçili agent'ın işini durdur; önce sorar. Agent silinmez, mesajla devam eder.",
+    "Overview: who finished and who got stuck since you last looked, meaning the last key you pressed here.": "Özet: son bakışından beri kim bitirdi, kim takıldı. Bakış, burada bastığın son tuştur.",
+    "Send a Mac notification when an agent needs you (on, off)": "Biri seni beklerse Mac bildirimi gönder (aç, kapat)",
+    "Refresh now": "Hemen yenile",
+    "One step back; closes the program on the main screen. Agents keep working.": "Bir adım geri; ana ekranda programı kapatır. Agent'lar çalışmaya devam eder.",
+    "Close the program from anywhere": "Nerede olursan ol programı kapat",
+    "GROUPS": "GRUPLAR",
+    "Needs you": "Seni bekliyor",
+    "Asks for permission, has a question, or failed and stopped. Look here first.": "İzin istiyor, soru soruyor veya hata verip durdu. Önce buna bak.",
+    "Doing something right now": "Şu an iş yapıyor",
+    "Has a task but waits for its turn, for news or for another job": "Görevi var; sıra, haber ya da başka bir iş bekliyor",
+    "Idle": "Boşta",
+    "Finished. 'Not viewed': its result was not opened in Paseo yet.": "İşi bitti. 'Bakılmadı': sonucu Paseo'da henüz açılmadı.",
+    "Other load": "Agent dışı",
+    "What else keeps the computer busy. Press Enter to see what is inside.": "Bilgisayarı yoran diğer işler. Enter ile içinde ne olduğunu gör.",
+    "COLUMNS": "SÜTUNLAR",
+    "Load": "Yük",
+    "Share of the whole processor. All rows add up to the CPU figure at the top. The small graph is the last half minute.": "İşlemcinin yüzde kaçını kullandığı. Hepsinin toplamı üstteki İşlemci sayısını verir. Küçük grafik son yarım dakikadır.",
+    "Memory": "Bellek",
+    "RAM in use": "Kullandığı RAM",
+    "Cost": "Harcama",
+    "Since the session began, subagents included. An estimate at API prices; a subscription is billed differently.": "Oturumun başından beri, alt agent'larıyla birlikte. API fiyatıyla yaklaşıktır; abonelikte fatura farklıdır.",
+    "Today": "Bugün",
+    "Cost of every omp session on this Mac since midnight, archived and closed ones included": "Bu Mac'teki bütün omp oturumlarının gece yarısından beri harcaması; arşivlediklerin ve kapattıkların dahil",
+    "macOS makes new files searchable. Grows when agents write many files, and ends by itself.": "macOS yeni dosyaları aranabilir yapıyor. Agent'lar çok dosya yazınca artar, kendiliğinden biter.",
+    "The system's own work.": "Sistemin kendi işleri.",
+    "Everything too small to list alone. The macOS kernel has no line of its own below.": "Tek tek küçük olan her şeyin toplamı. macOS çekirdeği aşağıda ayrıca görünmez.",
+    "omp sessions opened in a terminal, outside Paseo.": "Paseo dışında, terminalde açılmış omp oturumları.",
+    "The paseo command was not found. Install Paseo, then press r to try again.": "paseo komutu bulunamadı. Paseo'yu kur, sonra r ile yeniden dene.",
+    "Paseo does not answer. Is it running? Trying again by itself.": "Paseo yanıt vermiyor. Paseo açık mı? Kendiliğinden yeniden deneniyor.",
+    "%.0f%%": "%%%.0f",
+    "MY AGENTS": "AGENT'LARIM",
+    "! Paseo does not answer, data is from %s": "! Paseo yanıt vermiyor, bilgiler %s kalma",
+    "notifications on": "bildirim açık",
+    "very busy": "çok yoğun",
+    "busy": "yoğun",
+    "calm": "rahat",
+    "CPU": "İşlemci",
+    "%.0f%% %s": "%%%.0f %s",
+    "agents %.0f%%": "agent'lar %%%.0f",
+    "%d%% used": "%%%d dolu",
+    "Today ": "Bugün ",
+    "counting": "hesaplanıyor",
+    "%.0f GB free": "%.0f GB boş",
+    "and %d more": "ve %d uyarı daha",
+    "%d finished": "%d agent bitirdi",
+    "%d may be stuck": "%d takılmış olabilir",
+    "Since you last looked (%s): %s": "Son bakışından beri (%s): %s",
+    "nothing new": "yeni bir şey yok",
+    "Project": "Proje",
+    "Doing": "Ne yapıyor",
+    "▾ Load": "▾ Yük",
+    "▾ Cost": "▾ Harcama",
+    "  %d hidden, i to show": "  %d gizli, b ile göster",
+    "Nothing matches “%s”. Esc clears the search.": "“%s” için sonuç yok. Esc ile temizle.",
+    "No open agents. Start one in Paseo and it shows up here.": "Şu an açık agent yok. Paseo'da bir agent başlatınca burada görünür.",
+    "OTHER LOAD": "AGENT DIŞI YÜKLER",
+    "↓ %d more": "↓ %d satır daha",
+    "↑ more above": "↑ yukarıda devamı var",
+    "Search: %s▏": "Ara: %s▏",
+    "%d / %d agents   Enter done   Esc cancel": "%d / %d agent   Enter tamam   Esc vazgeç",
+    "clear search (%s)": "aramayı temizle (%s)",
+    "details": "ayrıntı",
+    "search": "ara",
+    "quit": "çıkış",
+    "all keys": "tüm tuşlar",
+    "message": "mesaj yaz",
+    "stop": "durdur",
+    "Asks for": "İstediği",
+    "Last said": "Son sözü",
+    "Task": "Görevi",
+    "↓ PgDn, %d more": "↓ PgDn, %d satır daha",
+    "↑ PgUp for more": "↑ PgUp ile yukarı",
+    "last active ": "son hareketi ",
+    "RESOURCES": "KAYNAKLAR",
+    "last %s": "son %s",
+    "Warning": "Uyarı",
+    "Most of its latest attempts failed": "Son denemelerinin çoğu hata verdi",
+    "   process not found, load and memory incomplete": "   süreci bulunamadı, yük ve bellek eksik",
+    "%s   today %s%s": "%s   bugün %s%s",
+    "   subagents' share %s": "   alt agent'ların payı %s",
+    "%s, thinking level %s": "%s, düşünme düzeyi %s",
+    "Context": "Dolu hafıza",
+    "%dk tokens": "%d bin token",
+    "Subagents": "Alt agent",
+    "%d working: %s   %d in total": "%d çalışıyor: %s   toplam %d",
+    "none working, %d in total": "çalışan yok, toplam %d",
+    "Tools": "Araçları",
+    "Open services": "Açık servisi",
+    "Paseo ID": "Paseo no",
+    "TASK": "GÖREVİ",
+    "LATEST MESSAGE TO IT": "SON GELEN MESAJ",
+    "LAST SAID": "SON SÖZÜ",
+    "RUNNING JOBS": "ÇALIŞAN İŞLERİ",
+    "INSIDE": "İÇİNDEKİLER",
+    "time, load, memory": "süre, yük, bellek",
+    "LATEST STEPS": "SON ADIMLARI",
+    "newest first": "en yenisi üstte",
+    "back": "geri",
+    "previous / next": "önceki / sonraki",
+    "OVERVIEW": "ÖZET",
+    "since %s, last %s": "%s sonrası, son %s",
+    "▲ NEEDS YOU": "▲ SENİ BEKLİYOR",
+    "! MAY BE STUCK": "! TAKILMIŞ OLABİLİR",
+    "○ FINISHED": "○ BİTİRENLER",
+    "Left no last words": "Son bir söz bırakmadı",
+    "No agent finished or got stuck in this time.": "Bu sürede biten ya da takılan agent yok.",
+    "Its current work is cut off. The agent is not deleted; a message resumes it.": "Şu anki işi yarıda kalır. Agent silinmez; mesaj yazarsan devam eder.",
+    "Idle, your message starts it again": "Boşta, mesajınla yeniden başlar",
+    "Does not interrupt its work": "Çalışmasını kesmez, araya alır",
+    "STOP: ": "DURDUR: ",
+    "MESSAGE: ": "MESAJ: ",
+    "Stop this agent?": "Durdurulsun mu?",
+    "Send this message?": "Gönderilsin mi?",
+    "yes, stop": "evet, durdur",
+    "yes, send": "evet, gönder",
+    "cancel": "vazgeç",
+    "continue": "devam",
+    "cancel, keep my text": "vazgeç, yazdığım dursun",
+    "▲ %d waiting for you · whodo": "▲ %d seni bekliyor · whodo",
+    "Window too small: %d×%d": "Pencere küçük: %d×%d",
+    "Needs at least 60×10": "En az 60×10 gerekli",
+    "Enlarge it or press q": "Büyüt ya da q ile çık",
+    "Looking at your agents…": "Agent'lara bakılıyor…",
+    "try again": "yeniden dene",
+    "Select an agent first": "Önce bir agent seç",
+    "It is not running": "Zaten çalışmıyor",
+    "Cancelled, nothing was sent": "Vazgeçildi, bir şey gönderilmedi",
+    "Cancelled, the agent keeps working": "Vazgeçildi, agent çalışıyor",
+    "Sending…": "Gönderiliyor…",
+    "Stopping…": "Durduruluyor…",
+    "Stopped: ": "Durduruldu: ",
+    "Could not stop %s. It may still be running, press x to try again": "Durdurulamadı: %s. Hâlâ çalışıyor olabilir, x ile yeniden dene",
+    "Message sent: ": "Mesaj gitti: ",
+    "Message not sent: %s. Your text is kept, press m to try again": "Mesaj gitmedi: %s. Yazdığın duruyor, m ile yeniden dene",
+    "Refreshing": "Yenileniyor",
+    "Notifications on: you will hear when an agent needs you": "Bildirim açık: biri seni beklerse haber veririm",
+    "Notifications off": "Bildirim kapalı",
+    "Sorted by ": "Sıralama: ",
+    "Showing idle agents": "Boştakiler gösteriliyor",
+    "Idle agents hidden": "Boştakiler gizlendi",
+    "URGENT": "ACİL",
+    "Note": "Not",
+    "Could not reach Paseo. Is it running?": "Paseo'ya ulaşılamadı. Paseo açık mı?",
+}
+
+
+def language():
+    """WHODO_LANG, else the choice made with the l key, else the Mac's first language."""
+    if "--json" in sys.argv[1:]:  # scripts need words that do not change with the user
+        return "en"
+    chosen = os.environ.get("WHODO_LANG", "")
+    if not chosen:
+        try:
+            with open(STATE) as f:
+                chosen = json.load(f).get("lang") or ""
+        except (OSError, ValueError, AttributeError):
+            pass
+    if not chosen:
+        asked = subprocess.run(["/usr/bin/defaults", "read", "-g", "AppleLanguages"], stdout=subprocess.PIPE,
+                               stderr=subprocess.DEVNULL).stdout.decode("utf-8", "replace")
+        chosen = (re.findall(r"[a-z]{2,3}\b", asked) or ["en"])[0]
+    return "tr" if chosen.lower().startswith("tr") else "en"
+
+
+LANG = language()
+
+
+def tx(text):
+    """Interface text in the user's language; the English text is the key."""
+    return TURKISH.get(text, text) if LANG == "tr" else text
+
+
+def separators():
+    """(decimal, thousands) from the Mac's region settings, as in the user's other apps."""
+    try:
+        cf = ctypes.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
+        cf.CFLocaleCopyCurrent.restype = cf.CFLocaleGetValue.restype = ctypes.c_void_p
+        cf.CFLocaleGetValue.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+        cf.CFStringGetCString.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_long, ctypes.c_uint32]
+        here, found = cf.CFLocaleCopyCurrent(), []
+        for name in ("kCFLocaleDecimalSeparator", "kCFLocaleGroupingSeparator"):
+            text = ctypes.create_string_buffer(16)
+            cf.CFStringGetCString(cf.CFLocaleGetValue(here, ctypes.c_void_p.in_dll(cf, name)), text, 16, 0x08000100)  # UTF-8
+            found.append(text.value.decode())
+        return found[0] or ".", " " if found[1].isspace() else found[1]
+    except (OSError, ValueError, AttributeError):
+        return ".", ","
+
+
+DECIMAL, THOUSANDS = separators()
+
+
+def localized(number):
+    """'1,818.50' the way this Mac writes numbers."""
+    return number.translate({ord("."): DECIMAL, ord(","): THOUSANDS})
+
+
+# ---------------------------------------------------------------- configuration
+
+EXAMPLE = """\
+# whodo configuration. Everything here is optional; lines starting with # do nothing.
+# It teaches whodo the names of jobs that only your own projects have.
+#
+# match       text to look for in a command line; put several on lines of their own, indented
+# name        what to call it on the screen
+# about       (load only) one sentence for its details page
+# name.tr, about.tr    the same in Turkish
+
+# A job started outside the agents, listed under OTHER LOAD together with everything it starts:
+#
+# [load.nightly-build]
+# match = scripts/nightly-build.sh
+# name = Nightly build
+# about = Builds every package once a day. The load drops once it is done.
+
+# A command that waits for its turn, for example behind a lock. While it runs nothing but shells,
+# its agent is shown as waiting, with this name:
+#
+# [wait.test-turn]
+# match = scripts/take-turn.sh
+#         /flock
+# name = Waiting to run tests
+"""
+KEYS = {"load": ("match", "name", "name.tr", "about", "about.tr"), "wait": ("match", "name", "name.tr")}
+RULES = {"load": [], "wait": []}  # filled from the configuration file
+
+
+class ConfigError(Exception):
+    pass
+
+
+def read_config():
+    """Fill RULES. A mistake stops the program with its place named; a missing file is fine."""
+    parser = configparser.ConfigParser(delimiters=("=",), comment_prefixes=("#",), interpolation=None)
+    parser.optionxform = str
+    try:
+        with open(CONFIG, encoding="utf-8") as f:
+            parser.read_file(f)
+    except FileNotFoundError:
+        return
+    except (configparser.Error, OSError, UnicodeDecodeError) as e:
+        raise ConfigError(str(e))
+    for section in parser.sections():
+        kind, _, label = section.partition(".")
+        if kind not in KEYS or not label:
+            raise ConfigError(tx("[%s]: sections are called [load.something] or [wait.something]") % section)
+        values = {key: value.strip() for key, value in parser[section].items()}
+        for key in values:
+            if key not in KEYS[kind]:
+                raise ConfigError(tx("[%s]: unknown setting '%s'; possible are %s") % (section, key, ", ".join(KEYS[kind])))
+        for key in ("match", "name"):
+            if not values.get(key):
+                raise ConfigError(tx("[%s]: '%s' is missing") % (section, key))
+        local = lambda key: LANG != "en" and values.get("%s.%s" % (key, LANG)) or values.get(key, "")
+        RULES[kind].append(dict(match=[m.strip() for m in values["match"].splitlines() if m.strip()],
+                                name=local("name"), about=local("about")))
+
+
+def rule_for(kind, args):
+    """The first rule of this kind that matches a command line, or None."""
+    return next((r for r in RULES[kind] if any(m in args for m in r["match"])), None)
+
+
+def write_example():
+    try:
+        os.makedirs(os.path.dirname(CONFIG), exist_ok=True)
+        with open(CONFIG, "x", encoding="utf-8") as f:
+            f.write(EXAMPLE)
+    except FileExistsError:
+        print(tx("Already there, left as it is: %s") % CONFIG)
+    except OSError as e:
+        print(tx("Could not write %s: %s") % (CONFIG, e.strerror), file=sys.stderr)
+        return 1
+    else:
+        print(tx("Written: %s") % CONFIG)
+    return 0
+
+
+# ---------------------------------------------------------------- collecting
+
+def run(*cmd):
+    return subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                          timeout=40).stdout.decode("utf-8", "replace")
+
+
+def processes(known=()):
+    """`known`: PIDs of the last round. Their finished children are counted before ps looks, so that a child
+    ending in between is missed for one round instead of counted twice."""
+    seen = {p: usage(p) for p in known}
+    procs, kids = {}, collections.defaultdict(list)
+    for line in run("/bin/ps", "-Awwo", "pid=,ppid=,pcpu=,time=,etime=,rss=,args=").splitlines():
+        p = line.split(None, 6)
+        if len(p) == 7:
+            pid, ppid = int(p[0]), int(p[1])
+            reaped, memory = seen[pid] if pid in seen else usage(pid)
+            procs[pid] = dict(ppid=ppid, cpu=float(p[2]), spent=clock(p[3]), age=clock(p[4]), reaped=reaped,
+                              mem=memory or int(p[5]) / 1048576, args=p[6])
+            kids[ppid].append(pid)
+    return procs, kids
+
+
+def clock(text):
+    """Seconds in ps's [days-][hours:]minutes:seconds."""
+    days, _, rest = text.rpartition("-")
+    total = 0.0
+    for part in rest.split(":"):
+        total = total * 60 + float(part)
+    return total + int(days or 0) * 86400
+
+
+libc = ctypes.CDLL(None)
+libc.mach_host_self.restype = ctypes.c_uint
+HOST = libc.mach_host_self()
+timebase = (ctypes.c_uint * 2)()
+libc.mach_timebase_info(timebase)
+SECONDS = timebase[0] / timebase[1] / 1e9  # per mach time unit
+
+
+def usage(pid):
+    """(CPU seconds of its finished children and theirs, GB as Activity Monitor counts them); zeros for other users."""
+    info = (ctypes.c_uint64 * 18)()  # rusage_info_v1: a 16-byte uuid, then 16 counters
+    if libc.proc_pid_rusage(pid, 1, info):
+        return 0.0, 0.0
+    # ri_child_user_time + ri_child_system_time, ri_phys_footprint: memory of its own, without what others share
+    return (info[12] + info[13]) * SECONDS, info[9] / 2**30
+
+
+def cpu_ticks():
+    """Whole-machine counters since boot: user, system, idle, nice."""
+    ticks, count = (ctypes.c_uint * 4)(), ctypes.c_uint(4)
+    libc.host_statistics(ctypes.c_uint(HOST), 3, ticks, ctypes.byref(count))  # 3 = HOST_CPU_LOAD_INFO
+    return list(ticks)
+
+
+def tree(pid, kids):
+    out, stack = [], [pid]
+    while stack:
+        cur = stack.pop()
+        out.append(cur)
+        stack.extend(kids.get(cur, ()))
+    return out
+
+
+def session_pids(pids):
+    """omp keeps its session lock/log open, so open files tie a PID to a session."""
+    found, pid = {}, None
+    if not pids:
+        return found
+    for line in run("/usr/sbin/lsof", "-nP", "-Fpn", "-p", ",".join(map(str, pids))).splitlines():
+        if line[0] == "p":
+            pid = int(line[1:])
+        elif line[0] == "n" and ("/session-owners/" in line or "/agent/sessions/" in line):
+            m = UUID.findall(line)
+            if m:
+                found.setdefault(m[0], pid)
+    return found
+
+
+def services():
+    try:
+        con = sqlite3.connect("file:%s?mode=ro" % DB, uri=True, timeout=3)
+        rows = con.execute("select label, pid, owner from units where pid is not null").fetchall()
+        con.close()
+        return rows
+    except sqlite3.Error:
+        return []
+
+
+def words_of(message):
+    """The last text block of a message, on one line."""
+    content = message.get("content") or []
+    texts = [content] if isinstance(content, str) else [c["text"] for c in content if c.get("type") == "text"]
+    # Tags like <paseo-message …/> are for the agent, not for a reader.
+    # Markdown marks mean nothing in plain text.
+    texts = [" ".join(re.sub(r"</?[a-z]+-[a-z-]+[^>]*>|\*\*|`|^#+ ", "", t, flags=re.M).split()) for t in texts]
+    texts = [t for t in texts if t]
+    return texts[-1][:900] if texts else ""
+
+
+class Log:
+    """A growing .jsonl file, read forward: each update hands add() only the lines written since the last."""
+
+    def __init__(self, path):
+        self.path, self.inode, self.offset = path, None, 0
+
+    def update(self):
+        st = os.stat(self.path)
+        if st.st_ino != self.inode or st.st_size < self.offset:
+            self.inode, self.offset = st.st_ino, 0
+            self.reset(st.st_size)
+        if st.st_size == self.offset:
+            return
+        with open(self.path, "rb") as f:
+            f.seek(self.offset)
+            for line in f:
+                if not line.endswith(b"\n"):
+                    break
+                self.offset += len(line)
+                if self.wants(line):
+                    try:
+                        self.add(json.loads(line))
+                    except (ValueError, TypeError, AttributeError, KeyError):  # not a record this program knows
+                        continue
+
+
+class Ledger:
+    """What every session together spent, by UTC hour, since the day before this program started."""
+
+    def __init__(self):
+        start = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=1)
+        self.since, self.hours, self.seen = start.strftime("%Y-%m-%dT%H"), collections.Counter(), set()
+
+    def add(self, key, hour, usd):
+        if hour >= self.since and key not in self.seen:  # a forked session repeats its parent's records
+            self.seen.add(key)
+            self.hours[hour] += usd
+
+
+class Costs(Log):
+    """What a session spent, by UTC hour."""
+
+    def __init__(self, path, ledger):
+        super().__init__(path)
+        self.ledger = ledger
+
+    def reset(self, size):
+        self.hours = collections.Counter()
+
+    def wants(self, line):
+        return b'"usage"' in line
+
+    def add(self, d):
+        # Side calls (type model_usage) carry their usage at the top level.
+        usage = (d.get("message") or {}).get("usage") or d.get("usage") or {}
+        when, usd = d.get("timestamp") or "", (usage.get("cost") or {}).get("total") or 0
+        self.hours[when[:13]] += usd
+        self.ledger.add((d.get("id"), when), when[:13], usd)
+
+
+class Session(Log):
+    """What a session is doing now, from the end of its log."""
+
+    def reset(self, size):
+        self.task = self.asked = self.note = ""
+        self.when, self.context = None, 0
+        self.steps = collections.deque(maxlen=60)
+        self.failed = collections.deque(maxlen=5)
+        self.running, self.turn_over = {}, False  # tool calls without a result yet
+        self.approvals = set()  # tool calls that wait for the user's permission
+        with open(self.path, "rb") as f:
+            for line in f:
+                if b'"role":"user"' in line:
+                    try:
+                        self.task = words_of(json.loads(line).get("message") or {})
+                    except (ValueError, TypeError, AttributeError, KeyError):
+                        pass
+                    break
+            if size > TAIL:
+                f.seek(size - TAIL)
+                self.offset = size - TAIL + len(f.readline())
+
+    def wants(self, line):
+        return True
+
+    def add(self, d):
+        self.when = d.get("timestamp") or self.when
+        kind, data = d.get("customType"), d.get("data") or {}
+        if kind == "tool_execution_start":
+            a = data.get("args") or {}
+            detail = a.get("i") or a.get("title") or a.get("command") or a.get("path") or ""
+            step = (d.get("timestamp"), data.get("toolName") or "", " ".join(str(detail).split())[:400])
+            self.steps.append(step)
+            self.running[data.get("toolCallId")] = step
+        elif kind == "tool_approval_requested":
+            self.approvals.add(data.get("toolCallId"))
+        elif kind == "tool_approval_resolved":
+            self.approvals.discard(data.get("toolCallId"))
+        elif kind == "async-notify":
+            self.turn_over = False
+        msg = d.get("message") or {}
+        role = msg.get("role")
+        if role == "toolResult":
+            self.failed.append(bool(msg.get("isError")))
+            self.running.pop(msg.get("toolCallId"), None)
+            self.approvals.discard(msg.get("toolCallId"))
+            self.turn_over = False
+        elif role == "user":
+            self.asked, self.turn_over = words_of(msg) or self.asked, False
+        elif role == "assistant":
+            self.running.clear()
+            self.approvals.clear()
+            self.turn_over = msg.get("stopReason") in ("stop", "aborted")
+            self.context = (msg.get("usage") or {}).get("totalTokens") or self.context
+            self.note = words_of(msg) or self.note
+
+
+def child_logs(base):
+    """Logs of a session's subagents and theirs; `base` is the session's folder."""
+    try:
+        names = os.listdir(base)
+    except OSError:  # no subagents, or just removed
+        return []
+    logs = []
+    for name in names:
+        if name.endswith(".jsonl") and name != "changes.jsonl":
+            path = os.path.join(base, name)
+            logs += [path] + child_logs(path[:-6])
+    return logs
+
+
+def at_work(path):
+    """True while a subagent's turn is open: its log does not end with a final answer or an exit."""
+    try:
+        if time.time() - os.path.getmtime(path) > 1800:
+            return False
+        with open(path, "rb") as f:
+            f.seek(max(0, os.path.getsize(path) - 65536))
+            lines = f.read().split(b"\n")
+    except OSError:
+        return False
+    for line in reversed(lines):
+        try:
+            d = json.loads(line)
+        except ValueError:
+            continue
+        if d.get("customType") == "session_exit":
+            return False
+        if d.get("message"):
+            return d["message"].get("stopReason") not in ("stop", "aborted")
+    return True
+
+
+class Collector:
+    def __init__(self):
+        self.pool = ThreadPoolExecutor(2)
+        self.meta, self.sessions, self.costs = {}, {}, {}
+        self.history = collections.defaultdict(lambda: collections.deque(maxlen=240))
+        self.owners, self.known, self.owners_at = {}, set(), 0
+        self.costed = 0  # reading old logs takes a moment: 0 skips costs, 1 has the listed agents', 2 the whole day's
+        self.ledger, self.scanned = Ledger(), None
+        self.before = None  # (time, ticks, processes) of the last round
+        self.owed = {}  # pid -> seconds shown for ended children that the parent's counter has not collected yet
+
+    def measure(self, procs):
+        """Set each process's CPU to its real use since the last round; return the machine's, in percent.
+
+        Both come from counters over the same interval, so the rows add up to the total.
+        """
+        now, ticks = time.monotonic(), cpu_ticks()
+        before, self.before = self.before, (now, ticks, procs)
+        if not before:  # nothing to compare with yet: ps's own recent average
+            return min(100, sum(v["cpu"] for v in procs.values()) / CORES)
+        # What a parent collected from a child that ended, less what earlier rounds showed for that child.
+        # When a whole chain ended, its time arrives at the nearest ancestor still alive.
+        shown = collections.Counter()
+        for p, v in before[2].items():
+            if p not in procs:
+                up = v["ppid"]
+                while up not in procs and up in before[2]:
+                    up = before[2][up]["ppid"]
+                shown[up] += v["spent"] + v["reaped"]
+        owed, self.owed = self.owed, {}
+        for p, v in procs.items():
+            old = before[2].get(p)
+            if not old or old["spent"] > v["spent"]:  # new, or its number was reused
+                old = dict(spent=0, reaped=0)
+            extra = v["reaped"] - old["reaped"] - shown[p] - owed.get(p, 0)
+            if extra < 0 and shown[p]:
+                self.owed[p] = min(-extra, shown[p])
+            v["cpu"] = 100 * (v["spent"] - old["spent"] + max(0, extra)) / (now - before[0])
+        spent = [(a - b) % 2**32 for a, b in zip(ticks, before[1])]
+        return 100 * (1 - spent[2] / max(1, sum(spent)))
+
+    def owner_pids(self, procs):
+        omp = {p for p, v in procs.items() if v["args"].startswith("omp")}
+        if omp - self.known or time.monotonic() - self.owners_at > 30:
+            self.owners, self.known, self.owners_at = session_pids(omp), omp, time.monotonic()
+        return self.owners
+
+    def agent_meta(self, agent_id):
+        path = self.meta.get(agent_id)
+        if not path:
+            path = next(iter(glob.glob("%s/.paseo/agents/*/%s.json" % (HOME, agent_id))), None)
+            if not path:
+                return {}
+            self.meta[agent_id] = path
+        try:
+            with open(path) as f:
+                return json.load(f)
+        except (OSError, ValueError):  # being rewritten; the next round has it
+            return {}
+
+    def log(self, kind, kept, path):
+        s = kept.get(path) or kept.setdefault(path, kind(path))
+        try:
+            s.update()
+        except OSError:
+            return None
+        return s
+
+    def spent(self, paths, since):
+        """(all, since that UTC hour) in dollars."""
+        logs = [c for c in (self.log(lambda p: Costs(p, self.ledger), self.costs, p) for p in paths) if c]
+        return (sum(sum(c.hours.values()) for c in logs),
+                sum(usd for c in logs for hour, usd in c.hours.items() if hour >= since))
+
+    def spent_by_all(self, midnight, since):
+        """Dollars of every omp session on this Mac since that UTC hour; once a minute it also reads the unlisted ones."""
+        if self.scanned is None or time.monotonic() - self.scanned > 60:
+            self.scanned = time.monotonic()
+            for folder in glob.glob(HOME + "/.omp/agent/sessions/*/"):
+                try:
+                    paths = [e.path for e in os.scandir(folder)
+                             if e.name.endswith(".jsonl") and e.stat().st_mtime >= midnight]
+                except OSError:  # removed while looking
+                    continue
+                for path in paths:
+                    self.spent([path] + child_logs(path[:-6]), since)
+        return sum(usd for hour, usd in self.ledger.hours.items() if hour >= since)
+
+    def questions(self):
+        """agent id -> what it asks the user, in Paseo's words."""
+        try:
+            return {p["agentId"]: " ".join(re.sub(r"^Command: ", "", str(p.get("description") or p.get("name") or "")).split())
+                    for p in json.loads(run("paseo", "permit", "ls", "--json") or "[]")}
+        except (ValueError, KeyError, TypeError, subprocess.TimeoutExpired):  # the state still shows without the words
+            return {}
+
+    def snapshot(self):
+        listing = self.pool.submit(subprocess.run, ["paseo", "ls", "--json"], stdout=subprocess.PIPE,
+                                   stderr=subprocess.DEVNULL, timeout=40)
+        memory = self.pool.submit(run, "/usr/bin/memory_pressure", "-Q")
+        procs, kids = processes(self.before[2] if self.before else ())
+        total = self.measure(procs)
+        owners, units = self.owner_pids(procs), services()
+        listing = listing.result()
+        if listing.returncode:
+            raise RuntimeError("paseo ls")
+        midnight = datetime.datetime.now().replace(hour=0, minute=0, second=0).astimezone(datetime.timezone.utc)
+        today = midnight.strftime("%Y-%m-%dT%H")
+        taken, agents, questions = set(), [], None
+        for a in json.loads(listing.stdout):
+            if a["status"] == "closed":
+                continue
+            meta = self.agent_meta(a["id"])
+            sid = (meta.get("runtimeInfo") or {}).get("sessionId")
+            pid = owners.get(sid)
+            started = [p for p in tree(pid, kids) if p in procs] if pid else []
+            svc = [(l, p) for l, p, o in units if p in procs and sid and o and sid in o]
+            own = list(dict.fromkeys(started + [c for _, p in svc for c in tree(p, kids) if c in procs]))
+            taken.update(own)
+            use = collections.Counter()
+            for p in own:
+                n = tool_name(procs[p]["args"])
+                if n:
+                    use[n] += procs[p]["cpu"]
+            path = (meta.get("persistence") or {}).get("nativeHandle") or ""
+            s = self.log(Session, self.sessions, path) if path.endswith(".jsonl") else None
+            children = child_logs(path[:-6]) if s else []
+            subs = [os.path.basename(c)[:-6] for c in children if at_work(c)]
+            cpu = sum(procs[p]["cpu"] for p in own) / CORES
+            tools = [n for n, _ in use.most_common(3)]
+            quiet = seconds_since(s.when) if s else 0
+            history = self.history[a["id"]]
+            history.append(cpu)
+            attention = meta.get("attentionReason") if meta.get("requiresAttention") else None
+            group, text, stuck = doing(
+                a["status"], attention, s, tools, sum(list(history)[-3:]) / min(3, len(history)), quiet,
+                queued(own, procs, kids), subs, any(not helper(procs[p]["args"]) for p in started if p != pid))
+            usd = day = subs_usd = None
+            if s and self.costed:
+                (usd, day), (subs_usd, subs_day) = self.spent([path], today), self.spent(children, today)
+                usd, day = usd + subs_usd, day + subs_day
+            if group == "needs" and questions is None:
+                questions = self.questions()
+            project, name = title(a["name"], (a.get("labels") or {}).get("project") or os.path.basename(a["cwd"]))
+            agents.append(dict(
+                id=a["shortId"], full=a["id"], name=name, project=project, group=group, doing=text, stuck=stuck,
+                question=(questions or {}).get(a["id"], ""), ended=s.when if s else None,
+                failing=a["status"] == "running" and bool(s) and sum(s.failed) >= 3,
+                jobs=jobs(own, procs), task=s.task if s else "", asked=s.asked if s else "",
+                model=a["provider"].split("/")[-1], thinking=a["thinking"], found=bool(pid), cpu=cpu,
+                history=list(history), mem=sum(procs[p]["mem"] for p in own), tools=tools,
+                services=[l for l, _ in svc], steps=list(s.steps) if s else [], note=s.note if s else "",
+                quiet=quiet, context=s.context if s else 0, usd=usd, today=day, subs_usd=subs_usd, subagents=subs,
+                subs_total=len(children)))
+        rest = collections.defaultdict(list)
+        for p, v in procs.items():
+            if p not in taken:
+                rest[other_name(v, procs)].append(p)
+        share = {n: sum(procs[p]["cpu"] for p in ps) / CORES for n, ps in rest.items()}
+        big = sorted((n for n in rest if share[n] >= 2), key=lambda n: -share[n])[:6]
+        small = total - sum(a["cpu"] for a in agents) - sum(share[n] for n in big)
+        others = [self.other(n, share[n], rest[n], procs) for n in big]
+        if small >= 1:
+            others.append(self.other(tx("macOS kernel and small jobs"), small,
+                                     [p for n in rest if n not in big for p in rest[n]], procs))
+        free = re.search(r"(\d+)%", memory.result())
+        self.history["total"].append(total)
+        return dict(time=time.strftime("%H:%M:%S"), cpu=total, history=list(self.history["total"]),
+                    today=self.spent_by_all(midnight.timestamp(), today) if self.costed > 1 else None,
+                    hourly=[self.ledger.hours[(midnight + datetime.timedelta(hours=i)).strftime("%Y-%m-%dT%H")]
+                            for i in range(24)] if self.costed > 1 else [],
+                    mem_free=int(free.group(1)) if free else None, disk_free=shutil.disk_usage(HOME).free / 1e9,
+                    agents=agents, others=others)
+
+    def other(self, name, cpu, pids, procs):
+        history = self.history["other " + name]
+        history.append(cpu)
+        return dict(id="other " + name, name=name, cpu=cpu, mem=sum(procs[p]["mem"] for p in pids),
+                    history=list(history), jobs=jobs(pids, procs))
+
+
+# ---------------------------------------------------------------- plain words
+
+def seconds_since(ts):
+    if not ts:
+        return 0
+    return max(0, int(time.time() - moment(ts).timestamp()))
+
+
+def moment(ts):
+    return datetime.datetime.strptime(ts[:19], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=datetime.timezone.utc)
+
+
+def lasted(s):
+    return tx("%d s") % s if s < 60 else tx("%d min") % (s // 60) if s < 3600 else tx("%d h") % (s // 3600) if s < 172800 else tx("%d d") % (s // 86400)
+
+
+def ago(s):
+    return tx("just now") if s < 60 else lasted(s) + tx(" ago")
+
+
+def gigabytes(m):
+    return localized("%.1f GB" % m)
+
+
+def money(usd):
+    if usd is None:
+        return "…"
+    return "$" + localized("%.2f" % usd if usd < 100 else "{:,.0f}".format(usd))
+
+
+def title(name, project):
+    """'Shop · Fix the cart' in project 'shop' -> ('Shop', 'Fix the cart')."""
+    project = re.sub(r"^project-|-app$", "", project)
+    head, dot, rest = name.partition(" · ")
+    if dot and fold(head) == fold(project):
+        return head, rest
+    # Paseo cuts an unnamed session's first message at 60 characters and uses it as the name.
+    return project[:1].upper() + project[1:], tx("Untitled session") if len(name) >= 58 else name
+
+
+def fold(text):
+    """Lower case without Turkish letters, so 'isaret' finds 'İşaret'."""
+    return text.translate(str.maketrans("İIıŞşĞğÜüÖöÇç", "iiissgguuoocc")).lower()
+
+
+def helper(args):
+    """True for processes that only carry others: shells, waits, omp's own workers, interpreters with nothing to run."""
+    return bool(re.match(r"omp\b|\S*/omp __omp|(\S*/)?((ba|z)?sh|sleep|tail|tee|lockf|caffeinate|uv|npm|pnpm)(\s|$)|-zsh|"
+                         r"\S*esbuild|npm exec|\S*[Pp]ython[\d.]*(\s*$|.*/runner-\w+\.py)|\S*python\S* -c from multiprocessing", args))
+
+
+def jobs(pids, procs):
+    """The heaviest real work among these processes: (what, CPU share, GB, seconds alive)."""
+    real = sorted((p for p in pids if not helper(procs[p]["args"])), key=lambda p: (-procs[p]["cpu"], -procs[p]["mem"]))
+    return [(job_name(procs[p]["args"]), procs[p]["cpu"] / CORES, procs[p]["mem"], procs[p]["age"])
+            for p in real[:6]]
+
+
+def job_name(args):
+    """A command line without folders and options: 'python report.py weekly'."""
+    app = re.match(r"/Applications/([^/]+)\.app/", args)
+    if app:
+        return app.group(1)
+    kept = [w.rstrip("/").rpartition("/")[2] for w in args[:2000].split() if not w.startswith("-")]
+    return " ".join(kept)[:200] or args[:200]
+
+
+def tool_name(args):
+    if helper(args):
+        return None
+    for pat, name in ((r"qemu-system", tx("Android emulator")), (r"typescript/bin/tsc|/tsc ", tx("Type check")),
+                      (r"--test\b|--test-|\bvitest|\bjest", tx("Tests")), (r"expo start", tx("App server")),
+                      (r"^(\S*/)?git ", "Git"), (r"^(\S*/)?gh ", "GitHub"), (r"xcodebuild", tx("iOS build")),
+                      (r"^(\S*/)?(cargo|rustc)\b", tx("Rust build")), (r"^\S*python", "Python"), (r"^(\S*/)?node\b", "Node")):
+        if re.search(pat, args, re.I):
+            return name
+    return None
+
+
+def queued(own, procs, kids):
+    """(name, seconds) of a configured wait while nothing but shells runs under it; else None."""
+    turns = [p for p in own if rule_for("wait", procs[p]["args"])]
+    below = [c for p in turns for c in tree(p, kids) if c in procs]
+    if turns and all(re.match(r"(\S*/)?(bash|sh|sleep|lockf|flock|grep|ps)\b|\S*/omp __omp", procs[c]["args"]) for c in below):
+        oldest = max(turns, key=lambda p: procs[p]["age"])
+        return rule_for("wait", procs[oldest]["args"])["name"], procs[oldest]["age"]
+    return None
+
+
+READERS = set("sed grep rg cat head tail ls wc jq awk find fd stat diff less nl tree du cut sort uniq file cd echo date "
+              "printf test true git pwd which type tr column xargs".split())
+SCRIPTS = re.compile(r"(python[\d.]*|node|uvx?|deno|bun|ruby|bash|sh|perl)$|.*\.(sh|py|mjs|js)$")
+# What a shell command is for; the first match wins.
+PURPOSES = tuple((re.compile(pattern), text) for pattern, text in (
+    (r"\badb\b|\bsimctl\b", tx("Trying it on a phone")),
+    (r"\b(vitest|jest|pytest|unittest)\b|--test\b|\b(pnpm|npm|yarn|bun|cargo)( run)? (test|check)\b", tx("Running tests")),
+    (r"\bxcodebuild\b|\bgradlew\b|\btsc\b|\b(pnpm|npm|yarn|bun|cargo)( run)? build\b", tx("Building")),
+    (r"\b(eslint|prettier|biome|ruff|mypy|clippy)\b", tx("Checking code")),
+    (r"\bgit (\S+ )?(commit|push|rebase|merge|cherry-pick|tag|add)\b", tx("Saving its changes")),
+    (r"\bpaseo (send|run)\b", tx("Talking to other agents")),
+    (r"\bcat >|\btee \S|\bsed -i|\bperl -\S*i|^(mkdir|cp|mv|rm) ", tx("Preparing files")),
+    (r"\b(curl|wget|yt-dlp)\b", tx("Fetching from the web")),
+    (r"(^|[;&|] *)gh ", tx("Working on GitHub")),
+))
+
+
+def purpose(command):
+    """What a shell command does, in plain words."""
+    command = tidy(command).split("<<")[0].strip()
+    for pattern, text in PURPOSES:
+        if pattern.search(command):
+            return text
+    words = [re.sub(r"^\s*(export\s+)?(\w+=\S*(\s+|$))+", "", part).split() for part in re.split(r"[;|&]+", command)]
+    first = [os.path.basename(w[0]) for w in words if w]
+    if any(SCRIPTS.match(f) for f in first):
+        return tx("Running a script")
+    return tx("Reading code and logs") if first and first[0] in READERS else tx("Running a command")
+
+
+def action(tool, detail):
+    if tool in ("edit", "write", "ast_edit"):
+        return tx("Editing files")
+    if tool in ("read", "grep", "glob", "lsp"):
+        return tx("Reading code")
+    if tool == "eval":
+        return tx("Running code")
+    if tool == "web_search":
+        return tx("Searching the web")
+    if tool == "wait":
+        return tx("Waiting")
+    if tool == "ask":
+        return tx("Asking you a question")
+    if tool == "todo":
+        return tx("Updating its to-do list")
+    if tool == "task" or "agent" in tool:
+        return tx("Talking to other agents")
+    if "terminal" in tool:
+        return tx("Using a terminal")
+    if "heartbeat" in tool or "schedule" in tool:
+        return tx("Setting a reminder")
+    if tool == "bash":
+        return purpose(detail)
+    return tx("Using a tool: ") + tool.rpartition("__")[2] if tool else tx("Working")
+
+
+def doing(status, attention, session, tools, cpu, quiet, queue, subs, busy):
+    """(group, plain sentence, looks stuck) for one agent; `busy`: a process it started is still at work."""
+    if attention == "permission":
+        return "needs", tx("Needs your permission"), False
+    if attention == "error" or status == "error":
+        return "needs", tx("Failed and stopped"), False
+    loaded = cpu * CORES >= 20
+    if status == "idle":
+        if loaded:
+            return "idle", tx("Done, a job still runs"), False
+        return "idle", (tx("Done, not viewed (%s)") if attention == "finished" else tx("Idle (%s)")) % ago(quiet), False
+    if status not in ("running", "initializing"):
+        return "waiting", tx("Status: ") + status, False
+    if session and session.approvals:
+        return "needs", tx("Needs your permission"), False
+    running = list(session.running.values()) if session else []
+    if any(tool == "ask" for _, tool, _ in running):
+        return "needs", tx("Asking you a question"), False
+    if queue is not None:
+        return "waiting", "%s (%s)" % (queue[0], lasted(queue[1])), False
+    for tool, text in ((tx("Tests"), tx("Running tests")), (tx("Type check"), tx("Checking code for errors")),
+                       (tx("iOS build"), tx("Building the iOS app"))):
+        if tool in tools:
+            return "working", text, False
+    active = [step for step in running if step[1] != "wait"]
+    if active:
+        since, tool, detail = active[0]
+        age = seconds_since(since)
+        return "working", action(tool, detail) + (" (%s)" % lasted(age) if age >= 120 else ""), False
+    if running or (session and session.turn_over):
+        if subs:
+            return "working", tx("Waiting for its subagents"), False
+        if loaded:
+            return "working", tx("Its background job is running"), False
+        if busy:
+            return "waiting", tx("Waiting for its background job"), False
+        if running:
+            return "waiting", tx("Waiting for news (%s)") % lasted(quiet), quiet > 1800
+        return "waiting", tx("Turn over, no job left (%s)") % lasted(quiet), quiet > 300
+    if quiet > 600:
+        return "waiting", tx("No answer from the model (%s)") % lasted(quiet), True
+    # Without a readable log the state is all Paseo tells; say so instead of guessing.
+    return "working", tx("Thinking") if session and session.when else tx("Working, details unreadable"), False
+
+
+def other_name(v, procs):
+    app = re.search(r"/Applications/([^/]+)\.app/", v["args"])
+    if app:
+        return app.group(1) + tx(" (app)")
+    cur = v
+    while cur:
+        rule = rule_for("load", cur["args"])
+        if rule:
+            return rule["name"]
+        cur = procs.get(cur["ppid"])
+    if "/CoreSimulator/" in v["args"]:
+        return tx("iPhone simulator")
+    if "qemu-system" in v["args"]:
+        return tx("Android emulator")
+    base = os.path.basename(v["args"].split()[0])
+    if base.startswith(("mds", "mdworker")):
+        return tx("macOS file indexing (Spotlight)")
+    if v["args"].startswith(("/System/", "/usr/")):
+        return "macOS"
+    return {"omp": tx("omp (other sessions)"), "node": tx("Node jobs without an owner")}.get(base, base)
+
+
+def notices(s):
+    """(is urgent, who or what, text), most urgent first."""
+    out = [(True, a["name"], a["doing"] + (": " + a["question"] if a["question"] else ""))
+           for a in s["agents"] if a["group"] == "needs"]
+    out += [(True, a["name"], tx("Failing again and again")) for a in s["agents"] if a["failing"]]
+    if s["mem_free"] is not None and s["mem_free"] < 15:
+        out.append((True, tx("Memory is low"), tx("The computer may slow down")))
+    if s["disk_free"] < 30:
+        out.append((True, tx("Disk space is low"), tx("%.0f GB left") % s["disk_free"]))
+    top = max(s["agents"] + s["others"], key=lambda a: a["cpu"], default=None)
+    if top and top["cpu"] >= 20:
+        out.append((False, top["name"], tx("Loads the computer most, %.0f%%") % top["cpu"]))
+    out += [(False, a["name"], tx("Silent for %s, may be stuck") % lasted(a["quiet"])) for a in s["agents"] if a["stuck"]]
+    return out
+
+
+# ---------------------------------------------------------------- screen
+
+GROUPS = (("needs", tx("NEEDS YOU")), ("working", tx("WORKING")), ("waiting", tx("WAITING")), ("idle", tx("IDLE")))
+# Load is averaged over half a minute, so rows do not trade places at every refresh.
+SORTS = ((tx("name"), lambda a: (a["project"], a["name"])),
+         (tx("load"), lambda a: -round(sum(a["history"][-10:]) / len(a["history"][-10:]))),
+         (tx("cost"), lambda a: -(a["usd"] or 0)))
+OK, WAIT, BAD, DIM, HEAD, LINE = 1, 2, 3, 4, 5, 6
+LIT = 10  # added to a color's number: the same color on the selected row's background
+# Status colors on a dark background are the terminal theme's own. The grays, and every color on a light background,
+# are fixed shades that keep text at WCAG's 4.5:1. LINE only draws rules and gauge tracks, never text.
+ANSI = {OK: curses.COLOR_GREEN, WAIT: curses.COLOR_YELLOW, BAD: curses.COLOR_RED, HEAD: curses.COLOR_CYAN}
+# light background? -> colors, colors on the selected row, its text, its background
+SHADES = {
+    False: ({**ANSI, DIM: 246, LINE: 239}, {**ANSI, DIM: 250, LINE: 243}, 255, 237),
+    True: ({OK: 22, WAIT: 94, BAD: 124, HEAD: 24, DIM: 241, LINE: 250}, {OK: 22, WAIT: 94, BAD: 124, HEAD: 24, DIM: 239, LINE: 247}, 232, 254),
+}
+COLORS = {"needs": BAD, "working": OK, "waiting": WAIT, "idle": DIM}
+MARKS = {"needs": "▲", "working": "●", "waiting": "◐", "idle": "○"}
+HELP = (
+    (tx("KEYS"), ""), ("↑ ↓", tx("Select a row (PgUp / PgDn to go faster)")), ("Enter", tx("Open or close the selected row's details")),
+    ("Esc", tx("Go back, clear the search")), ("/", tx("Search by name, project, activity or tool")),
+    ("s", tx("Sort by name, load or cost")), (tx("i"), tx("Show or hide idle agents")),
+    ("m", tx("Write to the selected agent. Does not interrupt its work; asks before sending.")),
+    ("x", tx("Stop the selected agent; asks first. It is not deleted, a message resumes it.")),
+    ("o", tx("Overview: who finished and who got stuck since you last looked, meaning the last key you pressed here.")),
+    ("n", tx("Send a Mac notification when an agent needs you (on, off)")), ("l", tx("Switch to Turkish / Türkçe")), ("r", tx("Refresh now")),
+    ("q", tx("One step back; closes the program on the main screen. Agents keep working.")),
+    ("Ctrl+C", tx("Close the program from anywhere")), ("", ""),
+    (tx("GROUPS"), ""), (tx("Needs you"), tx("Asks for permission, has a question, or failed and stopped. Look here first.")),
+    (tx("Working"), tx("Doing something right now")), (tx("Waiting"), tx("Has a task but waits for its turn, for news or for another job")),
+    (tx("Idle"), tx("Finished. 'Not viewed': its result was not opened in Paseo yet.")),
+    (tx("Other load"), tx("What else keeps the computer busy. Press Enter to see what is inside.")), ("", ""),
+    (tx("COLUMNS"), ""), (tx("Load"), tx("Share of the whole processor. All rows add up to the CPU figure at the top. The small graph is the last half minute.")),
+    (tx("Memory"), tx("RAM in use")),
+    (tx("Cost"), tx("Since the session began, subagents included. An estimate at API prices; a subscription is billed differently.")),
+    (tx("Today"), tx("Cost of every omp session on this Mac since midnight, archived and closed ones included")),
+)
+ABOUT = {
+    tx("macOS file indexing (Spotlight)"): tx("macOS makes new files searchable. Grows when agents write many files, and ends by itself."),
+    "macOS": tx("The system's own work."),
+    tx("macOS kernel and small jobs"): tx("Everything too small to list alone. The macOS kernel has no line of its own below."),
+    tx("omp (other sessions)"): tx("omp sessions opened in a terminal, outside Paseo."),
+}
+
+
+def tidy(command):
+    """A command without the folder change in front and with the home folder as ~."""
+    return re.sub(r"^cd \S+\s*(&&|;)\s*", "", command).replace(HOME, "~")
+
+
+def split_time(text):
+    """'Test sırası bekliyor (52 dk)' -> ('Test sırası bekliyor', '52 dk')."""
+    main, _, rest = text.partition(" (")
+    return main, rest.rstrip(")")
+
+
+def bar(cpu, color, width=10):
+    """[(offset, text, color, attr)]: a gauge in half-cell steps."""
+    halves = min(2 * width, max(1, round(cpu / 100 * 2 * width))) if cpu >= 0.5 else 0
+    full = "━" * (halves // 2) + "╸" * (halves % 2)
+    return [(0, full, color, curses.A_BOLD), (len(full), "─" * (width - len(full)), LINE, 0)]
+
+
+def trail(values, peak, width):
+    """One line of small bars, latest at the right; quiet moments stay empty."""
+    return "".join(" " if v < 1 else "▁▂▃▄▅▆▇█"[min(7, int(v / peak * 8))] for v in values[-width:]).rjust(width)
+
+
+def graph(values, peak, width, height):
+    """A filled curve in braille dots, two values per cell, latest at the right: (cells still without data, lines)."""
+    values = values[-2 * width:]
+    values = values[len(values) % 2:]
+    empty = width - len(values) // 2
+    levels = [max(1, min(4 * height, round(v / peak * 4 * height))) for v in values]
+    dots = (0x40, 0x04, 0x02, 0x01), (0x80, 0x20, 0x10, 0x08)  # of a cell's left and right half, bottom up
+    lines = []
+    for row in reversed(range(height)):
+        line = ""
+        for i in range(0, len(levels), 2):
+            line += chr(0x2800 + sum(dot for side in (0, 1) for n, dot in enumerate(dots[side]) if levels[i + side] > 4 * row + n))
+        lines.append(line)
+    return empty, lines
+
+
+def columns(values, height):
+    """Upright bars, two cells wide with a gap, as lines from the top."""
+    peak = max(values) or 1
+    levels = [round(v / peak * 8 * height) for v in values]
+    return [" ".join(2 * " ▁▂▃▄▅▆▇█"[max(0, min(8, level - 8 * row))] for level in levels) for row in reversed(range(height))]
+
+
+def cells(text):
+    return len(text) if text.isascii() else sum(2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in text)
+
+
+def clip(text, room):
+    if cells(text) <= room:
+        return text
+    while cells(text) > room - 1:
+        text = text[:-1]
+    return text + "…"
+
+
+def shorten(name, room):
+    """A name cut in the middle: its end, often a number, tells similar ones apart."""
+    if cells(name) <= room or room < 12:
+        return clip(name, room)
+    end = "," + name.rpartition(",")[2]
+    if "," not in name or len(end) > room // 3:
+        end = name[-(room // 3):]
+    return clip(name, room - cells(end)) + end
+
+
+def light_background():
+    """Whether the terminal's background is light; None when it does not say."""
+    try:
+        tty = os.open("/dev/tty", os.O_RDWR | os.O_NOCTTY)
+    except OSError:
+        return None
+    reply = b""
+    try:
+        before = termios.tcgetattr(tty)
+        quiet = termios.tcgetattr(tty)
+        quiet[3] &= ~(termios.ICANON | termios.ECHO)
+        try:
+            termios.tcsetattr(tty, termios.TCSANOW, quiet)
+            # Every terminal answers the second question, so its answer ends the wait even if the first is ignored.
+            os.write(tty, b"\x1b]11;?\x1b\\\x1b[c")
+            end = time.monotonic() + 0.5
+            while not re.search(rb"\x1b\[\?[\d;]*c", reply) and select.select([tty], [], [], max(0, end - time.monotonic()))[0]:
+                reply += os.read(tty, 256)
+        finally:
+            termios.tcsetattr(tty, termios.TCSAFLUSH, before)
+    except (OSError, termios.error):
+        return None
+    finally:
+        os.close(tty)
+    rgb = re.search(rb"rgb:([0-9a-fA-F]+)/([0-9a-fA-F]+)/([0-9a-fA-F]+)", reply)
+    if not rgb:
+        return None
+    red, green, blue = (int(part, 16) / (16 ** len(part) - 1) for part in rgb.groups())
+    return 0.299 * red + 0.587 * green + 0.114 * blue > 0.5
+
+
+def notify(text):
+    # Not waited for, so a stuck notification cannot hold up the screen.
+    subprocess.Popen(["osascript", "-e", "on run a", "-e", "display notification (item 1 of a) with title (item 2 of a)",
+                      "-e", "end run", text, tx("My agents")],
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def about(name):
+    """A sentence explaining a row of OTHER LOAD, or nothing."""
+    return ABOUT.get(name) or next((r["about"] for r in RULES["load"] if r["name"] == name), "")
+
+
+def load_state():
+    try:
+        with open(STATE) as f:
+            kept = json.load(f)
+        return dict(sort=int(kept["sort"]) % len(SORTS), idle=bool(kept["idle"]), alerts=bool(kept["alerts"]),
+                    last=float(kept.get("last") or 0), lang=str(kept.get("lang") or ""))
+    except (OSError, ValueError, KeyError, TypeError):
+        return dict(sort=0, idle=False, alerts=False, last=0.0, lang="")
+
+
+def save_state(kept):
+    part = "%s.%d" % (STATE, os.getpid())
+    try:
+        os.makedirs(os.path.dirname(STATE), exist_ok=True)
+        with open(part, "w") as f:
+            json.dump(kept, f)
+        os.replace(part, STATE)  # at once, so a crash or a second window never leaves half a file
+    except OSError:  # the choice still holds until the screen closes
+        pass
+
+
+AWAY = 600  # seconds without a key after which the user counts as away
+
+
+class Screen:
+    def __init__(self, win, collector, light):
+        self.win, self.collector = win, collector
+        self.data, self.error, self.version, self.at = None, False, 0, time.monotonic()
+        self.view = None  # the data being drawn; the refresh thread only replaces self.data
+        self.selected, self.moved, self.top = None, False, 0  # until a key moves it, the first row stays selected
+        self.detail, self.help, self.scroll, self.more = None, False, 0, False
+        self.query, self.typing, self.kept = "", False, load_state()
+        self.said, self.said_until, self.said_well = "", 0, True  # what the last key did, shown for a moment
+        self.ask = None  # the message or stop being prepared: kind, agent, text, sure, at
+        self.draft = None  # (agent, text) of a message that was given up or failed
+        self.problem = ""  # why there is no fresh data
+        self.tab = None  # the terminal title last set
+        self.restart = False  # start again in another language
+        self.summary = None  # start of the period the open summary covers
+        self.away = None  # start of an absence not looked at yet
+        if self.kept["last"] and time.time() - self.kept["last"] > AWAY:
+            self.away = self.kept["last"]
+        self.kept["last"] = time.time()
+        self.lit = False  # put() draws on the selected row
+        self.wake = threading.Event()
+        curses.curs_set(0)
+        self.color = curses.has_colors() and not os.environ.get("NO_COLOR")
+        self.shades = self.color and curses.COLORS >= 256
+        self.gray = self.shades and light is not None  # the background is known, so grays can be exact
+        if self.color:
+            curses.use_default_colors()
+            colors, lit, text, back = SHADES[bool(light)]
+            for pair in colors:
+                known = self.gray or pair in ANSI
+                curses.init_pair(pair, (colors[pair] if self.gray else ANSI[pair]) if known else -1, -1)
+                if self.shades:
+                    curses.init_pair(LIT + pair, lit[pair], back)
+            if self.shades:
+                curses.init_pair(LIT, text, back)
+        win.timeout(250)
+        threading.Thread(target=self.refresh, daemon=True).start()
+
+    def refresh(self):
+        urgent = None
+        while True:
+            self.wake.clear()
+            try:
+                self.data, self.error, self.at = self.collector.snapshot(), False, time.monotonic()
+                now = {"%s: %s" % (what, text) for is_urgent, what, text in notices(self.data) if is_urgent}
+                fresh, urgent = now - urgent if urgent is not None else set(), now
+                self.version += 1
+                if self.collector.costed < 2:
+                    self.collector.costed += 1
+                    continue
+                if self.kept["alerts"]:
+                    for text in sorted(fresh):
+                        notify(text)
+            except Exception as e:  # shown on screen; the next round tries again
+                self.problem = (tx("The paseo command was not found. Install Paseo, then press r to try again.") if isinstance(e, FileNotFoundError)
+                                else tx("Paseo does not answer. Is it running? Trying again by itself."))
+                self.error = True
+                self.version += 1
+            self.wake.wait(EVERY)
+
+    def stale(self):
+        return self.error or time.monotonic() - self.at > 20
+
+    # ---- drawing
+
+    def put(self, y, x, text, color=0, attr=0, width=None):
+        h, w = self.win.getmaxyx()
+        room = min(w - x - 1, width if width is not None else w)
+        if not 0 <= y < h or room <= 0:
+            return
+        text = clip("".join(c for c in text if c.isprintable()), room)
+        if self.lit:
+            attr |= curses.color_pair(LIT + color) if self.shades else curses.A_REVERSE
+        elif color in (DIM, LINE) and not self.gray:
+            attr |= curses.A_DIM
+        elif self.color:
+            attr |= curses.color_pair(color)
+        try:
+            self.win.addstr(y, x, text, attr)
+        except curses.error:  # a double-width character crossed the right edge
+            pass
+
+    def put_right(self, y, end, text, color=0, attr=0):
+        self.put(y, end - cells(text), text, color, attr)
+
+    def footer(self, *keys):
+        """Key hints as (key, what it does). When room is short the later ones drop out, but never the very last."""
+        h, w = self.win.getmaxyx()
+        x = 2
+        size = lambda hint: cells(hint[0]) + cells(hint[1]) + 4
+        while len(keys) > 1 and x + sum(map(size, keys)) - 3 > w - 1:
+            keys = keys[:-2] + keys[-1:]
+        if time.monotonic() < self.said_until:
+            self.put(h - 1, x, ("✓ " if self.said_well else "! ") + self.said, OK if self.said_well else BAD, curses.A_BOLD)
+            return
+        for key, text in keys:
+            self.put(h - 1, x, key, HEAD, curses.A_BOLD)
+            self.put(h - 1, x + cells(key) + 1, text, DIM)
+            x += cells(key) + cells(text) + 4
+
+    def heading(self, text, color, more="", width=None):
+        """Parts of a section title with a thin line to the right edge."""
+        width = width or self.win.getmaxyx()[1]
+        parts, x = [(2, text, color, curses.A_BOLD)], 3 + cells(text)
+        if more:
+            parts.append((x, more, DIM, 0))
+            x += cells(more) + 1
+        return parts + [(x, "─" * max(0, width - 2 - x), LINE, 0)]
+
+    def agents(self):
+        words = fold(self.query).split()
+        order = [g for g, _ in GROUPS]
+        # An idle agent that still loads the machine is never hidden.
+        found = [a for a in self.view["agents"] if (a["group"] != "idle" or self.kept["idle"] or words or a["cpu"] >= 2)
+                 and all(w in fold(" ".join([a["name"], a["project"], a["doing"], a["id"]] + a["tools"])) for w in words)]
+        by = SORTS[self.kept["sort"]]
+        # Sorted by name, idle ones still start with the latest to finish.
+        key = lambda a: (a["quiet"],) if by is SORTS[0] and a["group"] == "idle" else by[1](a)
+        return sorted(found, key=lambda a: (order.index(a["group"]), key(a), a["id"]))
+
+    def rows(self):
+        return self.agents() + ([] if self.query else self.view["others"])
+
+    def load(self, cpu, history=(), peak=25):
+        """[(offset, text, color, attr)] for one load: its last half minute, then the number ending at 15."""
+        color = BAD if cpu >= 20 else WAIT if cpu >= 8 else OK if cpu >= 0.5 else DIM
+        number = tx("%.0f%%") % cpu
+        return ([(0, trail(history, peak, 10), color, 0)] if history else []) + [(15 - len(number), number, color, 0)]
+
+    def curve(self, values, peak, x, width, height, color):
+        """Lines of parts drawing a graph; the time before the first value is a plain base line."""
+        empty, lines = graph(values, peak, width, height)
+        parts = [[(x + empty, line, color, 0)] for line in lines]
+        parts[-1].append((x, "⣀" * empty, LINE, 0))
+        return parts
+
+    def header(self, w, tall):
+        """Draw the top of the screen; returns the line after it."""
+        s = self.view
+        self.put(0, 2, tx("MY AGENTS"), HEAD, curses.A_BOLD)
+        stale = self.stale()
+        self.put_right(0, w - 2, tx("! Paseo does not answer, data is from %s") % s["time"] if stale else s["time"], BAD if stale else DIM)
+        if self.kept["alerts"] and not stale:
+            self.put_right(0, w - 4 - len(s["time"]), tx("notifications on"), DIM)
+        word, color = (tx("very busy"), BAD) if s["cpu"] >= 85 else (tx("busy"), WAIT) if s["cpu"] >= 60 else (tx("calm"), OK)
+        share = tx("agents %.0f%%") % sum(a["cpu"] for a in s["agents"])
+        today = tx("counting") if s["today"] is None else money(s["today"])
+        if tall:
+            number = tx("%.0f%%") % s["cpu"]
+            self.put(2, 2, tx("CPU"), DIM)
+            self.put(2, 11, number, color, curses.A_BOLD)
+            self.put(2, 12 + len(number), word, color)
+            self.put(3, 11, share, DIM)
+            width = min(60, w - 58)
+            for i, parts in enumerate(self.curve(s["history"], 100, w - 30 - width, width, 3, color)):
+                for x, text, tint, attr in parts:
+                    self.put(2 + i, x, text, tint, attr)
+            self.put(4, 11, tx("last %s") % lasted(min(len(s["history"]), 2 * width) * EVERY), DIM)
+            used = None if s["mem_free"] is None else 100 - s["mem_free"]
+            for i, (label, value, tint) in enumerate((
+                    (tx("Memory"), "?" if used is None else tx("%d%% used") % used,
+                     0 if used is None or used <= 70 else WAIT if used <= 85 else BAD),
+                    (tx("Today "), today, 0), ("Disk", tx("%.0f GB free") % s["disk_free"], 0))):
+                self.put(2 + i, w - 26, label, DIM)
+                self.put_right(2 + i, w - 2, value, tint, curses.A_BOLD)
+            return 5
+        gauges, x = w >= 104, 2
+        self.put(2, x, tx("CPU"), DIM)
+        x += cells(tx("CPU")) + 1
+        if gauges:
+            for dx, text, tint, attr in bar(s["cpu"], color):
+                self.put(2, x + dx, text, tint, attr)
+            x += 11
+        now = tx("%.0f%% %s") % (s["cpu"], word)
+        self.put(2, x, now, color, curses.A_BOLD)
+        self.put(2, x + len(now) + 2, share, DIM)
+        x += len(now) + len(share) + 5
+        if s["mem_free"] is not None:
+            used = 100 - s["mem_free"]
+            color = BAD if used > 85 else WAIT if used > 70 else OK
+            self.put(2, x, tx("Memory"), DIM)
+            x += cells(tx("Memory")) + 1
+            if gauges:
+                for dx, text, tint, attr in bar(used, color):
+                    self.put(2, x + dx, text, tint, attr)
+                x += 11
+            text = tx("%d%% used") % used
+            self.put(2, x, text, color, curses.A_BOLD)
+            x += len(text) + 3
+        for label, value in ((tx("Today "), today), ("Disk ", tx("%.0f GB free") % s["disk_free"])):
+            if x + len(label) + len(value) <= w - 2:
+                self.put(2, x, label, DIM)
+                self.put(2, x + len(label), value, 0, curses.A_BOLD)
+                x += len(label) + len(value) + 3
+        return 3
+
+    def list_view(self):
+        h, w = self.win.getmaxyx()
+        w = min(w, 150)  # wider rows are hard to follow with the eye
+        first = y = self.header(w, w >= 104 and h >= 30) + 1
+        notes = notices(self.view)
+        limit = 3 if h >= 24 else 1 if h >= 14 else 0
+        for i, (urgent, what, text) in enumerate(notes[:limit]):
+            color = BAD if urgent else WAIT
+            self.put(y, 2, "▲" if urgent else "!", color, curses.A_BOLD)
+            self.put(y, 4, what, 0, curses.A_BOLD, w - 48)
+            x = 6 + min(cells(what), w - 48)
+            self.put(y, x, text, color)
+            if i == limit - 1 and len(notes) > limit:
+                self.put(y, x + cells(text) + 2, tx("and %d more") % (len(notes) - limit), DIM)
+            y += 1
+        since = self.absent()
+        if since and h >= 14:
+            ended, stuck = self.news(since)
+            parts = [tx("%d finished") % len(ended) if ended else "", tx("%d may be stuck") % len(stuck) if stuck else ""]
+            self.put(y, 2, "o", HEAD, curses.A_BOLD)
+            self.put(y, 4, tx("Since you last looked (%s): %s") % (lasted(int(time.time() - since)), ", ".join(p for p in parts if p) or tx("nothing new")), 0)
+            y += 1
+        y += y > first
+        # name | project | doing | how long | load | memory | cost; narrow windows drop cost, project and the small graph
+        shown, lines = self.agents(), []
+        peak = max([25] + [v for a in shown + self.view["others"] for v in a["history"][-10:]])  # one scale for all rows
+        wide, cost = w >= 100, w >= 112
+        memory_end = w - (12 if cost else 2)
+        load_x = memory_end - 9 - 15
+        until = load_x if wide else load_x + 10
+        project_w = max([len(a["project"]) for a in shown] + [len(tx("Project"))]) + 2 if wide else 0
+        longest = max([cells(a["name"]) for a in shown] + [20])
+        name_w = max(8, min(longest, until - 4 - project_w - (36 if wide else 35)))
+        project_x = 6 + name_w
+        doing_x = project_x + project_w
+        sort = self.kept["sort"]
+        self.put(y, 4, "Agent" + (" ▴" if sort == 0 else ""), DIM)
+        if wide:
+            self.put(y, project_x, tx("Project"), DIM)
+        self.put(y, doing_x, tx("Doing"), DIM)
+        self.put_right(y, load_x + 15, tx("▾ Load") if sort == 1 else tx("Load"), DIM)
+        self.put_right(y, memory_end, tx("Memory"), DIM)
+        if cost:
+            self.put_right(y, w - 2, tx("▾ Cost") if sort == 2 else tx("Cost"), DIM)
+        y += 1
+        for group, label in GROUPS:
+            rows = [a for a in shown if a["group"] == group]
+            hidden = 0 if self.query else sum(a["group"] == group for a in self.view["agents"]) - len(rows)
+            if rows or hidden:
+                more = str(len(rows) + hidden) + (tx("  %d hidden, i to show") % hidden if hidden else "")
+                lines += [self.heading("%s %s" % (MARKS[group], label), COLORS[group], more, w)] + rows + [[]]
+        if not shown and self.query:
+            lines.append([(2, tx("Nothing matches “%s”. Esc clears the search.") % self.query, 0, 0)])
+        elif not self.view["agents"]:
+            lines += [[(2, tx("No open agents. Start one in Paseo and it shows up here."), 0, 0)], []]
+        if self.view["others"] and not self.query:
+            lines += [self.heading(tx("OTHER LOAD"), DIM, "", w)] + self.view["others"]
+        room = max(1, h - y - 2)
+        places = [i for i, a in enumerate(lines) if isinstance(a, dict)]
+        at = next((i for i in places if lines[i]["id"] == self.selected), 0)
+        self.top = 0 if places and at == places[0] else min(max(self.top, at - room + 1), at, max(0, len(lines) - room))
+        for a in lines[self.top:self.top + room]:
+            if isinstance(a, list):
+                for x, text, color, attr in a:
+                    self.put(y, x, text, color, attr)
+                y += 1
+                continue
+            self.lit = a["id"] == self.selected
+            mark = curses.A_BOLD if self.lit else 0
+            if self.lit:
+                self.put(y, 1, " " * (w - 2))
+                self.put(y, 1, "▌", HEAD)
+            if "group" in a:
+                if a["failing"]:
+                    self.put(y, 2, "!", BAD, curses.A_BOLD)
+                name = shorten(a["name"], name_w)
+                self.put(y, 4, name, 0, mark)
+                for word in fold(self.query).split():
+                    found = fold(name).find(word)
+                    if found >= 0:
+                        self.put(y, 4 + cells(name[:found]), name[found:found + len(word)], HEAD, curses.A_BOLD | curses.A_UNDERLINE)
+                if wide:
+                    self.put(y, project_x, a["project"], DIM, 0, project_w - 2)
+                text, since = split_time(a["doing"])
+                room_left = until - doing_x - 1
+                self.put(y, doing_x, text, BAD if a["group"] == "needs" else WAIT if a["stuck"] else 0, mark, room_left)
+                if since and cells(text) + 2 + cells(since) <= room_left:
+                    self.put(y, doing_x + cells(text) + 2, since, DIM)
+                if cost:
+                    self.put_right(y, w - 2, money(a["usd"]), DIM)
+            else:
+                self.put(y, 4, a["name"], 0, mark, until - 5)
+            for x, text, tint, attr in self.load(a["cpu"], a["history"][-10:] if wide else (), peak):
+                self.put(y, load_x + x, text, tint, attr)
+            self.put_right(y, memory_end, gigabytes(a["mem"]), DIM)
+            self.lit = False
+            y += 1
+        if len(lines) > room:
+            below = len(lines) - room - self.top
+            self.put_right(h - 2, w - 2, tx("↓ %d more") % below if below > 0 else tx("↑ more above"), DIM)
+        chosen = next((a for a in lines if isinstance(a, dict) and a["id"] == self.selected), None)
+        free = room - len(lines)
+        if chosen and free >= 6:  # only rows that would stay empty
+            peek = self.peek(chosen, w)[:min(free - 1, 8)]
+            for i, parts in enumerate(peek):
+                for x, text, color, attr in parts:
+                    self.put(h - 2 - len(peek) + i, x, text, color, attr)
+        if self.typing:
+            self.put(h - 1, 2, tx("Search: %s▏") % self.query, HEAD, curses.A_BOLD)
+            self.put(h - 1, 4 + cells(tx("Search: %s▏") % self.query), tx("%d / %d agents   Enter done   Esc cancel") % (len(shown), len(self.view["agents"])), DIM)
+        else:
+            self.footer(*([("Esc", tx("clear search (%s)") % self.query)] if self.query else []), ("Enter", tx("details")),
+                        *self.agent_keys(chosen), ("/", tx("search")), ("q", tx("quit")), ("?", tx("all keys")))
+
+    def agent_keys(self, a):
+        """Hints for what can be done with this row right now."""
+        if not a or "group" not in a:
+            return []
+        return [("m", tx("message"))] + ([("x", tx("stop"))] if a["group"] != "idle" else [])
+
+    def peek(self, a, w):
+        """A few lines on the selected row, for the space under a short list."""
+        lines = [self.heading(a["name"], HEAD, "", w)]
+        if "group" not in a:
+            return lines + [[(2, text, 0, 0)] for text in self.wrapped(2, about(a["name"]), 2)] + self.job_lines(a, w)[:4]
+        said = a["question"] or a["note"] or a["task"]
+        label = tx("Asks for") if a["question"] else tx("Last said") if a["note"] else tx("Task")
+        for i, text in enumerate(self.wrapped(12, said, 3)):
+            lines.append([(2, label if i == 0 else "", DIM, 0), (12, text, 0, 0)])
+        return lines + ([[]] if said else []) + self.step_lines(a, w)[:4]
+
+    def job_lines(self, a, w):
+        lines = []
+        for name, cpu, mem, age in a["jobs"]:
+            long, size = lasted(age), gigabytes(mem)
+            lines.append([(2, clip(name, max(10, w - 34)), 0, 0), (w - 18 - len(long), long, DIM, 0)] +
+                         [(w - 26 + x, t, c, m) for x, t, c, m in self.load(cpu)] + [(w - 2 - len(size), size, DIM, 0)])
+        return lines
+
+    def step_lines(self, a, w):
+        """The latest steps first; the same step in a row once."""
+        lines, last, before = [], None, None
+        for ts, tool, text in reversed(a["steps"]):
+            what = action(tool, text), tidy(text)
+            if what == before:
+                continue
+            at = moment(ts).astimezone().strftime("%H:%M") if ts else ""
+            lines.append([(2, at if at != last else "", DIM, 0), (12, clip(what[0], 28), 0, 0), (41, clip(what[1], max(8, w - 43)), DIM, 0)])
+            last, before = at, what
+        return lines
+
+    def page(self, lines, *keys):
+        """Draw lines of (x, text, color, attr) parts, scrolled to fit."""
+        h, w = self.win.getmaxyx()
+        room = h - 2
+        self.scroll = max(0, min(self.scroll, len(lines) - room))
+        for y, parts in enumerate(lines[self.scroll:self.scroll + room]):
+            for x, text, color, attr in parts:
+                self.put(y, x, text, color, attr)
+        if len(lines) > room:
+            left = len(lines) - room - self.scroll
+            self.put_right(h - 2, w - 2, tx("↓ PgDn, %d more") % left if left > 0 else tx("↑ PgUp for more"), DIM)
+        self.footer(*keys, *([] if self.help else [("?", tx("all keys"))]))
+
+    def wrapped(self, x, value, limit, width=150):
+        """Lines of text that fit right of x; double-width text wraps at fewer letters."""
+        room = max(10, (min(width, self.win.getmaxyx()[1]) - x - 2) * len(value) // max(1, cells(value)))
+        return textwrap.wrap(value, room, max_lines=limit, placeholder=" …")
+
+    def detail_view(self, a):
+        w = min(self.win.getmaxyx()[1], 150)
+        agent = "group" in a
+        head = lambda text, more="": [[], self.heading(text, HEAD, more, w)]
+        ids = [row["id"] for row in self.rows()]
+        place = "%d / %d" % (ids.index(a["id"]) + 1, len(ids)) if a["id"] in ids else ""
+        start = tx("MY AGENTS") + " › "
+        x = 2 + cells(start)
+        lines = [[(2, start, HEAD, 0), (x, a["name"], 0, curses.A_BOLD), (w - 2 - len(place), place, DIM, 0)]]
+        if agent:
+            text, since = split_time(a["doing"])
+            lines[0].insert(2, (x + 2 + cells(a["name"]), a["project"], DIM, 0))
+            lines.append([(2, MARKS[a["group"]] + " " + text, COLORS[a["group"]], curses.A_BOLD),
+                          (6 + cells(text), since or tx("last active ") + ago(a["quiet"]), DIM, 0)])
+        else:
+            lines += [[(2, text, DIM, 0)] for text in self.wrapped(2, about(a["name"]), 3)]
+        lines += head(tx("RESOURCES"))
+        color = BAD if a["cpu"] >= 20 else WAIT if a["cpu"] >= 8 else OK
+        number = tx("%.0f%%") % a["cpu"]
+        width = min(w - 19, 60)
+        seen = a["history"][-2 * width:]
+        lines.append([(2, tx("Load"), DIM, 0), (17, number, color, curses.A_BOLD),
+                      (23, tx("highest %.0f%% in the last %s") % (max(seen), lasted(len(seen) * EVERY)), DIM, 0)])
+        lines += self.curve(seen, max(20, max(seen)), 17, width, 3 if self.win.getmaxyx()[0] >= 30 else 2, color) + [[]]
+        facts = [(tx("Memory"), gigabytes(a["mem"]))]
+        if agent:
+            subs = a["subagents"]
+            facts = [
+                (tx("Warning"), tx("Most of its latest attempts failed") if a["failing"] else ""),
+                (tx("Memory"), gigabytes(a["mem"]) + ("" if a["found"] else tx("   process not found, load and memory incomplete"))),
+                (tx("Cost"), tx("%s   today %s%s") % (money(a["usd"]), money(a["today"]),
+                                                 tx("   subagents' share %s") % money(a["subs_usd"]) if a["subs_usd"] else "")),
+                ("Model", tx("%s, thinking level %s") % (a["model"], a["thinking"])),
+                (tx("Context"), tx("%dk tokens") % (a["context"] // 1000) if a["context"] else ""),
+                (tx("Subagents"), (tx("%d working: %s   %d in total") % (len(subs), ", ".join(subs), a["subs_total"]) if subs
+                               else tx("none working, %d in total") % a["subs_total"]) if a["subs_total"] else ""),
+                (tx("Tools"), ", ".join(a["tools"])),
+                (tx("Open services"), ", ".join(a["services"])),
+                (tx("Paseo ID"), a["id"])]
+        for label, value in facts:
+            for i, text in enumerate(self.wrapped(17, value, 3)):
+                lines.append([(2, label if i == 0 else "", BAD if label == tx("Warning") else DIM, 0), (17, text, 0, 0)])
+        if agent:
+            for label, value, limit in ((tx("TASK"), a["task"], 4), (tx("LATEST MESSAGE TO IT"), a["asked"] if a["asked"] != a["task"] else "", 3),
+                                        (tx("LAST SAID"), a["note"], 5)):
+                if value:
+                    lines += head(label) + [[(2, text, 0, 0)] for text in self.wrapped(2, value, limit)]
+        if a["jobs"]:
+            lines += head(tx("RUNNING JOBS") if agent else tx("INSIDE"), tx("time, load, memory")) + self.job_lines(a, w)
+        if agent and a["steps"]:
+            lines += head(tx("LATEST STEPS"), tx("newest first")) + self.step_lines(a, w)
+        self.page(lines, ("Esc", tx("back")), ("↑↓", tx("previous / next")), *self.agent_keys(a))
+
+    def absent(self):
+        """Start of the absence whose news were not opened yet, or None."""
+        return self.kept["last"] if time.time() - self.kept["last"] > AWAY else self.away
+
+    def news(self, since):
+        """(agents that finished since then, latest first; agents that look stuck)."""
+        ended = [a for a in self.view["agents"] if a["group"] == "idle" and a["ended"] and moment(a["ended"]).timestamp() >= since]
+        return (sorted(ended, key=lambda a: a["ended"], reverse=True),
+                [a for a in self.view["agents"] if a["stuck"] or a["failing"]])
+
+    def summary_view(self):
+        w = min(self.win.getmaxyx()[1], 150)
+        ended, stuck = self.news(self.summary)
+        hour = lambda t: datetime.datetime.fromtimestamp(t).strftime("%H:%M")
+        lines = [[(2, tx("OVERVIEW"), HEAD, curses.A_BOLD), (4 + cells(tx("OVERVIEW")), tx("since %s, last %s") % (hour(self.summary), lasted(int(time.time() - self.summary))), DIM, 0)]]
+        needs = [a for a in self.view["agents"] if a["group"] == "needs"]
+        hourly = self.view["hourly"]
+        if w >= 80 and any(hourly):
+            now, top = datetime.datetime.now().hour, hourly.index(max(hourly))
+            lines += [[], self.heading(tx("COST TODAY"), HEAD, "%s  %s" % (money(self.view["today"]), tx("by hour")), w)]
+            for line in columns(hourly, 3):
+                lines.append([(2, line[:3 * now], HEAD, 0), (2 + 3 * now, line[3 * now:], HEAD, curses.A_BOLD)])
+            lines[-1] += [(2 + 3 * i, "▁▁", LINE, 0) for i, usd in enumerate(hourly) if line[3 * i] == " "]
+            lines.append([(2 + 3 * i, "%02d" % i, DIM, 0) for i in range(0, 24, 3)] +
+                         ([(77, tx("highest %s at %02d:00") % (money(hourly[top]), top), DIM, 0)] if w >= 106 else []))
+        for label, color, rows in ((tx("▲ NEEDS YOU"), BAD, needs), (tx("! MAY BE STUCK"), WAIT, stuck), (tx("○ FINISHED"), OK, ended)):
+            if not rows:
+                continue
+            lines += [[], self.heading(label, color, str(len(rows)), w)]
+            for a in rows:
+                at = moment(a["ended"]).astimezone().strftime("%H:%M") if a["ended"] else ""
+                what = a["question"] or a["doing"] if a["group"] == "needs" else tx("Failing again and again") if a["failing"] else (
+                    a["doing"] if a["stuck"] else a["note"] or tx("Left no last words"))
+                lines.append([(2, at, DIM, 0), (9, a["name"], 0, curses.A_BOLD), (11 + cells(a["name"]), a["project"], DIM, 0)])
+                lines += [[(9, text, DIM, 0)] for text in self.wrapped(9, what, 2)]
+        if not (needs or stuck or ended):
+            lines += [[], [(2, tx("No agent finished or got stuck in this time."), 0, 0)]]
+        self.page(lines, ("Esc", tx("back")))
+
+    def ask_view(self):
+        """The message or stop being prepared, over the bottom of the screen."""
+        h, w = self.win.getmaxyx()
+        ask, a = self.ask, self.ask["agent"]
+        stop = ask["kind"] == "stop"
+        if stop:
+            text = [tx("Its current work is cut off. The agent is not deleted; a message resumes it.")]
+        else:
+            text = self.wrapped(2, ask["text"] + ("" if ask["sure"] else "▏"), 100)[-max(1, h - 8):] or ["▏"]
+        hint = "" if stop else tx("Idle, your message starts it again") if a["group"] == "idle" else tx("Does not interrupt its work")
+        top = h - len(text) - 5
+        for y in range(max(0, top), h):
+            self.win.move(y, 0)
+            self.win.clrtoeol()
+        color = BAD if stop else HEAD
+        for x, part, tint, attr in self.heading((tx("STOP: ") if stop else tx("MESSAGE: ")) + a["name"], color, hint, min(w, 150)):
+            self.put(top + 1, x, part, tint, attr)
+        for i, line in enumerate(text):
+            self.put(top + 2 + i, 2, line)
+        self.said_until = 0
+        if ask["sure"]:
+            self.put(h - 2, 2, tx("Stop this agent?") if stop else tx("Send this message?"), color, curses.A_BOLD)
+            self.footer((tx("y"), tx("yes, stop") if stop else tx("yes, send")), ("Esc", tx("cancel")))
+        else:
+            self.footer(("Enter", tx("continue")), ("Esc", tx("cancel, keep my text")))
+
+    def help_view(self):
+        w = min(self.win.getmaxyx()[1], 100)
+        lines = []
+        marks = {tx("Needs you"): "needs", tx("Working"): "working", tx("Waiting"): "waiting", tx("Idle"): "idle"}
+        for key, text in HELP:
+            if not text:
+                lines.append(self.heading(key, HEAD, "", w) if key else [])
+            group = marks.get(key)
+            for i, part in enumerate(self.wrapped(20, text, 4, w)):
+                lines.append([(2, ("%s %s" % (MARKS[group], key) if group else key) if i == 0 else "",
+                               COLORS[group] if group else 0, curses.A_BOLD), (20, part, 0, 0)])
+        self.page(lines, ("Esc", tx("back")))
+
+    def name_tab(self):
+        """Keep the terminal tab's title telling whether someone waits for the user."""
+        needs = sum(a["group"] == "needs" for a in self.view["agents"]) if self.view else 0
+        tab = tx("▲ %d waiting for you · whodo") % needs if needs else "whodo"
+        if tab != self.tab:
+            self.tab = tab
+            sys.stdout.write("\x1b]2;%s\x07" % tab)
+            sys.stdout.flush()
+
+    def draw(self):
+        self.view = self.data
+        self.win.erase()
+        h, w = self.win.getmaxyx()
+        if w < 60 or h < 10:
+            self.put(0, 0, tx("Window too small: %d×%d") % (w, h))
+            self.put(1, 0, tx("Needs at least 60×10"))
+            self.put(2, 0, tx("Enlarge it or press q"))
+        elif self.help:
+            self.help_view()
+        elif self.view and self.summary:
+            self.summary_view()
+        elif self.view is None:
+            self.put(0, 2, tx("MY AGENTS"), HEAD, curses.A_BOLD)
+            self.put(2, 2, "! " + self.problem if self.error else tx("Looking at your agents…"), BAD if self.error else 0)
+            self.footer(*([("r", tx("try again"))] if self.error else []), ("q", tx("quit")))
+        else:
+            if self.detail:
+                now = next((a for a in self.view["agents"] + self.view["others"] if a["id"] == self.selected), None)
+                if now is None and "group" not in self.detail:
+                    now = dict(self.detail, cpu=0, jobs=[])  # a load that calmed down leaves the list
+                self.detail = now
+            if self.detail:
+                self.detail_view(self.detail)
+            else:
+                ids = [a["id"] for a in self.rows()]
+                if not self.moved or self.selected not in ids:
+                    self.selected = ids[0] if ids else None
+                self.list_view()
+            if self.ask:
+                self.ask_view()
+        self.win.refresh()
+        self.name_tab()
+
+    # ---- keys
+
+    def type(self, key):
+        if key in ("\n", "\r", curses.KEY_ENTER):
+            self.typing = False
+        elif key == "\x1b":
+            self.typing, self.query = False, ""
+        elif key in ("\x7f", "\b", curses.KEY_BACKSPACE):
+            self.query = self.query[:-1]
+        elif isinstance(key, str) and key.isprintable():
+            self.query += key
+
+    def move(self, step):
+        self.moved = True
+        rows = self.rows()
+        if rows:
+            at = next((i for i, a in enumerate(rows) if a["id"] == self.selected), 0)
+            row = rows[min(len(rows) - 1, max(0, at + step))]
+            self.selected = row["id"]
+            if self.detail:
+                self.detail, self.scroll = row, 0
+
+    def prepare(self, kind):
+        row = self.detail or next((a for a in self.rows() if a["id"] == self.selected), None)
+        if not row or "group" not in row:
+            self.say(tx("Select an agent first"), False)
+        elif kind == "stop" and row["group"] == "idle":
+            self.say(tx("It is not running"), False)
+        else:  # the agent is fixed here, whatever the list does meanwhile
+            kept = self.draft[1] if self.draft and self.draft[0] == row["full"] else ""
+            self.ask = dict(kind=kind, agent=row, text=kept, sure=kind == "stop", at=time.monotonic())
+
+    def answer(self, key):
+        """A key while a message or stop is being prepared."""
+        ask = self.ask
+        if key == "\x1b":
+            if ask["kind"] == "message":
+                self.draft = ask["agent"]["full"], ask["text"]
+            self.ask = None
+            self.say(tx("Cancelled, nothing was sent") if ask["kind"] == "message" else tx("Cancelled, the agent keeps working"))
+        elif ask["sure"]:
+            # Keys right after the question are the rest of a paste, not an answer.
+            if key in (tx("y"), tx("y").upper()) and time.monotonic() - ask["at"] > 0.5:
+                self.ask = None
+                self.say(tx("Sending…") if ask["kind"] == "message" else tx("Stopping…"))
+                threading.Thread(target=self.carry_out, args=(ask,), daemon=True).start()
+        elif key in ("\n", "\r", curses.KEY_ENTER):
+            more = self.waiting()
+            if more is not None:  # a line break inside pasted text, not the user's Enter
+                ask["text"] += " "
+                self.answer(more)
+            elif ask["text"].strip():
+                ask.update(sure=True, at=time.monotonic())
+        elif key in ("\x7f", "\b", curses.KEY_BACKSPACE):
+            ask["text"] = ask["text"][:-1]
+        elif key == "\x17":  # Ctrl+W, Ctrl+U: delete a word, everything
+            ask["text"] = re.sub(r"\S*\s*$", "", ask["text"])
+        elif key == "\x15":
+            ask["text"] = ""
+        elif isinstance(key, str) and key.isprintable():
+            ask["text"] += key
+
+    def waiting(self):
+        """A key that is already there, or None."""
+        self.win.timeout(20)
+        try:
+            return self.win.get_wch()
+        except curses.error:
+            return None
+        finally:
+            self.win.timeout(250)
+
+    def carry_out(self, ask):
+        agent = ask["agent"]
+        # steer joins a running turn; Paseo's default would cut it off.
+        cmd = (["paseo", "stop", agent["full"]] if ask["kind"] == "stop" else
+               ["paseo", "send", "--no-wait", "--behavior", "steer", "--prompt=" + ask["text"].strip(), agent["full"]])
+        try:
+            done = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                  timeout=30).returncode == 0
+        except (OSError, subprocess.TimeoutExpired):
+            done = False
+        # A failure stays until the next key, so it cannot go unseen.
+        if ask["kind"] == "stop":
+            self.say(tx("Stopped: ") + agent["name"] if done else
+                     tx("Could not stop %s. It may still be running, press x to try again") % agent["name"], done, 4 if done else 1e9)
+        else:
+            self.draft = None if done else (agent["full"], ask["text"])
+            self.say(tx("Message sent: ") + agent["name"] if done else
+                     tx("Message not sent: %s. Your text is kept, press m to try again") % agent["name"], done, 4 if done else 1e9)
+        self.wake.set()
+
+    def press(self, key):
+        """Handle one key; False quits."""
+        if key != curses.KEY_RESIZE:
+            self.away = self.absent()
+            self.kept["last"] = time.time()
+            if self.said_until > time.monotonic() + 1000:
+                self.said_until = 0
+        if self.ask:
+            self.answer(key)
+        elif self.typing:
+            self.type(key)
+        elif key in ("q", "Q"):
+            if not (self.help or self.summary or self.detail):
+                return False
+            if self.help:
+                self.help = False
+            elif self.summary:
+                self.summary = None
+            else:
+                self.detail = None
+            self.scroll = 0
+        elif (self.help or self.detail or self.summary) and key in SCROLLS:
+            page = max(1, self.win.getmaxyx()[0] - 3)
+            self.scroll += max(-page, min(page, SCROLLS[key])) if abs(SCROLLS[key]) == 10 else SCROLLS[key]
+        elif self.help:
+            if key in MOVES:
+                self.scroll += MOVES[key]
+            elif key != curses.KEY_RESIZE:
+                self.help, self.scroll = False, 0
+        elif key == "?":
+            self.help, self.scroll = True, 0
+        elif self.summary:
+            if key in MOVES:
+                self.scroll += MOVES[key]
+            elif key != curses.KEY_RESIZE:
+                self.summary, self.scroll = None, 0
+        elif key in ("l", "L"):
+            # Every text is chosen at the start, so the program starts itself again in the other language.
+            self.keep(lang="en" if LANG == "tr" else "tr")
+            self.restart = True
+            return False
+        elif key in ("r", "R"):
+            self.wake.set()
+            self.say(tx("Refreshing"))
+        elif key in ("n", "N"):
+            self.keep(alerts=not self.kept["alerts"])
+            self.say(tx("Notifications on: you will hear when an agent needs you") if self.kept["alerts"] else tx("Notifications off"))
+        elif self.view is None:
+            pass
+        elif key in ("m", "M", "x", "X"):
+            self.prepare("message" if key in "mM" else "stop")
+        elif key in ("o", "O"):
+            self.summary, self.away, self.scroll = self.away or time.time() - 3600, None, 0
+        elif key in ("\n", "\r", curses.KEY_ENTER):
+            self.moved, self.scroll = True, 0
+            self.detail = None if self.detail else next((a for a in self.rows() if a["id"] == self.selected), None)
+        elif key in ("\x1b", curses.KEY_LEFT):
+            if self.detail:
+                self.detail = None
+            else:
+                self.query = ""
+        elif key in MOVES:
+            self.move(MOVES[key])
+        elif key in SCROLLS:
+            self.move(SCROLLS[key])
+        elif not self.detail:
+            if key == "/":
+                self.typing, self.query = True, ""
+            elif key in ("s", "S"):
+                self.keep(sort=(self.kept["sort"] + 1) % len(SORTS))
+                self.say(tx("Sorted by ") + SORTS[self.kept["sort"]][0])
+            elif key in ("b", "B", "i", "I"):
+                self.keep(idle=not self.kept["idle"])
+                self.say(tx("Showing idle agents") if self.kept["idle"] else tx("Idle agents hidden"))
+        return True
+
+    def say(self, text, well=True, seconds=1.5):
+        self.said, self.said_well, self.said_until = text, well, time.monotonic() + seconds
+
+    def keep(self, **choice):
+        self.kept.update(choice)
+        save_state(self.kept)
+
+    def loop(self):
+        seen = None
+        while True:
+            now = self.version, self.stale(), self.said, time.monotonic() < self.said_until
+            if seen != now:
+                seen = now
+                self.draw()
+            try:
+                key = self.win.get_wch()
+            except curses.error:  # no key within the timeout
+                continue
+            if not self.press(key):
+                return
+            seen = None
+
+
+MOVES = {curses.KEY_UP: -1, curses.KEY_DOWN: 1, "k": -1, "j": 1}
+SCROLLS = {curses.KEY_PPAGE: -10, curses.KEY_NPAGE: 10, curses.KEY_HOME: -10**6, curses.KEY_END: 10**6,
+           "g": -10**6, "G": 10**6}
+
+
+def plain(s):
+    lines = ["%s: %s: %s" % (tx("URGENT") if urgent else tx("Note"), what, text) for urgent, what, text in notices(s)]
+    for group, label in GROUPS:
+        for a in sorted((a for a in s["agents"] if a["group"] == group), key=SORTS[0][1]):
+            lines.append("%-13s  %-10s  %-40s  %-38s  %4s  %7s  %s" % (
+                label, a["project"], a["name"], a["doing"], tx("%.0f%%") % a["cpu"], gigabytes(a["mem"]), money(a["usd"])))
+    return "\n".join(lines)
+
+
+def main():
+    args = sys.argv[1:]
+    if args in (["-h"], ["--help"]):
+        print(__doc__.strip())
+        return 0
+    if args == ["--version"]:
+        print("whodo " + __version__)
+        return 0
+    if args == ["--init-config"]:
+        return write_example()
+    if args and args != ["--json"]:
+        print(__doc__.strip(), file=sys.stderr)
+        return 2
+    try:
+        read_config()
+    except ConfigError as e:
+        print("whodo: %s\n%s" % (tx("Problem in %s") % CONFIG, e), file=sys.stderr)
+        return 2
+    collector = Collector()
+    if args or not (sys.stdout.isatty() and sys.stdin.isatty()):
+        try:
+            collector.snapshot()
+            collector.costed = 2
+            s = collector.snapshot()
+        except (RuntimeError, OSError, ValueError, subprocess.TimeoutExpired):
+            print(tx("Could not reach Paseo. Is it running?"), file=sys.stderr)
+            return 1
+        print(json.dumps(s, ensure_ascii=False, indent=1) if args else plain(s))
+        return 0
+    locale.setlocale(locale.LC_ALL, "")
+    os.environ.setdefault("ESCDELAY", "25")
+    try:
+        light = light_background()
+
+        def show(win):
+            screen = Screen(win, collector, light)
+            try:
+                screen.loop()
+            finally:
+                screen.keep()  # remembers when the user last looked
+            return screen.restart
+        sys.stdout.write("\x1b[22;0t")  # save the tab's title
+        sys.stdout.flush()
+        try:
+            restart = curses.wrapper(show)
+        finally:
+            sys.stdout.write("\x1b[23;0t")
+            sys.stdout.flush()
+        if restart:
+            os.environ.pop("WHODO_LANG", None)
+            os.execv(sys.executable, [sys.executable, os.path.abspath(__file__)])
+    except KeyboardInterrupt:
+        pass
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,34 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "whodo"
+description = "See what every one of your AI coding agents is doing, and which one needs you"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Ahmet Enes Dur" }]
+requires-python = ">=3.9"
+dependencies = []
+dynamic = ["version"]
+classifiers = [
+    "Environment :: Console :: Curses",
+    "Operating System :: MacOS",
+    "Natural Language :: English",
+    "Natural Language :: Turkish",
+    "Topic :: Software Development",
+    "Topic :: System :: Monitoring",
+]
+
+[project.urls]
+Repository = "https://github.com/ahmetenesdur/whodo"
+
+[project.scripts]
+whodo = "whodo:main"
+
+[tool.setuptools]
+py-modules = ["whodo"]
+
+[tool.setuptools.dynamic]
+version = { attr = "whodo.__version__" }

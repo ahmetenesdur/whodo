@@ -1,0 +1,95 @@
+#!/usr/bin/env python3
+"""whodo with made-up agents: for screenshots, and for trying the screen without Paseo.
+
+Nothing here reads your sessions, and messaging or stopping does nothing.
+"""
+import datetime, math, os, sys, tempfile, time
+
+os.environ["XDG_CONFIG_HOME"] = os.environ["XDG_STATE_HOME"] = tempfile.mkdtemp()
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+import whodo
+
+tx = whodo.tx
+
+
+def ago(seconds):
+    return (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(seconds=seconds)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+
+
+def wave(level, swing, speed, n=240):
+    """A plausible load curve that ends at `level`."""
+    values = [max(0, level + swing * (math.sin(i / speed) + .5 * math.sin(i / speed * 2.7 + 1))) for i in range(n)]
+    return [v + (level - values[-1]) * (i / n) ** 6 for i, v in enumerate(values)]
+
+
+def agent(number, name, project, group, doing, cpu=0.0, mem=0.3, usd=1.0, quiet=20, note="", task="", steps=(), jobs=(),
+          question="", stuck=False, failing=False, tools=(), subagents=(), subs_total=0, subs_usd=0.0, model="claude-opus-5-6"):
+    history = [max(0.0, v) for v in wave(cpu, cpu * .9, 5 + number)] if cpu else [0.0] * 240
+    return dict(id="%07x" % (0xa1b2c3 * (number + 3) % 0xfffffff), full="demo-%d" % number, name=name, project=project, group=group,
+                doing=doing, stuck=stuck, failing=failing, question=question, ended=ago(quiet), jobs=list(jobs), task=task,
+                asked="", model=model, thinking="high", found=True, cpu=cpu, history=history, mem=mem, tools=list(tools),
+                services=[], steps=[(ago(s), tool, detail) for s, tool, detail in reversed(steps)], note=note, quiet=quiet,
+                context=84000 + 9000 * number, usd=usd, today=usd * .8, subs_usd=subs_usd, subagents=list(subagents),
+                subs_total=subs_total)
+
+
+def other(name, cpu, mem, jobs):
+    return dict(id="other " + name, name=name, cpu=cpu, mem=mem, history=wave(cpu, cpu * .7, 6), jobs=jobs)
+
+
+CHECKOUT = dict(
+    task="Make the checkout work offline: keep the cart on the device, send the order once the connection is back, and never "
+         "charge twice. Write the tests first.",
+    note="The cart now survives a restart and the order is sent once. Two of the 48 tests still fail: both expect the old "
+         "error message. I am fixing the message, not the tests.",
+    steps=((8, "bash", "pnpm test checkout"), (70, "edit", "src/checkout/queue.ts"), (95, "bash", "git diff --stat"),
+           (150, "bash", "pnpm test checkout"), (290, "edit", "src/checkout/queue.ts"), (340, "grep", "sendOrder"),
+           (420, "read", "src/checkout/api.ts")),
+    jobs=((tx("Tests") + " · node vitest checkout", 9.4, 0.9, 8), ("node pnpm test checkout", 0.3, 0.1, 9)))
+
+
+def snapshot(self):
+    agents = [
+        agent(1, "Release notes for 2.4", "Shop", "needs", tx("Needs your permission"), usd=.84, quiet=95,
+              question="git push origin release/2.4", note="The notes are ready. I need your permission to push the branch.",
+              steps=((95, "bash", "git push origin release/2.4"), (130, "write", "CHANGELOG.md"))),
+        agent(2, "Offline checkout", "Shop", "working", tx("Running tests"), cpu=9.7, mem=1.2, usd=6.42, quiet=8,
+              tools=(tx("Tests"), "Node"), **CHECKOUT),
+        agent(3, "Search results page", "Shop", "working", tx("Editing files"), cpu=.7, usd=3.18, quiet=5),
+        agent(4, "Onboarding in Spanish", "Atlas", "working", tx("Waiting for its subagents"), cpu=1.6, mem=.6, usd=12.9, quiet=40,
+              subagents=("Dates", "Plurals"), subs_total=5, subs_usd=7.7),
+        agent(5, "Map tiles cache", "Atlas", "working", tx("Reading code and logs"), usd=1.07, quiet=12, model="gpt-6.3-astra"),
+        agent(6, "Crash on rotation", "Atlas", "waiting", tx("Waiting for its background job"), cpu=2.2, mem=.5, usd=4.55, quiet=130),
+        agent(7, "Invoice PDF export", "Ledger", "waiting", tx("Turn over, no job left (%s)") % whodo.lasted(1500), usd=2.31, quiet=1500,
+              stuck=True, note="I started the export job and will continue when it reports back."),
+        agent(8, "Tax rules for 2027", "Ledger", "idle", tx("Done, not viewed (%s)") % whodo.ago(240), usd=5.6, quiet=240,
+              note="All 31 rules are in, each with its source. One needs a decision from you: rounding on split invoices."),
+        agent(9, "Dark mode contrast", "Shop", "idle", tx("Done, not viewed (%s)") % whodo.ago(1080), usd=1.92, quiet=1080,
+              note="Every text now reaches 4.5:1. I changed seven colors and no layout."),
+        agent(10, "Flaky login test", "Atlas", "idle", tx("Idle (%s)") % whodo.ago(5400), usd=.66, quiet=5400,
+              note="It was a race in the test helper. Fixed, and it passed 200 runs in a row."),
+    ]
+    others = [
+        other(tx("macOS file indexing (Spotlight)"), 11.2, .4, [("mds_stores", 8.1, .2, 90000), ("mds", 3.1, .1, 90000)]),
+        other("Xcode" + tx(" (app)"), 6.3, 2.1, [("Xcode", 6.3, 2.1, 8000)]),
+        other(tx("macOS kernel and small jobs"), 7.4, 5.2, [("WindowServer", 1.9, .3, 90000)])]
+    total = sum(x["cpu"] for x in agents + others)
+    hours, now = [2.1, 0, 0, 0, 0, 0, 0, 0, 1.4, 6.8, 9.9, 7.2, 3.1, 8.4, 11.6, 9.3, 5.2, 6.1, 3.3, 1.2, 0, 0, 0, 0], time.localtime().tm_hour
+    hourly = [usd if i <= now else 0 for i, usd in enumerate(hours)]
+    return dict(time=time.strftime("%H:%M:%S"), cpu=total, history=wave(total, 14, 11), today=sum(hourly), hourly=hourly,
+                mem_free=48, disk_free=212.0, agents=agents, others=others)
+
+
+def main():
+    whodo.Collector.snapshot = snapshot
+    whodo.Screen.carry_out = lambda self, ask: self.say(
+        tx("Stopped: " if ask["kind"] == "stop" else "Message sent: ") + ask["agent"]["name"])
+    whodo.notify = lambda text: None
+    whodo.load_state = lambda: dict(sort=0, idle=False, alerts=False, last=time.time() - 2400, lang="")
+    whodo.save_state = lambda kept: None
+    sys.argv[1:] = []
+    return whodo.main()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

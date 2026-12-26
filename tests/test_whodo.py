@@ -1,0 +1,282 @@
+"""What whodo tells its user must be true: states, costs, load, and who a message goes to."""
+import ast, datetime, json, os, re, sys, tempfile, threading, time, types, unittest
+from unittest import mock
+
+FOLDER = tempfile.mkdtemp()
+os.environ.update(WHODO_LANG="en", XDG_CONFIG_HOME=FOLDER + "/config", XDG_STATE_HOME=FOLDER + "/state")
+SOURCE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "whodo.py")
+sys.path.insert(0, os.path.dirname(SOURCE))
+import whodo
+
+
+def at(ago):
+    when = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(seconds=ago)
+    return when.strftime("%Y-%m-%dT%H:%M:%S.000Z")
+
+
+def message(role, ago, **fields):
+    return dict(type="message", id=os.urandom(4).hex(), timestamp=at(ago), message=dict(role=role, **fields))
+
+
+def said(ago, stop="toolUse", text="Done so far.", usd=0.0):
+    return message("assistant", ago, stopReason=stop, content=[dict(type="text", text=text)], usage=dict(totalTokens=5000, cost=dict(total=usd)))
+
+
+def started(call, tool, ago, **args):
+    return event("tool_execution_start", ago, toolCallId=call, toolName=tool, args=args)
+
+
+def event(kind, ago, **data):
+    return dict(type="custom", customType=kind, timestamp=at(ago), data=data)
+
+
+TASK = message("user", 5000, content=[dict(type="text", text="Fix the cart")])
+
+
+class Files(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = folder.name
+
+    def write(self, name, records, mode="w"):
+        path = os.path.join(self.folder, name)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, mode, encoding="utf-8") as f:
+            for r in records:
+                f.write((r if isinstance(r, str) else json.dumps(r, separators=(",", ":"))) + "\n")
+        return path
+
+
+class States(Files):
+    def state(self, records, status="running", attention=None, tools=(), cpu=0, queue=None, subs=(), busy=False):
+        session = whodo.Session(self.write("s.jsonl", records))
+        session.update()
+        return whodo.doing(status, attention, session, tools, cpu, whodo.seconds_since(session.when), queue, subs, busy)
+
+    def test_needs_the_user(self):
+        asks = [TASK, said(9), started("a", "bash", 5, command="git push"), event("tool_approval_requested", 5, toolCallId="a")]
+        self.assertEqual(self.state(asks), ("needs", "Needs your permission", False))
+        self.assertEqual(self.state(asks + [event("tool_approval_resolved", 1, toolCallId="a")])[0], "working")
+        self.assertEqual(self.state([TASK, said(9), started("a", "ask", 5)])[1], "Asking you a question")
+        self.assertEqual(self.state([TASK], "idle", "error")[:2], ("needs", "Failed and stopped"))
+
+    def test_a_long_command_is_not_stuck(self):
+        self.assertEqual(self.state([TASK, said(1500), started("a", "bash", 1500, command="make all")]),
+                         ("working", "Running a command (25 min)", False))
+
+    def test_waiting_is_told_from_stuck(self):
+        waits = [TASK, said(2400), started("a", "wait", 2400)]
+        self.assertEqual(self.state(waits, busy=True), ("waiting", "Waiting for its background job", False))
+        self.assertEqual(self.state(waits, subs=["X"])[1], "Waiting for its subagents")
+        self.assertEqual(self.state(waits), ("waiting", "Waiting for news (40 min)", True))
+        self.assertEqual(self.state([TASK, said(360, "stop")]), ("waiting", "Turn over, no job left (6 min)", True))
+        self.assertEqual(self.state([TASK, said(20, "stop")])[2], False)
+
+    def test_silent_model(self):
+        result = message("toolResult", 700, toolCallId="a", isError=False)
+        self.assertEqual(self.state([TASK, said(720), started("a", "read", 710), result])[2], True)
+        result["timestamp"] = at(9)
+        self.assertEqual(self.state([TASK, said(20), started("a", "read", 15), result])[1], "Thinking")
+
+    def test_records_it_does_not_know_are_skipped(self):
+        odd = ["[1]", "{half", '"x"', '{"message":{"role":"assistant","content":[{"type":"text","text":null}]}}']
+        self.assertEqual(self.state([TASK] + odd + [said(5), started("a", "edit", 4)])[1], "Editing files")
+
+    def test_reading_goes_on_where_it_stopped(self):
+        path = self.write("s.jsonl", [TASK, said(9)])
+        session = whodo.Session(path)
+        session.update()
+        with open(path, "a") as f:
+            f.write(json.dumps(said(3, "stop", "All done."))[:40])
+        session.update()
+        self.assertEqual(session.note, "Done so far.")  # half a line is left for the next round
+        self.write("s.jsonl", [TASK, said(1, "stop", "Fresh.")])
+        session.update()
+        self.assertEqual((session.task, session.note, session.turn_over), ("Fix the cart", "Fresh.", True))
+
+    def test_configured_wait(self):
+        process = lambda parent, args, age=5: dict(ppid=parent, args=args, age=age)
+        rule = dict(match=["take-turn.sh"], name="Waiting to run tests", about="")
+        waiting = {1: process(0, "/bin/bash take-turn.sh npm test", 90), 2: process(1, "sleep 10")}
+        with mock.patch.dict(whodo.RULES, wait=[rule]):
+            self.assertEqual(whodo.queued([1, 2], waiting, {1: [2]}), ("Waiting to run tests", 90))
+            waiting[2] = process(1, "node --test a.js")
+            self.assertIsNone(whodo.queued([1, 2], waiting, {1: [2]}))
+
+
+class Costs(Files):
+    def test_subagents_and_side_calls_count_once(self):
+        side = dict(type="model_usage", id="side", timestamp=at(10), usage=dict(cost=dict(total=.25)))
+        first = said(20, usd=1.0)
+        main = self.write("s.jsonl", [TASK, first, side])
+        self.write("s/Child.jsonl", [said(15, usd=2.0)])
+        self.write("s/Child/Child.Grandchild.jsonl", [said(12, usd=4.0)])
+        self.write("s/changes.jsonl", [said(12, usd=100.0)])  # not an agent
+        fork = self.write("fork.jsonl", [TASK, first, said(5, usd=8.0)])
+        children = whodo.child_logs(main[:-6])
+        self.assertEqual(sorted(map(os.path.basename, children)), ["Child.Grandchild.jsonl", "Child.jsonl"])
+        collector = whodo.Collector()
+        self.assertEqual(collector.spent([main], "")[0], 1.25)
+        self.assertEqual(collector.spent(children, "")[0], 6.0)
+        collector.spent([main], "")  # reading again adds nothing
+        collector.spent([fork], "")
+        self.assertEqual(sum(collector.ledger.hours.values()), 15.25)  # the record both share is counted once
+
+    def test_only_open_turns_are_at_work(self):
+        self.assertTrue(whodo.at_work(self.write("a.jsonl", [said(5), started("a", "bash", 4)])))
+        self.assertFalse(whodo.at_work(self.write("b.jsonl", [said(5, "stop")])))
+        self.assertFalse(whodo.at_work(self.write("c.jsonl", [said(5), event("session_exit", 1)])))
+
+
+class Load(unittest.TestCase):
+    def rounds(self, *rounds):
+        """CPU percent per process after each round of 1 second; a process is (parent, own seconds, seconds of ended children)."""
+        collector, out = whodo.Collector(), []
+        with mock.patch.object(whodo, "cpu_ticks", lambda: [0, 0, 0, 0]), mock.patch.object(whodo.time, "monotonic", iter(range(99)).__next__):
+            for processes in rounds:
+                procs = {p: dict(ppid=v[0], spent=v[1], reaped=v[2], cpu=0) for p, v in processes.items()}
+                collector.measure(procs)
+                out.append({p: round(v["cpu"]) for p, v in procs.items()})
+        return out
+
+    def test_short_jobs_belong_to_who_started_them(self):
+        self.assertEqual(self.rounds({1: (0, 0, 0)}, {1: (0, 0, .8)})[-1], {1: 80})
+
+    def test_a_long_job_is_not_counted_again_when_it_ends(self):
+        running = {1: (0, 0, 0), 2: (1, 0, 0), 3: (2, 60, 0)}
+        self.assertEqual(self.rounds(running, {**running, 3: (2, 61, 0)}, {1: (0, 0, 61.5)})[1:], [{1: 0, 2: 0, 3: 100}, {1: 50}])
+
+    def test_time_collected_a_round_late(self):
+        self.assertEqual(self.rounds({1: (0, 0, 0), 2: (1, 60, 0)}, {1: (0, 0, 0)}, {1: (0, 0, 60)})[1:], [{1: 0}, {1: 0}])
+
+
+class Actions(unittest.TestCase):
+    """Messages and stops reach a real agent, so nothing but the user's own answer may send one."""
+
+    def setUp(self):
+        self.screen = s = whodo.Screen.__new__(whodo.Screen)
+        agents = [dict(id=i, full="full-" + i, name="Agent " + i, project="Shop", group=g, doing="", tools=[], cpu=0, history=[0], usd=0, quiet=0)
+                  for i, g in (("a", "working"), ("b", "working"), ("c", "idle"))]
+        s.view = s.data = dict(agents=agents, others=[])
+        s.detail = s.ask = s.draft = s.summary = s.away = None
+        s.help = s.typing = False
+        s.query, s.selected, s.moved, s.scroll, s.said_until = "", "b", True, 0, 0
+        s.kept, s.wake = dict(sort=0, idle=True, alerts=False, last=time.time(), lang=""), threading.Event()
+        s.win = types.SimpleNamespace(getmaxyx=lambda: (40, 120))
+        s.waiting = lambda: None
+        self.sent, self.code = [], 0
+        for patch in (mock.patch.object(whodo.subprocess, "run", self.run_command),
+                      mock.patch.object(whodo.threading, "Thread", lambda target, args, daemon: types.SimpleNamespace(start=lambda: target(*args)))):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def run_command(self, command, **options):
+        self.sent.append(command)
+        return types.SimpleNamespace(returncode=self.code)
+
+    def keys(self, *keys):
+        for key in keys:
+            self.screen.press(key)
+
+    def later(self):
+        self.screen.ask["at"] -= 1
+
+    def test_message_goes_to_the_selected_agent(self):
+        self.keys("m", *"-run the tests", "\n")
+        self.later()
+        self.assertEqual(self.sent, [])
+        self.screen.selected = "a"  # the list moving under the question changes nothing
+        self.keys("y")
+        self.assertEqual(self.sent, [["paseo", "send", "--no-wait", "--behavior", "steer", "--prompt=-run the tests", "full-b"]])
+
+    def test_other_keys_send_nothing(self):
+        self.keys("x")
+        self.later()
+        self.keys("\n", "x", "n", " ", "q")
+        self.assertEqual(self.sent, [])
+        self.keys("\x1b")
+        self.assertIsNone(self.screen.ask)
+
+    def test_a_paste_cannot_answer(self):
+        self.keys("m", *"hello", "\n", *"yes yyy")
+        self.assertEqual(self.sent, [])
+
+    def test_stop(self):
+        self.keys("x")
+        self.later()
+        self.keys("y")
+        self.assertEqual(self.sent, [["paseo", "stop", "full-b"]])
+
+    def test_idle_agents_cannot_be_stopped(self):
+        self.screen.selected = "c"
+        self.keys("x")
+        self.assertIsNone(self.screen.ask)
+
+    def test_a_failed_message_is_kept(self):
+        self.code = 1
+        self.keys("m", *"hello", "\n")
+        self.later()
+        self.keys("y")
+        self.assertFalse(self.screen.said_well)
+        self.keys("m")
+        self.assertEqual(self.screen.ask["text"], "hello")
+
+    def test_enter_opens_details(self):
+        self.keys("\n")
+        self.assertEqual(self.screen.detail["id"], "b")
+        self.keys("q")
+        self.assertIsNone(self.screen.detail)
+
+
+class Configuration(unittest.TestCase):
+    def read(self, text, lang="en"):
+        os.makedirs(os.path.dirname(whodo.CONFIG), exist_ok=True)
+        with open(whodo.CONFIG, "w", encoding="utf-8") as f:
+            f.write(text)
+        self.addCleanup(lambda: os.path.exists(whodo.CONFIG) and os.remove(whodo.CONFIG))
+        with mock.patch.dict(whodo.RULES, load=[], wait=[]), mock.patch.object(whodo, "LANG", lang):
+            whodo.read_config()
+            return dict(whodo.RULES)
+
+    def test_the_example_works_once_uncommented(self):
+        self.assertEqual(self.read(whodo.EXAMPLE), dict(load=[], wait=[]))
+        rules = self.read(re.sub(r"(?m)^# (?=\[|(?:match|name|about) = )|^#(?= +/)", "", whodo.EXAMPLE))
+        self.assertEqual([r["name"] for r in rules["load"] + rules["wait"]], ["Nightly build", "Waiting to run tests"])
+        self.assertEqual(rules["wait"][0]["match"], ["scripts/take-turn.sh", "/flock"])
+
+    def test_language(self):
+        text = "[load.x]\nmatch = 100%\nname = Build\nname.tr = Derleme\n"
+        self.assertEqual([self.read(text, lang)["load"][0]["name"] for lang in ("en", "tr")], ["Build", "Derleme"])
+
+    def test_mistakes_are_named(self):
+        for text, expected in (("[lod.x]\n", "lod.x"), ("[load.x]\nmatc = a\n", "matc"), ("[wait.x]\nmatch = a\n", "name"), ("oops\n", "line: 1")):
+            with self.assertRaises(whodo.ConfigError) as caught:
+                self.read(text)
+            self.assertIn(expected, str(caught.exception))
+
+
+class Words(unittest.TestCase):
+    def test_every_text_is_translated(self):
+        with open(SOURCE, encoding="utf-8") as f:
+            calls = [n for n in ast.walk(ast.parse(f.read())) if isinstance(n, ast.Call) and getattr(n.func, "id", "") == "tx"]
+        used = {n.args[0].value for n in calls if isinstance(n.args[0], ast.Constant)}
+        self.assertEqual(used ^ set(whodo.TURKISH), set())
+        fields = lambda text: sorted(re.findall(r"%[\d.]*[sdf]", text.replace("%%", "")))
+        for english, turkish in whodo.TURKISH.items():
+            self.assertEqual(fields(english), fields(turkish), english)
+
+    def test_shell_commands(self):
+        for command, expected in (("cd /a && git diff | head", "Reading code and logs"), ("cd /a; pnpm test cart", "Running tests"),
+                                  ("X=1 python3 - <<'E'\nadb\nE", "Running a script"), ("git commit -m 'x'", "Saving its changes"),
+                                  ("cat > a.md <<'E'", "Preparing files"), ("ffmpeg -i a b", "Running a command")):
+            self.assertEqual(whodo.purpose(command), expected, command)
+
+    def test_numbers_follow_the_region(self):
+        for decimal, thousands, expected in ((".", ",", ("$1,818", "$9.15")), (",", ".", ("$1.818", "$9,15"))):
+            with mock.patch.multiple(whodo, DECIMAL=decimal, THOUSANDS=thousands):
+                self.assertEqual((whodo.money(1818.2), whodo.money(9.15)), expected)
+
+
+if __name__ == "__main__":
+    unittest.main()

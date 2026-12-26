@@ -1,0 +1,108 @@
+# whodo
+
+**See what every one of your AI coding agents is doing, and which one needs you.**
+
+![whodo listing ten agents: one needs permission, four work, two wait](docs/main.svg)
+
+One calm terminal screen for the agents you run with [Paseo](https://paseo.sh) and omp:
+
+- **Who needs you.** Permission requests, questions and failures come first.
+- **Who is stuck.** An agent that waits for a running job is told apart from one that waits for nothing.
+- **What each one does**, in plain words: "Running tests", "Waiting for its subagents".
+- **What each one uses.** CPU, memory and dollars, including its subagents and the jobs it started. Dollars are an estimate
+  at API prices; a subscription is billed differently.
+
+> [!IMPORTANT]
+> whodo works on **macOS** only, with agents that run in **Paseo** on the **omp** provider. Agents of other providers are
+> listed, but without their steps, cost and load. It reads files that Paseo and omp keep for themselves, so an update of
+> either can break parts of it until whodo catches up.
+
+## Install
+
+With [uv](https://docs.astral.sh/uv/):
+
+```sh
+uv tool install git+https://github.com/ahmetenesdur/whodo
+```
+
+Or as a single file. It needs nothing but Python 3.9 or later, which comes with Apple's command line tools:
+
+```sh
+mkdir -p ~/.local/bin
+curl -fsSL https://raw.githubusercontent.com/ahmetenesdur/whodo/main/whodo.py -o ~/.local/bin/whodo
+chmod +x ~/.local/bin/whodo
+```
+
+`~/.local/bin` has to be on your `PATH`. Then run `whodo`.
+
+To look around without any agents, try the demo with made-up ones:
+
+```sh
+git clone https://github.com/ahmetenesdur/whodo && python3 whodo/docs/demo.py
+```
+
+## Keys
+
+| Key | |
+|---|---|
+| `↑` `↓` | select an agent |
+| `Enter` | its details: task, last words, steps, jobs, cost |
+| `m` | write it a message |
+| `x` | stop it |
+| `o` | overview: what happened since you last looked, and today's cost by hour |
+| `/` | search |
+| `s` | change the sorting |
+| `i` | show or hide idle agents |
+| `n` | macOS notifications on or off |
+| `l` | English or Turkish |
+| `?` | every key, and what the words and colors mean |
+| `q` | quit |
+
+| Details | Overview |
+|---|---|
+| ![Details of one agent](docs/details.svg) | ![Overview with cost by hour](docs/overview.svg) |
+
+Light terminals get [their own colors](docs/light.svg).
+
+## What it touches
+
+whodo makes no network connections and has no telemetry. It reads local session logs and process information, and asks the
+`paseo` command for the list of agents. It acts on an agent only when you press `m` or `x` **and** confirm with `y`.
+
+## Scripts
+
+`whodo` prints a plain list when its output is not a terminal. `whodo --json` prints everything it knows, always in English:
+
+```sh
+whodo --json | jq -r '.agents[] | select(.group == "needs") | .name'
+```
+
+## Configuration
+
+Optional. It teaches whodo the names of jobs that only your projects have:
+
+```sh
+whodo --init-config   # writes a commented example to ~/.config/whodo/config.ini
+```
+
+```ini
+# A command that waits for its turn, for example behind a lock
+[wait.test-turn]
+match = scripts/take-turn.sh
+name = Waiting to run tests
+```
+
+`whodo --help` lists the files and environment variables.
+
+## Development
+
+Everything is in `whodo.py`, with the standard library only.
+
+```sh
+python3 -m unittest discover -s tests   # the tests
+python3 docs/screenshot.py              # redraw the screenshots, needs tmux
+```
+
+## License
+
+[MIT](LICENSE) © Ahmet Enes Dur
