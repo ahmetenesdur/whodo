@@ -29,7 +29,7 @@ static PARTS: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/far.rs"));
 /// Runs over there: use the program that is there or take it from the input, then start it. Before that it asks for what it
 /// needs with a line of JSON; whatever a server prints at a login is no such line.
 const START: &str = concat!(
-    r#"d="${XDG_CACHE_HOME:-$HOME/.cache}/whodo"; f="$d/far-$1"; if [ -x "$f" ]; then echo "{\"far\":\"ready\"}"; else "#,
+    r#"d="${XDG_CACHE_HOME:-$HOME/.cache}/whodo"; f="$d/far-$1-$(uname -sm | tr " " -)"; if [ -x "$f" ]; then echo "{\"far\":\"ready\"}"; else "#,
     r#"echo "{\"far\":\"$(uname -sm)\"}"; read n || exit 1; umask 077; "#,
     r#"mkdir -p "$d" && head -c "$n" | gzip -dc > "$f.$$" && chmod 700 "$f.$$" && mv -f "$f.$$" "$f" || { rm -f "$f.$$"; exit 73; }; "#,
     r#"find "$d" -name "far-*" -mtime +30 -exec rm -f {} + ; echo "{\"far\":\"ready\"}"; fi; "#,
@@ -91,7 +91,8 @@ struct State {
     problem: String,
     rows: IndexMap<String, Map<String, Value>>,
     limits: Value,
-    pipe: Option<ChildStdin>,
+    /// What the thread that writes to ssh takes; it may wait for a slow line, nobody else does.
+    pipe: Option<mpsc::SyncSender<Vec<u8>>>,
     /// Orders without an answer yet.
     orders: HashMap<u64, mpsc::Sender<bool>>,
     count: u64,
@@ -166,7 +167,7 @@ impl Link {
         {
             let mut state = self.state();
             state.rows.clear();
-            state.pipe = ssh.stdin.take();
+            state.pipe = ssh.stdin.take().map(writer);
             state.process = Some((ssh.id(), clock::mono()));
         }
         let mut why = String::new();
@@ -225,11 +226,7 @@ impl Link {
             } else {
                 return Ok(Some(tf!("runs %s, for which this build of whodo has no part", kind)));
             }
-            if let Some(mut pipe) = state.pipe.take() {
-                drop(state); // this may take a while on a slow line
-                let written = pipe.write_all(&reply).and_then(|()| pipe.flush());
-                self.state().pipe = written.is_ok().then_some(pipe);
-            }
+            state.write(reply);
             return Ok(None);
         }
         if let Some(number) = message["done"].as_u64() {
@@ -255,9 +252,7 @@ impl Link {
             return Ok(None);
         }
         // Tells the far end that someone still listens.
-        if let Some(pipe) = &mut state.pipe {
-            let _ = pipe.write_all(b"\n").and_then(|()| pipe.flush());
-        }
+        state.write(b"\n".to_vec());
         Ok(None)
     }
 
@@ -270,8 +265,7 @@ impl Link {
             let number = state.count;
             let mut order = json!({"id": number, "command": command}).to_string();
             order.push('\n');
-            let Some(pipe) = &mut state.pipe else { return false };
-            if pipe.write_all(order.as_bytes()).and_then(|()| pipe.flush()).is_err() {
+            if !state.write(order.into_bytes()) {
                 return false;
             }
             state.orders.insert(number, to);
@@ -280,7 +274,25 @@ impl Link {
     }
 }
 
+/// Write to ssh from a thread of its own, until there is nobody left to send anything.
+fn writer(mut to: ChildStdin) -> mpsc::SyncSender<Vec<u8>> {
+    let (send, from) = mpsc::sync_channel::<Vec<u8>>(64);
+    std::thread::spawn(move || {
+        while let Ok(bytes) = from.recv() {
+            if to.write_all(&bytes).and_then(|()| to.flush()).is_err() {
+                return;
+            }
+        }
+    });
+    send
+}
+
 impl State {
+    /// Whether it is on its way; not if there is no connection, or one that takes nothing any more.
+    fn write(&self, bytes: Vec<u8>) -> bool {
+        self.pipe.as_ref().is_some_and(|pipe| pipe.try_send(bytes).is_ok())
+    }
+
     /// A snapshot out of a look that carries only what changed, or None if it lacks what the screen counts on: a machine
     /// with another idea of this format must not take the others down with it.
     fn whole(&mut self, mut look: Map<String, Value>) -> Option<Snapshot> {

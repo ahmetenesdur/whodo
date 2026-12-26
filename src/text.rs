@@ -62,18 +62,18 @@ pub fn clip(text: &str, room: usize) -> Cow<'_, str> {
     Cow::Borrowed(text)
 }
 
-/// Text with nothing hidden in it: characters that print nothing, reorder a line or would be left out by `steady` are
-/// spelled out.
+/// Text with nothing hidden in it: characters that print nothing, reorder a line, would be left out by `steady` or pile up
+/// on another one are spelled out.
 pub fn visible(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
-    let mut column = 0;
+    let (mut column, mut piled) = (0, 2); // the marks on the latest character; at first there is none to put one on
     let mut chars = text.chars().peekable();
     while let Some(c) = chars.next() {
         match c {
             '\r' if chars.peek() == Some(&'\n') => continue,
             '\n' => {
                 out.push(c);
-                column = 0;
+                (column, piled) = (0, 2);
                 continue;
             }
             '\t' => {
@@ -82,7 +82,10 @@ pub fn visible(text: &str) -> String {
                 column += gap;
                 continue;
             }
-            c if printable(c) && steady(c.encode_utf8(&mut [0; 4])).chars().eq([c]) => out.push(c),
+            c if printable(c) && steady(c.encode_utf8(&mut [0; 4])).chars().eq([c]) && (width_of(c) > 0 || piled < 2) => {
+                piled = if width_of(c) > 0 { 0 } else { piled + 1 };
+                out.push(c);
+            }
             c if (c as u32) < 256 => out.push_str(&format!("\\x{:02x}", c as u32)),
             c => out.push_str(&format!("\\u{:04x}", c as u32)),
         }
@@ -154,32 +157,35 @@ const MORE: &str = " …";
 /// Lines of at most `width` characters. With a limit, the last one says that there is more. Without `drop_spaces` every
 /// space stays, so that a command reads as it was written.
 pub fn wrap(text: &str, width: usize, limit: Option<usize>, drop_spaces: bool) -> Vec<String> {
+    use std::ops::Range;
     let is_space = |c: char| matches!(c, ' ' | '\t' | '\n' | '\x0b' | '\x0c' | '\r');
     let width = width.max(1);
-    let mut chunks: Vec<Vec<char>> = vec![];
-    for c in text.chars() {
-        let c = if is_space(c) { ' ' } else { c };
+    let text: Vec<char> = text.chars().map(|c| if is_space(c) { ' ' } else { c }).collect();
+    // Words and the spaces between them, the next one last.
+    let mut chunks: Vec<Range<usize>> = vec![];
+    for (i, c) in text.iter().enumerate() {
         match chunks.last_mut() {
-            Some(chunk) if (chunk[0] == ' ') == (c == ' ') => chunk.push(c),
-            _ => chunks.push(vec![c]),
+            Some(chunk) if (text[chunk.start] == ' ') == (*c == ' ') => chunk.end = i + 1,
+            _ => chunks.push(i..i + 1),
         }
     }
     chunks.reverse();
-    let blank = |chunk: &[char]| chunk.iter().all(|c| c.is_whitespace());
-    let line = |chunks: &[Vec<char>]| chunks.iter().flatten().collect::<String>();
+    let blank = |chunk: &Range<usize>| text[chunk.clone()].iter().all(|c| c.is_whitespace());
+    let line = |chunks: &[Range<usize>]| chunks.iter().flat_map(|chunk| &text[chunk.clone()]).collect::<String>();
     let mut lines: Vec<String> = vec![];
     while let Some(next) = chunks.last() {
         if drop_spaces && !lines.is_empty() && blank(next) {
             chunks.pop();
         }
-        let (mut current, mut used) = (Vec::<Vec<char>>::new(), 0);
+        let (mut current, mut used) = (Vec::<Range<usize>>::new(), 0);
         while let Some(chunk) = chunks.pop_if(|chunk| used + chunk.len() <= width) {
             used += chunk.len();
             current.push(chunk);
         }
         if let Some(chunk) = chunks.last_mut().filter(|chunk| chunk.len() > width) {
-            let rest = chunk.split_off(width - used);
-            current.push(std::mem::replace(chunk, rest));
+            let at = chunk.start + width - used;
+            current.push(chunk.start..at);
+            chunk.start = at;
             used = width;
         }
         if drop_spaces && let Some(chunk) = current.pop_if(|chunk| blank(chunk)) {
@@ -255,6 +261,7 @@ mod tests {
         }
         assert_eq!(visible("çığ 店 é\n🎉"), "çığ 店 é\n🎉");
         assert_eq!(visible("a\tb\r\n\tc"), "a   b\n    c");
+        assert_eq!(visible("e\u{301}\u{302}\u{303}x\n\u{301}"), "e\u{301}\u{302}\\u0303x\n\\u0301");
     }
 
     #[test]
@@ -275,5 +282,7 @@ mod tests {
         assert_eq!(wrap("abcdefghij", 4, None, true), ["abcd", "efgh", "ij"]);
         assert_eq!(wrap("a  b", 2, None, false).concat(), "a  b");
         assert_eq!(wrap("", 5, None, true), Vec::<String>::new());
+        let long = "x".repeat(2_000_000);
+        assert_eq!(wrap(&long, 100, None, false).len(), 20_000);
     }
 }

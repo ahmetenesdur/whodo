@@ -5,8 +5,8 @@ use super::*;
 fn agent() -> Value {
     let mut a = json!({"id": "a", "alone": false, "pid": null, "group": "working", "stuck": false, "new": false, "requests": [], "ended": null, "failing": false,
         "plan": null, "priced": true, "jobs": [], "found": true, "cpu": 1.0, "mem": 0, "tools": [], "services": [], "steps": [[null, "bash", "ls"]], "quiet": 0,
-        "context": 0, "usd": null, "today": null, "subs_usd": null, "subagents": [], "subs_total": 0, "shared": []});
-    for key in ["full", "server", "name", "project", "doing", "question", "note", "task", "asked", "model", "thinking"] {
+        "context": 0, "usd": null, "today": null, "subs_usd": null, "subagents": [], "subs_total": 0, "shared": [], "thinking": null});
+    for key in ["full", "server", "name", "project", "doing", "question", "note", "task", "asked", "model"] {
         a[key] = json!("A");
     }
     a

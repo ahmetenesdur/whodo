@@ -113,6 +113,8 @@ pub struct Ask {
     /// The first line shown of a request, and whether its end was shown.
     top: i32,
     read: bool,
+    /// The width it was shown in: another one breaks the lines elsewhere.
+    width: i32,
     /// The question is asked: y confirms.
     sure: bool,
     at: f64,
@@ -276,8 +278,10 @@ pub struct Screen {
     groups: HashMap<String, Group>,
     fresh: HashMap<String, f64>,
     zones: Vec<Zone>,
-    /// What the user was told already, see `words::news`.
-    urgent: Option<HashSet<(String, String)>>,
+    /// What the user was told already, see `words::news`, and after how many looks: the first ones only find out how things
+    /// are.
+    urgent: HashSet<(String, String)>,
+    looks: u8,
     pub tasks: Vec<Task>,
 }
 
@@ -309,7 +313,8 @@ impl Screen {
             groups: HashMap::new(),
             fresh: HashMap::new(),
             zones: vec![],
-            urgent: None,
+            urgent: HashSet::new(),
+            looks: 0,
             tasks: vec![],
             kept: State { last: now, ..kept },
         }
@@ -330,13 +335,13 @@ impl Screen {
         };
         (self.error, self.at) = (None, clock::mono());
         let now = words::news(&view);
-        let mut fresh: Vec<&String> =
-            now.iter().filter(|(key, _)| self.urgent.as_ref().is_some_and(|urgent| !urgent.contains(key))).map(|(_, text)| text).collect();
+        let mut fresh: Vec<&String> = now.iter().filter(|(key, _)| !self.urgent.contains(key)).map(|(_, text)| text).collect();
         fresh.sort();
-        if self.kept.alerts {
+        if self.kept.alerts && self.looks >= 2 {
             self.tasks.extend(fresh.into_iter().map(|text| Task::Notify(text.clone())));
         }
-        self.urgent = Some(now.into_iter().map(|(key, _)| key).collect());
+        self.urgent = now.into_iter().map(|(key, _)| key).collect();
+        self.looks = self.looks.saturating_add(1);
         self.finished(&view);
         self.view = Some(Arc::new(view));
         self.follow();

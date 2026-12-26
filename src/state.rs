@@ -1,6 +1,8 @@
 //! What whodo remembers between two starts. Two windows share it.
 
 use std::fs;
+use std::io::Write;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::PathBuf;
 use std::sync::LazyLock;
 
@@ -50,7 +52,9 @@ fn save_to(path: &std::path::Path, last: f64, change: impl FnOnce(&mut State)) {
     // until the screen closes.
     let write = || -> std::io::Result<()> {
         fs::create_dir_all(path.parent().unwrap_or(path))?;
-        fs::write(&part, serde_json::to_vec(&kept)?)?;
+        let _ = fs::remove_file(&part);
+        let mut file = fs::File::options().write(true).create_new(true).mode(0o600).open(&part)?;
+        file.write_all(&serde_json::to_vec(&kept)?)?;
         fs::rename(&part, path)
     };
     if write().is_err() {
@@ -69,6 +73,7 @@ mod tests {
         save_to(&path, 9e9, |kept| kept.sort = 2);
         save_to(&path, 8e9, |kept| kept.alerts = true);
         assert_eq!(read(&path).unwrap(), State { sort: 2, idle: false, alerts: true, last: 9e9, lang: String::new() });
+        assert_eq!(std::os::unix::fs::MetadataExt::mode(&fs::metadata(&path).unwrap()) & 0o777, 0o600); // nobody else's business
         for broken in ["", "[]", "{\"sort\": \"x\"}", "{\"sort\": -1, \"idle\": 0, \"alerts\": 0}"] {
             fs::write(&path, broken).unwrap();
             assert_eq!(read(&path), None, "{broken}");

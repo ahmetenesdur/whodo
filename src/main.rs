@@ -11,9 +11,6 @@ use whodo::term::{self, Colors, Term};
 use whodo::{config, demo, far, machine, state, tf, words};
 
 fn main() {
-    // A reader that goes away, like `head`, ends a program quietly.
-    // SAFETY: puts back the default for one signal before any thread is there.
-    unsafe { libc::signal(libc::SIGPIPE, libc::SIG_DFL) };
     let args: Vec<String> = std::env::args_os().skip(1).map(|arg| arg.to_string_lossy().into_owned()).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     exit(match args[..] {
@@ -63,6 +60,10 @@ fn configured(run: impl FnOnce() -> i32) -> i32 {
 
 /// The list, or everything as JSON.
 fn print(json: bool) -> i32 {
+    // A reader that goes away, like `head`, ends this quietly. Never so with the screen or ssh, where a lost connection must
+    // not end the program.
+    // SAFETY: puts back the default for one signal before any thread is there.
+    unsafe { libc::signal(libc::SIGPIPE, libc::SIG_DFL) };
     let mut collector = Collector::default();
     let look = collector.snapshot().and_then(|_| {
         collector.costed = 2;
@@ -104,12 +105,16 @@ fn show(mut world: impl World, kept: state::State) -> i32 {
         term::restore(); // so that the user can read it
         told(panic);
     }));
+    let events = match app::events() {
+        Ok(events) => events,
+        Err(e) => return failed(&config::reason(&e)),
+    };
     let mut term = match Term::new(Colors::of_terminal()) {
         Ok(term) => term,
         Err(e) => return failed(&config::reason(&e)),
     };
     let mut screen = Screen::new(kept);
-    let end = app::run(&mut term, &mut screen, &mut world);
+    let end = app::run(&mut term, &mut screen, &mut world, events);
     drop(term);
     world.leave(screen.last());
     match end {

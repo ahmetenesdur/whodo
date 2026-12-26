@@ -11,7 +11,8 @@ doing and what it costs, on one calm screen.
 brew install ahmetenesdur/tap/whodo
 ```
 
-macOS and Linux, one Python file, no dependencies, nothing to set up. [Other ways to install](#install).
+macOS and Linux, one small program written in Rust, nothing to set up. [Other ways to install](#install). To look around
+first, `whodo --demo` shows made-up agents.
 
 - **Who needs you.** Permission requests, questions and failures come first. Allow or deny a request on the spot, with the
   whole command in front of you.
@@ -51,33 +52,21 @@ With [Homebrew](https://brew.sh), on macOS and Linux:
 brew install ahmetenesdur/tap/whodo
 ```
 
-With [uv](https://docs.astral.sh/uv/):
-
-```sh
-uv tool install git+https://github.com/ahmetenesdur/whodo
-```
-
-Or as a single file. It needs nothing but Python 3.9 or later, which most Linux systems and Apple's command line tools
-bring along:
+Or put the program for your system into a folder on your `PATH`:
 
 ```sh
 mkdir -p ~/.local/bin
-curl -fsSL https://raw.githubusercontent.com/ahmetenesdur/whodo/main/whodo.py -o ~/.local/bin/whodo
-chmod +x ~/.local/bin/whodo
+curl -fsSL "https://github.com/ahmetenesdur/whodo/releases/latest/download/whodo-$(uname -s)-$(uname -m).tar.gz" | tar -xz -C ~/.local/bin whodo
 ```
 
-`~/.local/bin` has to be on your `PATH`.
+Or build it with [Rust](https://rustup.rs) 1.88 or later: `cargo install --git https://github.com/ahmetenesdur/whodo`
 
 Then run `whodo`. It lists
 
 - an omp in a terminal, once you have sent it a first message;
 - the agents in Paseo, if Paseo is running and its `paseo` command is on your `PATH`.
 
-To look around without any agents, try the demo with made-up ones:
-
-```sh
-git clone https://github.com/ahmetenesdur/whodo && python3 whodo/docs/demo.py
-```
+To look around without any agents, run `whodo --demo`. Nothing is read or sent there.
 
 <details>
 <summary>Update or remove it</summary>
@@ -85,10 +74,11 @@ git clone https://github.com/ahmetenesdur/whodo && python3 whodo/docs/demo.py
 | Installed with | Update | Remove |
 |---|---|---|
 | Homebrew | `brew upgrade whodo` | `brew uninstall whodo` |
-| uv | `uv tool upgrade whodo` | `uv tool uninstall whodo` |
-| single file | run the `curl` line again | `rm ~/.local/bin/whodo` |
+| `curl` | run the line again | `rm ~/.local/bin/whodo` |
+| `cargo` | run the line again | `cargo uninstall whodo` |
 
-Your settings stay in `~/.config/whodo` and `~/.local/state/whodo`; delete them if you no longer want them.
+Your settings stay in `~/.config/whodo` and `~/.local/state/whodo`; delete them if you no longer want them. Machines you
+added keep one file in `~/.cache/whodo`.
 
 </details>
 
@@ -106,8 +96,9 @@ whodo --add-machine me@server.example.com
   remembers the machine only if it works. A name of your choice can follow: `whodo --add-machine me@10.0.0.7 frankfurt`.
 - **It has to work without a password.** If it does not yet, `ssh-copy-id me@server.example.com` hands over your key.
   Ports and other options belong in `~/.ssh/config`.
-- **Nothing gets installed there.** The machine needs Python 3.9 or later, and Paseo or omp. whodo is sent along with every
-  connection, runs in memory and ends with it.
+- **Nothing to install there.** The machine needs Paseo or omp, and macOS or Linux. whodo carries small parts of itself for
+  both and brings the right one along, about 1.5 MB, once per version. It keeps it in `~/.cache/whodo` over there, runs it
+  only while you are connected, and downloads nothing.
 - **Messages, stops and permissions** go to the machine the agent runs on. Its name is part of every question.
 - **To take a machine off the screen,** delete its lines in `~/.config/whodo/config.ini`.
 
@@ -215,22 +206,23 @@ terminal. Agents inside a container are not found.
 **It says "may be stuck", but the agent waits for something real.** whodo saw no running job. If your project has a command
 that waits for its turn, name it in the [configuration](#configuration).
 
-**Is it heavy?** It looks every three seconds and needs a few percent of one processor core, most of it for the system's list
-of processes. When it starts, it reads today's logs once, which takes some seconds if there are many.
+**Is it heavy?** It looks every three seconds and needs a few percent of one processor core, nearly all of it for the
+system's list of processes and Paseo's answer. When it starts, it reads today's logs once.
 
 ## Development
 
-Everything is in `whodo.py`, with the standard library only.
-
 ```sh
-python3 -m unittest discover -s tests   # the tests
-python3 docs/demo.py --machines         # the screen with made-up agents on three computers
-python3 docs/screenshot.py              # redraw the screenshots, needs tmux
+cargo test                               # the tests
+cargo run -- --demo --machines           # the screen with made-up agents on three computers
+cargo build --release && python3 docs/screenshot.py   # redraw the screenshots, needs tmux
 ```
 
+`src/collector.rs` looks at the computer, `src/logs` reads what agents write down, `src/words.rs` puts it into words,
+`src/screen` draws and decides, and `src/machine.rs` and `src/far.rs` are the two ends of a connection. The screen never
+does anything itself: it hands a `Task` to `src/app.rs`, so the tests can check that nothing happens without a yes.
+
 Bug reports and ideas are welcome as [issues](https://github.com/ahmetenesdur/whodo/issues). Before a larger change, open
-one first, so that no work is wasted. whodo stays one file without dependencies, and every text on the screen has a Turkish
-twin; the tests check that.
+one first, so that no work is wasted. Every text on the screen has a Turkish twin; the tests check that.
 
 ## License
 

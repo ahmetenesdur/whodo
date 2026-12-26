@@ -93,7 +93,7 @@ struct Row {
     name: String,
     cwd: String,
     provider: String,
-    thinking: String,
+    thinking: Option<String>,
     /// Its project in Paseo's words.
     label: String,
     /// An omp without Paseo: its process and its log.
@@ -307,7 +307,8 @@ impl Collector {
             Answer::Failed(why) if why.contains("DAEMON_NOT_RUNNING") => return Ok((vec![], Off::Closed)),
             Answer::Failed(_) => return Err(Trouble::Broken),
         };
-        let all = json::parse(said.as_bytes()).filter(Value::is_array).ok_or(Trouble::Broken)?;
+        let whole = |a: &Value| !str_of(a, "id").is_empty() && !str_of(a, "status").is_empty();
+        let all = json::parse(said.as_bytes()).filter(|all| all.is_array() && list(all).all(whole)).ok_or(Trouble::Broken)?;
         let row = |a: &Value| {
             let text = |key: &str| json::text(&a[key]);
             let or = |text: String, other: &str| if text.is_empty() { other.to_owned() } else { text };
@@ -318,12 +319,12 @@ impl Collector {
                 name: text("name"),
                 cwd: text("cwd"),
                 provider: text("provider"),
-                thinking: or(text("thinking"), "?"),
+                thinking: Some(text("thinking")).filter(|t| !t.is_empty()),
                 label: json::text(&a["labels"]["project"]),
                 alone: None,
             }
         };
-        Ok((list(&all).map(row).filter(|row| !row.id.is_empty() && row.status != "closed").collect(), Off::No))
+        Ok((list(&all).map(row).filter(|row| row.status != "closed").collect(), Off::No))
     }
 
     /// What Paseo keeps about an agent, or nothing.
@@ -407,7 +408,7 @@ impl Collector {
                     name: or(&s.title, &clip(&s.task, 57)),
                     cwd: or(&s.cwd, &self.folders.home.to_string_lossy()),
                     provider: s.model.clone(),
-                    thinking: or(&s.thinking, "?"),
+                    thinking: Some(s.thinking.clone()).filter(|t| !t.is_empty()),
                     label: String::new(),
                     alone: Some((pid, path)),
                 });
@@ -471,33 +472,39 @@ impl Collector {
         self.heard(answer);
     }
 
-    /// Fill in the texts of an agent's requests. One that Paseo names only by its tool may be allowed here if it is the only
-    /// one, and if the log, read again after Paseo was asked, points to the same single command for a while: a call that is
-    /// not written down yet must not be mistaken for one that already runs. One that ran before, while nothing was asked, is
-    /// not the one either.
+    /// Fill in the texts of an agent's requests. Two kinds arrive without the whole command: one that omp cut short, and
+    /// one that Paseo names only by its tool. The log has the command, but may be allowed here only if it surely is the one
+    /// asked for: the log, read again after Paseo was asked, has to point to the same single command for a while, since a
+    /// call that is not written down yet must not be mistaken for one that already runs; and a call from before the request,
+    /// while nothing was asked, is not the one either. omp even notes which call waits for a permission.
     fn told(&mut self, asks: &mut [Request], log: Option<&mut Log>) {
         let (mut read, mut session) = (false, None);
         if let Some((tail, s)) = log {
-            read = asks.iter().all(|ask| !ask.text.is_empty()) || tail.update(s).is_ok();
+            read = asks.iter().all(|ask| is_whole(&ask.text)) || tail.update(s).is_ok();
             session = Some(&*s);
         }
         let only = asks.len() == 1;
         for ask in asks {
-            if !ask.text.is_empty() {
-                (ask.text, ask.complete) = uncut(&ask.text, session.into_iter().flat_map(|s| s.commands.values()));
+            if is_whole(&ask.text) {
+                ask.complete = true;
                 continue;
             }
-            let (text, began) = unsaid(&ask.tool, session);
+            let absent = self.absent.since.get(&ask.id).copied().unwrap_or(0.0);
+            let later = |at: &Option<String>| at.as_deref().is_some_and(|at| clock::moment(at) as f64 > (absent - 2.0).max(0.0));
+            let (text, sure) = if ask.text.is_empty() {
+                let (text, began) = unsaid(&ask.tool, session);
+                (text, only && began.is_some_and(|began| later(&began)))
+            } else {
+                let waits = |s: &Session, call: &String, at| if s.approvals.is_empty() { later(at) } else { s.approvals.contains(call) };
+                let commands = session.into_iter().flat_map(|s| s.commands.iter().filter(|(call, c)| waits(s, call, &c.at)));
+                uncut(&ask.text, commands.map(|(_, command)| &command.text))
+            };
             ask.text = text;
             let guess = self.guessed.entry(ask.id.clone()).or_default();
             if guess.0 != ask.text {
                 *guess = (ask.text.clone(), clock::mono());
             }
-            let absent = self.absent.since.get(&ask.id).copied().unwrap_or(0.0);
-            ask.complete = read
-                && only
-                && clock::mono() - guess.1 >= 1.5
-                && began.is_some_and(|began| clock::moment(&began) as f64 > (absent - 2.0).max(0.0));
+            ask.complete = read && sure && clock::mono() - guess.1 >= 1.5;
         }
     }
 
@@ -513,8 +520,8 @@ impl Collector {
             if agent.is_empty() || id.is_empty() {
                 return self.questions.clear(); // not the answer this program knows
             }
-            let text = json::text(&p["description"]);
-            let text = text.strip_prefix("Command: ").unwrap_or(&text);
+            let text = str_of(p, "description"); // anything but words tells nothing
+            let text = text.strip_prefix("Command: ").unwrap_or(text);
             let text = if text == "-" { "" } else { text };
             let ask = Request { id: id.into(), tool: json::text(&p["name"]), text: text.into(), complete: false };
             self.questions.entry(agent.into()).or_default().push(ask);
@@ -705,7 +712,12 @@ impl Collector {
         if alone {
             let waits =
                 s.filter(|_| group == Group::Needs).into_iter().flat_map(|s| s.approvals.iter().filter_map(|call| s.commands.get(call)));
-            asks.extend(waits.map(|text| Request { id: String::new(), tool: String::new(), text: text.clone(), complete: false }));
+            asks.extend(waits.map(|command| Request {
+                id: String::new(),
+                tool: String::new(),
+                text: command.text.clone(),
+                complete: false,
+            }));
         } else {
             if group == Group::Needs && !round.asked {
                 self.ask_questions();
@@ -731,7 +743,7 @@ impl Collector {
         });
         // A question ("OMP ask", "AskUserQuestion") wants more than yes or no.
         asks.retain(|ask| !alone && !is_question(&ask.tool));
-        let of = |field: fn(&Session) -> &String| s.map(|s| field(s).clone()).unwrap_or_default();
+        let of = |field: fn(&Session) -> &String| s.map(|s| discreet(field(s)).into_owned()).unwrap_or_default();
         let agent = Agent {
             id: row.short.clone(),
             full: row.id.clone(),
@@ -906,10 +918,16 @@ fn paseo_cost(meta: &Value) -> Option<f64> {
     json::text(&cost["value"]).strip_prefix('$')?.replace(',', "").parse().ok().filter(|usd: &f64| usd.is_finite())
 }
 
+static CUT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\[…(\d+)ch elided…\]").unwrap());
+
+/// Whether a request came with all of its text.
+fn is_whole(text: &str) -> bool {
+    !text.is_empty() && !CUT.is_match(text)
+}
+
 /// (text, is it complete) of a permission request. omp cuts what it asks after 2000 characters, but its log has the whole
 /// command: the one that begins the same and is longer by what the mark says.
 fn uncut<'a>(text: &str, commands: impl Iterator<Item = &'a String>) -> (String, bool) {
-    static CUT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\[…(\d+)ch elided…\]").unwrap());
     let Some(mark) = CUT.captures(text) else { return (text.into(), true) };
     let whole_mark = mark.get(0).unwrap();
     let (head, rest) = (&text[..whole_mark.start()], &text[whole_mark.end()..]);
@@ -924,11 +942,11 @@ fn uncut<'a>(text: &str, commands: impl Iterator<Item = &'a String>) -> (String,
 
 /// The text of a permission request that Paseo names only by its tool, and since when that runs, if it can be all of it: the
 /// log has a single call that may be meant, and that is a command. What an edit would write is not shown.
-fn unsaid(tool: &str, session: Option<&Session>) -> (String, Option<String>) {
+fn unsaid(tool: &str, session: Option<&Session>) -> (String, Option<Option<String>>) {
     let mut calls = session.into_iter().flat_map(|s| &s.running).filter(|(_, (_, name, _))| name == claude_tool(tool));
     let (Some((call, (began, _, detail))), None) = (calls.next(), calls.next()) else { return (tool.into(), None) };
-    match session.and_then(|s| s.commands.get(call)).filter(|command| !command.is_empty()) {
-        Some(command) => (command.clone(), began.clone()),
+    match session.and_then(|s| s.commands.get(call)).filter(|command| !command.text.is_empty()) {
+        Some(command) => (command.text.clone(), Some(began.clone())),
         None => (format!("{tool} {detail}"), None),
     }
 }

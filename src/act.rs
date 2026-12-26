@@ -10,7 +10,7 @@ use serde_json::Value;
 use crate::json::{list, parse, str_of};
 use crate::lang::tx;
 use crate::paths::HOME;
-use crate::run::{output, run_for, which};
+use crate::run::{output, run_for, starts, which};
 use crate::sys::{MAC, variable};
 use crate::tf;
 
@@ -20,12 +20,9 @@ pub fn act(command: &[String]) -> bool {
     run_for(30, Command::new(program).args(args)).is_ok_and(|done| done.well)
 }
 
-/// Open a link in its app; whether that worked. xdg-open may last as long as the app.
+/// Open a link in its app; whether that worked. xdg-open may last as long as the app, so it is not stopped.
 pub fn open(link: &str) -> bool {
-    match run_for(10, Command::new(if MAC { "open" } else { "xdg-open" }).arg(link)) {
-        Ok(done) => done.well,
-        Err(e) => e.kind() == std::io::ErrorKind::TimedOut,
-    }
+    starts(Command::new(if MAC { "open" } else { "xdg-open" }).arg(link), 10)
 }
 
 // Asks Terminal or iTerm2 for the tab with a terminal; macOS lets the user agree to that once.

@@ -183,7 +183,7 @@ fn facts(a: &Agent) -> Vec<(&'static str, String, Color)> {
         (tx("Same file"), shared.join("; "), Color::Wait),
         (tx("To-do list"), plan, Color::Dim),
         (tx("Cost"), cost, Color::Dim),
-        ("Model", tf!("%s, thinking level %s", &a.model, &a.thinking), Color::Dim),
+        ("Model", tf!("%s, thinking level %s", &a.model, a.thinking.as_deref().unwrap_or("?")), Color::Dim),
         (tx("Context"), when(a.context != 0, tf!("%dk tokens", a.context / 1000)), Color::Dim),
         (tx("Subagents"), subagents, Color::Dim),
         (tx("Tools"), a.tools.join(", "), Color::Dim),

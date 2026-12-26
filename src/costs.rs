@@ -119,7 +119,7 @@ impl Reader for Reading<'_> {
         }
         // Nearly all lines are read without copying a thing; the others are taken apart slowly.
         if let Ok(r) = serde_json::from_slice::<Record>(line) {
-            let usage = r.message.and_then(|m| m.usage).or(r.usage);
+            let usage = r.message.and_then(|m| m.usage).filter(|u| u.cost.is_some()).or(r.usage);
             let usd = usage.and_then(|u| u.cost).and_then(|c| c.total).unwrap_or(0.0);
             self.count(r.id.as_deref().unwrap_or(""), &r.timestamp, usd);
         } else if let Some(d) = json::parse(line) {
@@ -220,7 +220,9 @@ mod tests {
         let folder = std::env::temp_dir().join(format!("whodo-costs-{}", std::process::id()));
         let now = clock::now() as i64;
         let at = clock::stamp_of(now - 20) + ".000Z";
-        let side = format!(r#"{{"type":"model_usage","id":"side","timestamp":"{at}","usage":{{"cost":{{"total":0.25}}}}}}"#);
+        let side = format!(
+            r#"{{"type":"model_usage","id":"side","timestamp":"{at}","message":{{"usage":{{}}}},"usage":{{"cost":{{"total":0.25}}}}}}"#
+        );
         let odd = format!(r#"{{"id":7,"timestamp":"{at}","message":{{"usage":{{"cost":{{"total":0.5,"x":"\ud83d"}}}}}}}}"#);
         let wrong =
             [r#"{"timestamp":"9999","usage":{"cost":{"total":100}}}"#.into(), r#"{"timestamp":5,"usage":{"cost":{"total":100}}}"#.into()];

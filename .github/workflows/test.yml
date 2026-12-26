@@ -2,11 +2,14 @@ name: Tests
 
 on:
   push:
-    branches: [main]
+    branches: [main, rust]
   pull_request:
 
 permissions:
   contents: read
+
+env:
+  CARGO_TERM_COLOR: always
 
 jobs:
   test:
@@ -14,29 +17,18 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { system: macos-latest, python: "3.9" }
-          - { system: macos-latest, python: "3.x" }
-          - { system: ubuntu-22.04, python: "3.9" }  # newer ones have no 3.9
-          - { system: ubuntu-latest, python: "3.x" }
+        system: [macos-latest, ubuntu-latest, ubuntu-24.04-arm]
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/setup-python@v6
-        with:
-          python-version: ${{ matrix.python }}
-      - run: python3 --version
-      - run: python3 -m unittest discover -s tests -v
+      - uses: Swatinem/rust-cache@v2
+      - run: rustup toolchain install stable --profile minimal --component clippy,rustfmt && rustup default stable
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets --locked -- -D warnings
+      - run: cargo test --locked
 
-  install:
-    runs-on: ${{ matrix.system }}
-    strategy:
-      fail-fast: false
-      matrix:
-        system: [macos-latest, ubuntu-latest]
+  oldest-rust:
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-      - run: /usr/bin/python3 -m unittest discover -s tests
-      - uses: actions/setup-python@v6
-        with:
-          python-version: "3.x"
-      - run: python3 -m pip install . && whodo --version && whodo --help
+      - run: rustup toolchain install 1.88 --profile minimal
+      - run: cargo +1.88 check --locked

@@ -85,7 +85,7 @@ fn sections(text: &str) -> Result<Vec<Section>, String> {
             }
             continue;
         }
-        if let Some(title) = words.strip_prefix('[').and_then(|rest| rest.strip_suffix(']')) {
+        if let Some(title) = words.strip_prefix('[').and_then(|rest| Some(rest.rsplit_once(']')?.0)) {
             if found.iter().any(|s| s.title == title) {
                 return Err(tf!("line %d: '%s' is there twice", i + 1, words));
             }
@@ -108,7 +108,11 @@ fn sections(text: &str) -> Result<Vec<Section>, String> {
 
 /// Add what a configuration says to these rules. A mistake is told with its place.
 pub fn parse(text: &str, mut rules: Rules) -> Result<Rules, String> {
-    for Section { title, values } in sections(text)? {
+    let mut found = sections(text)?;
+    // As in other ini files, [DEFAULT] holds for every section that says nothing else.
+    let common = found.iter().position(|s| s.title == "DEFAULT").map_or(vec![], |at| found.remove(at).values);
+    for Section { title, mut values } in found {
+        values.extend(common.iter().filter(|(key, _)| !values.iter().any(|(own, _)| own == key)).cloned().collect::<Vec<_>>());
         let (kind, label) = title.split_once('.').unwrap_or((&title, ""));
         let Some((_, keys)) = KEYS.iter().find(|(name, _)| *name == kind && !label.is_empty()) else {
             return Err(tf!("[%s]: sections are called [load.something], [wait.something] or [machine.something]", &title));
@@ -198,6 +202,12 @@ mod tests {
         assert_eq!(rules.wait[0].signs, ["scripts/take-turn.sh", "/flock"]);
         assert_eq!(rule_for(&rules.wait, "bash /usr/bin/flock x").unwrap().name, "Waiting to run tests");
         assert!(rule_for(&rules.wait, "bash").is_none());
+    }
+
+    #[test]
+    fn what_other_ini_files_allow() {
+        let rules = read("[DEFAULT]\nname = Build\n[load.a] # local\nmatch = x\n[load.b]\nmatch = y\nname = Other\n").unwrap();
+        assert_eq!((rules.load[0].name.as_str(), rules.load[1].name.as_str()), ("Build", "Other"));
     }
 
     #[test]

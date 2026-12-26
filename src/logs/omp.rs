@@ -3,7 +3,7 @@
 use memchr::memmem::find;
 use serde_json::Value;
 
-use super::session::{Session, files_of, keep, plan_of, words_of};
+use super::session::{Command, Session, files_of, keep, plan_of, words_of};
 use crate::json::{is_some, list, parse, stamp, str_of, text};
 use crate::text::{first, joined};
 
@@ -80,7 +80,7 @@ pub fn add(s: &mut Session, d: &Value) {
             let calls = || list(&msg["content"]).filter(|c| c["type"] == "toolCall" && c["arguments"].is_object());
             s.commands = calls()
                 .filter(|c| is_some(&c["arguments"]["command"]))
-                .map(|c| (text(&c["id"]), text(&c["arguments"]["command"])))
+                .map(|c| (text(&c["id"]), Command { text: text(&c["arguments"]["command"]), at: s.when.clone() }))
                 .collect();
             s.touching = calls()
                 .filter(|c| matches!(str_of(c, "name"), "edit" | "write" | "ast_edit"))

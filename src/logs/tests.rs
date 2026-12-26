@@ -195,7 +195,7 @@ fn claude_code() {
         (s.task.as_str(), s.cwd.as_str(), s.context, s.model.as_str(), s.turn_over),
         ("Fix the cart", "/w/shop", 50, "claude-x", false)
     );
-    assert_eq!((s.running["a"].1.as_str(), s.commands["a"].as_str()), ("bash", "npm test"));
+    assert_eq!((s.running["a"].1.as_str(), s.commands["a"].text.as_str()), ("bash", "npm test"));
     let edit = |id: &str, path: &str| tool(id, "Edit", json!({"file_path": path}));
     log.extend([
         result(40, "a", true),
@@ -250,7 +250,7 @@ fn codex_logs() {
     assert_eq!((s.limits[0].accounts[0].windows[0].used, s.limits_at.as_deref()), (41.0, Some(at(20).as_str())));
     let args = json!({"command": ["python", "a b.py", "in.txt"]}).to_string();
     let listed = codex("response_item", 5, json!({"type": "function_call", "call_id": "a", "name": "shell", "arguments": args}));
-    assert_eq!(read(Kind::Codex, &[listed]).commands["a"], "python 'a b.py' in.txt");
+    assert_eq!(read(Kind::Codex, &[listed]).commands["a"].text, "python 'a b.py' in.txt");
     let old =
         codex("response_item", 80, json!({"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Fix the cart"}]}));
     let s = read(Kind::Codex, &[meta, old, call]);

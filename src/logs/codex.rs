@@ -6,7 +6,7 @@ use regex::Regex;
 use serde_json::Value;
 
 use super::TAIL;
-use super::session::{Session, edited_in, keep, plain, plan_of};
+use super::session::{Command, Session, edited_in, keep, plain, plan_of};
 use crate::json::{is_some, list, parse, stamp, str_of, text};
 use crate::model::{Account, Provider, Window};
 use crate::run::quoted;
@@ -22,9 +22,10 @@ pub fn opening(s: &mut Session, line: &[u8]) -> Option<String> {
 }
 
 fn words(item: &Value) -> String {
-    let said = list(&item["content"]).map(|c| str_of(c, "text")).rfind(|t| !t.trim().is_empty()).unwrap_or("");
+    let texts = list(&item["content"]).map(|c| str_of(c, "text"));
+    let Some((raw, said)) = texts.map(|raw| (raw, plain(raw))).rfind(|(_, said)| !said.is_empty()) else { return String::new() };
     // What Codex tells itself in the user's name.
-    if said.trim_start().starts_with('<') || said.starts_with("# AGENTS.md") { String::new() } else { plain(said) }
+    if said.starts_with('<') || raw.starts_with("# AGENTS.md") { String::new() } else { said }
 }
 
 pub fn add(s: &mut Session, d: &Value) {
@@ -70,7 +71,7 @@ pub fn add(s: &mut Session, d: &Value) {
 
 fn limits(s: &mut Session, limits: &Value) {
     let window = |w: &Value| {
-        let minutes = w["window_minutes"].as_i64().filter(|m| *m != 0)?;
+        let minutes = w["window_minutes"].as_i64().filter(|m| (1..1_000_000_000).contains(m))?;
         Some(Window {
             key: 60 * minutes,
             tier: String::new(),
@@ -107,7 +108,7 @@ fn call(s: &mut Session, p: &Value) {
                     Some(words) => words.iter().map(|w| quoted(&text(w))).collect::<Vec<_>>().join(" "),
                     None => text(command),
                 };
-                s.commands.insert(id.clone(), detail.clone());
+                s.commands.insert(id.clone(), Command { text: detail.clone(), at: s.when.clone() });
             }
         }
         "bash"

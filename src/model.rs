@@ -55,7 +55,7 @@ pub struct Agent {
     pub task: String,
     pub asked: String,
     pub model: String,
-    pub thinking: String,
+    pub thinking: Option<String>,
     pub found: bool,
     pub cpu: f64,
     #[serde(default)]

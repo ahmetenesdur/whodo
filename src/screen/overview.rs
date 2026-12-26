@@ -52,6 +52,9 @@ impl Screen {
     /// The lines of a permission request that fit on the screen. A complete one can be allowed once its end was shown.
     pub(super) fn request_page(ask: &mut Ask, h: i32, w: i32) -> Vec<String> {
         let Some(request) = &ask.request else { return vec![] };
+        if ask.width != w {
+            (ask.width, ask.top, ask.read) = (w, 0, false); // the pages are others now, so none of them counts as seen
+        }
         let (lines, room) = (whole(&request.text, w), (h - 10).max(1));
         let count = lines.len() as i32;
         ask.top = ask.top.min(count - room).max(0);
@@ -76,6 +79,7 @@ impl Screen {
             Kind::Permit => (tx("PERMISSION: "), Color::Wait),
             Kind::Message => (tx("MESSAGE: "), Color::Head),
         };
+        let mut more = 0; // lines of a message that do not fit
         let (text, hint) = match ask.kind {
             Kind::Stop => {
                 (wrapped(2, tx("Its current work is interrupted. The agent is kept, and a message resumes it."), 3, w), String::new())
@@ -85,11 +89,17 @@ impl Screen {
                 (page, ask.request.as_ref().map(|r| r.tool.clone()).unwrap_or_default() + &ask.place)
             }
             Kind::Message => {
-                let mut text = wrapped(2, &format!("{}{}", ask.text, if ask.sure { "" } else { "▏" }), 100, w);
+                let room = (h - 10).max(1) as usize;
+                let words = if ask.sure { ask.text.trim().to_owned() } else { format!("{}▏", ask.text) };
+                let mut text = wrapped(2, &words, usize::MAX, w);
                 if text.is_empty() {
                     text.push("▏".into());
                 }
-                let text = text.split_off(text.len().saturating_sub((h - 10).max(1) as usize));
+                let hidden = text.len().saturating_sub(room);
+                // While it is written its end is shown; before it is sent, all of it can be read.
+                ask.top = if ask.sure { ask.top.clamp(0, hidden as i32) } else { hidden as i32 };
+                more = if ask.sure { hidden as i32 } else { 0 };
+                let text = text.into_iter().skip(ask.top as usize).take(room).collect::<Vec<_>>();
                 let idle = ask.agent.group == Group::Idle;
                 (text, if idle { tx("Idle, your message starts it again") } else { tx("Does not interrupt its work") }.into())
             }
@@ -105,6 +115,9 @@ impl Screen {
         c.parts(top + 1, &heading(&title, color, &hint, w.min(150)));
         for (i, line) in text.iter().enumerate() {
             c.put(top + 2 + i as i32, 2, line, Color::Plain);
+        }
+        if more > 0 {
+            c.put_right(top + 2 + text.len() as i32, w - 2, &super::below(more - ask.top), Color::Dim);
         }
         if ask.sure {
             for (i, line) in question.iter().enumerate() {

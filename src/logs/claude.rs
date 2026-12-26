@@ -3,7 +3,7 @@
 use memchr::memmem::find;
 use serde_json::Value;
 
-use super::session::{Session, files_of, keep, plan_of, words_of};
+use super::session::{Command, Session, files_of, keep, plan_of, words_of};
 use crate::json::{is_some, list, parse, stamp, str_of, text};
 
 /// Claude Code's tools by omp's names, which `words::action` knows; others keep their own.
@@ -77,7 +77,7 @@ pub fn add(s: &mut Session, d: &Value) {
                 s.running.insert(call.clone(), step);
                 match tool {
                     "bash" => {
-                        s.commands.insert(call, detail);
+                        s.commands.insert(call, Command { text: detail, at: s.when.clone() });
                     }
                     "edit" | "write" => {
                         s.touching.insert(call, files_of(args));
@@ -87,7 +87,7 @@ pub fn add(s: &mut Session, d: &Value) {
                 }
             }
             let keys = ["input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens", "output_tokens"];
-            let used: i64 = keys.iter().filter_map(|key| msg["usage"][*key].as_i64()).sum();
+            let used = keys.iter().filter_map(|key| msg["usage"][*key].as_i64()).fold(0i64, i64::saturating_add);
             if used != 0 {
                 s.context = used;
             }

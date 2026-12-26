@@ -14,7 +14,7 @@ mod omp;
 mod session;
 
 pub use claude::tool as claude_tool;
-pub use session::{Kind, Session};
+pub use session::{Command, Kind, Session};
 
 /// Bytes at the end of a session that tell what it is doing now.
 pub const TAIL: u64 = 600_000;
@@ -81,14 +81,29 @@ fn tail_start(file: &mut File, size: u64, tail: u64) -> io::Result<u64> {
     let mut back = tail;
     while size > back {
         file.seek(SeekFrom::Start(size - back))?;
-        let mut skipped = vec![];
-        let length = BufReader::new(&mut *file).take(back).read_until(b'\n', &mut skipped)? as u64;
-        if length < back {
+        if let Some(length) = line_length(&mut BufReader::new(&mut *file).take(back))?.filter(|length| *length < back) {
             return Ok(size - back + length);
         }
         back *= 4;
     }
     Ok(0)
+}
+
+/// How long the line is that begins here, if it ends. It is not kept, however long it is.
+fn line_length(from: &mut impl BufRead) -> io::Result<Option<u64>> {
+    let mut length = 0;
+    loop {
+        let bytes = from.fill_buf()?;
+        if let Some(at) = memchr::memchr(b'\n', bytes) {
+            return Ok(Some(length + at as u64 + 1));
+        }
+        let n = bytes.len();
+        if n == 0 {
+            return Ok(None);
+        }
+        length += n as u64;
+        from.consume(n);
+    }
 }
 
 /// Logs of a session's subagents and theirs; `base` is the session's folder.

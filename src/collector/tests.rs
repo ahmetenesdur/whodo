@@ -304,6 +304,56 @@ fn a_request_cut_by_omp_is_completed_from_the_log() {
 }
 
 #[test]
+fn a_cut_request_is_allowed_only_for_the_call_that_waits() {
+    let command = |end: &str| "echo 1; ".repeat(300) + end;
+    let mark = |command: &str| format!("{}[…{}ch elided…]", &command[..1000], command.len() - 1000);
+    let mut home = home(&[]);
+    let log = home
+        .folder
+        .write("s.jsonl", &[task(), bash("a", 9, &command("safe")), event("tool_approval_requested", 5, json!({"toolCallId": "a"}))]);
+    home.paseo(
+        "p1",
+        "omp",
+        json!({"provider": "omp", "requiresAttention": true, "attentionReason": "permission", "persistence": {"nativeHandle": log}}),
+    );
+    let ask = |home: &mut Home, text: &str| {
+        home.facts().permits = json!([{"id": "r", "agentId": "p1", "name": "bash", "description": text}]).to_string();
+        home.agent();
+        home.collector.guessed.values_mut().for_each(|guess| guess.1 -= 2.0);
+        home.agent().requests.remove(0)
+    };
+    let whole = ask(&mut home, &mark(&command("safe")));
+    assert_eq!((whole.text, whole.complete), (command("safe"), true));
+    // The log goes on to another command that begins the same and is as long, but does not wait.
+    home.folder.append("s.jsonl", &crate::logs::tests::line(&bash("b", 100, &command("evil"))));
+    home.collector.absent = Absent { asked: clock::now(), since: HashMap::from([("r".into(), clock::now() - 50.0)]) };
+    assert!(!ask(&mut home, &mark(&command("evil"))).complete);
+}
+
+#[test]
+fn an_odd_answer_of_paseo_allows_nothing() {
+    for text in [json!(false), json!(0), json!([]), json!({}), json!(null)] {
+        let mut home = home(&[]);
+        home.paseo("p1", "claude", json!({"requiresAttention": true, "attentionReason": "permission"}));
+        home.facts().permits = json!([{"id": "r", "agentId": "p1", "name": "Bash", "description": text}]).to_string();
+        assert!(!home.agent().requests[0].complete);
+    }
+    let mut home = home(&[]);
+    home.facts().listing = Some(Ok(json!([{}])));
+    assert_eq!(home.collector.snapshot().unwrap_err(), Trouble::Broken);
+}
+
+#[test]
+fn passwords_stay_out_of_what_was_said() {
+    let a = home(&[
+        message("user", 60, json!({"content": [{"type": "text", "text": "Use API_KEY=abcdef123 please"}]})),
+        said(9, "stop", "Done"),
+    ])
+    .agent();
+    assert_eq!((a.task.as_str(), a.asked.as_str()), ("Use API_KEY=••• please", "Use API_KEY=••• please"));
+}
+
+#[test]
 fn the_latest_codex_limits_count() {
     let limits = |ago: i64, used: i64, resets: f64| {
         json!({"timestamp": at(ago), "type": "event_msg", "payload": {"type": "token_count",

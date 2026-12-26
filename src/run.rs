@@ -1,10 +1,9 @@
 //! Running other programs. None of them gets the keyboard, and none can hold whodo up forever.
 
 use std::io::{self, ErrorKind, Read};
+use std::os::fd::AsRawFd;
 use std::process::{Command, Stdio};
-use std::sync::mpsc;
-use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 pub struct Done {
     pub well: bool,
@@ -12,48 +11,69 @@ pub struct Done {
     pub err: Vec<u8>,
 }
 
-fn collect(pipe: Option<impl Read + Send + 'static>, to: mpsc::Sender<(bool, Vec<u8>)>, is_out: bool) {
-    let Some(mut pipe) = pipe else { return };
-    thread::spawn(move || {
-        let mut all = vec![];
-        let _ = pipe.read_to_end(&mut all);
-        let _ = to.send((is_out, all));
-    });
-}
+/// Bytes; no program that whodo asks says more.
+const MOST: usize = 100_000_000;
 
-/// Run a program to its end, or stop it after `seconds`.
+/// Run a program to its end, or stop it after `seconds`. What it leaves running in the background, with its output still
+/// open, is not waited for.
 pub fn run_for(seconds: u64, command: &mut Command) -> io::Result<Done> {
     let mut child = command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
-    let (to, from) = mpsc::channel();
-    collect(child.stdout.take(), to.clone(), true);
-    collect(child.stderr.take(), to, false);
-    let end = std::time::Instant::now() + Duration::from_secs(seconds);
+    let (mut out, mut err) = (child.stdout.take(), child.stderr.take());
+    let end = Instant::now() + Duration::from_secs(seconds);
     let mut done = Done { well: false, out: vec![], err: vec![] };
+    let mut buffer = vec![0; 65536];
+    let mut status = None;
     loop {
-        match from.recv_timeout(end.saturating_duration_since(std::time::Instant::now())) {
-            Ok((true, all)) => done.out = all,
-            Ok((false, all)) => done.err = all,
-            Err(mpsc::RecvTimeoutError::Disconnected) => break,
-            Err(mpsc::RecvTimeoutError::Timeout) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(ErrorKind::TimedOut.into());
-            }
+        let fd = |pipe: Option<i32>| libc::pollfd { fd: pipe.unwrap_or(-1), events: libc::POLLIN, revents: 0 };
+        let mut ready = [fd(out.as_ref().map(AsRawFd::as_raw_fd)), fd(err.as_ref().map(AsRawFd::as_raw_fd))];
+        let open = out.is_some() || err.is_some();
+        // SAFETY: two valid entries; the pipes stay open during the call, and -1 is skipped.
+        let said = unsafe { libc::poll(ready.as_mut_ptr(), 2, if open { 20 } else { 2 }) } > 0;
+        if ready[0].revents != 0 && !take(&mut out, &mut buffer, &mut done.out) {
+            out = None;
         }
-    }
-    // It closed its output, so it is ending, unless it went on in the background.
-    loop {
-        if let Some(status) = child.try_wait()? {
+        if ready[1].revents != 0 && !take(&mut err, &mut buffer, &mut done.err) {
+            err = None;
+        }
+        if status.is_none() {
+            status = child.try_wait()?;
+        }
+        if let Some(status) = status.filter(|_| !said || !open) {
             done.well = status.success();
             return Ok(done);
         }
-        if std::time::Instant::now() > end {
+        if Instant::now() > end || done.out.len() + done.err.len() > MOST {
             let _ = child.kill();
             let _ = child.wait();
             return Err(ErrorKind::TimedOut.into());
         }
-        thread::sleep(Duration::from_millis(2));
     }
+}
+
+/// Read what is there; false at the end.
+fn take(pipe: &mut Option<impl Read>, buffer: &mut [u8], to: &mut Vec<u8>) -> bool {
+    match pipe.as_mut().map(|pipe| pipe.read(buffer)) {
+        Some(Ok(n @ 1..)) => {
+            to.extend_from_slice(&buffer[..n]);
+            true
+        }
+        Some(Err(e)) if e.kind() == ErrorKind::Interrupted => true,
+        _ => false,
+    }
+}
+
+/// Start a program and see for a while whether it fails; one that goes on is left alone.
+pub fn starts(command: &mut Command, seconds: u64) -> bool {
+    let Ok(mut child) = command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn() else { return false };
+    let end = Instant::now() + Duration::from_secs(seconds);
+    while Instant::now() < end {
+        if let Ok(Some(status)) = child.try_wait() {
+            return status.success();
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    std::thread::spawn(move || child.wait());
+    true
 }
 
 /// What a program prints; nothing if it cannot be run.
@@ -64,7 +84,7 @@ pub fn output(program: &str, args: &[&str]) -> String {
 /// Start a program and leave it to itself.
 pub fn start(program: &str, args: &[&str]) -> io::Result<()> {
     let mut child = Command::new(program).args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()?;
-    thread::spawn(move || child.wait());
+    std::thread::spawn(move || child.wait());
     Ok(())
 }
 
@@ -93,6 +113,10 @@ mod tests {
         assert_eq!((done.well, &done.out[..], &done.err[..]), (false, &b"out\n"[..], &b"err\n"[..]));
         assert!(run(9, "head -c 1000000 /dev/zero").is_ok_and(|done| done.well && done.out.len() == 1_000_000));
         assert_eq!(run(1, "exec sleep 9").err().map(|e| e.kind()), Some(ErrorKind::TimedOut));
+        let since = Instant::now();
+        let done = run(9, "sleep 5 & echo out").unwrap(); // what stays behind keeps the output open
+        assert!(done.well && done.out == b"out\n" && since.elapsed().as_secs() < 4);
+        assert!(starts(Command::new("/bin/sleep").arg("30"), 0) && !starts(&mut Command::new("/usr/bin/false"), 5));
         assert_eq!(output("/no/such/program", &[]), "");
         assert_eq!(output("/bin/cat", &[]), ""); // it gets no keyboard
     }

@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Draw the screenshots of the README from docs/demo.py. Needs tmux.
+"""Draw the screenshots of the README from whodo --demo. Needs tmux, and `cargo build --release` before.
 
     python3 docs/screenshot.py        writes docs/*.svg
 """
-import html, os, re, subprocess, sys, time
+import html, os, re, subprocess, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SHOTS = {  # file: (columns, lines, light?, language, keys[, option of the demo])
+SHOTS = {  # file: (columns, lines, light?, language, keys[, option])
     "main": (156, 38, False, "en", ("Down",) * 3),
     "permission": (124, 31, False, "en", ("a",)),
     "details": (124, 39, False, "en", ("Down",) * 3 + ("Enter",)),
@@ -110,7 +110,7 @@ def main():
     for name, (columns, lines, light, language, keys, *option) in SHOTS.items():
         theme = LIGHT if light else DARK
         subprocess.run(tmux + ["new-session", "-d", "-x", str(columns), "-y", str(lines), "sleep 1; exec env -u NO_COLOR TERM=xterm-256color "
-                               "WHODO_LANG=%s '%s' '%s/demo.py' %s" % (language, sys.executable, HERE, " ".join(option))], check=True)
+                               "WHODO_LANG=%s '%s/../target/release/whodo' --demo %s" % (language, HERE, " ".join(option))], check=True)
         try:
             subprocess.run(tmux + ["set", "-g", "window-style", "bg=%s,fg=%s" % theme[:2]], check=True)  # whodo asks for it
             time.sleep(3)

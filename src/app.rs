@@ -132,8 +132,11 @@ impl World for Computers {
     }
 }
 
-/// Listen to the keyboard and to signals, each in a thread of its own.
-fn listen(to: &mpsc::Sender<Event>) -> io::Result<()> {
+pub type Events = (mpsc::Sender<Event>, mpsc::Receiver<Event>);
+
+/// Where all news come together. Signals do from now on, so that none ends the program while it has the terminal.
+pub fn events() -> io::Result<Events> {
+    let (to, from) = mpsc::channel();
     use signal_hook::consts::{SIGCONT, SIGHUP, SIGINT, SIGTERM};
     let mut signals = signal_hook::iterator::Signals::new([SIGTERM, SIGHUP, SIGINT, SIGCONT])?;
     let signaled = to.clone();
@@ -145,17 +148,20 @@ fn listen(to: &mpsc::Sender<Event>) -> io::Result<()> {
             }
         }
     });
-    let to = to.clone();
+    Ok((to, from))
+}
+
+/// Listen to the keyboard.
+fn listen(to: mpsc::Sender<Event>) {
     std::thread::spawn(move || {
         loop {
             let input = term::read();
             let over = input.is_err(); // the terminal is gone
-            if to.send(input.map_or(Event::Signal(SIGHUP), Event::Input)).is_err() || over {
+            if to.send(input.map_or(Event::Signal(libc::SIGHUP), Event::Input)).is_err() || over {
                 return;
             }
         }
     });
-    Ok(())
 }
 
 /// How the program goes on after the screen.
@@ -165,9 +171,8 @@ pub enum End {
 }
 
 /// Show the screen until the user leaves it.
-pub fn run(term: &mut Term, screen: &mut Screen, world: &mut impl World) -> io::Result<End> {
-    let (to, from) = mpsc::channel();
-    listen(&to)?;
+pub fn run(term: &mut Term, screen: &mut Screen, world: &mut impl World, (to, from): Events) -> io::Result<End> {
+    listen(to.clone());
     world.start(to);
     let mut waiting: VecDeque<Event> = VecDeque::new();
     loop {

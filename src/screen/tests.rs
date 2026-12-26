@@ -11,7 +11,7 @@ const FULL: (i32, i32) = (40, 120);
 fn agent(id: &str, group: &str) -> Agent {
     let value = json!({"id": id, "full": format!("full-{id}"), "server": "", "alone": false, "pid": null, "name": format!("Agent {id}"), "project": "Shop",
         "group": group, "doing": "", "stuck": false, "new": false, "question": "", "requests": [], "ended": "2026-01-01T00:00:00Z", "failing": false, "plan": null,
-        "priced": true, "jobs": [], "task": "", "asked": "", "model": "", "thinking": "", "found": true, "cpu": 0.0, "mem": 0.0, "tools": [], "services": [],
+        "priced": true, "jobs": [], "task": "", "asked": "", "model": "", "thinking": null, "found": true, "cpu": 0.0, "mem": 0.0, "tools": [], "services": [],
         "steps": [], "note": "", "quiet": 0, "context": 0, "usd": 0.0, "today": 0.0, "subs_usd": 0.0, "subagents": [], "subs_total": 0, "shared": []});
     serde_json::from_value(value).unwrap()
 }
@@ -204,6 +204,36 @@ fn a_long_request_is_read_to_its_end_first() {
     assert!(d.shows("rm -rf /precious"));
     d.letters("y");
     assert_eq!(d.sent().len(), 1);
+}
+
+#[test]
+fn another_width_begins_a_request_anew() {
+    let mut d = Desk::new();
+    d.size = (12, 76);
+    d.asks(&[&(0..100).map(|i| format!("{i:03}--")).collect::<String>()]);
+    d.letters("a");
+    d.keys([Key::PageDown]);
+    d.size = (12, 150);
+    assert!(d.shows("000--") && d.shows("read the rest first")); // what stood between the pages was not seen
+    d.later();
+    d.letters("y");
+    assert!(d.sent().is_empty());
+}
+
+#[test]
+fn a_long_message_can_be_read_before_it_is_sent() {
+    let mut d = Desk::new();
+    d.size = (14, 80);
+    d.letters("m");
+    d.keys([Key::Paste("begin ".to_owned() + &"word ".repeat(3000) + "end  ")]);
+    assert!(d.shows("end") && !d.shows("begin"));
+    d.letters("\n");
+    assert!(d.shows("begin") && d.shows("more"));
+    d.keys(std::iter::repeat_n(Key::End, 80));
+    assert!(d.shows("word end") && d.shows("Send this message?"));
+    d.later();
+    d.letters("y");
+    assert!(d.sent()[0].ends_with("word end full-b"));
 }
 
 #[test]
@@ -404,6 +434,7 @@ fn a_notification_is_sent_once_and_names_no_command() {
     told(|a| a.group = Group::Working);
     let _ = &mut told;
     d.screen.kept.alerts = true;
+    assert!(d.screen.looks >= 2);
     let mut told = |change: fn(&mut Agent)| {
         change(&mut d.agents[1]);
         d.look();

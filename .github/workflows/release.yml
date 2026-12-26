@@ -1,0 +1,95 @@
+# A tag like v1.0.0 builds whodo for every system and puts it into a draft release.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+    branches: [rust] # until the first release
+  workflow_dispatch: # builds without a release
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  MACOSX_DEPLOYMENT_TARGET: "11.0"
+
+jobs:
+  # Small builds that whodo brings to other machines; every program carries all four.
+  parts:
+    name: part for ${{ matrix.kind }}
+    runs-on: ${{ matrix.system }}
+    strategy:
+      matrix:
+        include: &targets
+          - { kind: Darwin-arm64, target: aarch64-apple-darwin, system: macos-latest }
+          - { kind: Darwin-x86_64, target: x86_64-apple-darwin, system: macos-latest }
+          - { kind: Linux-aarch64, target: aarch64-unknown-linux-musl, system: ubuntu-24.04-arm }
+          - { kind: Linux-x86_64, target: x86_64-unknown-linux-musl, system: ubuntu-latest }
+    steps:
+      - uses: actions/checkout@v5
+      - run: rustup toolchain install stable --profile minimal && rustup default stable && rustup target add ${{ matrix.target }}
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq musl-tools
+      - run: cargo build --profile far --target ${{ matrix.target }} --locked
+      - run: mkdir part && gzip -9nc target/${{ matrix.target }}/far/whodo > part/${{ matrix.kind }}.gz && ls -l part
+      - uses: actions/upload-artifact@v4
+        with:
+          name: part-${{ matrix.kind }}
+          path: part
+          if-no-files-found: error
+
+  build:
+    name: whodo for ${{ matrix.kind }}
+    needs: parts
+    runs-on: ${{ matrix.system }}
+    strategy:
+      matrix:
+        include: *targets
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v5
+        with:
+          pattern: part-*
+          merge-multiple: true
+          path: parts
+      - run: test "$(ls parts/*.gz | wc -l)" -eq 4
+      - run: rustup toolchain install stable --profile minimal && rustup default stable && rustup target add ${{ matrix.target }}
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq musl-tools
+      - run: WHODO_FAR="$PWD/parts" cargo build --release --target ${{ matrix.target }} --locked
+      - run: |
+          mkdir out && cp target/${{ matrix.target }}/release/whodo README.md LICENSE out/
+          tar -czf whodo-${{ matrix.kind }}.tar.gz -C out whodo README.md LICENSE && ls -l *.tar.gz
+      - if: matrix.kind != 'Darwin-x86_64' # the others run on their own kind of machine
+        run: out/whodo --version && out/whodo --help >/dev/null
+      - uses: actions/upload-artifact@v4
+        with:
+          name: whodo-${{ matrix.kind }}
+          path: whodo-${{ matrix.kind }}.tar.gz
+          if-no-files-found: error
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v5
+        with:
+          pattern: whodo-*
+          merge-multiple: true
+          path: files
+      - run: |
+          test "v$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)" = "$GITHUB_REF_NAME"
+          cd files && sha256sum *.tar.gz | tee sha256.txt
+      - uses: actions/attest-build-provenance@v3
+        with:
+          subject-path: files/*.tar.gz
+      - run: gh release create "$GITHUB_REF_NAME" files/* --draft --title "$GITHUB_REF_NAME" --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}

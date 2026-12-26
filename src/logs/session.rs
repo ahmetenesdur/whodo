@@ -24,6 +24,13 @@ pub enum Kind {
     Codex,
 }
 
+/// A whole shell command, and when it was called.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Command {
+    pub text: String,
+    pub at: Option<String>,
+}
+
 #[derive(Debug, Default)]
 pub struct Session {
     pub kind: Kind,
@@ -45,7 +52,7 @@ pub struct Session {
     pub running: IndexMap<String, Step>,
     pub turn_over: bool,
     /// The shell commands among them, complete.
-    pub commands: IndexMap<String, String>,
+    pub commands: IndexMap<String, Command>,
     /// Tool calls that wait for the user's permission.
     pub approvals: IndexSet<String>,
     /// (done, all, the one in work) of its to-do list.

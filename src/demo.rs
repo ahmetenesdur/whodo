@@ -84,7 +84,7 @@ fn agent(number: i32, name: &str, project: &str, group: Group, doing: impl Into<
         task: String::new(),
         asked: String::new(),
         model: "claude-opus-5-6".into(),
-        thinking: "high".into(),
+        thinking: Some("high".into()),
         found: true,
         cpu: 0.0,
         history: vec![0.0; 240],

@@ -259,6 +259,7 @@ impl Screen {
             place,
             top: 0,
             read: false,
+            width: 0,
             sure: kind != Kind::Message,
             at: clock::mono(),
         });
@@ -323,7 +324,12 @@ impl Screen {
                 }
             }
             _ if ask.sure => {
-                if yes && settled {
+                if ask.kind == Kind::Message
+                    && let Some((step, _)) = step_of(&key)
+                {
+                    let page = (super::size_of(h, w).0 - 10).max(1);
+                    ask.top += step.clamp(-page, page);
+                } else if yes && settled {
                     let full = ask.agent.full.clone();
                     let command = if ask.kind == Kind::Stop {
                         self.say(tx("Stopping…"), true, 1.5);
@@ -338,7 +344,7 @@ impl Screen {
                 }
             }
             _ => match key {
-                Key::Enter if !ask.text.trim().is_empty() => (ask.sure, ask.at) = (true, clock::mono()),
+                Key::Enter if !ask.text.trim().is_empty() => (ask.sure, ask.at, ask.top) = (true, clock::mono(), 0),
                 Key::Backspace => {
                     ask.text.pop();
                 }
