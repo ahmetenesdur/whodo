@@ -75,7 +75,7 @@ def snapshot(self):
     others = [
         other(tx("macOS file indexing (Spotlight)"), 11.2, .4, [("mds_stores", 8.1, .2, 90000), ("mds", 3.1, .1, 90000)]),
         other("Xcode" + tx(" (app)"), 6.3, 2.1, [("Xcode", 6.3, 2.1, 8000)]),
-        other(tx("macOS kernel and small jobs"), 7.4, 5.2, [("WindowServer", 1.9, .3, 90000)])]
+        other(tx("Kernel and small jobs"), 7.4, 5.2, [("WindowServer", 1.9, .3, 90000)])]
     total = sum(x["cpu"] for x in agents + others)
     hours, now = [2.1, 0, 0, 0, 0, 0, 0, 0, 1.4, 6.8, 9.9, 7.2, 3.1, 8.4, 11.6, 9.3, 5.2, 6.1, 3.3, 1.2, 0, 0, 0, 0], time.localtime().tm_hour
     hourly = [usd if i <= now else 0 for i, usd in enumerate(hours)]

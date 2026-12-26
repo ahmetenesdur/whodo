@@ -327,7 +327,9 @@ class Actions(unittest.TestCase):
         self.later()
         self.keys("y")
         self.assertEqual(self.sent, [])
-        self.keys(whodo.curses.KEY_END)  # goes one page, 32 lines; the last one is number 61
+        self.keys(whodo.curses.KEY_END)  # goes one page, 30 lines; the last one is number 61
+        self.assertNotIn("rm -rf /precious", self.screen.request_page(self.screen.ask))
+        self.keys(whodo.curses.KEY_END)
         self.assertIn("rm -rf /precious", self.screen.request_page(self.screen.ask))
         self.keys("y")
         self.assertEqual(len(self.sent), 1)
@@ -382,6 +384,21 @@ class Actions(unittest.TestCase):
         self.assertFalse(self.screen.said_well)
         self.keys("m")
         self.assertEqual(self.screen.ask["text"], "hello")
+
+    def test_taps(self):
+        s = self.screen
+        s.zones = [(5, 0, 48, ("row", "a")), (9, 1, 12, "y"), (9, 12, 24, "n")]
+        tap = lambda x, y, what=whodo.curses.BUTTON1_PRESSED: mock.patch.object(whodo.curses, "getmouse", lambda: (0, x, y, 0, what))
+        for x, y, expected in ((2, 9, "y"), (12, 9, "n"), (30, 9, None), (3, 7, None), (20, 5, "\n")):
+            with tap(x, y):
+                self.assertEqual(s.tap(), expected)
+        self.assertEqual(s.selected, "a")
+        with tap(20, 5, whodo.curses.BUTTON4_PRESSED):
+            self.assertEqual(s.tap(), whodo.curses.KEY_UP)
+        s.detail = dict(id="a")
+        with tap(20, 5, whodo.WHEEL_DOWN):
+            s.tap()
+        self.assertEqual(s.scroll, 3)
 
     def test_enter_opens_details(self):
         self.keys("\n")

@@ -26,7 +26,7 @@ NO_COLOR=1 turns colors off.
 import collections, configparser, ctypes, curses, datetime, glob, json, locale, os, re, resource, select, shlex, shutil, sqlite3, subprocess, sys, tempfile, termios, textwrap, threading, time, unicodedata
 from concurrent.futures import ThreadPoolExecutor
 
-__version__ = "0.5.0"
+__version__ = "0.6.0"
 HOME = os.path.expanduser("~")
 DB = HOME + "/.omp/run/daemon/daemon.db"
 
@@ -312,7 +312,10 @@ TURKISH = {
     "cancel, keep my text": "vazgeç, yazdığım dursun",
     "▲ %d waiting for you · whodo": "▲ %d seni bekliyor · whodo",
     "Window too small: %d×%d": "Pencere küçük: %d×%d",
-    "Needs at least 60×10": "En az 60×10 gerekli",
+    "Needs at least 32×12": "En az 32×12 gerekli",
+    "Space": "Boşluk",
+    "more": "devamı",
+    "to the top": "başa dön",
     "Enlarge it or press q": "Büyüt ya da q ile çık",
     "Looking at your agents…": "Agent'lara bakılıyor…",
     "try again": "yeniden dene",
@@ -1803,6 +1806,8 @@ class Screen:
             self.away = self.kept["last"]
         self.kept["last"] = time.time()
         self.lit = False  # put() draws on the selected row
+        self.zones, self.touch = [], None  # (line, from, to, key or row id) that react to a tap; are taps asked for?
+        curses.mouseinterval(0)
         self.wake = threading.Event()
         curses.curs_set(0)
         self.color = curses.has_colors() and not os.environ.get("NO_COLOR")
@@ -1883,20 +1888,38 @@ class Screen:
     def put_right(self, y, end, text, color=0, attr=0):
         self.put(y, end - cells(text), text, color, attr)
 
+    def size(self):
+        """(lines, columns) to draw in. On a phone the last line is left to footer(), which needs two there."""
+        h, w = self.win.getmaxyx()
+        return h - (w < PHONE), w
+
     def footer(self, *keys):
         """Key hints as (key, what it does). When room is short the later ones drop out, but never the very last."""
-        h, w = self.win.getmaxyx()
-        x = 2
-        size = lambda hint: cells(hint[0]) + cells(hint[1]) + 4
-        while len(keys) > 1 and x + sum(map(size, keys)) - 3 > w - 1:
-            keys = keys[:-2] + keys[-1:]
+        h, w = self.size()
+        room = 2 if w < PHONE else 1
         if time.monotonic() < self.said_until:
-            self.put(h - 1, x, ("✓ " if self.said_well else "! ") + self.said, OK if self.said_well else BAD, curses.A_BOLD)
+            for i, line in enumerate(self.wrapped(2, ("✓ " if self.said_well else "! ") + self.said, room)):
+                self.put(h - 1 + i, 2, line, OK if self.said_well else BAD, curses.A_BOLD)
             return
-        for key, text in keys:
-            self.put(h - 1, x, key, HEAD, curses.A_BOLD)
-            self.put(h - 1, x + cells(key) + 1, text, DIM)
-            x += cells(key) + cells(text) + 4
+
+        def placed(keys):
+            """[(line, column, key, text)]"""
+            out, y, x = [], 0, 2
+            for key, text in keys:
+                width = cells(key) + 1 + cells(text)
+                if x + width > w - 1 and x > 2:
+                    y, x = y + 1, 2
+                out.append((y, x, key, text))
+                x += width + 3
+            return out
+        while len(keys) > 1 and placed(keys)[-1][0] >= room:
+            keys = keys[:-2] + keys[-1:]
+        for y, x, key, text in placed(keys):
+            self.put(h - 1 + y, x, key, HEAD, curses.A_BOLD)
+            self.put(h - 1 + y, x + cells(key) + 1, text, DIM)
+            pressed = {"Enter": "\n", "Esc": "\x1b", "↓": curses.KEY_NPAGE, tx("Space"): " "}.get(key, key)
+            if pressed != "↑↓":
+                self.zones.append((h - 1 + y, x - 1, x + cells(key) + cells(text) + 2, pressed))
 
     def heading(self, text, color, more="", width=None):
         """Parts of a section title with a thin line to the right edge."""
@@ -1947,6 +1970,8 @@ class Screen:
             self.put_right(0, w - 4 - len(s["time"]), tx("notifications on"), DIM)
         if "machines" in s:
             return self.machine_lines(w)
+        if w < PHONE:
+            return self.phone_line(1, 2, s) + 1
         word, color = (tx("very busy"), BAD) if s["cpu"] >= 85 else (tx("busy"), WAIT) if s["cpu"] >= 60 else (tx("calm"), OK)
         share = tx("agents %.0f%%") % sum(a["cpu"] for a in s["agents"])
         today = tx("counting") if s["today"] is None else money(s["today"])
@@ -1999,19 +2024,37 @@ class Screen:
                 x += len(label) + len(value) + 3
         return 3
 
+    def phone_line(self, y, x, s):
+        """The state of one computer in as many words as fit; returns the line."""
+        w = self.win.getmaxyx()[1]
+        used = None if s["mem_free"] is None else 100 - s["mem_free"]
+        for label, value, tint in (
+                (tx("CPU"), tx("%.0f%%") % s["cpu"], BAD if s["cpu"] >= 85 else WAIT if s["cpu"] >= 60 else OK),
+                (tx("Memory"), "?" if used is None else tx("%.0f%%") % used, 0 if used is None or used <= 70 else WAIT if used <= 85 else BAD),
+                (tx("Today "), "…" if s["today"] is None else money(s["today"]), 0)):
+            label = label.strip()
+            if x + cells(label) + 1 + len(value) > w - 1:
+                break
+            self.put(y, x, label, DIM)
+            self.put(y, x + cells(label) + 1, value, tint, curses.A_BOLD)
+            x += cells(label) + len(value) + 3
+        return y
+
     def machine_lines(self, w):
         """One line per machine at the top of the screen; returns the line after them."""
         machines, room = self.view["machines"], max(2, self.win.getmaxyx()[0] // 4)
         if len(machines) > room:  # those with a problem first
             machines = sorted(machines, key=lambda m: not m["problem"])[:room - 1]
-        name_w = min(20, max(cells(m["name"]) for m in machines))
-        y = 2
+        name_w = min(12 if w < PHONE else 20, max(cells(m["name"]) for m in machines))
+        y = 1 if w < PHONE else 2
         for m in machines:
             s = m["look"]
             self.put(y, 2, shorten(m["name"], name_w), 0, curses.A_BOLD)
             x = 4 + name_w
             if m["problem"]:
                 self.put(y, x, m["problem"], DIM if m["problem"] == tx("connecting…") else WAIT)
+            elif s and w < PHONE:
+                self.phone_line(y, x, s)
             elif s:
                 word, color = (tx("very busy"), BAD) if s["cpu"] >= 85 else (tx("busy"), WAIT) if s["cpu"] >= 60 else (tx("calm"), OK)
                 used = None if s["mem_free"] is None else 100 - s["mem_free"]
@@ -2036,6 +2079,76 @@ class Screen:
             self.put(y, 2, tx("and %d more machines") % (len(self.view["machines"]) - len(machines)), DIM)
             y += 1
         return y
+
+    def card_view(self):
+        """The list on a phone: two lines per agent instead of a table."""
+        h, w = self.size()
+        y = self.header(w, False) + 1
+        first, rows = y, []  # rows: (agent or None, parts)
+        named = {a["name"] + at_machine(a) for a in self.view["agents"] + self.view["others"]}
+        for _, what, text in [n for n in notices(self.view) if n[0] and n[1] not in named][:2]:  # the agents' own are on their cards
+            self.put(y, 2, "▲", BAD, curses.A_BOLD)
+            self.put(y, 4, what, 0, curses.A_BOLD)
+            self.put(y, 6 + cells(what), text, BAD)
+            y += 1
+        since = self.absent()
+        if since:
+            ended, stuck = self.news(since)
+            parts = [tx("%d finished") % len(ended) if ended else "", tx("%d may be stuck") % len(stuck) if stuck else ""]
+            if any(parts):
+                self.put(y, 2, "o", HEAD, curses.A_BOLD)
+                self.put(y, 4, ", ".join(p for p in parts if p))
+                y += 1
+        y += y > first
+        shown = self.agents()
+        number = lambda a: [(w - 17 + x, text, tint, attr) for x, text, tint, attr in self.load(a["cpu"])]
+        for group, label in GROUPS:
+            found = [a for a in shown if a["group"] == group]
+            hidden = 0 if self.query else sum(a["group"] == group for a in self.view["agents"]) - len(found)
+            if found or hidden:
+                more = str(len(found) + hidden) + (tx("  %d hidden, i to show") % hidden if hidden else "")
+                rows.append((None, self.heading("%s %s" % (MARKS[group], label), COLORS[group], more, w)))
+            for a in found:
+                place = clip(a.get("machine") or a["project"], w // 3)
+                doing = a["doing"] + (": " + a["question"] if a["question"] else "")
+                rows.append((a, [(4, shorten(a["name"], w - 8 - cells(place)), 0, curses.A_BOLD), (w - 2 - cells(place), place, DIM, 0)]
+                             + ([(2, "!", BAD, curses.A_BOLD)] if a["failing"] else [])))
+                rows.append((a, [(4, clip(doing, w - 11), DIM if a.get("lost") or group == "idle" else BAD if group == "needs" else WAIT if a["stuck"] else 0, 0)]
+                             + number(a)))
+            if found or hidden:
+                rows.append((None, []))
+        if not shown and self.query:
+            rows += [(None, [(2, line, 0, 0)]) for line in self.wrapped(2, tx("Nothing matches “%s”. Esc clears the search.") % self.query, 3)]
+        elif not self.view["agents"] and not any(m["problem"] for m in self.view.get("machines", ())):
+            rows += [(None, [(2, line, 0, 0)]) for line in self.wrapped(2, tx("No open agents. Start one in Paseo and it shows up here."), 3)]
+        if self.view["others"] and not self.query:
+            rows.append((None, self.heading(tx("OTHER LOAD"), DIM, "", w)))
+            rows += [(o, [(4, clip(o["name"] + at_machine(o), w - 11), 0, 0)] + number(o)) for o in self.view["others"]]
+        room = max(2, h - y - 2)
+        mine = [i for i, (a, _) in enumerate(rows) if a and a["id"] == self.selected] or [0]
+        top = next((i for i, (a, _) in enumerate(rows) if a), 0)  # the first row that can be selected
+        self.top = 0 if mine[0] <= top else min(max(self.top, mine[-1] - room + 1), mine[0], max(0, len(rows) - room))
+        for a, parts in rows[self.top:self.top + room]:
+            self.lit = bool(a) and a["id"] == self.selected
+            if self.lit:
+                self.put(y, 1, " " * (w - 2))
+                self.put(y, 1, "▌", HEAD)
+            for x, text, color, attr in parts:
+                self.put(y, x, text, color, attr)
+            self.lit = False
+            if a:
+                self.zones.append((y, 0, w, ("row", a["id"])))
+            y += 1
+        below = len(rows) - room - self.top
+        if len(rows) > room:
+            self.put_right(h - 2, w - 2, tx("↓ %d more") % below if below > 0 else tx("↑ more above"), DIM)
+        if self.typing:
+            self.put(h - 1, 2, tx("Search: %s▏") % self.query, HEAD, curses.A_BOLD)
+            self.put(h, 2, tx("%d / %d agents   Enter done   Esc cancel") % (len(shown), len(self.view["agents"])), DIM)
+        else:
+            chosen = next((a for a in shown if a["id"] == self.selected), None)
+            self.footer(*([("Esc", tx("clear search (%s)") % clip(self.query, 10))] if self.query else []), ("Enter", tx("details")),
+                        *self.agent_keys(chosen), ("/", tx("search")), ("q", tx("quit")), ("?", tx("all keys")))
 
     def list_view(self):
         h, w = self.win.getmaxyx()
@@ -2201,13 +2314,17 @@ class Screen:
             if what == before:
                 continue
             at = moment(ts).astimezone().strftime("%H:%M") if ts else ""
-            lines.append([(2, at if at != last else "", DIM, 0), (12, clip(what[0], 28), 0, 0), (41, clip(what[1], max(8, w - 43)), DIM, 0)])
+            if w < PHONE:
+                lines.append([(2, at if at != last else "", DIM, 0), (9, what[0], 0, 0)])
+                lines += [[(9, what[1], DIM, 0)]] if what[1] else []
+            else:
+                lines.append([(2, at if at != last else "", DIM, 0), (12, clip(what[0], 28), 0, 0), (41, clip(what[1], max(8, w - 43)), DIM, 0)])
             last, before = at, what
         return lines
 
     def page(self, lines, *keys):
         """Draw lines of (x, text, color, attr) parts, scrolled to fit."""
-        h, w = self.win.getmaxyx()
+        h, w = self.size()
         room = h - 2
         self.scroll = max(0, min(self.scroll, len(lines) - room))
         for y, parts in enumerate(lines[self.scroll:self.scroll + room]):
@@ -2215,7 +2332,11 @@ class Screen:
                 self.put(y, x, text, color, attr)
         if len(lines) > room:
             left = len(lines) - room - self.scroll
-            self.put_right(h - 2, w - 2, tx("↓ PgDn, %d more") % left if left > 0 else tx("↑ PgUp for more"), DIM)
+            if w < PHONE:  # its keyboard has no PgDn
+                self.put_right(h - 2, w - 2, tx("↓ %d more") % left if left > 0 else tx("↑ more above"), DIM)
+                keys = keys[:1] + (((tx("Space"), tx("more")),) if left > 0 else (("g", tx("to the top")),)) + keys[1:]
+            else:
+                self.put_right(h - 2, w - 2, tx("↓ PgDn, %d more") % left if left > 0 else tx("↑ PgUp for more"), DIM)
         self.footer(*keys, *([] if self.help else [("?", tx("all keys"))]))
 
     def wrapped(self, x, value, limit, width=150):
@@ -2231,7 +2352,7 @@ class Screen:
 
     def request_page(self, ask):
         """The lines of a permission request that fit on the screen. A complete one can be allowed once its end was shown."""
-        lines, room = self.whole(ask["request"]["text"]), max(1, self.win.getmaxyx()[0] - 8)
+        lines, room = self.whole(ask["request"]["text"]), max(1, self.size()[0] - 10)
         ask["top"] = max(0, min(ask["top"], len(lines) - room))
         ask["read"] = ask["read"] or ask["request"]["complete"] and ask["top"] + room >= len(lines)
         return lines[ask["top"]:ask["top"] + room]
@@ -2245,20 +2366,27 @@ class Screen:
         start = tx("MY AGENTS") + " › "
         x = 2 + cells(start)
         lines = [[(2, start, HEAD, 0), (x, a["name"], 0, curses.A_BOLD), (w - 2 - len(place), place, DIM, 0)]]
+        phone = w < PHONE
+        if phone:  # the name gets the whole line
+            lines = [[(2, shorten(a["name"], w - 6 - len(place)), 0, curses.A_BOLD), (w - 2 - len(place), place, DIM, 0)]]
         if agent:
             text, since = split_time(a["doing"])
-            lines[0].insert(2, (x + 2 + cells(a["name"]), a["project"] + at_machine(a), DIM, 0))
+            if phone:
+                lines.append([(2, a["project"] + at_machine(a), DIM, 0)])
+            else:
+                lines[0].insert(2, (x + 2 + cells(a["name"]), a["project"] + at_machine(a), DIM, 0))
             lines.append([(2, MARKS[a["group"]] + " " + text, COLORS[a["group"]], curses.A_BOLD),
                           (6 + cells(text), since or tx("last active ") + ago(a["quiet"]), DIM, 0)])
         else:
             lines += [[(2, text, DIM, 0)] for text in self.wrapped(2, about(a["name"]), 3)]
+        resources = len(lines)
         lines += head(tx("RESOURCES"))
         color = BAD if a["cpu"] >= 20 else WAIT if a["cpu"] >= 8 else OK
         number = tx("%.0f%%") % a["cpu"]
         width = min(w - 19, 60)
         seen = a["history"][-2 * width:]
-        lines.append([(2, tx("Load"), DIM, 0), (17, number, color, curses.A_BOLD),
-                      (23, tx("highest %.0f%% in the last %s") % (max(seen), lasted(len(seen) * EVERY)), DIM, 0)])
+        lines.append([(2, tx("Load"), DIM, 0), (17, number, color, curses.A_BOLD)] + ([] if phone else [
+                      (23, tx("highest %.0f%% in the last %s") % (max(seen), lasted(len(seen) * EVERY)), DIM, 0)]))
         lines += self.curve(seen, max(20, max(seen)), 17, width, 3 if self.win.getmaxyx()[0] >= 30 else 2, color) + [[]]
         facts = [(tx("Memory"), gigabytes(a["mem"]))]
         if agent:
@@ -2278,6 +2406,7 @@ class Screen:
         for label, value in facts:
             for i, text in enumerate(self.wrapped(17, value, 3)):
                 lines.append([(2, label if i == 0 else "", BAD if label == tx("Warning") else DIM, 0), (17, text, 0, 0)])
+        words = len(lines)
         if agent:
             for request in self.requests(a):
                 lines += head(tx("ASKS FOR"), request["tool"]) + [[(2, text, 0, 0)] for text in self.whole(request["text"])]
@@ -2285,6 +2414,8 @@ class Screen:
                                         (tx("LAST SAID"), a["note"], 5)):
                 if value:
                     lines += head(label) + [[(2, text, 0, 0)] for text in self.wrapped(2, value, limit)]
+        if phone:  # what it asks and says matters more there than what it uses
+            lines = lines[:resources] + lines[words:] + lines[resources:words]
         if a["jobs"]:
             lines += head(tx("RUNNING JOBS") if agent else tx("INSIDE"), tx("time, load, memory")) + self.job_lines(a, w)
         if agent and a["steps"]:
@@ -2332,35 +2463,37 @@ class Screen:
 
     def ask_view(self):
         """The message, stop or permission being prepared, over the bottom of the screen."""
-        h, w = self.win.getmaxyx()
+        h, w = self.size()
         ask, a = self.ask, self.ask["agent"]
         stop, permit = ask["kind"] == "stop", ask["kind"] == "permit"
+        prompt = self.wrapped(2, tx("Stop this agent?") if stop else tx("Send this message?") if not permit else
+                              tx("Allow this?") if ask["request"]["complete"] else
+                              tx("Only a part of it is known here, so it cannot be allowed. Decide in Paseo, or deny it."), 3)
         if stop:
-            text, hint = [tx("Its current work is cut off. The agent is not deleted; a message resumes it.")], ""
+            text, hint = self.wrapped(2, tx("Its current work is cut off. The agent is not deleted; a message resumes it."), 3), ""
         elif permit:
             text, hint = self.request_page(ask), ask["request"]["tool"] + ask["place"]
         else:
-            text = self.wrapped(2, ask["text"] + ("" if ask["sure"] else "▏"), 100)[-max(1, h - 8):] or ["▏"]
+            text = self.wrapped(2, ask["text"] + ("" if ask["sure"] else "▏"), 100)[-max(1, h - 10):] or ["▏"]
             hint = tx("Idle, your message starts it again") if a["group"] == "idle" else tx("Does not interrupt its work")
-        top = h - len(text) - 5
-        for y in range(max(0, top), h):
+        top = h - len(text) - 4 - len(prompt)
+        self.zones = []  # what is under the question does not react
+        for y in range(max(0, top), self.win.getmaxyx()[0]):
             self.win.move(y, 0)
             self.win.clrtoeol()
         color = BAD if stop else WAIT if permit else HEAD
         what = tx("STOP: ") if stop else tx("PERMISSION: ") if permit else tx("MESSAGE: ")
-        for x, part, tint, attr in self.heading(what + a["name"] + at_machine(a), color, hint, min(w, 150)):
+        for x, part, tint, attr in self.heading(what + shorten(a["name"], max(8, w - 6 - cells(what + at_machine(a)))) + at_machine(a), color, hint, min(w, 150)):
             self.put(top + 1, x, part, tint, attr)
         for i, line in enumerate(text):
             self.put(top + 2 + i, 2, line)
         self.said_until = 0
+        for i, line in enumerate(prompt if ask["sure"] else []):
+            self.put(h - 1 - len(prompt) + i, 2, line, color, curses.A_BOLD)
         if permit:
-            complete = ask["request"]["complete"]
-            self.put(h - 2, 2, tx("Allow this?") if complete else
-                     tx("Only a part of it is known here, so it cannot be allowed. Decide in Paseo, or deny it."), color, curses.A_BOLD)
-            self.footer(*([(tx("y"), tx("yes, allow")) if ask["read"] else ("↓", tx("read the rest first"))] if complete else []),
+            self.footer(*([(tx("y"), tx("yes, allow")) if ask["read"] else ("↓", tx("read the rest first"))] if ask["request"]["complete"] else []),
                         (tx("n"), tx("no, deny")), ("Esc", tx("decide later")))
         elif ask["sure"]:
-            self.put(h - 2, 2, tx("Stop this agent?") if stop else tx("Send this message?"), color, curses.A_BOLD)
             self.footer((tx("y"), tx("yes, stop") if stop else tx("yes, send")), ("Esc", tx("cancel")))
         else:
             self.footer(("Enter", tx("continue")), ("Esc", tx("cancel, keep my text")))
@@ -2373,6 +2506,10 @@ class Screen:
             if not text:
                 lines.append(self.heading(key, HEAD, "", w) if key else [])
             group = marks.get(key)
+            if w < PHONE and text:  # the explanation goes below its word
+                lines.append([(2, "%s %s" % (MARKS[group], key) if group else key, COLORS[group] if group else 0, curses.A_BOLD)])
+                lines += [[(4, part, 0, 0)] for part in self.wrapped(4, text, 9, w)]
+                continue
             for i, part in enumerate(self.wrapped(20, text, 4, w)):
                 lines.append([(2, ("%s %s" % (MARKS[group], key) if group else key) if i == 0 else "",
                                COLORS[group] if group else 0, curses.A_BOLD), (20, part, 0, 0)])
@@ -2388,12 +2525,15 @@ class Screen:
             sys.stdout.flush()
 
     def draw(self):
-        self.view = self.data
+        self.view, self.zones = self.data, []
         self.win.erase()
         h, w = self.win.getmaxyx()
-        if w < 60 or h < 10:
+        if self.touch != (w < PHONE):  # only there: with the mouse asked for, a terminal selects text less easily
+            self.touch = w < PHONE
+            curses.mousemask(curses.BUTTON1_PRESSED | curses.BUTTON4_PRESSED | WHEEL_DOWN if self.touch else 0)
+        if w < 32 or h < (12 if w < PHONE else 10):
             self.put(0, 0, tx("Window too small: %d×%d") % (w, h))
-            self.put(1, 0, tx("Needs at least 60×10"))
+            self.put(1, 0, tx("Needs at least 32×12"))
             self.put(2, 0, tx("Enlarge it or press q"))
         elif self.help:
             self.help_view()
@@ -2404,11 +2544,15 @@ class Screen:
             if self.error and self.closed:
                 self.put(2, 2, MARKS["idle"], DIM)
                 self.put(2, 4, tx("Paseo is not running"), 0, curses.A_BOLD)
-                self.put(3, 4, tx("Open the Paseo app, or run: paseo start"))
-                self.put(4, 4, tx("Your agents appear here as soon as it is up."), DIM)
+                y = 3
+                for text, color in ((tx("Open the Paseo app, or run: paseo start"), 0), (tx("Your agents appear here as soon as it is up."), DIM)):
+                    for line in self.wrapped(4, text, 3):
+                        self.put(y, 4, line, color)
+                        y += 1
                 self.footer(("q", tx("quit")))
             else:
-                self.put(2, 2, "! " + self.problem if self.error else tx("Looking at your agents…"), BAD if self.error else 0)
+                for i, line in enumerate(self.wrapped(2, "! " + self.problem if self.error else tx("Looking at your agents…"), 4)):
+                    self.put(2 + i, 2, line, BAD if self.error else 0)
                 self.footer(*([("r", tx("try again"))] if self.error else []), ("q", tx("quit")))
         else:
             if self.detail:
@@ -2422,13 +2566,34 @@ class Screen:
                 ids = [a["id"] for a in self.rows()]
                 if not self.moved or self.selected not in ids:
                     self.selected = ids[0] if ids else None
-                self.list_view()
+                if w < PHONE:
+                    self.card_view()
+                else:
+                    self.list_view()
             if self.ask:
                 self.ask_view()
         self.win.refresh()
         self.name_tab()
 
     # ---- keys
+
+    def tap(self):
+        """The key that a tap or a turn of the wheel stands for, or None."""
+        try:
+            _, x, y, _, what = curses.getmouse()
+        except curses.error:
+            return None
+        turn = -1 if what & curses.BUTTON4_PRESSED else 1 if what & WHEEL_DOWN else 0
+        if turn and (self.detail or self.summary or self.help) and not self.ask:
+            self.scroll = max(0, self.scroll + 3 * turn)
+            return curses.KEY_RESIZE  # just draw again
+        if turn:
+            return curses.KEY_DOWN if turn > 0 else curses.KEY_UP
+        hit = next((zone[3] for zone in self.zones if zone[0] == y and zone[1] <= x < zone[2]), None)
+        if isinstance(hit, tuple):  # a row: select it and open its details
+            self.selected, self.moved, self.typing = hit[1], True, False
+            return "\n"
+        return hit
 
     def type(self, key):
         if key in ("\n", "\r", curses.KEY_ENTER):
@@ -2479,7 +2644,7 @@ class Screen:
                      tx("Nothing decided, the agent keeps waiting") if ask["kind"] == "permit" else tx("Cancelled, the agent keeps working"))
         elif ask["kind"] == "permit":
             if key in MOVES or key in SCROLLS:
-                page = max(1, self.win.getmaxyx()[0] - 8)  # a page at most, so that no part is jumped over
+                page = max(1, self.size()[0] - 10)  # a page at most, so that no part is jumped over
                 ask["top"] += max(-page, min(page, MOVES[key] if key in MOVES else SCROLLS[key]))
             elif time.monotonic() - ask["at"] > 0.5 and (key in (tx("n"), tx("n").upper()) or
                                                          ask["read"] and key in (tx("y"), tx("y").upper())):
@@ -2638,14 +2803,20 @@ class Screen:
                 key = self.win.get_wch()
             except curses.error:  # no key within the timeout
                 continue
+            if key == curses.KEY_MOUSE:
+                key = self.tap()
+                if key is None:
+                    continue
             if not self.press(key):
                 return
             seen = None
 
 
+PHONE = 60  # columns under which the list becomes cards
+WHEEL_DOWN = getattr(curses, "BUTTON5_PRESSED", curses.REPORT_MOUSE_POSITION)  # what the old curses of macOS calls it
 MOVES = {curses.KEY_UP: -1, curses.KEY_DOWN: 1, "k": -1, "j": 1}
 SCROLLS = {curses.KEY_PPAGE: -10, curses.KEY_NPAGE: 10, curses.KEY_HOME: -10**6, curses.KEY_END: 10**6,
-           "g": -10**6, "G": 10**6}
+           "g": -10**6, "G": 10**6, " ": 10}
 
 
 def plain(s):

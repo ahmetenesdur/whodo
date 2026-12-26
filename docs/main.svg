@@ -4,7 +4,7 @@
 <circle cx="39" cy="19" r="5.5" fill="#febc2e"/>
 <circle cx="58" cy="19" r="5.5" fill="#28c840"/>
 <text x="30.8" y="51.5" fill="#5fc0c8" font-weight="700" textLength="75.6">MY AGENTS</text>
-<text x="971.6" y="51.5" fill="#949494" textLength="67.2">16:47:43</text>
+<text x="971.6" y="51.5" fill="#949494" textLength="67.2">20:09:23</text>
 <text x="30.8" y="87.5" fill="#949494" textLength="25.2">CPU</text>
 <text x="106.4" y="87.5" fill="#5fb760" font-weight="700" textLength="25.2">39%</text>
 <text x="140.0" y="87.5" fill="#5fb760" textLength="33.6">calm</text>
@@ -132,7 +132,7 @@
 <circle cx="789.0" cy="103.2" r="1.2" fill="#5fb760"/><circle cx="789.0" cy="107.5" r="1.2" fill="#5fb760"/><circle cx="793.1" cy="107.5" r="1.2" fill="#5fb760"/>
 <circle cx="797.4" cy="107.5" r="1.2" fill="#5fb760"/><circle cx="801.5" cy="107.5" r="1.2" fill="#5fb760"/>
 <text x="837.2" y="105.5" fill="#949494" textLength="42.0">Today</text>
-<text x="988.4" y="105.5" fill="#e6e6e6" font-weight="700" textLength="50.4">$65.00</text>
+<text x="988.4" y="105.5" fill="#e6e6e6" font-weight="700" textLength="50.4">$75.60</text>
 <text x="106.4" y="123.5" fill="#949494" textLength="84.0">last 6 min</text>
 <circle cx="301.8" cy="121.2" r="1.2" fill="#5fb760"/><circle cx="301.8" cy="125.5" r="1.2" fill="#5fb760"/><circle cx="305.9" cy="121.2" r="1.2" fill="#5fb760"/><circle cx="305.9" cy="125.5" r="1.2" fill="#5fb760"/>
 <circle cx="310.2" cy="116.9" r="1.2" fill="#5fb760"/><circle cx="310.2" cy="121.2" r="1.2" fill="#5fb760"/><circle cx="310.2" cy="125.5" r="1.2" fill="#5fb760"/><circle cx="314.3" cy="116.9" r="1.2" fill="#5fb760"/><circle cx="314.3" cy="121.2" r="1.2" fill="#5fb760"/><circle cx="314.3" cy="125.5" r="1.2" fill="#5fb760"/>
@@ -866,7 +866,7 @@
 <rect x="828.8" y="553.2" width="8.5" height="6.8" fill="#5fb760"/>
 <text x="862.4" y="555.5" fill="#5fb760" textLength="16.8">6%</text>
 <text x="904.4" y="555.5" fill="#949494" textLength="50.4">2.1 GB</text>
-<text x="47.6" y="573.5" fill="#e6e6e6" textLength="226.8">macOS kernel and small jobs</text>
+<text x="47.6" y="573.5" fill="#e6e6e6" textLength="176.4">Kernel and small jobs</text>
 <rect x="753.2" y="573.5" width="8.5" height="4.5" fill="#5fb760"/>
 <rect x="761.6" y="573.5" width="8.5" height="4.5" fill="#5fb760"/>
 <rect x="770.0" y="573.5" width="8.5" height="4.5" fill="#5fb760"/>
@@ -986,10 +986,10 @@
 <text x="30.8" y="627.5" fill="#949494" textLength="75.6">Last said</text>
 <text x="114.8" y="627.5" fill="#e6e6e6" textLength="898.8">The cart now survives a restart and the order is sent once. Two of the 48 tests still fail: both expect the</text>
 <text x="114.8" y="645.5" fill="#e6e6e6" textLength="487.2">old error message. I am fixing the message, not the tests.</text>
-<text x="30.8" y="681.5" fill="#949494" textLength="42.0">16:47</text>
+<text x="30.8" y="681.5" fill="#949494" textLength="42.0">20:09</text>
 <text x="114.8" y="681.5" fill="#e6e6e6" textLength="109.2">Running tests</text>
 <text x="358.4" y="681.5" fill="#949494" textLength="151.2">pnpm test checkout</text>
-<text x="30.8" y="699.5" fill="#949494" textLength="42.0">16:46</text>
+<text x="30.8" y="699.5" fill="#949494" textLength="42.0">20:08</text>
 <text x="114.8" y="699.5" fill="#e6e6e6" textLength="109.2">Editing files</text>
 <text x="358.4" y="699.5" fill="#949494" textLength="176.4">src/checkout/queue.ts</text>
 <text x="30.8" y="735.5" fill="#5fc0c8" font-weight="700" textLength="42.0">Enter</text>

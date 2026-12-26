@@ -10,6 +10,7 @@ One calm terminal screen for the agents you run with [Paseo](https://paseo.sh) a
   whole command in front of you.
 - **Who is stuck.** An agent that waits for a running job is told apart from one that waits for nothing.
 - **On which machine.** Agents on your servers join the same list, [over SSH](#several-machines).
+- **From your phone.** A narrow terminal gets [its own layout](#on-a-phone).
 - **What each one does**, in plain words: "Running tests", "Waiting for its subagents".
 - **What each one uses.** CPU, memory and dollars, including its subagents and the jobs it started. Dollars are an estimate
   at API prices; a subscription is billed differently.
@@ -88,6 +89,13 @@ Agents that run inside a container on the server are not found yet.
 | `l` | English or Turkish |
 | `?` | every key, and what the words and colors mean |
 | `q` | quit |
+
+## On a phone
+
+In a window under 60 columns, as in a terminal app on a phone, the table turns into cards. Where the app passes taps on,
+tap an agent to open it, tap the keys at the bottom, and swipe to scroll. Everything works with the keyboard too.
+
+<img src="docs/phone.svg" alt="The list as cards in a narrow window" width="320">
 
 ## Screenshots
 

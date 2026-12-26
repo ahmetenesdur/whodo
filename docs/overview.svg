@@ -4,9 +4,9 @@
 <circle cx="39" cy="19" r="5.5" fill="#febc2e"/>
 <circle cx="58" cy="19" r="5.5" fill="#28c840"/>
 <text x="30.8" y="51.5" fill="#5fc0c8" font-weight="700" textLength="67.2">OVERVIEW</text>
-<text x="114.8" y="51.5" fill="#949494" textLength="201.6">since 16:07, last 40 min</text>
+<text x="114.8" y="51.5" fill="#949494" textLength="201.6">since 19:29, last 40 min</text>
 <text x="30.8" y="87.5" fill="#5fc0c8" font-weight="700" textLength="84.0">COST TODAY</text>
-<text x="123.2" y="87.5" fill="#949494" textLength="50.4">$65.00</text>
+<text x="123.2" y="87.5" fill="#949494" textLength="50.4">$75.60</text>
 <text x="190.4" y="87.5" fill="#949494" textLength="58.8">by hour</text>
 <rect x="257.6" y="83.0" width="8.5" height="1.0" fill="#4e4e4e"/>
 <rect x="266.0" y="83.0" width="8.5" height="1.0" fill="#4e4e4e"/>
@@ -123,6 +123,8 @@
 <rect x="417.2" y="110.0" width="8.5" height="18.0" fill="#5fc0c8"/>
 <rect x="434.0" y="121.2" width="8.5" height="6.8" fill="#5fc0c8"/>
 <rect x="442.4" y="121.2" width="8.5" height="6.8" fill="#5fc0c8"/>
+<rect x="459.2" y="116.8" width="8.5" height="11.2" fill="#5fc0c8"/>
+<rect x="467.6" y="116.8" width="8.5" height="11.2" fill="#5fc0c8"/>
 <rect x="30.8" y="137.0" width="8.5" height="9.0" fill="#5fc0c8"/>
 <rect x="39.2" y="137.0" width="8.5" height="9.0" fill="#5fc0c8"/>
 <rect x="56.0" y="143.8" width="8.5" height="2.2" fill="#4e4e4e"/>
@@ -157,12 +159,12 @@
 <rect x="417.2" y="128.0" width="8.5" height="18.0" fill="#5fc0c8"/>
 <rect x="434.0" y="128.0" width="8.5" height="18.0" fill="#5fc0c8"/>
 <rect x="442.4" y="128.0" width="8.5" height="18.0" fill="#5fc0c8"/>
-<rect x="459.2" y="143.8" width="8.5" height="2.2" fill="#4e4e4e"/>
-<rect x="467.6" y="143.8" width="8.5" height="2.2" fill="#4e4e4e"/>
-<rect x="484.4" y="143.8" width="8.5" height="2.2" fill="#4e4e4e"/>
-<rect x="492.8" y="143.8" width="8.5" height="2.2" fill="#4e4e4e"/>
-<rect x="509.6" y="143.8" width="8.5" height="2.2" fill="#4e4e4e"/>
-<rect x="518.0" y="143.8" width="8.5" height="2.2" fill="#4e4e4e"/>
+<rect x="459.2" y="128.0" width="8.5" height="18.0" fill="#5fc0c8"/>
+<rect x="467.6" y="128.0" width="8.5" height="18.0" fill="#5fc0c8"/>
+<rect x="484.4" y="130.2" width="8.5" height="15.8" fill="#5fc0c8"/>
+<rect x="492.8" y="130.2" width="8.5" height="15.8" fill="#5fc0c8"/>
+<rect x="509.6" y="141.5" width="8.5" height="4.5" fill="#5fc0c8"/>
+<rect x="518.0" y="141.5" width="8.5" height="4.5" fill="#5fc0c8"/>
 <rect x="534.8" y="143.8" width="8.5" height="2.2" fill="#4e4e4e"/>
 <rect x="543.2" y="143.8" width="8.5" height="2.2" fill="#4e4e4e"/>
 <rect x="560.0" y="143.8" width="8.5" height="2.2" fill="#4e4e4e"/>
@@ -288,7 +290,7 @@
 <rect x="1013.6" y="191.0" width="8.5" height="1.0" fill="#4e4e4e"/>
 <rect x="1022.0" y="191.0" width="8.5" height="1.0" fill="#4e4e4e"/>
 <rect x="1030.4" y="191.0" width="8.5" height="1.0" fill="#4e4e4e"/>
-<text x="30.8" y="213.5" fill="#949494" textLength="42.0">16:46</text>
+<text x="30.8" y="213.5" fill="#949494" textLength="42.0">20:08</text>
 <text x="89.6" y="213.5" fill="#e6e6e6" font-weight="700" textLength="176.4">Release notes for 2.4</text>
 <text x="282.8" y="213.5" fill="#949494" textLength="33.6">Shop</text>
 <text x="89.6" y="231.5" fill="#949494" textLength="226.8">git push origin release/2.4</text>
@@ -397,7 +399,7 @@
 <rect x="1013.6" y="263.0" width="8.5" height="1.0" fill="#4e4e4e"/>
 <rect x="1022.0" y="263.0" width="8.5" height="1.0" fill="#4e4e4e"/>
 <rect x="1030.4" y="263.0" width="8.5" height="1.0" fill="#4e4e4e"/>
-<text x="30.8" y="285.5" fill="#949494" textLength="42.0">16:22</text>
+<text x="30.8" y="285.5" fill="#949494" textLength="42.0">19:44</text>
 <text x="89.6" y="285.5" fill="#e6e6e6" font-weight="700" textLength="151.2">Invoice PDF export</text>
 <text x="257.6" y="285.5" fill="#949494" textLength="50.4">Ledger</text>
 <text x="89.6" y="303.5" fill="#949494" textLength="260.4">Turn over, no job left (25 min)</text>
@@ -510,11 +512,11 @@
 <rect x="1013.6" y="335.0" width="8.5" height="1.0" fill="#4e4e4e"/>
 <rect x="1022.0" y="335.0" width="8.5" height="1.0" fill="#4e4e4e"/>
 <rect x="1030.4" y="335.0" width="8.5" height="1.0" fill="#4e4e4e"/>
-<text x="30.8" y="357.5" fill="#949494" textLength="42.0">16:43</text>
+<text x="30.8" y="357.5" fill="#949494" textLength="42.0">20:05</text>
 <text x="89.6" y="357.5" fill="#e6e6e6" font-weight="700" textLength="151.2">Tax rules for 2027</text>
 <text x="257.6" y="357.5" fill="#949494" textLength="50.4">Ledger</text>
 <text x="89.6" y="375.5" fill="#949494" textLength="848.4">All 31 rules are in, each with its source. One needs a decision from you: rounding on split invoices.</text>
-<text x="30.8" y="393.5" fill="#949494" textLength="42.0">16:29</text>
+<text x="30.8" y="393.5" fill="#949494" textLength="42.0">19:51</text>
 <text x="89.6" y="393.5" fill="#e6e6e6" font-weight="700" textLength="151.2">Dark mode contrast</text>
 <text x="257.6" y="393.5" fill="#949494" textLength="33.6">Shop</text>
 <text x="89.6" y="411.5" fill="#949494" textLength="562.8">Every text now reaches 4.5:1. I changed seven colors and no layout.</text>
