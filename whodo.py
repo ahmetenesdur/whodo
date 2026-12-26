@@ -21,7 +21,7 @@ NO_COLOR=1 turns colors off.
 import collections, configparser, ctypes, curses, datetime, glob, json, locale, os, re, select, shutil, sqlite3, subprocess, sys, termios, textwrap, threading, time, unicodedata
 from concurrent.futures import ThreadPoolExecutor
 
-__version__ = "0.3.0"
+__version__ = "0.3.1"
 HOME = os.path.expanduser("~")
 DB = HOME + "/.omp/run/daemon/daemon.db"
 
@@ -186,9 +186,14 @@ TURKISH = {
     "Everything too small to list alone, and the system kernel's own work.": "Tek tek küçük olan her şey ve sistem çekirdeğinin kendi işi.",
     "omp sessions opened in a terminal, outside Paseo.": "Paseo dışında, terminalde açılmış omp oturumları.",
     "The paseo command was not found. Install Paseo, then press r to try again.": "paseo komutu bulunamadı. Paseo'yu kur, sonra r ile yeniden dene.",
-    "Paseo does not answer. Is it running? Trying again by itself.": "Paseo yanıt vermiyor. Paseo açık mı? Kendiliğinden yeniden deneniyor.",
+    "Paseo does not answer. Trying again by itself.": "Paseo yanıt vermiyor. Kendiliğinden yeniden deneniyor.",
+    "Paseo is not running": "Paseo kapalı",
+    "Open the Paseo app, or run: paseo start": "Paseo uygulamasını aç veya şunu çalıştır: paseo start",
+    "Your agents appear here as soon as it is up.": "Açılınca agent'ların burada kendiliğinden görünür.",
+    "Paseo is not running, data is from %s": "Paseo kapalı, bilgiler %s kalma",
     "%.0f%%": "%%%.0f",
     "MY AGENTS": "AGENT'LARIM",
+    "The paseo command was not found. Install Paseo first.": "paseo komutu bulunamadı. Önce Paseo'yu kur.",
     "! Paseo does not answer, data is from %s": "! Paseo yanıt vermiyor, bilgiler %s kalma",
     "notifications on": "bildirim açık",
     "very busy": "çok yoğun",
@@ -300,7 +305,7 @@ TURKISH = {
     "Idle agents hidden": "Boştakiler gizlendi",
     "URGENT": "ACİL",
     "Note": "Not",
-    "Could not reach Paseo. Is it running?": "Paseo'ya ulaşılamadı. Paseo açık mı?",
+    "Paseo does not answer.": "Paseo yanıt vermiyor.",
 }
 
 
@@ -830,6 +835,10 @@ def at_work(path):
     return True
 
 
+class Closed(RuntimeError):
+    """Paseo is not running: the user's choice, not a fault."""
+
+
 class Collector:
     def __init__(self):
         self.pool = ThreadPoolExecutor(2)
@@ -933,14 +942,14 @@ class Collector:
 
     def snapshot(self):
         listing = self.pool.submit(subprocess.run, ["paseo", "ls", "--json"], stdout=subprocess.PIPE,
-                                   stderr=subprocess.DEVNULL, timeout=40)
+                                   stderr=subprocess.PIPE, timeout=40)
         memory = self.pool.submit(memory_free)
         procs, kids = processes(self.before[2] if self.before else ())
         total = self.measure(procs)
         owners, units = self.owner_pids(procs), services()
         listing = listing.result()
         if listing.returncode:
-            raise RuntimeError("paseo ls")
+            raise Closed() if b"DAEMON_NOT_RUNNING" in listing.stderr + listing.stdout else RuntimeError("paseo ls")
         midnight = datetime.datetime.now().replace(hour=0, minute=0, second=0).astimezone(datetime.timezone.utc)
         today = midnight.strftime("%Y-%m-%dT%H")
         taken, agents, questions = set(), [], None
@@ -1443,7 +1452,7 @@ class Screen:
         self.ask = None  # the message, stop or permission being prepared: kind, agent, text or request, sure, at
         self.answered = set()  # permission requests answered here
         self.draft = None  # (agent, text) of a message that was given up or failed
-        self.problem = ""  # why there is no fresh data
+        self.problem, self.closed = "", False  # why there is no fresh data; is it only that Paseo is not running?
         self.tab = None  # the terminal title last set
         self.restart = False  # start again in another language
         self.summary = None  # start of the period the open summary covers
@@ -1487,8 +1496,8 @@ class Screen:
                         notify(text)
             except Exception as e:  # shown on screen; the next round tries again
                 self.problem = (tx("The paseo command was not found. Install Paseo, then press r to try again.") if isinstance(e, FileNotFoundError)
-                                else tx("Paseo does not answer. Is it running? Trying again by itself."))
-                self.error = True
+                                else tx("Paseo does not answer. Trying again by itself."))
+                self.error, self.closed = True, isinstance(e, Closed)
                 self.version += 1
             self.wake.wait(EVERY)
 
@@ -1573,7 +1582,10 @@ class Screen:
         s = self.view
         self.put(0, 2, tx("MY AGENTS"), HEAD, curses.A_BOLD)
         stale = self.stale()
-        self.put_right(0, w - 2, tx("! Paseo does not answer, data is from %s") % s["time"] if stale else s["time"], BAD if stale else DIM)
+        if stale and self.error and self.closed:
+            self.put_right(0, w - 2, tx("Paseo is not running, data is from %s") % s["time"], WAIT)
+        else:
+            self.put_right(0, w - 2, tx("! Paseo does not answer, data is from %s") % s["time"] if stale else s["time"], BAD if stale else DIM)
         if self.kept["alerts"] and not stale:
             self.put_right(0, w - 4 - len(s["time"]), tx("notifications on"), DIM)
         word, color = (tx("very busy"), BAD) if s["cpu"] >= 85 else (tx("busy"), WAIT) if s["cpu"] >= 60 else (tx("calm"), OK)
@@ -1980,8 +1992,15 @@ class Screen:
             self.summary_view()
         elif self.view is None:
             self.put(0, 2, tx("MY AGENTS"), HEAD, curses.A_BOLD)
-            self.put(2, 2, "! " + self.problem if self.error else tx("Looking at your agents…"), BAD if self.error else 0)
-            self.footer(*([("r", tx("try again"))] if self.error else []), ("q", tx("quit")))
+            if self.error and self.closed:
+                self.put(2, 2, MARKS["idle"], DIM)
+                self.put(2, 4, tx("Paseo is not running"), 0, curses.A_BOLD)
+                self.put(3, 4, tx("Open the Paseo app, or run: paseo start"))
+                self.put(4, 4, tx("Your agents appear here as soon as it is up."), DIM)
+                self.footer(("q", tx("quit")))
+            else:
+                self.put(2, 2, "! " + self.problem if self.error else tx("Looking at your agents…"), BAD if self.error else 0)
+                self.footer(*([("r", tx("try again"))] if self.error else []), ("q", tx("quit")))
         else:
             if self.detail:
                 now = next((a for a in self.view["agents"] + self.view["others"] if a["id"] == self.selected), None)
@@ -2254,8 +2273,14 @@ def main():
             collector.snapshot()
             collector.costed = 2
             s = collector.snapshot()
+        except Closed:
+            print("%s. %s" % (tx("Paseo is not running"), tx("Open the Paseo app, or run: paseo start")), file=sys.stderr)
+            return 1
+        except FileNotFoundError:
+            print(tx("The paseo command was not found. Install Paseo first."), file=sys.stderr)
+            return 1
         except (RuntimeError, OSError, ValueError, subprocess.TimeoutExpired):
-            print(tx("Could not reach Paseo. Is it running?"), file=sys.stderr)
+            print(tx("Paseo does not answer."), file=sys.stderr)
             return 1
         print(json.dumps(s, ensure_ascii=False, indent=1) if args else plain(s))
         return 0

@@ -213,6 +213,18 @@ class System(unittest.TestCase):
         args = whodo.processes()[0][child.pid]["args"]
         self.assertEqual((args, whodo.helper(args)), ("[true] <defunct>", True))
 
+    def test_a_closed_paseo_is_told_from_a_broken_one(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        for said, expected in (('{"error": {"code": "DAEMON_NOT_RUNNING"}}', "not running"), ("boom", "does not answer")):
+            with open(folder.name + "/paseo", "w") as f:
+                f.write("#!/bin/sh\necho '%s' >&2\nexit 1\n" % said)
+            os.chmod(folder.name + "/paseo", 0o755)
+            done = subprocess.run([sys.executable, SOURCE], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                  env=dict(os.environ, PATH=folder.name + ":/usr/bin:/bin"))
+            self.assertEqual((done.returncode, done.stdout), (1, b""))
+            self.assertIn(expected, done.stderr.decode())
+
     def test_every_way_to_start_omp(self):
         for args, expected in (("omp --mode rpc-ui", "omp --mode rpc-ui"), ("/opt/homebrew/bin/omp", "omp"), ("bun /usr/local/bin/omp -p", "omp -p"),
                                ("/a/bun.exe /b/@oh-my-pi/pi-coding-agent/dist/cli.js __omp_worker_daemon", "omp __omp_worker_daemon"),
