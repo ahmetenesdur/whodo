@@ -171,9 +171,19 @@ impl Screen {
             Key::Tap(x, y) => (*x, *y),
             _ => return None,
         };
-        let hit = self.zones.iter().find(|(line, from, to, _)| *line == y && (*from..*to).contains(&x)).map(|(.., hit)| hit.clone())?;
+        let at = |zones: &[super::Zone]| {
+            zones.iter().find(|(line, from, to, _)| *line == y && (*from..*to).contains(&x)).map(|(.., hit)| hit.clone())
+        };
+        let hit = at(&self.zones)?;
+        // The list moved under the finger: nobody meant what has just come to be there.
+        if self.before.as_ref().is_some_and(|(before, when)| clock::mono() - when < 0.5 && at(before).as_ref() != Some(&hit)) {
+            return None;
+        }
         match hit {
-            Hit::Key(key) => Some(key),
+            Hit::Key(key) => {
+                self.typing = false; // a tap is no letter
+                Some(key)
+            }
             Hit::Row(id) => {
                 // Select it and open its details.
                 (self.selected, self.moved, self.typing) = (Some(id), true, false);
@@ -226,8 +236,15 @@ impl Screen {
             return self.say(tx("Select an agent first"), false, 1.5);
         };
         if agent.alone {
-            let text = tx("It runs outside Paseo, so you can only reply in its own terminal. Press p to find it");
-            return self.say(text, false, 4.0);
+            let text = if super::near(&agent) && Self::has_place(&agent) {
+                tx("Reply in its own terminal. Press p to go there")
+            } else {
+                tx("Reply in its own terminal")
+            };
+            return self.say(text, true, 4.0);
+        }
+        if agent.lost {
+            return self.say(tx("No connection to its machine"), false, 2.0);
         }
         if kind == Kind::Stop && agent.group == Group::Idle {
             return self.say(tx("It is not running"), false, 1.5);
@@ -242,9 +259,13 @@ impl Screen {
             if request.is_none() {
                 let more = Self::asks_more(&agent);
                 return self.say(
-                    if more { tx("It has a question. Press p to answer it in Paseo") } else { tx("It is not asking for permission") },
+                    match more {
+                        true if super::near(&agent) => tx("It has a question. Press p to answer it in Paseo"),
+                        true => tx("It has a question. Answer it in the Paseo app"),
+                        false => tx("It is not asking for permission"),
+                    },
                     false,
-                    1.5,
+                    2.5,
                 );
             }
         }
@@ -262,6 +283,7 @@ impl Screen {
             place,
             top: 0,
             read: false,
+            missing: 0,
             width: 0,
             sure: kind != Kind::Message,
             at: clock::mono(),
@@ -277,7 +299,7 @@ impl Screen {
             match (&a.machine, a.pid) {
                 (Some(machine), _) if machine != tx("here") => self.say(tf!("It runs in a terminal on %s", machine), false, 4.0),
                 (_, Some(pid)) => self.tasks.push(Task::GoTo(pid)),
-                _ => {}
+                _ => self.say(tf!("Its terminal is not known. The agent works in: %s", &a.project), false, 5.0),
             }
             return;
         }
@@ -302,7 +324,7 @@ impl Screen {
             let text = match ask.kind {
                 Kind::Message => tx("Canceled. Nothing was sent"),
                 Kind::Permit => tx("No decision made. The agent is still waiting"),
-                Kind::Stop => tx("Canceled. The agent keeps working"),
+                Kind::Stop => tx("Canceled. The agent was not stopped"),
             };
             if ask.kind == Kind::Message {
                 self.draft = Some((whose(&ask.agent), ask.text));

@@ -24,6 +24,17 @@ pub enum Kind {
     Codex,
 }
 
+impl Kind {
+    /// The program's name, as it is started.
+    pub fn name(self) -> &'static str {
+        match self {
+            Kind::Omp => "omp",
+            Kind::Claude => "claude",
+            Kind::Codex => "codex",
+        }
+    }
+}
+
 /// A whole shell command, and when it was called.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Command {
@@ -41,6 +52,8 @@ pub struct Session {
     pub note: String,
     pub title: String,
     pub cwd: String,
+    /// Codex: another session started this one.
+    pub child: bool,
     pub model: String,
     pub thinking: String,
     /// When something was written last.

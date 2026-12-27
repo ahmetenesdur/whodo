@@ -1,13 +1,13 @@
 [package]
 name = "whodo"
-version = "1.1.2"
+version = "1.2.0"
 edition = "2024"
 rust-version = "1.89"
-description = "One terminal screen for all your omp and Paseo coding agents: who needs you, who may be stuck, what they cost"
+description = "See which of your AI coding agents need you: Claude Code, Codex, omp and Paseo in one terminal screen"
 license = "MIT"
 repository = "https://github.com/ahmetenesdur/whodo"
 readme = "README.md"
-keywords = ["tui", "dashboard", "agents", "omp", "paseo"]
+keywords = ["tui", "dashboard", "agents", "claude-code", "codex"]
 categories = ["command-line-utilities", "development-tools"]
 exclude = ["docs/*.svg", "docs/*.png", ".github"]
 

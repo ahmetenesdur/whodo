@@ -197,7 +197,7 @@ pub fn run(term: &mut Term, screen: &mut Screen, world: &mut impl World, (to, fr
         let mut canvas = Canvas::new(h, w);
         screen.draw(&mut canvas);
         term.show(&canvas.grid)?;
-        term.set_touch(w < PHONE)?;
+        term.set_touch(w < PHONE || h < 18)?; // a phone, upright or on its side
         term.set_title(&screen.title())?;
         // Every key is answered on the screen before the next one counts: nobody confirms what was not shown.
         let event = match waiting.pop_front() {

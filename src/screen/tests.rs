@@ -563,11 +563,148 @@ fn machines_with_problems_are_never_silently_left_out() {
     let now = Snapshot { agents: d.agents.clone(), ..Snapshot::default() };
     d.size = (12, 32);
     d.screen.looked(Ok(View { now: now.clone(), machines: vec![machine(1, Off::No), machine(2, Off::Broken)] }));
-    assert!(d.shows("no response"));
+    assert!(d.shows("problem"));
     let silent = crate::model::MachineLook { problem: "Paseo is not responding.".into(), look: None, ..machine(1, Off::No) };
     d.screen.looked(Ok(View { now: now.clone(), machines: vec![silent] }));
-    assert!(d.shows("no response"));
+    assert!(d.shows("problem"));
     let machines = (1..=5).map(|i| machine(i, if i < 4 { Off::Broken } else { Off::No })).collect();
     d.screen.looked(Ok(View { now, machines }));
-    assert!(d.shows("not shown: 3, problems: 1"));
+    assert!(d.shows("+3"));
+    d.size = (40, 100); // room for more, but not for all
+    let machines = (1..=14).map(|i| machine(i, if i < 11 { Off::Broken } else { Off::No })).collect();
+    d.screen.looked(Ok(View { now: Snapshot::default(), machines }));
+    assert!(d.shows("not shown: 5, problems: 1"));
+}
+
+#[test]
+fn whoever_needs_the_user_comes_first() {
+    let push = "git push origin release/2.4 && git push origin --tags && gh release create v2.4 --notes-file notes.md";
+    for (size, most) in [((20, 48), 2), ((16, 40), 2), ((24, 80), 5), ((14, 92), 4)] {
+        let mut d = Desk::new();
+        d.size = size;
+        d.agents[1].group = Group::Needs;
+        d.agents[1].question = push.into();
+        d.asks(&[push]);
+        d.keys([Key::Up, Key::Up]);
+        let screen = d.draw();
+        let line = screen.lines().position(|line| line.contains("Agent b")).unwrap();
+        assert!(line <= most, "{size:?}: {line}\n{screen}");
+        // All of it can be read right there.
+        let flat = screen.split_whitespace().filter(|word| *word != "▌").collect::<Vec<_>>().join(" ");
+        assert!(flat.contains(push), "{size:?}\n{screen}");
+    }
+}
+
+#[test]
+fn a_phone_shows_everybody() {
+    let mut d = Desk::new();
+    d.size = (20, 48);
+    d.agents = (0..9).map(|i| agent(&format!("{i}"), ["needs", "working", "waiting", "idle"][(i as usize).div_ceil(3).min(3)])).collect();
+    d.agents.iter_mut().for_each(|a| a.doing = "Waiting for its background job (25 min)".into());
+    d.look();
+    let screen = d.draw();
+    assert!((0..9).all(|i| screen.contains(&format!("Agent {i}"))), "{screen}");
+    assert!(screen.lines().all(|line| cells(line) <= 48));
+}
+
+#[test]
+fn a_tap_never_hits_what_has_just_moved_there() {
+    let mut d = Desk::new();
+    d.size = (20, 48);
+    d.look();
+    let row = |d: &mut Desk, name: &str| d.draw().lines().position(|l| l.contains(name)).unwrap() as i32;
+    let b = row(&mut d, "Agent b");
+    d.agents[2].group = Group::Needs; // c comes to the top, and the others move down
+    d.look();
+    d.keys([Key::Tap(20, b)]);
+    assert!(d.screen.detail.is_none());
+    d.screen.before.as_mut().unwrap().1 -= 1.0; // the user has seen it
+    let b = row(&mut d, "Agent b");
+    d.keys([Key::Tap(20, b)]);
+    assert_eq!((d.screen.selected.as_deref(), d.screen.detail.is_some()), (Some("b"), true));
+}
+
+#[test]
+fn a_question_ends_with_its_request() {
+    let mut d = Desk::new();
+    d.agents[1].group = Group::Needs;
+    d.asks(&["touch one"]);
+    d.letters("a");
+    d.later();
+    d.agents[1].requests.clear(); // Paseo may fail to tell its requests for a moment
+    d.look();
+    assert!(d.screen.ask.is_some());
+    d.agents[1].group = Group::Working; // answered elsewhere
+    d.look();
+    assert!(d.screen.ask.is_none() && d.shows("no longer asks"));
+    d.letters("y");
+    assert!(d.sent().is_empty());
+    d.agents[1].group = Group::Needs;
+    d.asks(&["touch one"]);
+    d.letters("a");
+    d.agents[1].lost = true; // without a connection nobody knows
+    d.agents[1].requests.clear();
+    (0..5).for_each(|_| d.look());
+    assert!(d.screen.ask.is_some());
+}
+
+#[test]
+fn no_answer_is_missing_on_the_smallest_window() {
+    for lang in [Lang::En, Lang::Tr] {
+        let mut d = Desk::new();
+        crate::lang::set(lang);
+        d.size = (12, 32);
+        d.asks(&["touch one"]);
+        d.letters("a");
+        let screen = d.draw();
+        let last: String = screen.lines().skip(10).collect::<Vec<_>>().join(" ");
+        assert!([tx("yes"), tx("no"), tx("later")].iter().all(|word| last.contains(word)), "{screen}");
+        crate::lang::set(Lang::En);
+    }
+}
+
+#[test]
+fn a_new_user_can_read_all_of_the_first_screen() {
+    for size in [(12, 32), (20, 48), (24, 80), (40, 120), (40, 180)] {
+        let mut d = Desk::new();
+        (d.size, d.screen.welcome) = (size, true);
+        d.agents.clear();
+        d.look();
+        let flat = d.draw().split_whitespace().collect::<Vec<_>>().join(" ").replace(" │", "");
+        assert!(flat.contains("after their first message.") && !flat.contains("Select an agent"), "{size:?} {flat}");
+    }
+}
+
+#[test]
+fn p_is_offered_only_where_it_leads_somewhere() {
+    let mut d = Desk::new();
+    let a = &mut d.agents[1];
+    (a.alone, a.pid, a.group, a.question) = (true, Some(5), Group::Needs, "git push".into());
+    d.look();
+    d.keys([Key::Up, Key::Up]);
+    assert!(d.shows("p answer in its terminal"));
+    d.agents[1].pid = None;
+    d.look();
+    assert!(!d.shows("p answer"));
+    d.letters("p");
+    assert!(d.shows("Its terminal is not known"));
+    (d.agents[1].pid, d.agents[1].machine) = (Some(5), Some("studio".into()));
+    d.look();
+    assert!(!d.shows("p answer"));
+    let a = &mut d.agents[1];
+    (a.alone, a.lost, a.machine) = (false, true, None);
+    d.asks(&["touch one"]);
+    assert!(!d.shows("a allow or deny"));
+    d.letters("a");
+    assert!(d.screen.ask.is_none());
+}
+
+#[test]
+fn a_tap_while_searching_is_no_letter() {
+    let mut d = Desk::new();
+    d.size = (20, 48);
+    d.letters("/");
+    let line = d.draw().lines().position(|l| l.contains("IDLE")).unwrap() as i32;
+    d.keys([Key::Tap(5, line)]);
+    assert!(d.screen.query.is_empty() && !d.screen.typing);
 }

@@ -23,6 +23,18 @@ pub fn tool(name: &str) -> &str {
     }
 }
 
+/// A tool's result, which is a text or a list of them.
+fn words_or_text(content: &Value) -> &str {
+    content.as_str().unwrap_or_else(|| list(content).next().map_or("", |c| str_of(c, "text")))
+}
+
+/// What it asks the user, or how its plan begins.
+fn question(args: &Value) -> Option<String> {
+    let asked = list(&args["questions"]).map(|q| str_of(q, "question")).chain([str_of(args, "plan")]);
+    let asked: Vec<&str> = asked.filter(|text| !text.is_empty()).collect();
+    (!asked.is_empty()).then(|| asked.join(" "))
+}
+
 pub fn opening(s: &mut Session, line: &[u8]) -> Option<String> {
     find(line, br#""type":"user""#)?;
     let d = parse(line)?;
@@ -38,6 +50,8 @@ pub fn add(s: &mut Session, d: &Value) {
         s.when = Some(at.into());
     }
     keep(&mut s.cwd, str_of(d, "cwd"));
+    keep(&mut s.title, str_of(d, "aiTitle"));
+    keep(&mut s.title, str_of(d, "customTitle"));
     s.usd = d["totalCostUSD"].as_f64().filter(|usd| *usd != 0.0).or(s.usd);
     let msg = &d["message"];
     let parts = |kind: &'static str| list(&msg["content"]).filter(move |c| c["type"] == kind);
@@ -48,7 +62,10 @@ pub fn add(s: &mut Session, d: &Value) {
                 results = true;
                 let call = text(&c["tool_use_id"]);
                 let failed = is_some(&c["is_error"]);
-                s.attempt(failed);
+                // The user's own no is no failure.
+                if !failed || !words_or_text(&c["content"]).starts_with("The user doesn't want to") {
+                    s.attempt(failed);
+                }
                 if !failed {
                     s.changed(&call);
                 }
@@ -72,6 +89,7 @@ pub fn add(s: &mut Session, d: &Value) {
                 let (args, tool, call) = (&c["input"], tool(str_of(c, "name")), text(&c["id"]));
                 let keys = ["command", "file_path", "notebook_path", "pattern", "query", "url", "description"];
                 let detail = keys.iter().map(|key| &args[*key]).find(|v| is_some(v)).map(text).unwrap_or_default();
+                let detail = if tool == "ask" { question(args).unwrap_or(detail) } else { detail };
                 let step = Session::step_of(s.when.clone(), tool, &detail);
                 s.step(step.clone());
                 s.running.insert(call.clone(), step);

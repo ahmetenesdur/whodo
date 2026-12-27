@@ -48,7 +48,7 @@ fn a_closed_paseo_is_told_from_a_broken_one() {
         assert!(text(&done.stderr).contains(expected), "{}", text(&done.stderr));
     }
     fs::remove_file(home.0.join("paseo")).unwrap();
-    assert!(text(&home.run(&[]).stderr).contains("Neither Paseo nor omp was found"));
+    assert!(text(&home.run(&[]).stderr).contains("Nothing to watch yet"));
 }
 
 #[test]

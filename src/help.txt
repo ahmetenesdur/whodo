@@ -1,8 +1,8 @@
-See which of your AI coding agents need you, and answer them from the terminal. For omp and Paseo.
+See which of your AI coding agents need you. For Claude Code, Codex, omp and everything in Paseo.
 
-An omp session in a terminal appears after its first message. Paseo agents appear when Paseo is running and its paseo
-command is on your PATH. whodo only watches: it asks you to confirm before it messages or stops an agent, or answers
-its permission request.
+A session in a terminal appears after its first message; for Claude Code, claude has to be on your PATH. Paseo agents
+appear when Paseo is running and its paseo command is on your PATH. whodo only watches: it asks you to confirm before it
+messages or stops an agent, or answers its permission request, and it can do that only for agents in Paseo.
 
 whodo                               open the screen (q quits, ? shows help); when piped, print a plain list of the
                                     agents on this computer
@@ -16,10 +16,10 @@ whodo --help                        show this text
 
 Files, both optional:
 ~/.config/whodo/config.ini         for you to edit: other machines, names for the jobs of your own projects
-~/.local/state/whodo/state.json    what whodo remembers: sort order, language, when you last looked
+~/.local/state/whodo/state.json    what whodo remembers: sort order, language, notifications, idle agents, last look
 XDG_CONFIG_HOME and XDG_STATE_HOME change their location.
 
-Other machines need Paseo or omp, but not whodo: it copies a small helper to ~/.cache/whodo there. Ports and other SSH
+Other machines need your agents, but not whodo: it copies a small helper to ~/.cache/whodo there. Ports and other SSH
 options belong in ~/.ssh/config. To remove a machine, delete its section from config.ini.
 
 Language: English or Turkish. It follows the system's language until you press l to switch; WHODO_LANG=en|tr overrides

@@ -1,4 +1,4 @@
-//! whodo: a terminal dashboard for omp and Paseo agents.
+//! whodo: a terminal dashboard for AI coding agents.
 
 pub mod act;
 pub mod app;
@@ -8,6 +8,7 @@ pub mod collector;
 pub mod config;
 pub mod costs;
 pub mod demo;
+pub mod direct;
 pub mod far;
 pub mod json;
 pub mod lang;

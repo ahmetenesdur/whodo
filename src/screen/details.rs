@@ -11,8 +11,9 @@ use crate::{clock, tf};
 impl Screen {
     pub(super) fn detail_view(&mut self, c: &mut Canvas, view: &View, row: Row) {
         let lines = self.detail_lines(view, row, c.grid.w.min(150), false, c.grid.h);
-        let mut keys = vec![("Esc", tx("back").into()), ("↑↓", tx("previous / next").into())];
+        let mut keys = vec![("Esc", tx("back").into())];
         keys.extend(self.agent_keys(row.agent()));
+        keys.push(("↑↓", tx("previous / next").into()));
         keys.extend(Self::visit_key(row.agent()));
         self.page(c, &lines, keys);
     }
@@ -99,7 +100,8 @@ impl Screen {
             };
             return [title].into_iter().chain(explained).collect();
         };
-        let from = a.project.clone() + &a.at_machine();
+        let program = crate::words::program(&a.tool);
+        let from = a.project.clone() + &a.at_machine() + &if program.is_empty() { program } else { format!(" · {program}") };
         let mut lines = if whole_line {
             vec![vec![bold(2, shorten(&a.name, room as usize), Color::Plain), place], vec![part(2, from, Color::Dim)]]
         } else {
@@ -151,6 +153,9 @@ fn load_lines(row: Row, w: i32, pane: bool, h: i32) -> Vec<Parts> {
     let width = (w - 19).clamp(1, 60) as usize;
     let seen = lately(row.history(), 2 * width);
     let most = seen.iter().copied().fold(0.0, f64::max);
+    if row.agent().is_some_and(|a| !a.found) {
+        return vec![vec![part(2, tx("Load"), Color::Dim), part(17, "–", Color::Dim)]];
+    }
     let mut now = vec![part(2, tx("Load"), Color::Dim), bold(17, percent(row.cpu()), color)];
     if w >= PHONE {
         let time = lasted((seen.len() as f64 * EVERY) as i64);
@@ -185,15 +190,19 @@ fn facts(a: &Agent) -> Vec<(&'static str, String, Color)> {
         0 => tf!("none working, %d in total", a.subs_total),
         _ => String::new(), // they have a part of their own
     };
-    let memory = gigabytes(a.mem) + if a.found { "" } else { tx("   process not found, so load and memory are incomplete") };
-    let (id, id_label) = if a.alone { (a.full.as_str(), tx("omp session")) } else { (crate::paths::base_name(&a.id), tx("Paseo ID")) };
+    let memory = gigabytes(a.mem) + if a.found { "" } else { tx("   incomplete: not all of its processes are known") };
+    let (id, id_label) = if a.alone { (a.full.as_str(), tx("Session")) } else { (crate::paths::base_name(&a.id), tx("Paseo ID")) };
+    let model = match &a.thinking {
+        Some(level) => tf!("%s, thinking: %s", &a.model, level),
+        None => a.model.clone(),
+    };
     vec![
         (tx("Warning"), when(a.failing, tx("Most of its latest attempts failed").into()), Color::Bad),
         (tx("Memory"), memory, Color::Dim),
         (tx("Same file"), shared.join("; "), Color::Wait),
         (tx("To-do list"), plan, Color::Dim),
         (tx("Cost"), cost, Color::Dim),
-        ("Model", tf!("%s, thinking: %s", &a.model, a.thinking.as_deref().unwrap_or("?")), Color::Dim),
+        ("Model", model, Color::Dim),
         (tx("Context"), when(a.context != 0, tf!("%dk tokens", a.context / 1000)), Color::Dim),
         (tx("Subagents"), subagents, Color::Dim),
         (tx("Tools"), a.tools.join(", "), Color::Dim),

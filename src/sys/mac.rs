@@ -155,6 +155,28 @@ pub fn variable(pid: i32, name: &str) -> Option<String> {
     Some(String::from_utf8_lossy(found).into_owned()).filter(|v| !v.is_empty())
 }
 
+/// The folder a process works in.
+pub fn folder(pid: i32) -> Option<String> {
+    const FOLDERS: c_int = 9; // PROC_PIDVNODEPATHINFO: the working folder, then the root
+    #[repr(C, align(8))]
+    struct Places {
+        about: [u8; 152], // vnode_info
+        path: [u8; 1024],
+        root: [u8; 152 + 1024],
+    }
+    let size = size_of::<Places>() as c_int;
+    // SAFETY: the buffer is as large as said, and any bytes are valid in it.
+    let places = unsafe {
+        let mut places = zeroed::<Places>();
+        if libc::proc_pidinfo(pid, FOLDERS, 0, (&raw mut places).cast(), size) != size {
+            return None;
+        }
+        places
+    };
+    let path = CStr::from_bytes_until_nul(&places.path).ok()?;
+    (!path.is_empty()).then(|| path.to_string_lossy().into_owned())
+}
+
 /// The terminal of a process, like `ttys003`.
 pub fn terminal(pid: i32) -> Option<String> {
     let size = size_of::<libc::proc_bsdinfo>() as c_int;

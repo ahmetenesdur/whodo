@@ -26,6 +26,8 @@ mod tests;
 pub const PHONE: i32 = 76;
 /// Columns from which the selected row's details stand beside the list.
 const SPLIT: i32 = 140;
+/// Lines under which the agents get the room, and the computer's figures one quiet line or none.
+const TALL: i32 = 36;
 /// Seconds without a key after which the user counts as away.
 const AWAY: f64 = 600.0;
 /// Seconds between two looks.
@@ -116,6 +118,8 @@ pub struct Ask {
     read: bool,
     /// The width it was shown in: another one breaks the lines elsewhere.
     width: i32,
+    /// In how many looks the request was missing.
+    missing: u8,
     /// The question is asked: y confirms.
     sure: bool,
     at: f64,
@@ -280,6 +284,9 @@ pub struct Screen {
     groups: HashMap<String, Group>,
     fresh: HashMap<String, f64>,
     zones: Vec<Zone>,
+    /// Those from before the last look moved them, and when that was; none if a key did.
+    before: Option<(Vec<Zone>, f64)>,
+    moving: bool,
     /// What the user was told already, see `words::news`, and after how many looks: the first ones only find out how things
     /// are.
     urgent: HashSet<(String, String)>,
@@ -315,6 +322,8 @@ impl Screen {
             groups: HashMap::new(),
             fresh: HashMap::new(),
             zones: vec![],
+            before: None,
+            moving: false,
             urgent: HashSet::new(),
             looks: 0,
             tasks: vec![],
@@ -348,19 +357,35 @@ impl Screen {
         self.check_request(&view);
         self.view = Some(Arc::new(view));
         self.follow();
+        self.moving = true;
     }
 
-    /// A request that is on the screen may turn out to be another one, or only half known: then the question begins anew. What
-    /// was answered is forgotten once Paseo does not list it any more.
+    /// A request that is on the screen may turn out to be another one, or only half known: then the question begins anew. If
+    /// it is gone, so is the question. What was answered is forgotten once Paseo does not list it any more.
     fn check_request(&mut self, view: &View) {
         let listed: HashMap<(Who, &str), &Request> =
             view.now.agents.iter().flat_map(|a| a.requests.iter().map(|r| ((whose(a), r.id.as_str()), r))).collect();
         self.answered.retain(|(who, id), arrived| !*arrived || listed.contains_key(&(who.clone(), id.as_str())));
         let Some(ask) = &mut self.ask else { return };
         let Some(shown) = &mut ask.request else { return };
-        if let Some(now) = listed.get(&(whose(&ask.agent), shown.id.as_str())).filter(|now| ***now != *shown) {
-            *shown = (*now).clone();
-            (ask.top, ask.read, ask.at) = (0, false, clock::mono());
+        match listed.get(&(whose(&ask.agent), shown.id.as_str())) {
+            Some(now) => {
+                ask.missing = 0;
+                if **now != *shown {
+                    *shown = (*now).clone();
+                    (ask.top, ask.read, ask.at) = (0, false, clock::mono());
+                }
+            }
+            None => {
+                // Paseo may fail to tell its requests once, and a lost machine tells nothing at all.
+                let agent = view.now.agents.iter().find(|a| whose(a) == whose(&ask.agent));
+                let asks = agent.is_some_and(|a| a.group == Group::Needs);
+                ask.missing = ask.missing.saturating_add(1);
+                if !agent.is_some_and(|a| a.lost) && (!asks || ask.missing > 2) {
+                    self.ask = None;
+                    self.say(tx("It no longer asks for this. Nothing was sent"), true, 6.0);
+                }
+            }
         }
     }
 
@@ -495,8 +520,10 @@ impl Screen {
                 || self.moved && self.selected.as_ref() == Some(&a.id)
         };
         let matches = |a: &&Agent| {
+            let program = words::program(&a.tool);
             let about =
-                [&[a.name.as_str(), &a.project, &a.doing, &a.id], &a.tools.iter().map(String::as_str).collect::<Vec<_>>()[..]].concat(); // the id has the machine
+                [&[a.name.as_str(), &a.project, &a.doing, &a.id, &program], &a.tools.iter().map(String::as_str).collect::<Vec<_>>()[..]]
+                    .concat(); // the id has the machine
             words.is_empty() || {
                 let about = fold(&about.join(" "));
                 words.iter().all(|word| about.contains(word))
@@ -531,7 +558,7 @@ impl Screen {
 
     /// Whether an agent asks what cannot be answered here: a question wants more than yes or no.
     fn asks_more(a: &Agent) -> bool {
-        a.group == Group::Needs && a.alone || !a.question.is_empty() && a.requests.is_empty()
+        (a.group == Group::Needs && a.alone || !a.question.is_empty()) && a.requests.is_empty()
     }
 
     /// The permission requests of an agent that were not answered here yet.
@@ -556,10 +583,22 @@ impl Screen {
         view.now.agents.iter().filter(|a| (a.stuck || a.failing) && a.group != Group::Needs).collect()
     }
 
+    /// Its log looks as if it waited for the user, but cannot tell for sure.
+    fn may_need(a: &Agent) -> bool {
+        a.group == Group::Waiting && !a.question.is_empty() && !a.stuck
+    }
+
     // ---- drawing
 
     pub fn draw(&mut self, c: &mut Canvas) {
-        self.zones.clear();
+        let before = std::mem::take(&mut self.zones);
+        self.paint(c);
+        if std::mem::take(&mut self.moving) && !before.is_empty() && before != self.zones {
+            self.before = Some((before, clock::mono()));
+        }
+    }
+
+    fn paint(&mut self, c: &mut Canvas) {
         let (h, w) = (c.grid.h, c.grid.w);
         if too_small(h, w) {
             c.put(0, 0, &tf!("Window too small: %d×%d", w, h), Color::Plain);
@@ -606,12 +645,12 @@ impl Screen {
         }
         let (text, color) = match self.error {
             Some(Trouble::Missing) => {
-                (format!("! {}", tx("Neither Paseo nor omp was found. Install one of them, then press r to try again.")), Color::Bad)
+                (tx("Nothing to watch yet: Claude Code, Codex, omp and Paseo were not found here. Install one, then press r. To look around first, run: whodo --demo").into(), Color::Plain)
             }
             Some(_) => (format!("! {}", tx("Paseo is not responding. Retrying automatically.")), Color::Bad),
             None => (tx("Loading your agents…").into(), Color::Plain),
         };
-        for (i, line) in wrapped(2, &text, 4, w).iter().enumerate() {
+        for (i, line) in wrapped(2, &text, 6, w).iter().enumerate() {
             c.put(2 + i as i32, 2, line, color);
         }
         let again = self.error.map(|_| ("r", tx("try again").into()));
@@ -685,27 +724,34 @@ impl Screen {
         self.footer(c, keys);
     }
 
+    /// Whether there is something that `p` can bring to the front.
+    fn has_place(a: &Agent) -> bool {
+        !a.alone || a.pid.is_some() && a.machine.as_deref().is_none_or(|name| name == tx("here"))
+    }
+
     /// The hint for p, unless `agent_keys` has it already.
     fn visit_key(a: Option<&Agent>) -> Option<(&'static str, String)> {
-        let a = a.filter(|a| !Self::asks_more(a))?;
-        Some(("p", if a.alone { tx("go to its terminal") } else { tx("open in Paseo") }.into()))
+        let a = a.filter(|a| !Self::asks_more(a) && Self::has_place(a))?;
+        near(a).then(|| ("p", if a.alone { tx("go to its terminal") } else { tx("open in Paseo") }.into()))
     }
 
     /// Hints for what can be done with an agent right now.
     fn agent_keys(&self, a: Option<&Agent>) -> Vec<(&'static str, String)> {
-        let Some(a) = a else { return vec![] };
+        // Nobody can reach one on a lost machine.
+        let Some(a) = a.filter(|a| !a.lost) else { return vec![] };
         let more = Self::asks_more(a);
         let mut keys = vec![];
         if a.alone {
             // Nobody but its own terminal can talk to it.
-            if more {
-                keys.push(("p", tx("answer in its terminal").into()));
+            if more && near(a) && Self::has_place(a) {
+                let failed = a.question.is_empty() && a.doing == tx("Failed and stopped");
+                keys.push(("p", if failed { tx("go to its terminal") } else { tx("answer in its terminal") }.into()));
             }
             return keys;
         }
         if !self.requests(a).is_empty() {
             keys.push(("a", tx("allow or deny").into()));
-        } else if more {
+        } else if more && near(a) {
             keys.push(("p", tx("answer in Paseo").into()));
         }
         keys.push(("m", tx("message").into()));
@@ -719,6 +765,9 @@ impl Screen {
     fn sign(&self, a: &Agent) -> Option<(&'static str, Color)> {
         if a.failing || a.stuck {
             return Some(("!", if a.failing { Color::Bad } else { Color::Wait }));
+        }
+        if Self::may_need(a) {
+            return Some(("?", Color::Wait));
         }
         self.fresh.get(&a.id).filter(|until| **until > clock::mono()).map(|_| ("✓", Color::Ok))
     }
@@ -752,8 +801,17 @@ impl Screen {
             return Some(tf!("Nothing matches “%s”. Esc clears the search.", &self.query));
         }
         let quiet = view.now.agents.is_empty() && view.machines.iter().all(|m| m.problem.is_empty());
-        quiet.then(|| tx("No agents yet. Start one in Paseo, or send omp its first message.").into())
+        quiet.then(|| tx("No agents yet. Start Claude Code, Codex or omp in any terminal, or an agent in Paseo. They show up here after their first message.").into())
     }
+}
+
+/// Whether what `p` brings to the front can be seen from here: over SSH only what runs in tmux or Rex can.
+fn near(a: &Agent) -> bool {
+    static PLACE: std::sync::LazyLock<(bool, bool)> = std::sync::LazyLock::new(|| {
+        let set = |name: &str| std::env::var_os(name).is_some_and(|v| !v.is_empty());
+        (!set("SSH_CONNECTION") && !set("SSH_TTY"), set("TMUX") || set("REX_BLOCK"))
+    });
+    PLACE.0 || a.alone && PLACE.1
 }
 
 /// (lines, columns) to draw in. On a phone the last line is left to the footer, which needs two there.
@@ -773,15 +831,13 @@ fn below(left: i32) -> String {
     if left > 0 { tf!("↓ %d more", left) } else { tx("↑ more above").into() }
 }
 
-/// Lines of text that fit right of x; double-width text wraps at fewer letters.
+/// Lines of text that fit right of x.
 fn wrapped(x: i32, text: &str, limit: usize, width: i32) -> Vec<String> {
     wrapped_in(x, text, limit, width.min(150))
 }
 
 fn wrapped_in(x: i32, text: &str, limit: usize, width: i32) -> Vec<String> {
-    let letters = text.chars().count() as i32;
-    let room = ((width - x - 2) as i64 * letters as i64 / wide(text).max(1) as i64).max(10);
-    wrap(text, room as usize, Some(limit), true)
+    wrap(text, (width - x - 2).max(10) as usize, Some(limit))
 }
 
 /// All of a request, line by line as it was written. Nothing is left out, and no line is wider than the screen.

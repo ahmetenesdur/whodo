@@ -5,6 +5,7 @@ use crate::canvas::{Canvas, Color, Parts, bold, columns, heading, part, wide};
 use crate::lang::{lasted, money, tx};
 use crate::model::{Agent, View};
 use crate::text::shorten;
+use crate::words::alarms;
 use crate::{clock, tf};
 
 impl Screen {
@@ -16,7 +17,25 @@ impl Screen {
         let time = tf!("since %s (%s)", clock::hour_minute(since as i64), lasted((clock::now() - since) as i64));
         let title = tx("OVERVIEW");
         let mut lines = vec![vec![bold(2, title, Color::Head), part(4 + wide(title), time, Color::Dim)]];
-        let nothing = needs.is_empty() && stuck.is_empty() && ended.is_empty();
+        for note in alarms(view) {
+            let color = if note.urgent { Color::Bad } else { Color::Wait };
+            let text = wrapped(4, &format!("{}: {}", note.what, note.text), 3, w);
+            lines.push(vec![]);
+            lines.extend(
+                text.into_iter().enumerate().map(|(i, line)| vec![bold(2, if i == 0 { "!" } else { "" }, color), part(4, line, color)]),
+            );
+        }
+        for m in view.machines.iter().filter(|m| !m.problem.is_empty()) {
+            let text = wrapped(4, &format!("{}: {}", m.name, m.problem), 4, w);
+            lines.push(vec![]);
+            lines.extend(
+                text.into_iter()
+                    .enumerate()
+                    .map(|(i, line)| vec![bold(2, if i == 0 { "!" } else { "" }, Color::Wait), part(4, line, Color::Wait)]),
+            );
+        }
+        let maybe: Vec<&Agent> = view.now.agents.iter().filter(|a| Self::may_need(a)).collect();
+        let nothing = maybe.is_empty() && needs.is_empty() && stuck.is_empty() && ended.is_empty();
         let rows = |lines: &mut Vec<Parts>, label: &str, color, agents: &[&Agent]| {
             if agents.is_empty() {
                 return;
@@ -26,6 +45,7 @@ impl Screen {
                 let at = a.ended.as_deref().map(|at| clock::hour_minute(clock::moment(at))).unwrap_or_default();
                 let what = match a.group {
                     Group::Needs if a.question.is_empty() => &a.doing,
+                    _ if Self::may_need(a) => &a.question,
                     Group::Needs => &a.question,
                     _ if a.failing => tx("Failing repeatedly"),
                     _ if a.stuck => &a.doing,
@@ -38,7 +58,11 @@ impl Screen {
             }
         };
         rows(&mut lines, tx("▲ NEEDS YOU"), Color::Bad, &needs);
+        rows(&mut lines, tx("? MAY NEED YOU"), Color::Wait, &maybe);
         rows(&mut lines, tx("! MAY BE STUCK"), Color::Wait, &stuck);
+        if w < PHONE && view.machines.is_empty() {
+            lines.extend([vec![], header::figures(&view.now, 2, w)]);
+        }
         // What does not need the user comes after those who do.
         lines.extend(cost_lines(view, w));
         lines.extend(header::limit_lines(view, w));
@@ -73,7 +97,7 @@ impl Screen {
             Kind::Permit if complete => tx("Allow this?"),
             Kind::Permit => tx("whodo cannot verify the full request, so you cannot allow it here. Deny it, or decide in Paseo."),
         };
-        let question = wrapped(2, question, 3, w);
+        let question = wrapped(2, question, 5, w);
         let (title, color) = match ask.kind {
             Kind::Stop => (tx("STOP: "), Color::Bad),
             Kind::Permit => (tx("PERMISSION: "), Color::Wait),
@@ -114,7 +138,9 @@ impl Screen {
         for y in top.max(0)..c.grid.h {
             c.grid.clear_row(y);
         }
-        let room = (w - 6 - wide(title) - wide(&place)).max(8) as usize;
+        // A short hint, like the tool and `1 / 2`, keeps its room.
+        let kept = if wide(&hint) <= 16 { wide(&hint) + 1 } else { 0 };
+        let room = (w - 6 - wide(title) - wide(&place) - kept).max(8) as usize;
         let title = format!("{title}{}{place}", shorten(&ask.agent.name, room));
         c.parts(top + 1, &heading(&title, color, &hint, w.min(150)));
         for (i, line) in own.iter().enumerate() {
@@ -135,10 +161,15 @@ impl Screen {
         let mut keys: Vec<(&'static str, String)> = vec![];
         match ask.kind {
             Kind::Permit => {
+                // No answer may be missing for want of room.
+                let few = w < 48;
                 if complete {
-                    keys.push(if ask.read { (tx("y"), tx("yes, allow").into()) } else { ("↓", tx("read the rest first").into()) });
+                    let yes = if few { tx("yes") } else { tx("yes, allow") };
+                    let rest = if few { tx("read the rest") } else { tx("read the rest first") };
+                    keys.push(if ask.read { (tx("y"), yes.into()) } else { ("↓", rest.into()) });
                 }
-                keys.extend([(tx("n"), tx("no, deny").into()), ("Esc", tx("decide later").into())]);
+                let (no, later) = if few { (tx("no"), tx("later")) } else { (tx("no, deny"), tx("decide later")) };
+                keys.extend([(tx("n"), no.into()), ("Esc", later.into())]);
             }
             _ if ask.sure => {
                 let yes = if ask.kind == Kind::Stop { tx("yes, stop") } else { tx("yes, send") };
@@ -201,7 +232,12 @@ fn cost_lines(view: &View, w: i32) -> Vec<Parts> {
         return vec![];
     }
     if w < 80 {
-        return vec![vec![], heading(tx("COST TODAY"), Color::Head, &money(view.now.today), w)]; // no room for the hours
+        // No room for the hours. On a phone the sum stands with the other figures, unless there are several computers.
+        if w < PHONE && view.machines.is_empty() {
+            return vec![];
+        }
+        let label = tx("Today ");
+        return vec![vec![], vec![part(2, label, Color::Dim), bold(2 + wide(label), money(view.now.today), Color::Plain)]];
     }
     let now = clock::local(clock::now() as i64).hour as usize;
     let title = format!("{}  {}", money(view.now.today), tx("by hour"));
@@ -237,6 +273,7 @@ fn help() -> Vec<(&'static str, &'static str)> {
         ("o", tx("Overview: who finished while you were away or in the last hour, who may be stuck, today's cost and your limits")),
         ("", ""),
         (tx("AGENT ACTIONS"), ""),
+        ("a m x", tx("Only for agents in Paseo. Others are answered in their terminals; p goes there.")),
         ("a", tx("Review the selected agent's request, then allow or deny it.")),
         ("m", tx("Message the selected agent without interrupting it. You confirm before it is sent.")),
         ("x", tx("Stop the selected agent, after you confirm. It is not deleted; a message resumes it.")),
@@ -252,7 +289,7 @@ fn help() -> Vec<(&'static str, &'static str)> {
         (tx("GROUPS"), ""),
         (tx("Needs you"), tx("Asks for permission, has a question, or failed and stopped. Look here first.")),
         (tx("Working"), tx("Doing something right now")),
-        (tx("Waiting"), tx("Has a task, but is waiting for its turn, an update or another job")),
+        (tx("Waiting"), tx("Has a task, but is waiting for its turn, an update or another job, or whodo cannot tell its state")),
         (
             tx("Idle"),
             tx(
@@ -261,6 +298,13 @@ fn help() -> Vec<(&'static str, &'static str)> {
         ),
         (tx("Other load"), tx("Everything else that keeps the computer busy. Press Enter to see the processes.")),
         (tx("Machines"), tx("Other computers whose agents are listed here. Add one with: whodo --add-machine me@server")),
+        ("", ""),
+        (tx("MARKS"), ""),
+        ("?", tx("May need you: its log looks like it, but cannot tell for sure")),
+        ("!", tx("May be stuck, or fails repeatedly")),
+        ("✓", tx("Has just finished")),
+        ("3/5", tx("How much of its own to-do list is done")),
+        ("–", tx("Not known")),
         ("", ""),
         (tx("COLUMNS"), ""),
         (tx("Load"), tx("Share of its computer's total CPU. The small graph shows the last 30 seconds.")),

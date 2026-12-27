@@ -16,6 +16,11 @@ struct Facts {
     listing: Option<Result<Value, &'static str>>,
     permits: String,
     asked: Vec<String>,
+    /// What Claude Code and Codex answer.
+    claude: Option<Vec<Value>>,
+    codex: Vec<Value>,
+    files: Vec<(i32, String)>,
+    variables: Vec<(i32, &'static str, String)>,
 }
 
 #[derive(Clone, Default)]
@@ -28,11 +33,22 @@ impl World for Fake {
     fn cpu_ticks(&self) -> [u64; 4] {
         [0; 4]
     }
-    fn open_files(&self, _: &[i32]) -> Vec<(i32, String)> {
-        vec![]
+    fn open_files(&self, pids: &[i32]) -> Vec<(i32, String)> {
+        self.0.lock().unwrap().files.iter().filter(|(pid, _)| pids.contains(pid)).cloned().collect()
     }
-    fn agent_id(&self, _: i32) -> Option<String> {
-        None
+    fn variable(&self, pid: i32, name: &str) -> Option<String> {
+        self.0.lock().unwrap().variables.iter().find(|(p, n, _)| (*p, *n) == (pid, name)).map(|(_, _, v)| v.clone())
+    }
+    fn folder(&self, _: i32) -> Option<String> {
+        Some("/w/shop".into())
+    }
+    fn claude(&self, _: Option<PathBuf>) -> direct::Question {
+        let said = self.0.lock().unwrap().claude.clone();
+        Box::new(|| said)
+    }
+    fn codex(&self, _: PathBuf) -> direct::Question {
+        let said = self.0.lock().unwrap().codex.clone();
+        Box::new(|| Some(said))
     }
     fn terminal(&self, pid: i32) -> Option<String> {
         (pid == 10).then(|| "ttys001".into())
@@ -472,8 +488,17 @@ fn a_real_snapshot_of_this_computer_is_whole() {
         fn open_files(&self, _: &[i32]) -> Vec<(i32, String)> {
             vec![]
         }
-        fn agent_id(&self, _: i32) -> Option<String> {
+        fn variable(&self, _: i32, _: &str) -> Option<String> {
             None
+        }
+        fn folder(&self, _: i32) -> Option<String> {
+            None
+        }
+        fn claude(&self, _: Option<PathBuf>) -> direct::Question {
+            Box::new(|| None)
+        }
+        fn codex(&self, _: PathBuf) -> direct::Question {
+            Box::new(|| None)
         }
         fn terminal(&self, _: i32) -> Option<String> {
             None
@@ -496,4 +521,165 @@ fn a_real_snapshot_of_this_computer_is_whole() {
     assert!((0.0..=100.0).contains(&s.cpu) && s.disk_total > 0.0 && s.hourly.len() == 24 && s.today == Some(0.0));
     let copy: Snapshot = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
     assert_eq!(copy.others.len(), s.others.len());
+}
+
+const CLAUDE: &str = "01a2b3a6-fe7e-427d-8b76-732b8c883840";
+const CODEX: &str = "01a2b3a6-fe7e-727d-8b76-732b8c883850";
+
+/// A computer without Paseo and omp, where Claude Code runs in a terminal and its log ends with these.
+fn only_claude(status: Value, log: &[Value]) -> Home {
+    let home = home(&[]);
+    fs::remove_dir_all(home.folder.0.join(".omp")).unwrap();
+    let mut entry = json!({"pid": 20, "sessionId": CLAUDE, "cwd": "/w/shop", "name": "shop-5f", "kind": "interactive"});
+    entry.as_object_mut().unwrap().extend(status.as_object().unwrap().clone());
+    fs::create_dir_all(home.folder.0.join("claude")).unwrap();
+    home.folder.write(
+        &format!(".claude/projects/-w-shop/{CLAUDE}.jsonl"),
+        &[&[claude("user", 60, json!("Fix the cart"), json!({}))], log].concat(),
+    );
+    let mut facts = home.facts();
+    facts.procs = vec![(20, proc("claude --resume", 600.0))];
+    facts.claude = Some(vec![entry]);
+    drop(facts);
+    home
+}
+
+fn call(id: &str, tool: &str, input: Value) -> Value {
+    claude("assistant", 9, json!([{"type": "tool_use", "id": id, "name": tool, "input": input}]), json!({}))
+}
+
+#[test]
+fn claude_in_a_terminal() {
+    let push = call("a", "Bash", json!({"command": "git push"}));
+    let waits = |what: &str| json!({"status": "waiting", "waitingFor": what});
+    let a = only_claude(waits("permission prompt"), std::slice::from_ref(&push)).agent();
+    assert_eq!((a.tool.as_str(), a.alone, a.name.as_str(), a.project.as_str()), ("claude", true, "Fix the cart", "Shop"));
+    assert_eq!((a.group, a.doing.as_str(), a.question.as_str()), (Group::Needs, "Needs your permission", "git push"));
+    assert_eq!((a.requests.len(), a.pid, a.found), (0, Some(20), true)); // only its terminal can answer
+    // Two calls at once: which one it asks about is not known, so none is shown.
+    let a = only_claude(waits("permission prompt"), &[push.clone(), call("b", "Bash", json!({"command": "rm -r x"}))]).agent();
+    assert_eq!((a.group, a.question.as_str()), (Group::Needs, ""));
+    let a = only_claude(waits("permission prompt"), &[call("a", "Task", json!({"description": "look around"}))]).agent();
+    assert_eq!(a.question, ""); // a subagent asks, and its request is not in this log
+    let ask = call("a", "AskUserQuestion", json!({"questions": [{"question": "Which color?"}]}));
+    let a = only_claude(waits("input needed"), std::slice::from_ref(&ask)).agent();
+    assert_eq!((a.group, a.doing.as_str(), a.question.as_str()), (Group::Needs, "Asking you a question", "Which color?"));
+    // What it says counts more than what its log looks like.
+    let a = only_claude(json!({"status": "busy"}), &[ask]).agent();
+    assert_eq!(a.group, Group::Working);
+    let done = claude("assistant", 900, json!([{"type": "text", "text": "Done."}]), json!({"stop_reason": "end_turn"}));
+    let a = only_claude(json!({"status": "busy"}), std::slice::from_ref(&done)).agent();
+    assert!(a.group != Group::Idle && a.doing != "Turn ended, no jobs running (15 min)", "{}", a.doing);
+    let a = only_claude(json!({"status": "idle"}), &[push]).agent();
+    assert_eq!((a.group, a.doing.starts_with("Done, your turn")), (Group::Idle, true));
+    let a = only_claude(json!({"status": "dreaming"}), &[done]).agent();
+    assert_eq!((a.group, a.doing.as_str(), a.stuck), (Group::Waiting, "State unknown", false));
+}
+
+#[test]
+fn claude_is_listed_once() {
+    let mut both = only_claude(json!({"status": "busy"}), &[]);
+    both.paseo("p1", "claude", json!({"provider": "claude", "persistence": {"nativeHandle": CLAUDE}}));
+    assert_eq!(both.agent().full, "p1");
+    // One that another agent started is a job of that one.
+    let mut inside = only_claude(json!({"status": "busy"}), &[]);
+    let path = inside.folder.write(&session_file(), &[json!({"type": "session", "cwd": "/w/shop"}), task()]);
+    inside.folder.write(".omp/agent/terminal-sessions/ttys001", &[json!("/w/shop"), json!(path.to_str().unwrap())]);
+    inside.facts().procs = vec![(10, proc("omp", 900.0)), (20, Proc { ppid: 10, ..proc("claude -p x", 600.0) })];
+    assert_eq!(inside.agent().tool, "omp");
+    // Paseo started it, but does not list it any more.
+    let mut gone = only_claude(json!({"status": "busy"}), &[]);
+    gone.facts().variables = vec![(20, "PASEO_AGENT_ID", "p9".into())];
+    assert!(gone.look().agents.is_empty());
+}
+
+#[test]
+fn a_program_that_tells_nothing_is_named() {
+    let mut home = only_claude(json!({}), &[]);
+    home.facts().claude = None;
+    let s = home.look();
+    assert_eq!((s.mute, s.agents.len()), (vec!["Claude Code".to_owned()], 0));
+}
+
+/// Codex in a terminal, its log, and what holds it open.
+fn codex(args: &str, held: bool, log: &[Value]) -> Home {
+    let home = home(&[]);
+    let path = format!("codex/sessions/2026/12/27/rollout-2026-12-27T11-33-05-{CODEX}.jsonl");
+    let first = json!({"timestamp": at(60), "type": "session_meta", "payload": {"id": CODEX, "cwd": "/w/shop", "source": "cli"}});
+    let asked = json!({"timestamp": at(60), "type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Fix the cart"}]}});
+    let path = home.folder.write(&path, &[&[first, asked], log].concat());
+    let mut facts = home.facts();
+    facts.procs = vec![(30, proc(args, 600.0))];
+    if held {
+        facts.files = vec![(30, path.to_str().unwrap().to_owned())];
+    } else {
+        facts.codex = vec![json!({"id": CODEX, "preview": "Fix the cart", "cwd": "/w/shop", "path": path.to_str().unwrap(),
+            "status": {"type": "active", "activeFlags": ["waitingOnApproval"]}})];
+    }
+    drop(facts);
+    home
+}
+
+fn exec(ago: i64) -> Value {
+    json!({"timestamp": at(ago), "type": "response_item", "payload": {"type": "function_call", "name": "exec_command", "call_id": "c", "arguments": "{\"cmd\":\"git push\"}"}})
+}
+
+#[test]
+fn codex_in_a_terminal() {
+    // Its server knows.
+    let mut served = codex("codex", false, &[exec(9)]);
+    let a = served.agent();
+    assert_eq!((a.tool.as_str(), a.group, a.question.as_str(), a.pid), ("codex", Group::Needs, "git push", Some(30)));
+    assert!(!a.found); // what the server does for it is not known
+    served.facts().procs.push((31, proc("/x/codex app-server --listen unix://", 700.0)));
+    served.facts().files = vec![(31, format!("/x/thread-writer-locks/{CODEX}.lock"))];
+    served.collector.sources.clear();
+    let a = served.agent();
+    assert_eq!((a.pid, a.found), (Some(30), true));
+    served.facts().procs.push((32, proc("codex", 500.0))); // two windows in one folder: which one is it?
+    served.collector.sources.clear();
+    assert_eq!(served.agent().pid, None);
+
+    // Without a server only the log tells, and a call that started nothing may wait for the user.
+    let mut own = codex("codex --no-daemon", true, &[exec(9)]);
+    let a = own.agent();
+    assert_eq!((a.group, a.doing.as_str(), a.question.as_str()), (Group::Waiting, "May be waiting for your answer", "git push"));
+    own.facts().procs.push((33, Proc { ppid: 30, ..proc("/bin/zsh -c git push", 8.0) }));
+    assert_eq!(own.agent().group, Group::Working);
+    assert_eq!(codex("codex --no-daemon", true, &[exec(1)]).agent().group, Group::Working); // it may just begin
+}
+
+#[test]
+fn two_sessions_of_codex_in_one_folder_are_both_listed() {
+    let mut home = codex("codex", false, &[exec(9)]);
+    let mut other = home.facts().codex[0].clone();
+    (other["id"], other["status"]) = (json!(OTHER), json!({"type": "active", "activeFlags": []}));
+    home.facts().codex.push(other);
+    let agents = home.look().agents;
+    assert_eq!(agents.iter().map(|a| (a.group, a.pid)).collect::<Vec<_>>().len(), 2);
+    assert!(agents.iter().any(|a| a.group == Group::Needs) && agents.iter().all(|a| a.pid.is_none() && !a.found));
+}
+
+#[test]
+fn claude_waits_without_a_process() {
+    let mut home = only_claude(json!({"pid": null, "state": "blocked", "kind": "background"}), &[]);
+    home.facts().procs.clear();
+    home.collector.snapshot().unwrap();
+    assert!(home.look().agents.is_empty()); // it keeps no notes about background sessions, so it is not asked
+    home.folder.write(".claude/jobs/one.json", &[json!({})]);
+    let a = home.agent();
+    assert_eq!((a.group, a.doing.as_str(), a.pid, a.found), (Group::Needs, "Waiting for you", None, false));
+}
+
+#[test]
+fn servers_are_told_from_sessions() {
+    for (args, server) in [
+        ("/x/bin/codex app-server --listen unix://", true),
+        ("codex -c a=b --enable x mcp-server", true),
+        ("node /usr/lib/node_modules/bin/codex.js app-server", true),
+        ("codex exec review the app-server changes", false),
+        ("codex", false),
+    ] {
+        assert_eq!(is_server(args), server, "{args}");
+    }
 }
