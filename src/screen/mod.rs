@@ -542,12 +542,10 @@ impl Screen {
     pub fn calls(&self) -> Option<(&'static str, String)> {
         let needy = self.needy();
         let first = needy.first().filter(|_| !self.stale())?;
-        let kind = match first {
-            a if !a.requests.is_empty() || a.doing == tx("Needs your permission") => "permission",
-            a if !a.question.is_empty() => "question",
-            _ => "",
-        };
-        Some((kind, if needy.len() == 1 { tf!("%s needs you.", &first.name) } else { tf!("%d agents need you.", needy.len()) }))
+        Some((
+            words::call(first),
+            if needy.len() == 1 { tf!("%s needs you.", &first.name) } else { tf!("%d agents need you.", needy.len()) },
+        ))
     }
 
     fn needy(&self) -> Vec<&Agent> {
@@ -667,7 +665,7 @@ impl Screen {
     }
 
     /// Its log looks as if it waited for the user, but cannot tell for sure.
-    fn may_need(a: &Agent) -> bool {
+    pub fn may_need(a: &Agent) -> bool {
         a.group == Group::Waiting && !a.question.is_empty() && !a.stuck
     }
 

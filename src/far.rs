@@ -21,7 +21,7 @@ use crate::{act, clock, json as records, run, sys};
 const SILENCE: f64 = 90.0;
 
 /// SSH starts without the user's own PATH; ask an interactive shell for it.
-fn find_programs() {
+pub fn find_programs() {
     if ["paseo", "omp", "claude"].iter().all(|program| run::which(program).is_some()) {
         return;
     }
@@ -36,7 +36,7 @@ fn find_programs() {
     }
 }
 
-fn send(message: &Value) {
+pub fn send(message: &Value) {
     let mut out = std::io::stdout().lock();
     if serde_json::to_writer(&mut out, message).is_err() || out.write_all(b"\n").and_then(|()| out.flush()).is_err() {
         std::process::exit(0); // nobody listens any more
@@ -50,6 +50,7 @@ pub fn serve() -> ! {
     config::set(serde_json::from_str::<Rules>(&first).unwrap_or_default());
     find_programs();
     let mut collector = Collector::default();
+    collector.frugal = config::rules().frugal;
     let heard = Arc::new(Mutex::new(clock::mono()));
     let (wake, woken) = mpsc::channel();
     let (heard_there, look_again) = (heard.clone(), collector.look_again.clone());
@@ -83,19 +84,22 @@ pub fn serve() -> ! {
             Ok(mut look) => {
                 shorten(&mut look, &mut sent, &mut limits);
                 send(&json!({"look": look}));
-                if collector.costed < 2 {
+                if collector.costed < 2 && !collector.frugal {
                     collector.costed += 1;
                     continue;
                 }
             }
             Err(why) => send(&json!({"problem": word(why)})),
         }
-        let used = sys::children_time() - before;
-        // Looking may take a twentieth of a small server, not more.
-        let pause = (20.0 * used / sys::cores()).clamp(EVERY, 15.0);
-        let _ = woken.recv_timeout(Duration::from_secs_f64(pause));
+        let _ = woken.recv_timeout(Duration::from_secs_f64(pause(sys::children_time() - before)));
     }
     std::process::exit(0)
+}
+
+/// Seconds to wait after a look that took so much time: looking may take a twentieth of a small server, not more.
+pub fn pause(used: f64) -> f64 {
+    let least = if config::rules().frugal { 5.0 } else { EVERY };
+    (20.0 * used / sys::cores()).clamp(least, 15.0)
 }
 
 fn word(why: Trouble) -> &'static str {

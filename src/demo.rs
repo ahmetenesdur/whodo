@@ -120,6 +120,7 @@ fn agent(number: i32, name: &str, project: &str, group: Group, doing: impl Into<
         shared: vec![],
         machine: None,
         lost: false,
+        untitled: false,
     }
 }
 
@@ -314,7 +315,7 @@ fn follow(a: &mut Agent, orders: &Orders) {
     }
 }
 
-fn view(machines: bool, orders: &Orders) -> View {
+pub fn view(machines: bool, orders: &Orders) -> View {
     let now = snapshot(orders);
     if machines { several(now) } else { View { now, machines: vec![] } }
 }

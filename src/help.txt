@@ -10,6 +10,7 @@ whodo --add-machine me@server [NAME]
                                     check a computer you reach over SSH, and add its agents to the screen
 whodo --demo [--machines]           open the screen with made-up agents; no real agent is read or messaged
 whodo --json                        print a machine-readable snapshot of this computer, always in English
+whodo --watch                       for plugins: print a line of JSON whenever it changes who needs you, on all your machines
 whodo --init-config                 write a commented example configuration, unless a configuration file exists
 whodo --version                     show the version
 whodo --help                        show this text

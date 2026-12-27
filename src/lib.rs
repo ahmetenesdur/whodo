@@ -24,4 +24,5 @@ pub mod sys;
 pub mod term;
 pub mod text;
 mod turkish;
+pub mod watch;
 pub mod words;

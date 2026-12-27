@@ -1,0 +1,4 @@
+/* The light is on: amber as soon as someone needs you. */
+#widgetbar .wg[data-widget="whodo/needs"][data-tone="warn"] {
+	color: var(--warn);
+}

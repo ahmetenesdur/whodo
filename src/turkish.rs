@@ -405,6 +405,7 @@ pub const TURKISH: &[(&str, &str)] = &[
     ("Note", "Not"),
     ("Paseo is not responding.", "Paseo yanıt vermiyor."),
     ("%s does not tell its state", "%s durumunu bildirmiyor"),
+    ("Its paseo command is not on your PATH", "paseo komutu PATH'inde yok"),
     ("Updating it may help", "Güncellemek işe yarayabilir"),
     ("Between two steps", "İki adım arasında"),
     ("Codex (all sessions)", "Codex (tüm oturumlar)"),

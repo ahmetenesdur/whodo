@@ -8,7 +8,7 @@ use whodo::lang::{self, Lang, tx};
 use whodo::model::{Trouble, View};
 use whodo::screen::{Flow, Screen};
 use whodo::term::{self, Colors, Term};
-use whodo::{config, demo, far, machine, state, tf, words};
+use whodo::{config, demo, far, machine, state, tf, watch, words};
 
 fn main() {
     let args: Vec<String> = std::env::args_os().skip(1).map(|arg| arg.to_string_lossy().into_owned()).collect();
@@ -18,6 +18,11 @@ fn main() {
         ["--json"] => {
             lang::set(Lang::En); // scripts need words that do not change with the user
             configured(|| print(true))
+        }
+        ["--watch"] => {
+            lang::set(Lang::En);
+            let with = watch::configured();
+            configured_for(true, || watch::serve(with))
         }
         ["--add-machine", ssh] => configured(|| machine::add(ssh, "")),
         ["--add-machine", ssh, name] => configured(|| machine::add(ssh, name)),
@@ -46,9 +51,13 @@ fn on_terminal() -> bool {
 
 /// Go on with the user's configuration, unless there is a mistake in it.
 fn configured(run: impl FnOnce() -> i32) -> i32 {
+    configured_for(false, run)
+}
+
+fn configured_for(frugal: bool, run: impl FnOnce() -> i32) -> i32 {
     match config::read() {
         Ok(rules) => {
-            config::set(rules);
+            config::set(config::Rules { frugal, ..rules });
             run()
         }
         Err(why) => {

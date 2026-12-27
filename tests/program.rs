@@ -79,3 +79,17 @@ fn options() {
     let demo = home.run(&["--demo"]); // no terminal
     assert!(demo.status.code() == Some(1) && text(&demo.stderr).contains("not a terminal"));
 }
+
+#[test]
+fn watching_ends_with_whoever_started_it() {
+    let home = Home::new("watch");
+    let path = format!("{}:/usr/bin:/bin", home.0.display());
+    let mut whodo = Command::new(env!("CARGO_BIN_EXE_whodo"));
+    whodo.arg("--watch").env_clear().env("HOME", &home.0).env("PATH", path).env("SHELL", "/bin/sh");
+    let mut child = whodo.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    let mut line = String::new();
+    std::io::BufRead::read_line(&mut std::io::BufReader::new(child.stdout.take().unwrap()), &mut line).unwrap();
+    assert!(line.starts_with("{\"v\":1,\"needs\":["), "{line}");
+    drop(child.stdin.take());
+    assert!(child.wait().unwrap().success());
+}

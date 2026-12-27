@@ -720,3 +720,16 @@ fn servers_are_told_from_sessions() {
         assert_eq!(is_server(args), server, "{args}");
     }
 }
+
+#[test]
+fn what_is_missing_or_borrowed_is_told() {
+    // Paseo runs, but nobody can ask it.
+    let mut home = codex("codex --no-daemon", true, &[]);
+    home.folder.write(".paseo/paseo.pid", &[json!({"pid": 99})]);
+    assert_eq!(home.look().mute, Vec::<String>::new()); // it has ended
+    home.facts().procs.push((99, proc("/x/Paseo", 900.0)));
+    let look = home.look();
+    assert_eq!((look.mute, look.off), (vec!["Paseo".to_owned()], Off::No));
+    // Codex gives no title, so the name is the user's.
+    assert!(look.agents[0].untitled && look.agents[0].name == "Fix the cart");
+}

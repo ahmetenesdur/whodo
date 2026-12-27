@@ -35,13 +35,16 @@ pub struct Rules {
     pub load: Vec<Rule>,
     pub wait: Vec<Rule>,
     pub machine: Vec<MachineRule>,
+    /// Not from the file: find out only who needs the user, and look less often.
+    #[serde(default)]
+    pub frugal: bool,
 }
 
 static RULES: OnceLock<Rules> = OnceLock::new();
 
 /// The rules of this run; none until they are set.
 pub fn rules() -> &'static Rules {
-    static NONE: Rules = Rules { load: vec![], wait: vec![], machine: vec![] };
+    static NONE: Rules = Rules { load: vec![], wait: vec![], machine: vec![], frugal: false };
     RULES.get().unwrap_or(&NONE)
 }
 

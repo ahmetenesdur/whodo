@@ -76,6 +76,22 @@ pub fn disk(path: &std::path::Path) -> (f64, f64) {
     }
 }
 
+/// Whether an open file of this program is one end of a connection to another program.
+pub fn is_pipe(file: i32) -> bool {
+    // SAFETY: a zeroed stat is valid and fstat fills it in.
+    unsafe {
+        let mut about = std::mem::zeroed::<libc::stat>();
+        libc::fstat(file, &mut about) == 0 && matches!(about.st_mode & libc::S_IFMT, libc::S_IFIFO | libc::S_IFSOCK)
+    }
+}
+
+/// Whether somebody still reads from an open file of this program; a file or a terminal always counts.
+pub fn is_read(file: i32) -> bool {
+    let mut about = libc::pollfd { fd: file, events: libc::POLLOUT, revents: 0 };
+    // SAFETY: one valid entry, and no waiting.
+    unsafe { libc::poll(&mut about, 1, 0) < 1 || about.revents & (libc::POLLHUP | libc::POLLERR) == 0 }
+}
+
 /// CPU seconds that the finished children of this program took.
 pub fn children_time() -> f64 {
     // SAFETY: a zeroed rusage is valid and getrusage fills it in.

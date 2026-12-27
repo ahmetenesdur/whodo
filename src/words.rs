@@ -10,7 +10,7 @@ use crate::config::{rule_for, rules};
 use crate::lang::{ago, lasted, money, percent, span, tx};
 use crate::limits::together;
 use crate::logs::Session;
-use crate::model::{Group, Job, Off, View};
+use crate::model::{Agent, Group, Job, Off, View};
 use crate::paths::base_name;
 use crate::sys::{MAC, Proc, Procs, cores, tree};
 use crate::text::{first, fold, titled, visible};
@@ -228,6 +228,18 @@ pub struct Facts<'a> {
     pub busy: bool,
 }
 
+/// What kind of answer an agent waits for, in the words of the Program Status Protocol.
+pub fn call(a: &Agent) -> &'static str {
+    match a {
+        a if !a.requests.is_empty() => "permission",
+        // Paseo names a question like a permission, but there is no request to answer with yes or no.
+        a if !a.alone && !a.question.is_empty() => "question",
+        a if a.doing == tx("Needs your permission") => "permission",
+        a if !a.question.is_empty() || a.doing == tx("Asking you a question") => "question",
+        _ => "",
+    }
+}
+
 /// (group, plain sentence, looks stuck) for one agent.
 pub fn doing(f: &Facts) -> (Group, String, bool) {
     let told = |group, text: &str| (group, text.to_owned(), false);
@@ -406,7 +418,8 @@ pub fn alarms(view: &View) -> Vec<Notice> {
             tell(false, tx("Same file").to_owned() + &place, tf!("%s, changed by %s", base_name(path), names.join(tx(" and "))) + &more);
         }
         for name in &s.mute {
-            tell(false, tf!("%s does not tell its state", name) + &place, tx("Updating it may help").into());
+            let help = if name == "Paseo" { tx("Its paseo command is not on your PATH") } else { tx("Updating it may help") };
+            tell(false, tf!("%s does not tell its state", name) + &place, help.into());
         }
         match s.off {
             Off::No => {}

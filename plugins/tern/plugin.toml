@@ -1,0 +1,12 @@
+schema = 1
+id = "whodo"
+name = "whodo"
+version = "1.0.0"
+description = "Shows in the widget bar when an AI agent outside Tern needs you: in Paseo, another terminal or on another machine."
+icon = "cat"
+host = "host.luau"
+window = "window.luau"
+styles = ["whodo.css"]
+
+[icons]
+cat = "icons/cat.svg"

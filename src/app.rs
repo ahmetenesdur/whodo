@@ -60,7 +60,7 @@ pub struct Computers {
 }
 
 /// This computer's view, or one of all machines.
-fn look(collector: &mut Collector, machines: &mut [Machine]) -> Result<View, Trouble> {
+pub fn look(collector: &mut Collector, machines: &mut [Machine]) -> Result<View, Trouble> {
     let here = collector.snapshot();
     if machines.is_empty() {
         return here.map(|now| View { now, machines: vec![] });
@@ -76,9 +76,14 @@ fn look(collector: &mut Collector, machines: &mut [Machine]) -> Result<View, Tro
     Ok(merged(looks))
 }
 
+/// The other machines, connecting.
+pub fn machines() -> Vec<Machine> {
+    rules().machine.iter().map(|rule| Machine::new(rule).start()).collect()
+}
+
 impl World for Computers {
     fn start(&mut self, to: mpsc::Sender<Event>) {
-        let mut machines: Vec<Machine> = rules().machine.iter().map(|rule| Machine::new(rule).start()).collect();
+        let mut machines = machines();
         self.links = machines.iter().map(|m| (m.name.clone(), m.link.clone())).collect();
         let mut collector = Collector::default();
         self.look_again = collector.look_again.clone();

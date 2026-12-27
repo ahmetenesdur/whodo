@@ -192,6 +192,8 @@ pub struct Collector {
     questions_at: Option<f64>,
     /// Reading old logs takes a moment: 0 skips costs, 1 has the listed agents', 2 the whole day's.
     pub costed: u8,
+    /// Leave out what only the screen shows and costs more: free memory, and the subscriptions, for which omp asks the providers.
+    pub frugal: bool,
     before: Option<Before>,
     /// What the last round measured: the machine, and every process.
     measured: (f64, HashMap<i32, f64>),
@@ -233,6 +235,7 @@ impl Collector {
             questions: HashMap::new(),
             questions_at: None,
             costed: 0,
+            frugal: false,
             before: None,
             measured: (0.0, HashMap::new()),
             owed: HashMap::new(),
@@ -771,7 +774,7 @@ impl Collector {
         match off {
             Off::Closed if rows.is_empty() && !others => return Err(Trouble::Closed),
             Off::Broken if rows.is_empty() => return Err(Trouble::Broken),
-            Off::Missing if rows.is_empty() && !omp && !others => return Err(Trouble::Missing),
+            Off::Missing if rows.is_empty() && !omp && !others && self.mute(&procs).is_empty() => return Err(Trouble::Missing),
             _ => {}
         }
         let mut round = Round {
@@ -796,7 +799,9 @@ impl Collector {
             }
         }
         let others = self.others(&procs, &round.taken, total - sum(agents.iter().map(|a| a.cpu)));
-        self.ask_limits();
+        if !self.frugal {
+            self.ask_limits();
+        }
         let told = round.limits.map(|(_, limits)| limits::renewed(limits, clock::now())).unwrap_or_default();
         let (today, hourly) = if self.costed > 1 {
             let (today, hourly) = self.costs.of_all(&self.folders.omp(), round.midnight);
@@ -818,11 +823,11 @@ impl Collector {
             limits: if self.limits.is_empty() { told } else { limits::renewed(self.limits.clone(), clock::now()) },
             omp,
             off: if off == Off::Missing { Off::No } else { off },
-            mute: self.mute(),
+            mute: self.mute(&procs),
             shared: shared.collect(),
             today,
             hourly,
-            mem_free: self.world.memory_free(),
+            mem_free: if self.frugal { None } else { self.world.memory_free() },
             disk_free: disk_free / 1e9,
             disk_total: disk_total / 1e9,
             agents,
@@ -984,7 +989,9 @@ impl Collector {
         let s = log.as_ref().map(|(_, s)| s);
         let label = if row.label.is_empty() { base_name(row.cwd.trim_end_matches('/')) } else { &row.label };
         let (project, name) = words::title(&row.name, label);
-        let name = discreet(&name).into_owned(); // it may be the first words of a message
+        // It may be the first words of a message.
+        let untitled = s.is_none_or(|s| s.task.is_empty() || joined(&s.task).contains(joined(&name).trim_end_matches('…')));
+        let name = discreet(&name).into_owned();
         if let Some(s) = s.filter(|_| group != Group::Idle) {
             for (path, _) in s.edits.iter().filter(|(_, at)| clock::seconds_since(at.as_deref()) < 1800) {
                 round.edits.entry(path.clone()).or_default().insert(row.id.clone(), name.clone());
@@ -1009,6 +1016,7 @@ impl Collector {
             alone,
             pid,
             name,
+            untitled,
             project,
             group,
             doing: text,
@@ -1049,9 +1057,13 @@ impl Collector {
     }
 
     /// Which programs run without telling about their sessions.
-    fn mute(&self) -> Vec<String> {
+    fn mute(&self, procs: &Procs) -> Vec<String> {
         let mute = self.sources.iter().filter(|source| source.is_mute()).map(|source| words::program(source.kind.name()));
-        mute.collect::<std::collections::BTreeSet<_>>().into_iter().collect()
+        // Paseo runs, but its command is not on the PATH.
+        let daemon = json::parse(&fs::read(self.folders.paseo.join("paseo.pid")).unwrap_or_default());
+        let runs = || daemon.and_then(|d| i32::try_from(d["pid"].as_i64()?).ok()).is_some_and(|pid| procs.contains_key(&pid));
+        let paseo = (self.paseo.off == Off::Missing && runs()).then(|| "Paseo".to_owned());
+        mute.chain(paseo).collect::<std::collections::BTreeSet<_>>().into_iter().collect()
     }
 
     /// What else keeps the computer busy; `load` is all that no agent causes.

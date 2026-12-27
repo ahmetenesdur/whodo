@@ -132,6 +132,23 @@ Connect to your computer with a terminal app, such as Rex or any app for SSH, an
   allows.
 - **Notifications** appear on the computer that whodo runs on, not on the phone.
 
+## In Tern
+
+[Tern](https://stencil.so/tern) already tells you about the agents in it. The plugin adds those everywhere else: in Paseo, in another
+terminal, or on one of your servers.
+
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/tern-light.png">
+  <img src="docs/tern-dark.png" alt="Tern's widget bar with an amber cat and the words 2 need you. The card above it: Release notes for 2.4, Claude Code in Paseo asks for permission, 4 min; Nightly import, Codex in a terminal on studio asks for permission, 12 min.">
+</picture>
+
+```sh
+tern plugin install github.com/ahmetenesdur/whodo/plugins/tern
+```
+
+Then press ⌘K and choose **Add whodo to the widget bar**. The cat stays dark until someone needs you, and a click opens whodo. The
+plugin only shows; it cannot answer an agent. [More about it](plugins/tern/README.md)
+
 ## While you were away
 
 Press `o` for what happened since you last looked, what today cost, and how much of your plans is used.
@@ -158,6 +175,9 @@ Found a security issue? See [SECURITY.md](SECURITY.md), which also tells how to 
 ```sh
 whodo --json | jq -r '.agents[] | select(.group == "needs") | .name'
 ```
+
+For a plugin or a status bar of your own, `whodo --watch` prints a line of JSON whenever it changes who needs you, on all your machines.
+It leaves out commands, questions and replies, and ends when whoever started it closes its input.
 
 `whodo --init-config` writes a commented example, unless a configuration file already exists. Use it to name the jobs of your own
 projects. Run `whodo --help` for all other options.

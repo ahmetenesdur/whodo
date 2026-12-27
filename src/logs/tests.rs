@@ -169,7 +169,7 @@ fn plan_files_and_name() {
             result("b", true),
             result("c", false),
             message("toolResult", 4, json!({"toolCallId": "d", "toolName": "todo", "details": {"phases": [{"tasks": tasks}]}})),
-            json!({"type": "title_change", "title": "Mend the cart", "timestamp": at(3)}),
+            json!({"type": "title_change", "title": "\u{f0176} Mend the cart", "timestamp": at(3)}),
         ],
     );
     assert_eq!((s.title.as_str(), s.cwd.as_str(), s.plan), ("Mend the cart", "/w/shop", Some((1, 2, "Mend it".into()))));

@@ -18,9 +18,14 @@ pub fn opening(s: &mut Session, line: &[u8]) -> Option<String> {
     None
 }
 
+/// A title without the picture omp may put before it, which only special typefaces have.
+fn plain(title: &str) -> &str {
+    title.trim_start_matches(|c| matches!(c, ' ' | '\u{e000}'..='\u{f8ff}' | '\u{f0000}'..))
+}
+
 fn about(s: &mut Session, d: &Value) {
     match str_of(d, "type") {
-        "title" | "title_change" => keep(&mut s.title, str_of(d, "title")),
+        "title" | "title_change" => keep(&mut s.title, plain(str_of(d, "title"))),
         "session" => s.cwd = str_of(d, "cwd").into(),
         "model_change" => keep(&mut s.model, str_of(d, "model")),
         "thinking_level_change" => s.thinking = str_of(d, "thinkingLevel").into(),

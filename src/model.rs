@@ -41,6 +41,9 @@ pub struct Agent {
     pub tool: String,
     pub pid: Option<i32>,
     pub name: String,
+    /// Its name is, or may be, only the beginning of what the user wrote.
+    #[serde(default)]
+    pub untitled: bool,
     pub project: String,
     pub group: Group,
     pub doing: String,

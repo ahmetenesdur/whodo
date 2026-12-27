@@ -1,0 +1,207 @@
+//! `whodo --watch`: who needs the user, for programs that show it elsewhere, such as the plugin for Tern. It writes a line of
+//! JSON at the start and whenever something in it changes, and takes no orders. Commands, questions and replies are left out:
+//! nobody knows where a reader shows them.
+
+use std::collections::{BTreeMap, HashMap};
+use std::io::Read;
+use std::os::unix::process::CommandExt;
+use std::process::Command;
+use std::time::{Duration, SystemTime};
+
+use serde::Serialize;
+
+use crate::app::{look, machines};
+use crate::collector::Collector;
+use crate::far::{find_programs, pause, send};
+use crate::lang::tx;
+use crate::model::{Agent, Group, Off, View};
+use crate::screen::Screen;
+use crate::text::clip;
+use crate::{clock, config, sys, words};
+
+#[derive(Debug, Default, PartialEq, Serialize)]
+struct Line {
+    /// Of this format; new fields may come without a new number.
+    v: u8,
+    /// Whoever needs the user, as whodo sorts them.
+    needs: Vec<Need>,
+    /// Whoever may need the user; from outside nobody can be sure.
+    maybe: Vec<Need>,
+    /// How many are at work, by place.
+    working: BTreeMap<String, usize>,
+    /// What should be watched, but cannot be seen now: its agents may be missing here.
+    unseen: Vec<String>,
+}
+
+#[derive(Debug, PartialEq, Serialize)]
+struct Need {
+    /// Its title; without one its project, since the words of the user are not for this.
+    name: String,
+    project: String,
+    /// `claude`, `codex`, `omp` or what Paseo calls it.
+    tool: String,
+    place: String,
+    /// Empty for this computer.
+    machine: String,
+    /// `permission`, `question` or nothing.
+    kind: &'static str,
+    /// Unix seconds.
+    since: i64,
+}
+
+/// Where an agent is answered.
+fn place(a: &Agent, variable: &impl Fn(i32, &str) -> Option<String>) -> String {
+    if !a.alone {
+        return "Paseo".into();
+    }
+    let of = |name: &str| a.pid.filter(|_| machine(a).is_empty()).and_then(|pid| variable(pid, name));
+    // A terminal passes on what it was started with, so the name comes before the other signs.
+    match of("TERM_PROGRAM").as_deref() {
+        Some("tern") => "Tern".into(),
+        Some("tmux") => "tmux".into(),
+        _ if of("REX_BLOCK").is_some() => "Rex".into(),
+        Some("Apple_Terminal") => "Terminal".into(),
+        Some("iTerm.app") => "iTerm2".into(),
+        Some("vscode") => "VS Code".into(),
+        Some("ghostty") => "Ghostty".into(),
+        Some(name) => clip(name, 20).into(),
+        None => "a terminal".into(),
+    }
+}
+
+fn machine(a: &Agent) -> &str {
+    a.machine.as_deref().filter(|name| *name != tx("here")).unwrap_or_default()
+}
+
+/// `since`: agent -> when it began to need the user.
+fn line(view: &View, now: i64, since: &mut HashMap<String, i64>, variable: impl Fn(i32, &str) -> Option<String>) -> Line {
+    let mut line = Line { v: 1, ..Line::default() };
+    let agents = || view.now.agents.iter().filter(|a| !a.lost);
+    let asks = |a: &Agent| {
+        a.group == Group::Needs
+            || Screen::may_need(a)
+            || [tx("State unknown"), tx("May be waiting for your answer")].contains(&a.doing.as_str())
+    };
+    since.retain(|id, _| agents().any(|a| a.id == *id && asks(a)));
+    for a in agents() {
+        if asks(a) {
+            let need = Need {
+                name: if a.untitled { a.project.clone() } else { a.name.clone() },
+                project: a.project.clone(),
+                tool: a.tool.clone(),
+                place: place(a, &variable),
+                machine: machine(a).into(),
+                kind: words::call(a),
+                since: *since.entry(a.id.clone()).or_insert(now - a.quiet.max(0)),
+            };
+            if a.group == Group::Needs { &mut line.needs } else { &mut line.maybe }.push(need);
+        } else if a.group == Group::Working {
+            *line.working.entry(place(a, &variable)).or_default() += 1;
+        }
+    }
+    for (computer, name) in view.computers() {
+        let paseo = (computer.off == Off::Broken).then(|| "Paseo".to_owned());
+        line.unseen.extend(paseo.into_iter().chain(computer.mute.iter().cloned()).map(|what| what + &name));
+    }
+    for m in view.machines.iter().filter(|m| !m.problem.is_empty()) {
+        match m.name.as_str() {
+            name if name != tx("here") => line.unseen.push(name.into()),
+            _ if m.problem == tx("Paseo is not responding.") => line.unseen.push("Paseo".into()),
+            _ => {} // the user closed it
+        }
+    }
+    line
+}
+
+/// When the configuration was changed last.
+pub fn configured() -> Option<SystemTime> {
+    config::FILE.metadata().and_then(|about| about.modified()).ok()
+}
+
+/// Run until nobody listens. `with`: when the configuration this runs with was changed last.
+pub fn serve(with: Option<SystemTime>) -> ! {
+    find_programs(); // before the first thread
+    // Who started this may be gone without a word; the end of its pipe tells. Another input means nothing.
+    if sys::is_pipe(0) {
+        std::thread::spawn(|| {
+            let mut unread = [0; 4096];
+            while std::io::stdin().lock().read(&mut unread).is_ok_and(|n| n > 0) {}
+            std::process::exit(0);
+        });
+    }
+    let mut machines = machines();
+    let mut collector = Collector::default();
+    collector.frugal = true;
+    let (mut told, mut since, mut looks) = (None, HashMap::new(), 0);
+    loop {
+        if !sys::is_read(1) {
+            std::process::exit(0);
+        }
+        if configured() != with {
+            // Other machines, perhaps: begin again as the same process, so that nobody notices.
+            let failed = Command::new(std::env::current_exe().unwrap_or_else(|_| "whodo".into())).arg("--watch").exec();
+            eprintln!("whodo: {failed}");
+            std::process::exit(1);
+        }
+        let used = sys::children_time();
+        // No agents anywhere is an answer too.
+        let view = look(&mut collector, &mut machines).unwrap_or_else(|why| {
+            let mut view = View::default();
+            view.now.off = if why == crate::model::Trouble::Broken { Off::Broken } else { Off::No };
+            view
+        });
+        let line = line(&view, clock::now() as i64, &mut since, sys::variable);
+        // The first look may come before the programs have answered.
+        looks += 1;
+        if looks > 1 && told.as_ref() != Some(&line) {
+            send(&serde_json::to_value(&line).unwrap_or_default());
+            told = Some(line);
+        }
+        std::thread::sleep(Duration::from_secs_f64(if looks < 3 { 1.0 } else { pause(sys::children_time() - used) }));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::demo;
+
+    #[test]
+    fn a_line_tells_who_where_and_since_when() {
+        let mut view = demo::view(false, &HashMap::new());
+        let first = view.now.agents.iter().position(|a| a.group == Group::Needs).unwrap();
+        view.now.agents.truncate(first + 1);
+        view.now.agents.drain(..first);
+        let mut a = view.now.agents[0].clone();
+        (a.id, a.alone, a.pid, a.quiet) = ("b".into(), true, Some(7), 30);
+        view.now.agents.push(a.clone());
+        let tern = |_: i32, name: &str| (name == "TERM_PROGRAM" || name == "REX_BLOCK").then(|| "tern".to_owned());
+        let mut since = HashMap::new();
+        let said = line(&view, 1000, &mut since, tern);
+        let of = |line: &Line| line.needs.iter().map(|n| (n.place.clone(), n.kind, n.since)).collect::<Vec<_>>();
+        assert_eq!(of(&said)[1], ("Tern".into(), "permission", 970));
+        assert_eq!(of(&said)[0].0, "Paseo");
+        let text = serde_json::to_string(&said).unwrap();
+        assert!(!text.contains("git push") && !text.contains(&a.task), "{text}");
+        // The first words of the user are no title.
+        (view.now.agents[1].name, view.now.agents[1].untitled) = ("Buy the se…".into(), true);
+        assert_eq!(line(&view, 1065, &mut since, tern).needs[1].name, view.now.agents[1].project);
+        view.now.agents[1] = a.clone();
+        // Later nothing is new.
+        view.now.agents[1].quiet = 95;
+        assert_eq!(line(&view, 1065, &mut since, tern), said);
+        // Work is counted by place, on another machine without a guess at the terminal.
+        view.now.agents[1].group = Group::Working;
+        view.now.agents[1].machine = Some("studio".into());
+        let said = line(&view, 1070, &mut since, tern);
+        assert_eq!((said.needs.len(), said.working), (1, BTreeMap::from([("a terminal".to_owned(), 1)])));
+        // What may wait is neither work nor peace.
+        (view.now.agents[1].group, view.now.agents[1].question) = (Group::Waiting, "git push".into());
+        let said = line(&view, 1070, &mut since, tern);
+        assert_eq!((said.maybe.len(), said.working.len()), (1, 0));
+        // One that cannot be reached is told, and not whatever it said last.
+        (view.now.agents[0].lost, view.now.off) = (true, Off::Broken);
+        let said = line(&view, 1070, &mut since, tern);
+        assert_eq!((said.needs.len(), said.unseen), (0, vec!["Paseo".to_owned()]));
+    }
+}
