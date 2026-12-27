@@ -145,7 +145,7 @@ def main():
         while time.time() < end and not well:
             time.sleep(1)
             found = [(a["group"], a["doing"], a["question"]) for a in lab.look() if a["tool"] == "codex" and a["project"] == "Live"]
-            well = ("waiting", "May be waiting for your answer", command) in found
+            well = ("needs", "Needs your permission", command) in found
         lab.failed += not well
         print("ok   " if well else "WRONG", "codex without a server:", found if well else f"{found}\n{lab.screen('own')}")
     finally:

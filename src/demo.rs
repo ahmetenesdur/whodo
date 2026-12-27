@@ -227,6 +227,7 @@ fn agents() -> Vec<Agent> {
             tool: "codex".into(),
             pid: Some(1),
             model: "gpt-6.3-astra".into(),
+            full: "01a2b5c0-7e1d-4c55-9a0e-3f6d2b8c7a14".into(),
             ..agent(5, "Map tile cache", "Atlas", Group::Working, tx("Reading code and logs"), 12)
         }
         .cost(1.07)
@@ -255,6 +256,7 @@ fn agents() -> Vec<Agent> {
             alone: true,
             pid: Some(1),
             model: "claude-sonnet-5-6".into(),
+            full: "8c41d7f2-05ab-4b9e-a6c3-91e07d52f3b8".into(),
             ..agent(11, "Photo upload retries", "Shop", Group::Working, tx("Thinking"), 3)
         }
         .load(1.1, 0.4, 12.0)

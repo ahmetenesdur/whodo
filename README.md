@@ -42,7 +42,7 @@ The agent goes on, and its light goes out.
 | Any agent in Paseo | ✓ | allow, deny, message, stop |
 
 - **Claude Code and Codex** tell whodo themselves what they are doing. A Codex that runs without its shared server does not;
-  whodo then says that it may need you.
+  then whodo reads its log, and where that is not clear, it says that the agent may need you.
 - **Questions** with several options are answered in the Paseo app or in the terminal.
 - **Costs** are known for omp, and for other agents if Paseo reports them. They are estimates at API prices; subscriptions are
   billed differently.
