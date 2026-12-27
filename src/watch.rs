@@ -54,7 +54,14 @@ fn place(a: &Agent, variable: &impl Fn(i32, &str) -> Option<String>) -> String {
     if !a.alone {
         return "Paseo".into();
     }
-    let of = |name: &str| a.pid.filter(|_| machine(a).is_empty()).and_then(|pid| variable(pid, name));
+    let pids = a.pid.as_ref().map_or(&a.near[..], std::slice::from_ref);
+    let mut places = pids.iter().filter(|_| machine(a).is_empty()).map(|pid| terminal(&|name| variable(*pid, name)));
+    // Whichever it is of several, where all of them are is where it is.
+    places.next().filter(|first| places.all(|other| other == *first)).unwrap_or_else(|| "a terminal".into())
+}
+
+/// The terminal that a process was started in, by its variables.
+fn terminal(of: &dyn Fn(&str) -> Option<String>) -> String {
     // A terminal passes on what it was started with, so the name comes before the other signs.
     match of("TERM_PROGRAM").as_deref() {
         Some("tern") => "Tern".into(),
@@ -77,11 +84,7 @@ fn machine(a: &Agent) -> &str {
 fn line(view: &View, now: i64, since: &mut HashMap<String, i64>, variable: impl Fn(i32, &str) -> Option<String>) -> Line {
     let mut line = Line { v: 1, ..Line::default() };
     let agents = || view.now.agents.iter().filter(|a| !a.lost);
-    let asks = |a: &Agent| {
-        a.group == Group::Needs
-            || Screen::may_need(a)
-            || [tx("State unknown"), tx("May be waiting for your answer")].contains(&a.doing.as_str())
-    };
+    let asks = |a: &Agent| a.group == Group::Needs || Screen::may_need(a);
     since.retain(|id, _| agents().any(|a| a.id == *id && asks(a)));
     for a in agents() {
         if asks(a) {
@@ -199,6 +202,11 @@ mod tests {
         (view.now.agents[1].group, view.now.agents[1].question) = (Group::Waiting, "git push".into());
         let said = line(&view, 1070, &mut since, tern);
         assert_eq!((said.maybe.len(), said.working.len()), (1, 0));
+        // Which of two windows it is may be unknown, but not where, if both are there.
+        let mut b = a.clone();
+        (b.pid, b.near) = (None, vec![7, 8]);
+        assert_eq!(place(&b, &tern), "Tern");
+        assert_eq!(place(&b, &|pid, name| tern(pid, name).filter(|_| pid == 7)), "a terminal");
         // One that cannot be reached is told, and not whatever it said last.
         (view.now.agents[0].lost, view.now.off) = (true, Off::Broken);
         let said = line(&view, 1070, &mut since, tern);

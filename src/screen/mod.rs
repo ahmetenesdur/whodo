@@ -384,7 +384,7 @@ impl Screen {
         let mut fresh: Vec<&String> = now.iter().filter(|(key, _)| !self.urgent.contains(key)).map(|(_, text)| text).collect();
         fresh.sort();
         if self.kept.alerts && self.looks >= 2 {
-            self.tasks.extend(fresh.into_iter().map(|text| Task::Notify(text.clone())));
+            self.tasks.extend(fresh.into_iter().take(5).map(|text| Task::Notify(text.clone()))); // more nobody reads
         }
         self.urgent = now.into_iter().map(|(key, _)| key).collect();
         self.looks = self.looks.saturating_add(1);
@@ -530,11 +530,11 @@ impl Screen {
     }
 
     /// The title of the terminal's tab, with whodo's cat: whether someone waits for the user.
-    pub fn title(&self) -> String {
+    pub fn title(&self, name: &str) -> String {
         match self.needy().len() {
-            0 => "🐈‍⬛ whodo".into(),
-            1 => format!("🐈‍⬛ {} · whodo", tf!("%d needs you", 1)),
-            needs => format!("🐈‍⬛ {} · whodo", tf!("%d need you", needs)),
+            0 => format!("🐈‍⬛ {name}"),
+            1 => format!("🐈‍⬛ {} · {name}", tf!("%d needs you", 1)),
+            needs => format!("🐈‍⬛ {} · {name}", tf!("%d need you", needs)),
         }
     }
 
@@ -664,9 +664,10 @@ impl Screen {
         view.now.agents.iter().filter(|a| (a.stuck || a.failing) && a.group != Group::Needs).collect()
     }
 
-    /// Its log looks as if it waited for the user, but cannot tell for sure.
+    /// It looks as if it waited for the user, but nobody can tell for sure.
     pub fn may_need(a: &Agent) -> bool {
-        a.group == Group::Waiting && !a.question.is_empty() && !a.stuck
+        let unsure = || [tx("State unknown"), tx("May be waiting for your answer")].contains(&a.doing.as_str());
+        a.group == Group::Waiting && !a.stuck && (!a.question.is_empty() || unsure())
     }
 
     // ---- drawing
@@ -780,6 +781,7 @@ impl Screen {
             c.put(h - 1, x + wide(key) + 1, text, Color::Dim);
             let end = x + width(hint);
             let pressed = match *key {
+                "" => None, // not yet
                 "Enter" => Some(Key::Enter),
                 "Esc" => Some(Key::Esc),
                 "↓" => Some(Key::PageDown),

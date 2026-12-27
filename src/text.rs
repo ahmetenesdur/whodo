@@ -29,9 +29,10 @@ pub fn steady(text: &str) -> Cow<'_, str> {
     })
 }
 
-/// Whether a character shows something: not a control, a format sign, or a space other than the usual one.
+/// Whether a character shows something: not a control, a format sign, one that is drawn as nothing, or a space other than
+/// the usual one.
 pub fn printable(c: char) -> bool {
-    static HIDDEN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[\p{C}\p{Z}]").unwrap());
+    static HIDDEN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[\p{C}\p{Z}\p{Default_Ignorable_Code_Point}]").unwrap());
     match c {
         ' '..='~' | '\u{2010}'..='\u{2027}' | '\u{2500}'..='\u{28ff}' => true,
         c if c.is_ascii() => false,
@@ -82,7 +83,12 @@ pub fn visible(text: &str) -> String {
                 column += gap;
                 continue;
             }
-            c if printable(c) && steady(c.encode_utf8(&mut [0; 4])).chars().eq([c]) && (width_of(c) > 0 || piled < 2) => {
+            // The empty sign of Braille is drawn in graphs, but in a command it looks like a space.
+            c if c != '\u{2800}'
+                && printable(c)
+                && steady(c.encode_utf8(&mut [0; 4])).chars().eq([c])
+                && (width_of(c) > 0 || piled < 2) =>
+            {
                 piled = if width_of(c) > 0 { 0 } else { piled + 1 };
                 out.push(c);
             }
@@ -246,6 +252,10 @@ mod tests {
         for (hidden, shown) in [
             ("rm \u{202e}ab", "\\u202e"),
             ("a\u{200b}b", "\\u200b"),
+            ("a\u{34f}b", "\\u034f"),
+            ("a\u{3164}b", "\\u3164"),
+            ("a\u{e0100}b", "\\ue0100"),
+            ("a\u{2800}b", "\\u2800"),
             ("a\u{fe0f}b", "\\ufe0f"),
             ("\u{1f5a5}", "\\u1f5a5"),
             ("a\x1b[2J", "\\x1b"),

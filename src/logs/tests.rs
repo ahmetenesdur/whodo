@@ -259,6 +259,39 @@ fn codex_logs() {
 }
 
 #[test]
+fn a_record_half_written_hides_nothing() {
+    let folder = Folder::new();
+    let path = folder.write("s.jsonl", &[task(), said(9, "stop", &"y".repeat(5000))]);
+    folder.append("s.jsonl", "{\"type\": \"mess");
+    let mut session = Session::with_tail(Kind::Omp, 1000);
+    Tail::new(path).update(&mut session).unwrap();
+    assert!(session.turn_over);
+}
+
+#[test]
+fn a_command_with_more_to_it_is_not_known_in_full() {
+    let call = |input: Value| {
+        let call = json!([{"type": "tool_use", "id": "a", "name": "Bash", "input": input}]);
+        read(Kind::Claude, &[claude("assistant", 5, call, json!({}))]).commands.len()
+    };
+    assert_eq!(call(json!({"command": "ls", "description": "List", "timeout": 5})), 1);
+    assert_eq!(call(json!({"command": "ls", "dangerouslyDisableSandbox": true})), 0);
+    assert_eq!(call(json!({"description": "git status"})), 0);
+}
+
+#[test]
+fn a_link_leads_nowhere() {
+    let folder = Folder::new();
+    for name in ["x", "y"] {
+        folder.write(&format!("{name}.jsonl"), &[]);
+        std::os::unix::fs::symlink(&folder.0, folder.0.join(name)).unwrap();
+    }
+    folder.write("z.jsonl", &[]);
+    folder.write("z/one.jsonl", &[]);
+    assert_eq!(child_logs(&folder.0).len(), 4);
+}
+
+#[test]
 fn only_open_turns_are_at_work() {
     let folder = Folder::new();
     assert!(at_work(&folder.write("a.jsonl", &[said(5, "toolUse", "x"), started("a", "bash", 4, json!({}))])));

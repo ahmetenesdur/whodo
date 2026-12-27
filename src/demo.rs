@@ -36,6 +36,9 @@ impl Demo {
 }
 
 impl World for Demo {
+    fn name(&self) -> &'static str {
+        "whodo --demo" // the plugin for Tern must not take it for the real one
+    }
     fn start(&mut self, to: mpsc::Sender<Event>) {
         self.to = Some(to.clone());
         let (machines, orders, latest) = (self.machines, self.orders.clone(), self.latest.clone());
@@ -97,6 +100,7 @@ fn agent(number: i32, name: &str, project: &str, group: Group, doing: impl Into<
         failing: false,
         plan: None,
         priced: true,
+        near: vec![],
         jobs: vec![],
         task: String::new(),
         asked: String::new(),

@@ -40,6 +40,9 @@ pub struct Agent {
     #[serde(default)]
     pub tool: String,
     pub pid: Option<i32>,
+    /// Without `pid`: the processes on this computer that may be it.
+    #[serde(skip)]
+    pub near: Vec<i32>,
     pub name: String,
     /// Its name is, or may be, only the beginning of what the user wrote.
     #[serde(default)]

@@ -16,15 +16,17 @@ whodo           # yours
 ```
 
 - **Who needs you comes first,** with the command or the question.
-- **Every agent in the list has a window.** A light goes on where one needs you. When nobody does, two eyes look out of the dark.
+- **A light goes on.** Under the list stands a street of small windows, one for each agent. The one that needs you is lit, with a cat
+  in it. When nobody does, two eyes look out of the dark. This takes [a large terminal](#keys).
 - **Nothing to set up.** It finds the sessions in all your terminals.
 - **Answer agents in Paseo right there.** For the others, `p` takes you to their terminal on this computer.
-- **Also:** who may be stuck, what has finished, which agents change the same file, what it costs, and how much of your plans is
-  used.
+- **Also:** who may be stuck, what has finished and which agents change the same file. With omp, also what it costs and how much
+  of your plans is used.
 
-## Answer without leaving
+## Answer agents in Paseo without leaving
 
-Press `a` to read the whole command, then `y` to allow it.
+Press `a` to read the whole command, then `y` to allow it. For Claude Code, Codex or omp in a terminal, press `p` to go to that terminal
+and answer there.
 
 ![The screen with a question at the bottom: allow git push origin release/2.4? Yes, no, or decide later](docs/permission.png)
 
@@ -36,14 +38,16 @@ The agent goes on, and its light goes out.
 
 | | See it | Answer it |
 |---|:---:|:---:|
-| Claude Code, Codex or omp in a terminal | ✓ | `p` goes there |
+| Claude Code, Codex or omp in a terminal | ✓ | `p` goes there, on this computer |
 | Any agent in Paseo | ✓ | allow, deny, message, stop |
 
-- **Claude Code and Codex** tell whodo themselves what they are doing. A Codex that runs without its shared server does not;
-  then whodo reads its log, and where that is not clear, it says that the agent may need you.
+- **Claude Code and Codex** tell whodo themselves what they are doing. Codex does it through its app server, which it may run without;
+  then whodo reads its log, and where that is not clear, the agent stands under *Waiting* with a `?` and its light stays off.
+- **Allowing** works for shell commands of omp and Claude Code, once whodo knows the whole command. Paseo tells whodo about other
+  requests, like every one of Codex, only in the agent's own words or not in full, so you can deny those or decide in Paseo.
 - **Questions** with several options are answered in the Paseo app or in the terminal.
-- **Costs** are known for omp, and for other agents if Paseo reports them. They are estimates at API prices; subscriptions are
-  billed differently.
+- **Costs** are known for omp, and for other agents if Paseo or their log tells them. They are estimates at API prices; subscriptions
+  are billed differently.
 - **Usage limits** come from omp, for the accounts you set up in it. Without omp, whodo shows what Codex wrote down last.
 
 ## Install
@@ -89,12 +93,12 @@ your servers.
 | `n` | turn notifications on or off; they are off by default |
 | `?` | the other keys, and what the words and marks mean |
 
-With at least 140 columns and 20 lines, the details of the selected agent stand beside the list. With nine free lines below the list, the
-windows appear too.
+With at least 140 columns and 20 lines, the details of the selected agent stand beside the list. With nine free lines below the list as
+well, the street of windows appears; for `whodo --demo` that takes 142 columns and 48 lines.
 
-`p` finds the tab in tmux, Terminal, iTerm2, [Rex](https://superlogical.com/rex) and [Tern](https://stencil.so/tern). On a Mac it
-brings other terminal apps to the front; where it cannot, it tells you which terminal the agent is in. macOS asks once whether whodo
-may control Terminal or iTerm2. Over SSH, `p` works inside tmux and Rex.
+`p` finds the tab in tmux, Terminal, iTerm2, [Rex](https://superlogical.com/rex) and [Tern](https://stencil.so/tern). In Rex, turn on
+Remote Control in Settings › General for it. On a Mac it brings other terminal apps to the front; where it cannot, it tells you which
+terminal the agent is in. macOS asks once whether whodo may control Terminal or iTerm2. Over SSH, `p` works inside tmux and Rex.
 
 In Rex and Tern, the terminal itself tells you when an agent needs you: whodo reports it with the
 [Program Status Protocol](https://www.superlogical.com/rex/docs/build/program-status), which any terminal may support.
@@ -108,9 +112,10 @@ whodo --add-machine me@server.example.com
 ![Agents from three computers in one list, with a line at the top for each computer; a fourth cannot be reached](docs/machines.png)
 
 - **Use the name or address you type after `ssh`.** Ports and other options belong in `~/.ssh/config`. It has to work without a
-  password; if it does not yet, `ssh-copy-id` copies your public key there.
-- **Nothing to install there** besides your agents. whodo copies a small helper, under 2 MB, to `~/.cache/whodo` on the
-  server and runs it only while you are connected.
+  password; if it does not yet, `ssh-copy-id` copies your public key there. If your key has a passphrase, add it to your ssh-agent
+  with `ssh-add`.
+- **Nothing to install there** besides your agents. whodo copies a small helper (2 MB to send, 3 to 4 MB there) to `~/.cache/whodo`
+  on the server and runs it only while you are connected.
 - **Every confirmation names the machine,** and your answer goes only there.
 - **To remove a machine,** delete its section from `~/.config/whodo/config.ini`.
 
@@ -128,9 +133,11 @@ Connect to your computer with a terminal app, such as Rex or any app for SSH, an
 - **One thing at a time.** Whoever needs you, what they ask for, and one large button.
 - **Made for a finger.** Tap a group to open it, an agent for its details, or the bar at the bottom. This needs an app that passes taps
   on; the keys always work, and `,` opens More.
+- **Any window of 32 to 75 columns** gets this view, also a narrow pane on your computer.
 - **Nothing is allowed by accident.** A long request has to be read to its end, and the place you tap to read on is never the button that
   allows.
-- **Notifications** appear on the computer that whodo runs on, not on the phone.
+- **Notifications** appear on the computer that whodo runs on, not on the phone. A Linux computer without a desktop rings the
+  terminal's bell instead.
 
 ## In Tern
 
@@ -146,12 +153,12 @@ terminal, or on one of your servers.
 tern plugin install github.com/ahmetenesdur/whodo/plugins/tern
 ```
 
-Then press ⌘K and choose **Add whodo to the widget bar**. The cat stays dark until someone needs you, and a click opens whodo. The
+Then press ⇧⌘P (on Linux Ctrl+Shift+F1), type `whodo` and choose **Add whodo to the widget bar**. The cat stays dark until someone needs you, and a click opens whodo. The
 plugin only shows; it cannot answer an agent. [More about it](plugins/tern/README.md)
 
 ## While you were away
 
-Press `o` for what happened since you last looked, what today cost, and how much of your plans is used.
+Press `o` for what happened since you last looked and, with omp, what today cost and how much of your plans is used.
 
 ![The overview: who needs you, who may be stuck, the cost of each hour, the limits of each account, and what has finished](docs/overview.png)
 
@@ -160,13 +167,13 @@ Press `o` for what happened since you last looked, what today cost, and how much
 - **No telemetry, no server.** whodo connects only to machines you add. To check your usage limits it runs `omp usage`, which
   contacts your providers with the accounts you set up in omp.
 - **It acts only when you confirm.** To allow a long permission request, you have to scroll to its end first. If whodo cannot verify the
-  full request, you can only deny it or decide in Paseo.
+  full request, you can only deny it or decide in Paseo: an agent's own description of a command is never taken for the command.
 - **It asks** `claude agents --json`, the `paseo` command, and the server that Codex runs on your computer for the state of their
   sessions. It joins none of them and starts no server.
 - **It reads** the session logs of omp, Claude Code and Codex, the files omp and Paseo keep about running agents, and the system's list
   of processes, with their folders, open files and a few environment variables that tell which agent each one belongs to.
 - **It shows private information:** tasks, replies and commands. What looks like a password is masked in lists and notifications, but no such
-  filter is perfect, and permission requests are not masked at all. Check screenshots and `--json` output before you share them.
+  filter is perfect, and a permission request that you open is shown as it is. Check screenshots and `--json` output before you share them.
 
 Found a security issue? See [SECURITY.md](SECURITY.md), which also tells how to verify a download.
 
@@ -177,7 +184,7 @@ whodo --json | jq -r '.agents[] | select(.group == "needs") | .name'
 ```
 
 For a plugin or a status bar of your own, `whodo --watch` prints a line of JSON whenever it changes who needs you, on all your machines.
-It leaves out commands, questions and replies, and ends when whoever started it closes its input.
+It leaves out commands, questions and replies, and ends when whoever started it closes the pipe to its input.
 
 `whodo --init-config` writes a commented example, unless a configuration file already exists. Use it to name the jobs of your own
 projects. Run `whodo --help` for all other options.

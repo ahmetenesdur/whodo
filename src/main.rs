@@ -80,7 +80,7 @@ fn print(json: bool) -> i32 {
         collector.snapshot()
     });
     let text = match look {
-        Ok(now) if json => serde_json::to_string_pretty(&now).unwrap_or_default(),
+        Ok(now) if json => whodo::json::printed(&now, true),
         Ok(now) => words::plain(&View { now, machines: vec![] }),
         Err(why) => {
             let (what, how) = match why {
@@ -91,7 +91,7 @@ fn print(json: bool) -> i32 {
                 ),
                 Trouble::Broken => (tx("Paseo is not responding."), ""),
             };
-            eprintln!("{what}{}{how}", if how.is_empty() { "" } else { ". " });
+            eprintln!("{}", format!("{}. {how}", what.trim_end_matches('.')).trim_end());
             return 1;
         }
     };

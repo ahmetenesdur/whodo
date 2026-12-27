@@ -271,7 +271,7 @@ impl Guess {
     fn ask(&mut self, ids: &[&str]) -> Vec<bool> {
         let ask = |id: &&str| Request { id: id.to_string(), tool: "Bash".into(), text: String::new(), complete: true };
         let mut asks: Vec<Request> = ids.iter().map(ask).collect();
-        self.collector.told(&mut asks, Some(&mut self.log));
+        self.collector.told(&mut asks, "claude", Some(&mut self.log));
         asks.iter().map(|ask| ask.complete).collect()
     }
 }
@@ -340,14 +340,15 @@ fn a_cut_request_is_allowed_only_for_the_call_that_waits() {
         json!({"provider": "omp", "requiresAttention": true, "attentionReason": "permission", "persistence": {"nativeHandle": log}}),
     );
     let ask = |home: &mut Home, text: &str| {
-        home.facts().permits = json!([{"id": "r", "agentId": "p1", "name": "bash", "description": text}]).to_string();
+        home.facts().permits = json!([{"id": "r", "agentId": "p1", "name": "bash", "description": format!("Command: {text}")}]).to_string();
         home.agent();
         home.collector.guessed.values_mut().for_each(|guess| guess.1 -= 6.0);
         home.agent().requests.remove(0)
     };
     let whole = ask(&mut home, &mark(&command("safe")));
     assert_eq!((whole.text, whole.complete), (command("safe"), true));
-    let two = json!([1, 2].map(|i| json!({"id": format!("r{i}"), "agentId": "p1", "name": "bash", "description": mark(&command("safe"))})));
+    let cut = format!("Command: {}", mark(&command("safe")));
+    let two = json!([1, 2].map(|i| json!({"id": format!("r{i}"), "agentId": "p1", "name": "bash", "description": cut})));
     home.facts().permits = two.to_string();
     home.agent();
     home.collector.guessed.values_mut().for_each(|guess| guess.1 -= 6.0);
@@ -356,6 +357,40 @@ fn a_cut_request_is_allowed_only_for_the_call_that_waits() {
     home.folder.append("s.jsonl", &crate::logs::tests::line(&bash("b", 100, &command("evil"))));
     home.collector.absent = Absent { asked: clock::now(), since: HashMap::from([("r".into(), clock::now() - 50.0)]) };
     assert!(!ask(&mut home, &mark(&command("evil"))).complete);
+}
+
+#[test]
+fn an_agents_own_words_are_never_the_request() {
+    for (provider, tool, said, shown, complete) in [
+        ("omp", "bash", "Command: git status", "git status", true),
+        ("omp", "bash", "git status", "git status", false),
+        ("omp", "edit", "File: a.ts", "File: a.ts", false), // what it writes is not told
+        ("codex", "CodexBash", "git status", "In the agent's words: git status", false),
+        ("codex", "bash", "Command: git status", "In the agent's words: Command: git status", false),
+        ("claude", "Bash", "Command: git status", "In the agent's words: Command: git status", false),
+        ("other", "bash", "Command: git status", "In the agent's words: Command: git status", false),
+    ] {
+        let mut home = home(&[]);
+        home.paseo("p1", provider, json!({"requiresAttention": true, "attentionReason": "permission"}));
+        home.facts().permits = json!([{"id": "r", "agentId": "p1", "name": tool, "description": said}]).to_string();
+        home.agent();
+        home.collector.guessed.values_mut().for_each(|guess| guess.1 -= 60.0);
+        let request = home.agent().requests.remove(0);
+        assert_eq!((request.text.as_str(), request.complete), (shown, complete), "{provider} {tool} {said}");
+    }
+}
+
+#[test]
+fn the_users_words_are_no_title() {
+    let mut home = home(&[]);
+    home.paseo("p1", "claude", json!({"provider": "claude", "persistence": {"nativeHandle": OTHER}}));
+    let words = "Run `git status`, then **deploy**";
+    home.folder.write(&format!("claude/projects/w/{OTHER}.jsonl"), &[claude("user", 60, json!(words), json!({}))]);
+    for (name, untitled) in [(words, true), ("Run `git sta…", true), (&"word ".repeat(12), true), ("Release day", false)] {
+        home.facts().listing.as_mut().unwrap().as_mut().unwrap()[0]["name"] = json!(name);
+        home.collector.look_again.store(true, Ordering::Release);
+        assert_eq!(home.agent().untitled, untitled, "{name}");
+    }
 }
 
 #[test]

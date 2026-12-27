@@ -7,7 +7,7 @@ use std::sync::{LazyLock, OnceLock};
 
 use serde::{Deserialize, Serialize};
 
-use crate::lang::{lang, tx};
+use crate::lang::lang;
 use crate::{paths, tf};
 
 pub static FILE: LazyLock<PathBuf> = LazyLock::new(|| paths::base("XDG_CONFIG_HOME", ".config").join("config.ini"));
@@ -141,7 +141,8 @@ pub fn parse(text: &str, mut rules: Rules) -> Result<Rules, String> {
             if crate::canvas::wide(name) > 40 {
                 return Err(tf!("[%s]: the name is too long; at most 40 columns", &title)); // questions show all of it
             }
-            if name == tx("here") || rules.machine.iter().any(|m| m.name == name) {
+            // This computer's name, in every language: the user may change it any time.
+            if ["here", "burada"].contains(&name) || rules.machine.iter().any(|m| m.name == name) {
                 return Err(tf!("[%s]: another machine is already called '%s'", &title, name));
             }
             rules.machine.push(MachineRule { name: name.into(), ssh: ssh.into() });

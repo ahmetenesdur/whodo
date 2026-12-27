@@ -14,10 +14,11 @@ mod omp;
 mod session;
 
 pub use claude::tool as claude_tool;
-pub use session::{Command, Kind, Session};
+pub use session::{Command, Kind, Session, plain};
 
-/// Bytes at the end of a session that tell what it is doing now.
-pub const TAIL: u64 = 600_000;
+/// Bytes at the end of a session that tell what it is doing now: a few results with pictures in them must not hide the
+/// request before them.
+pub const TAIL: u64 = 2_000_000;
 /// Bytes; a longer record is not one of these programs'.
 pub const LINE_LIMIT: u64 = 50_000_000;
 
@@ -81,7 +82,10 @@ fn tail_start(file: &mut File, size: u64, tail: u64) -> io::Result<u64> {
     let mut back = tail;
     while size > back {
         file.seek(SeekFrom::Start(size - back))?;
-        if let Some(length) = line_length(&mut BufReader::new(&mut *file).take(back))?.filter(|length| *length < back) {
+        let mut from = BufReader::new(&mut *file).take(back);
+        if let Some(length) = line_length(&mut from)?
+            && line_length(&mut from)?.is_some()
+        {
             return Ok(size - back + length);
         }
         back *= 4;
@@ -89,12 +93,13 @@ fn tail_start(file: &mut File, size: u64, tail: u64) -> io::Result<u64> {
     Ok(0)
 }
 
-/// How long the line is that begins here, if it ends. It is not kept, however long it is.
+/// Go past the line that begins here: how long it is, if it ends. It is not kept, however long it is.
 fn line_length(from: &mut impl BufRead) -> io::Result<Option<u64>> {
     let mut length = 0;
     loop {
         let bytes = from.fill_buf()?;
         if let Some(at) = memchr::memchr(b'\n', bytes) {
+            from.consume(at + 1);
             return Ok(Some(length + at as u64 + 1));
         }
         let n = bytes.len();
@@ -116,7 +121,8 @@ pub fn child_logs(base: &Path) -> Vec<PathBuf> {
     for path in found {
         logs.push(path.clone());
         let folder = path.with_extension("");
-        if names.contains(&folder) {
+        // Not through a link, which may lead back here.
+        if names.contains(&folder) && folder.symlink_metadata().is_ok_and(|about| about.is_dir()) {
             logs.extend(child_logs(&folder));
         }
     }

@@ -46,6 +46,7 @@ impl Screen {
                 let at = a.ended.as_deref().map(|at| clock::hour_minute(clock::moment(at))).unwrap_or_default();
                 let what = match a.group {
                     Group::Needs if a.question.is_empty() => &a.doing,
+                    _ if Self::may_need(a) && a.question.is_empty() => &a.doing,
                     _ if Self::may_need(a) => &a.question,
                     Group::Needs => &a.question,
                     _ if a.failing => tx("Failing repeatedly"),
@@ -173,10 +174,14 @@ impl Screen {
         let mut keys: Vec<(&'static str, String)> = vec![];
         match ask.kind {
             Kind::Permit => {
+                // What allows keeps its place, so that a second tap on what reads on, or on the no, never hits it.
                 if complete {
-                    keys.push(if ask.read { (tx("y"), tx("yes, allow").into()) } else { ("↓", tx("read the rest first").into()) });
+                    keys.push(if ask.read { (tx("y"), tx("yes, allow").into()) } else { ("", format!(" {}", tx("yes, allow"))) });
                 }
                 keys.extend([(tx("n"), tx("no, deny").into()), ("Esc", tx("decide later").into())]);
+                if complete && !ask.read {
+                    keys.push(("↓", tx("read the rest first").into()));
+                }
             }
             _ if ask.sure => {
                 let yes = if ask.kind == Kind::Stop { tx("yes, stop") } else { tx("yes, send") };

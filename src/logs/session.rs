@@ -202,7 +202,7 @@ pub(super) fn words_of(content: &Value) -> String {
 }
 
 /// Without what only the agent should read, like `<paseo-message …/>`, and the marks of Markdown.
-pub(super) fn plain(text: &str) -> String {
+pub fn plain(text: &str) -> String {
     static MARKS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)</?[a-z]+-[a-z-]+[^>]*>|\*\*|`|^#+ ").unwrap());
     first(&joined(&MARKS.replace_all(text, "")), 900).to_owned()
 }

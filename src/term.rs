@@ -200,7 +200,7 @@ impl Term {
 
     /// (lines, columns)
     pub fn size() -> (i32, i32) {
-        terminal::size().map_or((24, 80), |(w, h)| (h as i32, w as i32))
+        terminal::size().map_or((24, 80), |(w, h)| (h.min(1000) as i32, w.min(2000) as i32))
     }
 
     /// The title of the tab.

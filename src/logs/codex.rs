@@ -42,6 +42,7 @@ pub fn add(s: &mut Session, d: &Value) {
     match str_of(p, "type") {
         "task_started" => {
             s.running.clear();
+            s.touching.clear();
             s.escalated.clear();
             s.asks_user = false; // until this turn says who is asked
             s.turn_over = false;
@@ -68,6 +69,7 @@ pub fn add(s: &mut Session, d: &Value) {
             if !s.itemized && WELL.is_match(&text(&p["output"])) {
                 s.changed(&id); // later logs list the changes as items
             }
+            s.touching.shift_remove(&id);
         }
         "message" if !s.itemized && p["role"] == "user" => s.told(words(p)),
         "message" if !s.itemized && p["role"] == "assistant" => keep(&mut s.note, words(p)),

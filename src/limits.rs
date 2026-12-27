@@ -110,6 +110,13 @@ pub fn add(all: &mut Vec<Provider>, more: &[Provider]) {
                 same.push((i, j));
             }
         }
+        for (i, j) in &same {
+            let windows = &mut known.accounts[*i].windows;
+            // One machine may know a window that the other does not.
+            let new = p.accounts[*j].windows.iter().filter(|w| !windows.iter().any(|v| (v.key, &v.tier) == (w.key, &w.tier)));
+            let new: Vec<Window> = new.cloned().collect();
+            windows.extend(new);
+        }
         let new = p.accounts.iter().enumerate().filter(|(j, _)| !same.iter().any(|(_, known)| known == j));
         known.accounts.extend(new.map(|(_, account)| account.clone()));
     }
@@ -170,6 +177,8 @@ mod tests {
         let mut all = told("anthropic", &[&[(5, 0.5, 3)]]);
         add(&mut all, &told("anthropic", &[&[(5, 0.4, 3)], &[(5, 0.9, 1)]])); // one is known, one is not
         add(&mut all, &told("openai-codex", &[&[(5, 0.1, 1)]]));
+        add(&mut all, &told("openai-codex", &[&[(5, 0.1, 1), (168, 0.9, 50)]])); // the same, with a window more
+        assert_eq!(all[1].accounts[0].windows.len(), 2);
         assert_eq!(all.iter().map(|p| (p.name.as_str(), p.accounts.len())).collect::<Vec<_>>(), [("Claude", 2), ("Codex", 1)]);
         let named = |name: &str, five: f64| {
             let window = |key, resets| crate::model::Window { key, tier: String::new(), used: 1.0, resets };

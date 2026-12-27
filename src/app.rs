@@ -43,6 +43,10 @@ pub fn show(latest: &Latest, to: &mpsc::Sender<Event>, found: Result<View, Troub
 
 /// Where the views come from and what is done with the user's wishes; the demo has its own.
 pub trait World {
+    /// For the title of the tab.
+    fn name(&self) -> &'static str {
+        "whodo"
+    }
     /// Look at the computers from now on, and send what is found.
     fn start(&mut self, to: mpsc::Sender<Event>);
     fn carry_out(&mut self, task: Task, last: f64);
@@ -203,7 +207,7 @@ pub fn run(term: &mut Term, screen: &mut Screen, world: &mut impl World, (to, fr
         screen.draw(&mut canvas);
         term.show(&canvas.grid)?;
         term.set_touch(w < PHONE || h < 18)?; // a phone, upright or on its side
-        term.set_title(&screen.title())?;
+        term.set_title(&screen.title(world.name()))?;
         term.set_status(screen.calls())?;
         // Every key is answered on the screen before the next one counts: nobody confirms what was not shown.
         let event = match waiting.pop_front() {

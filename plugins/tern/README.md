@@ -14,7 +14,8 @@ brew install ahmetenesdur/tap/whodo
 tern plugin install github.com/ahmetenesdur/whodo/plugins/tern
 ```
 
-Then open the palette (⌘K) and choose **Add whodo to the widget bar**.
+Then open the list of commands (⇧⌘P, on Linux Ctrl+Shift+F1), type `whodo` and choose **Add whodo to the widget bar**. ⌘J shows the bar
+if it is hidden.
 
 ## What it shows
 
@@ -22,15 +23,16 @@ Then open the palette (⌘K) and choose **Add whodo to the widget bar**.
 |---|---|
 | only the cat | nobody outside Tern needs you |
 | **2 need you** | rest the pointer on it to see who, where and since when |
-| 1 may need you | whodo cannot be sure; this happens with Codex sessions that run on their own |
+| 1 may need you | whodo cannot be sure; this happens with a Codex that runs without its app server |
 | **?** | something cannot be seen now, such as a machine that is not reachable; the card names it |
+| **whodo ?** | whodo is starting, missing or too old; the card says which |
 
 A click opens whodo in a tab, or goes to the one that is open.
 
 ## What it does
 
-It runs `whodo --watch`, which looks every five seconds and uses about 2 % of one processor core on an M-series Mac. It cannot allow,
-stop or message an agent, and it sends no notices of its own. The titles of your sessions are shown in every Tern window attached to
+It runs `whodo --watch`, which looks every five seconds, less often on a busy computer, and uses about 2 % of one processor core on an
+M-series Mac. It cannot allow, stop or message an agent, and it sends no notices of its own. The titles of your sessions are shown in every Tern window attached to
 this computer, also on your other devices; commands, questions and replies are not, and a session without a title goes by its project.
 
 To show agents on other machines, add them to whodo: `whodo --add-machine me@server`.

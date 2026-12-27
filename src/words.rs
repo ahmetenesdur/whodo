@@ -418,7 +418,11 @@ pub fn alarms(view: &View) -> Vec<Notice> {
             tell(false, tx("Same file").to_owned() + &place, tf!("%s, changed by %s", base_name(path), names.join(tx(" and "))) + &more);
         }
         for name in &s.mute {
-            let help = if name == "Paseo" { tx("Its paseo command is not on your PATH") } else { tx("Updating it may help") };
+            let help = match name.as_str() {
+                "Paseo" => tx("Its paseo command is not on your PATH"),
+                "Claude Code" => tx("Is claude on your PATH? If so, updating it may help"),
+                _ => tx("Updating it may help"),
+            };
             tell(false, tf!("%s does not tell its state", name) + &place, help.into());
         }
         match s.off {
@@ -480,7 +484,8 @@ pub fn plain(view: &View) -> String {
         for a in agents {
             let (load, memory) = (percent(a.cpu), crate::lang::gigabytes(a.mem));
             let cost = if a.priced { money(a.usd) } else { "–".into() };
-            lines.push(format!("{label:<13}  {:<10}  {:<40}  {:<38}  {load:>4}  {memory:>7}  {cost}", a.project, a.name, a.doing));
+            let name = crate::text::steady(&a.name);
+            lines.push(format!("{label:<13}  {:<10}  {name:<40}  {:<38}  {load:>4}  {memory:>7}  {cost}", a.project, a.doing));
         }
     }
     // Names must not steer the terminal.

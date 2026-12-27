@@ -94,8 +94,13 @@ pub fn add(s: &mut Session, d: &Value) {
                 s.step(step.clone());
                 s.running.insert(call.clone(), step);
                 match tool {
+                    // Only one that is known in full: with anything else in it, like a sandbox turned off, the command alone
+                    // would not tell what is asked for.
                     "bash" => {
-                        s.commands.insert(call, Command { text: detail, at: s.when.clone() });
+                        const KNOWN: [&str; 4] = ["command", "description", "timeout", "run_in_background"];
+                        let known = args.as_object().is_some_and(|args| args.keys().all(|key| KNOWN.contains(&key.as_str())));
+                        let command = Some(str_of(args, "command")).filter(|command| known && !command.is_empty());
+                        s.commands.extend(command.map(|text| (call, Command { text: text.into(), at: s.when.clone() })));
                     }
                     "edit" | "write" => {
                         s.touching.insert(call, files_of(args));

@@ -202,7 +202,18 @@ pub fn memory_free() -> Option<i64> {
 pub fn notify(text: &str) {
     let _ = run::start(
         "/usr/bin/osascript",
-        &["-e", "on run a", "-e", "display notification (item 1 of a) with title (item 2 of a)", "-e", "end run", text, tx("My agents")],
+        // After `--` nothing is an option: a text may begin with `-e`, and that would run it.
+        &[
+            "-e",
+            "on run a",
+            "-e",
+            "display notification (item 1 of a) with title (item 2 of a)",
+            "-e",
+            "end run",
+            "--",
+            text,
+            tx("My agents"),
+        ],
     );
 }
 

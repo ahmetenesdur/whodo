@@ -1,7 +1,7 @@
 schema = 1
 id = "whodo"
 name = "whodo"
-version = "1.0.0"
+version = "1.4.1"
 description = "Shows in the widget bar when an AI agent outside Tern needs you: in Paseo, another terminal or on another machine."
 icon = "cat"
 host = "host.luau"

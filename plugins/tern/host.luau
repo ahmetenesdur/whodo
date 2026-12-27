@@ -28,6 +28,22 @@ local function lasted(since: number): string
 	return `{minutes // 1440} days`
 end
 
+-- Tern leaves out a row of more than 200 characters, and a name needs less.
+local function cut(text: string, most: number?): string
+	local at = utf8.offset(text, most or 190)
+	return if at ~= nil and at <= #text then string.sub(text, 1, at - 1) .. "…" else text
+end
+
+-- Whether a line has all that is read here.
+local function fits(line: any): boolean
+	for _, key in { "needs", "maybe", "working", "unseen" } do
+		if type(line[key]) ~= "table" then
+			return false
+		end
+	end
+	return line.v == 1
+end
+
 local function outside(all: { Need }): { Need }
 	local found = {}
 	for _, need in all do
@@ -47,8 +63,8 @@ local function add(card: { Row }, needs: { Need }, unsure: boolean)
 		end
 		local where = if need.machine ~= "" then `{need.place} on {need.machine}` else need.place
 		local what = if unsure then "may need you" else KINDS[need.kind] or "needs you"
-		table.insert(card, { text = if need.name ~= "" then need.name else "A session", label = lasted(need.since), heading = true })
-		table.insert(card, { text = `{TOOLS[need.tool] or need.tool} in {where} {what}`, tone = if unsure then nil else "warn" })
+		table.insert(card, { text = if need.name ~= "" then cut(need.name, 90) else "A session", label = lasted(need.since), heading = true })
+		table.insert(card, { text = cut(`{TOOLS[need.tool] or need.tool} in {where} {what}`), tone = if unsure then nil else "warn" })
 	end
 end
 
@@ -69,10 +85,10 @@ local function rows(line: Line, needs: { Need }, maybe: { Need }): { Row }
 	end
 	table.sort(places)
 	if #places > 0 then
-		table.insert(card, { label = "Working", text = table.concat(places, ", "), tone = "muted" })
+		table.insert(card, { label = "Working", text = cut(table.concat(places, ", ")), tone = "muted" })
 	end
 	if #line.unseen > 0 then
-		table.insert(card, { label = "Cannot be seen now", text = table.concat(line.unseen, ", "), tone = "warn" })
+		table.insert(card, { label = "Cannot be seen now", text = cut(table.concat(line.unseen, ", ")), tone = "warn" })
 	end
 	return card
 end
@@ -118,10 +134,15 @@ function start()
 	local well, child = pcall(tern.process.spawn, { "whodo", "--watch" }, {
 		stdout = function(text: string)
 			local read, line = pcall(tern.json.decode, text)
-			if read and type(line) == "table" and line.v == 1 and line.maybe then
-				now, problem, failures = line :: Line, nil, 0
-				tern.chrome.refresh()
+			if not read or type(line) ~= "table" then
+				return
 			end
+			if fits(line) then
+				now, problem, failures = line :: Line, nil, 0
+			else
+				now, problem = nil, "This whodo needs a newer plugin; see " .. HOME
+			end
+			tern.chrome.refresh()
 		end,
 		exit = function(result)
 			local why = string.match(result.stderr, "unknown arguments") and "Update it: brew upgrade whodo"
@@ -148,6 +169,11 @@ local function tick()
 	tern.timer(30000, tick)
 end
 tick()
+
+-- The window half asks whether the plugin runs on this computer.
+tern.on("message", function()
+	return "here"
+end)
 
 tern.on("unload", function()
 	if watch ~= nil then

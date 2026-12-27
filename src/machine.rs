@@ -18,7 +18,6 @@ use serde_json::{Map, Value, json};
 use crate::act::Outcome;
 use crate::config::{MachineRule, Rules, rules};
 use crate::lang::{lang, tx};
-use crate::logs::LINE_LIMIT;
 use crate::model::{Agent, MachineLook, Other, Snapshot, View, sum};
 use crate::run::quoted;
 use crate::screen::EVERY;
@@ -156,7 +155,20 @@ impl Link {
         let zone = format!("<LOC>{}{}:{:02}", if offset < 0 { "-" } else { "+" }, offset.abs() / 60, offset.abs() % 60);
         let far: Vec<String> = ["sh", "-c", START, "whodo", &BUILD, lang().code(), &zone].iter().map(|word| quoted(word)).collect();
         let mut ssh = Command::new("ssh");
-        ssh.args(["-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=10", "-o", "ServerAliveCountMax=3"]);
+        // Neither the user's keys nor the screen are for the other side.
+        ssh.args([
+            "-T",
+            "-a",
+            "-x",
+            "-o",
+            "BatchMode=yes",
+            "-o",
+            "ConnectTimeout=10",
+            "-o",
+            "ServerAliveInterval=10",
+            "-o",
+            "ServerAliveCountMax=3",
+        ]);
         ssh.args(["-o", "Compression=yes", "--", &self.ssh, &format!("exec {}", far.join(" "))]);
         ssh.process_group(0).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
         ssh
@@ -180,7 +192,11 @@ impl Link {
         let mut line = vec![];
         loop {
             line.clear();
-            match lines.by_ref().take(LINE_LIMIT).read_until(b'\n', &mut line) {
+            match lines.by_ref().take(MOST).read_until(b'\n', &mut line) {
+                Ok(n) if n as u64 == MOST => {
+                    why = tx("sent data whodo cannot read").into();
+                    break;
+                }
                 Ok(n) if n > 0 => {}
                 _ => break,
             }
@@ -230,6 +246,7 @@ impl Link {
                 reply.extend(format!("{}\n", part.len()).bytes());
                 reply.extend(part);
             } else {
+                let kind = crate::text::visible(crate::text::first(kind, 60));
                 return Ok(Some(tf!("runs %s, which this build of whodo does not support", kind)));
             }
             state.write(reply, None);
@@ -301,6 +318,9 @@ struct Letter {
     until: Option<f64>,
 }
 
+/// Bytes in a line from the other side; a look at a hundred agents takes a tenth of it.
+const MOST: u64 = 10_000_000;
+
 /// Seconds after which an order counts as failed; whatever paseo does over there ends sooner.
 const PATIENCE: u64 = 40;
 
@@ -344,6 +364,9 @@ impl State {
             let id = agent.get("id")?.as_str()?.to_owned();
             let mut row = self.rows.swap_remove(&id).unwrap_or_default();
             row.extend(agent.clone());
+            if row.len() > 100 || rows.len() > 1000 {
+                return None; // nobody has that many, and all of it is kept
+            }
             rows.insert(id, row);
         }
         self.rows = rows;
@@ -356,7 +379,8 @@ impl State {
         let is_time = |at: &Option<String>| at.as_ref().is_none_or(|at| clock::is_stamp(at));
         let sound = matches!(s.hourly.len(), 0 | 24)
             && s.agents.iter().all(|a| is_time(&a.ended) && a.steps.iter().all(|(at, _, _)| is_time(at)))
-            && s.limits.iter().all(|p| !p.accounts.is_empty());
+            && s.limits.iter().all(|p| !p.accounts.is_empty())
+            && s.limits.iter().flat_map(|p| &p.accounts).map(|a| 1 + a.windows.len()).sum::<usize>() < 1000;
         sound.then_some(s)
     }
 }
@@ -524,6 +548,10 @@ pub fn add(ssh: &str, name: &str) -> i32 {
         Some(s) => println!("✓ {}", tf!("Connected. Agents: %d", s.agents.len())),
         None if problem == tx("Paseo is not running") => {
             println!("○ {}", tx("Paseo is not running there; its agents will appear once it is"))
+        }
+        // It was let in a moment ago, when it could ask the user something.
+        None if problem == refusal("Permission denied", ssh) => {
+            return failed(tx("SSH asks for something each time, like the passphrase of your key. Add the key to your ssh-agent: ssh-add"));
         }
         None => return failed(&problem),
     }

@@ -38,7 +38,7 @@ pub fn find_programs() {
 
 pub fn send(message: &Value) {
     let mut out = std::io::stdout().lock();
-    if serde_json::to_writer(&mut out, message).is_err() || out.write_all(b"\n").and_then(|()| out.flush()).is_err() {
+    if out.write_all((records::printed(message, false) + "\n").as_bytes()).and_then(|()| out.flush()).is_err() {
         std::process::exit(0); // nobody listens any more
     }
 }

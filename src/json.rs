@@ -37,6 +37,23 @@ fn mended(bytes: &[u8]) -> Option<Vec<u8>> {
     changed.then_some(out)
 }
 
+/// JSON on one line, or for people to read, with nothing in it that a terminal obeys or does not show.
+pub fn printed(value: &impl serde::Serialize, pretty: bool) -> String {
+    let text = if pretty { serde_json::to_string_pretty(value) } else { serde_json::to_string(value) }.unwrap_or_default();
+    if text.is_ascii() && !text.contains('\x7f') {
+        return text;
+    }
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c as u32 {
+            // Controls, and signs that turn the direction of a text.
+            n @ (0x7f..0xa0 | 0x200b..0x2010 | 0x2028..0x202f | 0x2060..0x2070 | 0x61c | 0xfeff) => out.push_str(&format!("\\u{n:04x}")),
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
 /// What Python calls truth: not null, false, 0, "" or empty.
 pub fn is_some(v: &Value) -> bool {
     match v {
@@ -75,6 +92,14 @@ pub fn stamp<'a>(d: &'a Value, key: &str) -> Option<&'a str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_is_printed_steers_no_terminal() {
+        let odd = serde_json::json!({"a": "x\u{9b}31m\u{202e}\u{7f} – ş"});
+        let text = printed(&odd, false);
+        assert_eq!(text, r#"{"a":"x\u009b31m\u202e\u007f – ş"}"#);
+        assert_eq!(parse(text.as_bytes()).unwrap(), odd);
+    }
 
     #[test]
     fn half_an_emoji_does_not_cost_the_record() {

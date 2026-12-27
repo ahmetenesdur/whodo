@@ -217,6 +217,29 @@ fn a_long_request_is_read_to_its_end_first() {
 }
 
 #[test]
+fn tapping_on_to_read_never_allows() {
+    let long: String = (0..60).map(|i| format!("echo {i}\n")).collect();
+    for words in ["read the rest first", "no, deny", "decide later"] {
+        let mut d = Desk::new();
+        d.size = (12, 80); // a phone on its side
+        d.asks(&[&long]);
+        d.letters("a");
+        let shown = d.draw();
+        let (y, line) = shown.lines().enumerate().find(|(_, line)| line.contains(words)).unwrap();
+        let x = line[..line.find(words).unwrap()].chars().count() as i32;
+        for _ in 0..40 {
+            if d.screen.ask.is_some() {
+                d.later();
+            }
+            d.screen.before = None; // the list did not move a moment ago
+            d.keys([Key::Tap(x, y as i32)]);
+            assert!(d.sent().iter().all(|command| !command.contains("allow")), "{words}");
+        }
+        assert!(words != "read the rest first" || d.shows("y yes, allow"));
+    }
+}
+
+#[test]
 fn another_width_begins_a_request_anew() {
     let mut d = Desk::new();
     d.size = (12, 76);
@@ -641,11 +664,11 @@ fn a_phone_of_any_size() {
 #[test]
 fn the_tab_tells_who_waits() {
     let mut d = Desk::new();
-    assert_eq!((d.screen.title().as_str(), d.screen.calls()), ("🐈‍⬛ whodo", None));
+    assert_eq!((d.screen.title("whodo").as_str(), d.screen.calls()), ("🐈‍⬛ whodo", None));
     d.agents[1].group = Group::Needs;
     d.asks(&["rm -r secret"]);
     assert_eq!(d.screen.calls(), Some(("permission", "Agent b needs you.".into()))); // and no command
-    assert!(d.screen.title().contains("1 needs you"));
+    assert!(d.screen.title("whodo").contains("1 needs you"));
 }
 
 #[test]
