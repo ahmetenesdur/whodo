@@ -10,7 +10,7 @@
 <text x="392.0" y="51.5" fill="#5fb760" textLength="75.6">4 working</text>
 <text x="492.8" y="51.5" fill="#e6e6e6" textLength="75.6">2 waiting</text>
 <text x="593.6" y="51.5" fill="#949494" textLength="50.4">3 idle</text>
-<text x="1122.8" y="51.5" fill="#949494" textLength="67.2">17:07:57</text>
+<text x="1122.8" y="51.5" fill="#949494" textLength="67.2">17:14:05</text>
 <text x="30.8" y="87.5" fill="#949494" textLength="25.2">CPU</text>
 <text x="106.4" y="87.5" fill="#5fb760" font-weight="700" textLength="25.2">39%</text>
 <text x="140.0" y="87.5" fill="#5fb760" textLength="33.6">calm</text>
@@ -598,7 +598,7 @@
 <rect x="1173.2" y="389.0" width="8.5" height="1.0" fill="#4e4e4e"/>
 <rect x="1181.6" y="389.0" width="8.5" height="1.0" fill="#4e4e4e"/>
 <text x="719.6" y="411.5" fill="#4e4e4e" textLength="8.4">│</text>
-<text x="744.8" y="411.5" fill="#949494" textLength="42.0">17:06</text>
+<text x="744.8" y="411.5" fill="#949494" textLength="42.0">17:12</text>
 <text x="803.6" y="411.5" fill="#e6e6e6" textLength="151.2">Saving its changes</text>
 <text x="30.8" y="429.5" fill="#c99a3b" font-weight="700" textLength="75.6">◐ WAITING</text>
 <text x="114.8" y="429.5" fill="#949494" textLength="8.4">2</text>
@@ -677,7 +677,7 @@
 <text x="610.4" y="447.5" fill="#5fb760" textLength="16.8">2%</text>
 <text x="652.4" y="447.5" fill="#949494" textLength="50.4">0.5 GB</text>
 <text x="719.6" y="447.5" fill="#4e4e4e" textLength="8.4">│</text>
-<text x="744.8" y="447.5" fill="#949494" textLength="42.0">17:05</text>
+<text x="744.8" y="447.5" fill="#949494" textLength="42.0">17:11</text>
 <text x="803.6" y="447.5" fill="#e6e6e6" textLength="109.2">Editing files</text>
 <text x="30.8" y="465.5" fill="#c99a3b" font-weight="700" textLength="8.4">!</text>
 <text x="47.6" y="465.5" fill="#e6e6e6" textLength="151.2">Invoice PDF export</text>
@@ -804,7 +804,7 @@
 <text x="870.8" y="537.5" fill="#e6e6e6" textLength="50.4">0.3 GB</text>
 <text x="719.6" y="555.5" fill="#4e4e4e" textLength="8.4">│</text>
 <text x="744.8" y="555.5" fill="#949494" textLength="33.6">Cost</text>
-<text x="870.8" y="555.5" fill="#e6e6e6" textLength="142.8">$0.84 today $0.67</text>
+<text x="870.8" y="555.5" fill="#e6e6e6" textLength="151.2">$0.84, today $0.67</text>
 <text x="30.8" y="573.5" fill="#949494" font-weight="700" textLength="84.0">OTHER LOAD</text>
 <rect x="123.2" y="569.0" width="8.5" height="1.0" fill="#4e4e4e"/>
 <rect x="131.6" y="569.0" width="8.5" height="1.0" fill="#4e4e4e"/>
