@@ -640,6 +640,15 @@ fn codex_in_a_terminal() {
     served.collector.sources.clear();
     assert_eq!(served.agent().pid, None);
 
+    // A chat in Tern has a server to itself, which nobody else can ask. The server for all may be started from Tern too.
+    let in_tern = |args: &str| {
+        let mut chat = codex(args, true, &[exec(9)]);
+        chat.facts().variables = vec![(30, "TERN_PANE", "7".into())];
+        chat.look().agents.len()
+    };
+    assert_eq!((in_tern("/x/bin/codex app-server"), in_tern("/x/bin/codex app-server --listen unix://")), (1, 0));
+    assert_eq!(codex("/x/bin/codex app-server", true, &[exec(9)]).look().agents.len(), 0);
+
     // Without a server only the log tells, and a call that started nothing may wait for the user.
     let mut own = codex("codex --no-daemon", true, &[exec(9)]);
     let a = own.agent();

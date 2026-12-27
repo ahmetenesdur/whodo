@@ -119,6 +119,8 @@ struct Started {
     /// By Paseo, or by an agent that Paseo started.
     paseo: Option<String>,
     set: Option<PathBuf>,
+    /// In a pane of the Tern terminal, whose own chats run Codex as a server.
+    tern: bool,
 }
 
 /// An agent as Paseo lists it, or a session without Paseo.
@@ -501,7 +503,8 @@ impl Collector {
             }
             let folder = if *kind == Kind::Claude { "CLAUDE_CONFIG_DIR" } else { "CODEX_HOME" };
             let set = self.world.variable(*pid, folder).map(PathBuf::from).filter(|path| path.is_absolute());
-            self.started.insert(*pid, Started { paseo: self.world.variable(*pid, "PASEO_AGENT_ID"), set });
+            let tern = self.world.variable(*pid, "TERN_PANE").is_some();
+            self.started.insert(*pid, Started { paseo: self.world.variable(*pid, "PASEO_AGENT_ID"), set, tern });
         }
         // Paseo tells about its own.
         let own: Vec<(i32, Kind)> =
@@ -549,7 +552,9 @@ impl Collector {
             let log = path.contains("/rollout-") && path.ends_with(".jsonl");
             let Some(id) = UUID.find(&path).filter(|_| log || path.contains("/thread-writer-locks/")) else { continue };
             holder.insert(id.as_str().into(), pid);
-            if log && !is_server(&procs[&pid].args) {
+            let args = &procs[&pid].args;
+            // A chat in Tern has a server to itself; one that listens is for all.
+            if log && (!is_server(args) || self.started[&pid].tern && !args.contains("--listen")) {
                 alone.entry(pid).or_default().push(path.into());
             }
         }

@@ -92,11 +92,11 @@ your servers.
 With at least 140 columns and 20 lines, the details of the selected agent stand beside the list. With nine free lines below the list, the
 windows appear too.
 
-`p` finds the tab in tmux, Terminal, iTerm2 and [Rex](https://superlogical.com/rex). On a Mac it brings other terminal apps to the front;
-where it cannot, it tells you which terminal the agent is in. macOS asks once whether whodo may control Terminal or iTerm2. Over
-SSH, `p` works inside tmux and Rex.
+`p` finds the tab in tmux, Terminal, iTerm2, [Rex](https://superlogical.com/rex) and [Tern](https://stencil.so/tern). On a Mac it
+brings other terminal apps to the front; where it cannot, it tells you which terminal the agent is in. macOS asks once whether whodo
+may control Terminal or iTerm2. Over SSH, `p` works inside tmux and Rex.
 
-In Rex, the tab tells you when an agent needs you: whodo reports it with the
+In Rex and Tern, the terminal itself tells you when an agent needs you: whodo reports it with the
 [Program Status Protocol](https://www.superlogical.com/rex/docs/build/program-status), which any terminal may support.
 
 ## Your servers

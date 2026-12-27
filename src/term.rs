@@ -212,8 +212,8 @@ impl Term {
         write(&format!("\x1b]2;{title}\x07"))
     }
 
-    /// Tell the terminal whether whodo waits for the user, for its tabs: the Program Status Protocol of Rex, which others
-    /// ignore. https://www.superlogical.com/rex/docs/build/program-status
+    /// Tell the terminal whether whodo waits for the user, for its tabs: the Program Status Protocol of Rex, which Tern knows
+    /// too and others ignore. https://www.superlogical.com/rex/docs/build/program-status
     pub fn set_status(&mut self, calls: Option<(&str, String)>) -> io::Result<()> {
         let status = match calls {
             Some((kind, text)) => {

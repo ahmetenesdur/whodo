@@ -106,6 +106,23 @@ fn go_to_rex(block: &str) -> Option<(bool, String)> {
     Some((false, tx("Rex. To switch to its tab with p, turn on Remote Control in Rex under Settings > General").into()))
 }
 
+/// Show a pane of the Tern terminal; its command only gives a pane the focus. `socket`: where the server of the pane listens.
+fn go_to_tern(pane: &str, socket: Option<String>) -> Option<(bool, String)> {
+    if pane.is_empty() || !pane.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    // Not the program its environment names: that is for the agent to choose.
+    let app = std::path::PathBuf::from("/Applications/Tern.app/Contents/MacOS/tern");
+    let tern = which("tern").or_else(|| Some(app).filter(|p| p.is_file()))?;
+    let mut command = Command::new(tern);
+    // Of several windows the command takes the one with this pane.
+    command.args(["focus", pane]).env("TERN_PANE", pane);
+    if let Some(socket) = socket {
+        command.env("TERN_DAEMON_SOCKET", socket);
+    }
+    run_for(8, &mut command).is_ok_and(|done| done.well).then(|| (true, "Tern".into()))
+}
+
 /// Bring the terminal of a process to the front: did it work, and where the process is, in words.
 pub fn go_to(pid: i32) -> (bool, String) {
     find(pid).unwrap_or_else(|| (false, tx("a terminal that has since closed").into())) // it has just ended
@@ -147,6 +164,16 @@ fn find(pid: i32) -> Option<(bool, String)> {
         }
     }
     for pid in &inside {
+        // A terminal passes on what it was started with, so the pane of another may be there too.
+        if variable(*pid, "TERM_PROGRAM").is_some_and(|name| name == "tern") {
+            let Some(found) = variable(*pid, "TERN_PANE").and_then(|pane| go_to_tern(&pane, variable(*pid, "TERN_PANE_SOCKET"))) else {
+                continue;
+            };
+            if MAC {
+                output("open", &["-a", "Tern"]);
+            }
+            return Some(found);
+        }
         if let Some(found) = variable(*pid, "REX_BLOCK").and_then(|block| go_to_rex(&block)) {
             if found.0 && MAC {
                 output("open", &["-a", "Rex"]);
@@ -201,6 +228,11 @@ mod tests {
     fn rex_gets_only_real_panes() {
         assert!(go_to_rex("block:x; rm").is_none());
         assert!(go_to_rex("--help").is_none());
+    }
+
+    #[test]
+    fn tern_gets_only_numbers() {
+        assert!(["", "--help", "5; rm", "@focused"].iter().all(|pane| go_to_tern(pane, None).is_none()));
     }
 
     #[test]
