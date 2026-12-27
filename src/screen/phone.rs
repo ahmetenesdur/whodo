@@ -107,6 +107,7 @@ impl Screen {
             let closed = self.error == Some(crate::model::Trouble::Closed);
             let text = if closed { tf!("Paseo is off. Data: %s", &s.time) } else { tf!("! No response. Data: %s", &s.time) };
             c.put(0, 2, &text, if closed { Color::Wait } else { Color::Bad });
+            self.zones.push((0, 0, w, Hit::Key(Key::Char('r'))));
         } else if s.off == Off::Broken {
             c.put(0, 2, &format!("! {}", tx("Paseo is not responding")), Color::Bad);
         } else if let Some(folder) = self.folder {
@@ -121,7 +122,7 @@ impl Screen {
                 !m.problem.is_empty() && m.problem != tx("connecting…") || m.look.as_ref().is_some_and(|s| s.off == Off::Broken)
             };
             match view.machines.iter().filter(ill).count() {
-                0 => c.put_right(0, w - 2, &s.time, Color::Dim),
+                0 => c.put_right(0, w - 2, crate::text::first(&s.time, 5), Color::Dim),
                 ill => c.put_right(0, w - 2, &format!("! {}", tf!("problems: %d", ill)), Color::Wait),
             }
         }
@@ -135,7 +136,8 @@ impl Screen {
             // A key moved the selection: it has to be in sight.
             let mine = || lines.iter().enumerate().filter(|(_, line)| line.lit).map(|(i, _)| i as i32);
             if let (Some(first), Some(last)) = (mine().next(), mine().next_back()) {
-                self.top = if self.place == 0 { 0 } else { self.top.max(last - room + 1).min(first) };
+                let is_first = lines.iter().take(first as usize).all(|line| line.hit.is_none());
+                self.top = if is_first { 0 } else { self.top.max(last - room + 1).min(first) };
             }
         }
         self.top = self.top.min(count - room).max(0);
@@ -200,7 +202,7 @@ impl Screen {
             warn(&mut notes, &m.name, &m.problem, Color::Wait);
         }
         if let Some(ended) = self.absent().map(|since| Self::ended(view, since).len()).filter(|ended| *ended > 0) {
-            let parts = vec![bold(2, "o", Color::Head), part(4, tf!("%d finished since you last looked", ended), Color::Plain)];
+            let parts = vec![bold(2, "o", Color::Head), part(4, tf!("%d finished", ended), Color::Plain)];
             notes.push(line(Some(Hit::Key(Key::Char('o'))), parts));
         }
         if !notes.is_empty() && self.query.is_empty() && notes.len() as i32 + 1 + 2 * i32::from(!groups.is_empty()) <= free {
@@ -443,7 +445,12 @@ impl Screen {
         let (text, since) = split_time(&a.doing);
         let (says, color) = match self.kept.sort {
             _ if a.lost => (text.to_owned(), Color::Dim),
-            _ if a.stuck => (if since.is_empty() { tx("may be stuck").to_owned() } else { tf!("may be stuck, %s", since) }, Color::Wait),
+            _ if a.stuck => {
+                let all = if since.is_empty() { tx("may be stuck").to_owned() } else { tf!("may be stuck, %s", since) };
+                // The mark says that it may be stuck already, but not for how long.
+                let fits = since.is_empty() || wide(&a.name) + wide(&all) <= w - 8;
+                (if fits { all } else { since.to_owned() }, Color::Wait)
+            }
             _ if Self::may_need(a) => (tx("may need you").to_owned(), Color::Wait),
             1 if a.found => (percent(a.cpu), Color::Dim),
             2 => (if a.priced { money(a.usd) } else { "–".into() }, Color::Dim),
@@ -506,13 +513,14 @@ impl Screen {
     }
 
     /// News of what was just done, above the bar.
-    fn news(&self, c: &mut Canvas, bottom: i32) {
+    fn news(&mut self, c: &mut Canvas, bottom: i32) {
         if clock::mono() >= self.said_until {
             return;
         }
         let (sign, color) = if self.said_well { ("✓ ", Color::Ok) } else { ("! ", Color::Bad) };
         let lines = wrapped(2, &format!("{sign}{}", self.said), 4, c.grid.w);
         let top = bottom - lines.len() as i32;
+        self.zones.retain(|(line, ..)| !(top..bottom).contains(line));
         for (i, text) in lines.iter().enumerate() {
             c.grid.clear_row(top + i as i32);
             c.put_bold(top + i as i32, 2, text, color);
@@ -626,6 +634,7 @@ impl Screen {
         }
         let back = match self.folder {
             _ if self.help => tx("More").to_owned(),
+            _ if self.from.is_some() => tx("Overview").to_owned(),
             Some(Folder::Group(group)) => label(group).to_owned(),
             Some(Folder::Others) => tx("OTHER LOAD").to_owned(),
             None => tx("MY AGENTS").to_owned(),
@@ -642,7 +651,7 @@ impl Screen {
                 let message = (Key::Char('m'), tx("Message").to_owned());
                 if bar.main.is_none() {
                     bar.main = Some(message);
-                } else if c.grid.w >= 56 {
+                } else if c.grid.w >= 46 {
                     bar.others.push(message);
                 }
             }
@@ -661,11 +670,11 @@ impl Screen {
         let sorted = [tx("name"), tx("load"), tx("cost")][self.kept.sort];
         vec![
             (Key::Char('/'), tx("Search"), "", tx("By name, project or activity")),
-            (Key::Char('s'), tx("Order"), sorted, tx("By name, load or cost")),
-            (Key::Char('i'), tx("All idle agents"), on(self.kept.idle), tx("Older ones are hidden otherwise")),
+            (Key::Char('s'), tx("Sort by"), sorted, tx("By name, load or cost")),
+            (Key::Char('i'), tx("Show all idle agents"), on(self.kept.idle), tx("Older ones are hidden otherwise")),
             (Key::Char('n'), tx("Notifications"), on(self.kept.alerts), tx("On the computer whodo runs on")),
             (Key::Char('l'), tx("Language"), tx("English"), tx("Switch to Turkish / Türkçe")),
-            (Key::Char('?'), tx("Keys and words"), "", tx("What everything means")),
+            (Key::Char('?'), tx("Help"), "", tx("What everything means")),
             (Key::Char('q'), tx("Quit"), "", tx("Your agents keep working")),
         ]
     }
@@ -717,7 +726,7 @@ impl Screen {
             }
             Kind::Message if ask.sure => {
                 buttons.extend([(Some(yes), tx("Send"), Look::Filled), (Some(Key::Esc), tx("Cancel"), Look::Plain)]);
-                (tx("MESSAGE"), Color::Head)
+                (tx("SEND THIS?"), Color::Head)
             }
             Kind::Message => {
                 let empty = ask.text.trim().is_empty();
@@ -741,7 +750,7 @@ impl Screen {
         c.put_bold(y, 2, &shorten(&ask.agent.name, (w - 4) as usize), Color::Plain);
         y += 1;
         if let Some(machine) = &ask.agent.machine {
-            for text in crate::text::broken(&tf!("on %s", machine), (w - 4).max(1) as usize) {
+            for text in crate::text::broken(&crate::text::steady(&tf!("on %s", machine)), (w - 4).max(1) as usize) {
                 c.put_bold(y, 2, &text, color);
                 y += 1;
             }
@@ -786,6 +795,9 @@ impl Screen {
                     for (i, text) in said.iter().enumerate() {
                         c.put(y + 2 + i as i32, 2, text, Color::Plain);
                     }
+                }
+                if end <= y - page.len() as i32 {
+                    ask.read = false; // not a line of it had room
                 }
                 if !ask.read && complete {
                     buttons[0] = (None, tx("Allow"), Look::Off); // not before its end was shown

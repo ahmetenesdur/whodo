@@ -480,6 +480,57 @@ fn reading_on_never_allows() {
 }
 
 #[test]
+fn a_tap_for_another_size_is_no_answer() {
+    let mut d = phone((23, 46), "git push");
+    d.letters("a");
+    d.draw();
+    d.later();
+    let deny = d.draw().lines().position(|l| l.contains("Deny")).unwrap() as i32;
+    d.size = (26, 46); // the keyboard closed, and the buttons moved
+    d.draw();
+    for y in deny - 3..deny + 4 {
+        d.keys([Key::Tap(10, y)]);
+    }
+    assert!(d.sent().is_empty());
+}
+
+#[test]
+fn a_name_never_hides_the_request() {
+    for name in ["🖥".repeat(200), "x".repeat(400)] {
+        let mut d = phone((12, 32), "git push");
+        d.agents[1].machine = Some(name);
+        d.look();
+        d.letters("a");
+        d.later();
+        let seen = d.shows("git push");
+        d.letters("y");
+        assert!(seen || d.sent().is_empty());
+    }
+}
+
+#[test]
+fn every_choice_of_more_is_seen_before_it_is_made() {
+    let mut d = phone((12, 32), "git push");
+    d.letters(",");
+    for _ in 0..8 {
+        d.keys([Key::Down]);
+        assert!(d.shows("▌"));
+    }
+    assert!(d.shows("Quit"));
+}
+
+#[test]
+fn the_overview_leads_to_everybody_and_back() {
+    let mut d = phone((26, 60), "git push");
+    d.letters("/w3\n");
+    d.tap("Overview");
+    d.tap("Agent b");
+    assert!(d.screen.detail.is_some() && d.shows("‹ Overview"));
+    d.keys([Key::Esc]);
+    assert!(d.shows("OVERVIEW"));
+}
+
+#[test]
 fn a_phone_opens_and_closes_its_pages() {
     let mut d = phone((26, 46), "git push");
     d.tap("WORKING");
@@ -503,7 +554,7 @@ fn a_phone_opens_and_closes_its_pages() {
     d.tap("Overview");
     assert!(d.shows("OVERVIEW"));
     d.tap("Agent b"); // from there to the agent
-    assert!(d.screen.detail.is_some() && d.shows("Allow or deny"));
+    assert!(d.screen.detail.is_some() && d.shows("Review"));
     d.keys([Key::Esc]);
     d.tap("More");
     d.tap("Notifications");

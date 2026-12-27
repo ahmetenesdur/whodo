@@ -136,6 +136,8 @@ pub struct Ask {
     /// The width it was shown in: another one breaks the lines elsewhere. And how many lines had room.
     width: i32,
     room: i32,
+    /// The window it was asked in: in another one the buttons are elsewhere.
+    size: (i32, i32),
     /// In how many looks the request was missing.
     missing: u8,
     /// The question is asked: y confirms.
@@ -284,6 +286,8 @@ pub struct Screen {
     choice: Option<usize>,
     show: bool,
     phone: bool,
+    /// The overview that the open details were reached from.
+    from: Option<f64>,
     help: bool,
     /// Start of the time that the open overview covers.
     summary: Option<f64>,
@@ -336,6 +340,7 @@ impl Screen {
             choice: None,
             show: false,
             phone: false,
+            from: None,
             help: false,
             summary: None,
             scroll: 0,
@@ -468,10 +473,16 @@ impl Screen {
         let (name, done) = (&ask.agent.name, outcome == Outcome::Done);
         let text = match ask.kind {
             Kind::Permit if done => (if ask.allow { tx("Allowed: ") } else { tx("Denied: ") }).to_owned() + name,
+            Kind::Permit if self.phone => tf!("Could not answer %s. If it is still asking, try again", name),
             Kind::Permit => tf!("Could not answer %s. If it is still asking, press a to try again", name),
             Kind::Stop if done => tx("Stopped: ").to_owned() + name,
+            Kind::Stop if self.phone => tf!("Could not stop %s. It may still be running", name),
             Kind::Stop => tf!("Could not stop %s. It may still be running. Press x to try again", name),
             Kind::Message if done => tx("Message sent: ").to_owned() + name,
+            Kind::Message if outcome == Outcome::Unknown && self.phone => {
+                tf!("No confirmation, but %s may have received your message", name)
+            }
+            Kind::Message if self.phone => tf!("Message not sent: %s. Your text is kept", name),
             Kind::Message if outcome == Outcome::Unknown => {
                 tf!("No confirmation, but %s may have received your message. Check before you press m to resend", name)
             }
@@ -673,6 +684,9 @@ impl Screen {
             c.put(2, 0, tx("Make it larger or press q"), Color::Plain);
             return;
         }
+        if let Some(ask) = self.ask.as_mut().filter(|ask| ask.size != (h, w)) {
+            (ask.size, ask.at) = ((h, w), clock::mono()); // whatever was pressed before was meant for other places
+        }
         self.phone = w < PHONE;
         if !self.phone {
             (self.folder, self.menu) = (None, false);
@@ -868,7 +882,13 @@ impl Screen {
     /// What stands in the list when there is no agent to show.
     fn nobody(&self, view: &View, shown: &[&Agent]) -> Option<String> {
         if shown.is_empty() && !self.query.is_empty() {
-            return Some(tf!("Nothing matches “%s”. Esc clears the search.", &self.query));
+            let query = &self.query;
+            let phone = self.phone;
+            return Some(if phone {
+                tf!("Nothing matches “%s”.", query)
+            } else {
+                tf!("Nothing matches “%s”. Esc clears the search.", query)
+            });
         }
         let quiet = view.now.agents.is_empty() && view.machines.iter().all(|m| m.problem.is_empty());
         quiet.then(|| tx("No agents yet. Start Claude Code, Codex or omp in any terminal, or an agent in Paseo. They show up here after their first message.").into())

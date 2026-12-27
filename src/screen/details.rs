@@ -21,7 +21,7 @@ impl Screen {
     /// `w` columns wide, on a screen of `h` lines. In the pane, beside the list, a bit shorter.
     pub(super) fn detail_lines(&self, view: &View, row: Row, w: i32, pane: bool, h: i32) -> Vec<Parts> {
         let head = |text: &str, more: &str| [vec![], heading(text, Color::Head, more, w)];
-        let place = if pane { String::new() } else { self.place_of(view, row) };
+        let place = if pane || w < PHONE { String::new() } else { self.place_of(view, row) };
         let place = part(w - 2 - wide(&place), place, Color::Dim);
         let mut lines = self.title_lines(row, w, pane, place);
         let mut steps = vec![];
@@ -75,7 +75,7 @@ impl Screen {
         }
         if !row.jobs().is_empty() {
             let title = if row.agent().is_some() { tx("RUNNING JOBS") } else { tx("PROCESSES") };
-            lines.extend(head(title, tx("time, load, memory")));
+            lines.extend(head(title, if w < 50 { tx("load, memory") } else { tx("time, load, memory") }));
             lines.extend(job_lines(row, w));
         }
         lines.extend(steps);
@@ -214,7 +214,7 @@ fn facts(a: &Agent) -> Vec<(&'static str, String, Color)> {
 fn job_lines(row: Row, w: i32) -> Vec<Parts> {
     let line = |(name, cpu, mem, age): &(String, f64, f64, f64)| {
         let (long, size) = (lasted(*age as i64), gigabytes(*mem));
-        let mut parts = if w >= 46 {
+        let mut parts = if w >= 50 {
             vec![part(2, clip(name, w as usize - 34), Color::Plain), part(w - 18 - wide(&long), long, Color::Dim)]
         } else {
             vec![part(2, clip(name, (w - 24).max(1) as usize), Color::Plain)] // no room for how long

@@ -47,7 +47,7 @@ impl Screen {
         self.welcome = false;
         self.away = self.absent();
         self.kept.last = clock::now();
-        if self.said_until.is_infinite() {
+        if self.said_until.is_infinite() || self.phone {
             self.said_until = 0.0;
         }
         if self.ask.is_some() {
@@ -116,10 +116,17 @@ impl Screen {
             }
             (Key::Enter, _) => {
                 (self.moved, self.scroll) = (true, 0);
-                self.detail = if self.detail.is_some() { None } else { self.with_selected(|row| row.kept()) };
+                self.detail = if self.detail.is_some() {
+                    self.summary = self.from.take();
+                    None
+                } else {
+                    self.with_selected(|row| row.kept())
+                };
             }
             (Key::Esc | Key::Left, _) => {
-                if self.detail.take().is_none() && !self.leave_folder() {
+                if self.detail.take().is_some() {
+                    self.summary = self.from.take();
+                } else if !self.leave_folder() {
                     self.query.clear();
                 }
             }
@@ -146,8 +153,12 @@ impl Screen {
     fn close(&mut self) {
         if self.help {
             self.help = false;
-        } else if self.summary.take().is_none() && self.detail.take().is_none() {
-            self.leave_folder();
+        } else if self.summary.take().is_none() {
+            if self.detail.take().is_some() {
+                self.summary = self.from.take();
+            } else {
+                self.leave_folder();
+            }
         }
         self.scroll = 0;
     }
@@ -240,7 +251,10 @@ impl Screen {
             Hit::Row(id) => {
                 // Select it and open its details.
                 (self.selected, self.moved, self.typing) = (Some(id), true, false);
-                (self.summary, self.detail) = (None, None);
+                (self.from, self.detail) = (self.summary.take(), None);
+                if self.from.is_some() {
+                    self.query.clear(); // it lists everybody
+                }
                 Some(Key::Enter)
             }
             Hit::On(id, key) => {
@@ -252,7 +266,7 @@ impl Screen {
                 Some(Key::Opened)
             }
             Hit::Tab(place) => {
-                (self.help, self.summary, self.detail, self.typing) = (false, None, None, false);
+                (self.help, self.summary, self.from, self.detail, self.typing) = (false, None, None, None, false);
                 (self.menu, self.choice, self.scroll) = (place == 2, None, 0);
                 self.leave_folder();
                 Some(if place == 1 { Key::Char('o') } else { Key::Opened })
@@ -358,6 +372,7 @@ impl Screen {
             missing: 0,
             width: 0,
             room: 1,
+            size: (0, 0),
             sure: kind != Kind::Message,
             at: clock::mono(),
         });
@@ -408,7 +423,7 @@ impl Screen {
             Kind::Permit => {
                 if let Some((step, _)) = step_of(&key) {
                     let page = ask.room.max(1); // a page at most, so that no part is jumped over
-                    ask.top += step.clamp(-page, page);
+                    ask.top = if key == Key::Home { 0 } else { ask.top + step.clamp(-page, page) };
                 } else if settled
                     && (no || yes && ask.read)
                     && let Some(request) = ask.request.clone()
@@ -426,7 +441,7 @@ impl Screen {
                     && let Some((step, _)) = step_of(&key)
                 {
                     let page = ask.room.max(1);
-                    ask.top += step.clamp(-page, page);
+                    ask.top = if key == Key::Home { 0 } else { ask.top + step.clamp(-page, page) };
                 } else if yes && settled {
                     let full = ask.agent.full.clone();
                     let command = if ask.kind == Kind::Stop {

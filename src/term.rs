@@ -218,8 +218,11 @@ impl Term {
         let status = match calls {
             Some((kind, text)) => {
                 let kind = if kind.is_empty() { String::new() } else { format!(":kind={kind}") };
-                let text = crate::text::visible(&text);
-                format!("state=blocked{kind}:app=whodo:msg={}", base64(crate::text::clip(&text, 200).as_bytes()))
+                let mut text = crate::text::clip(&crate::text::visible(&text), 200).into_owned();
+                while text.len() > 1000 {
+                    text.pop(); // signs that take no room take bytes, and a longer report is thrown away
+                }
+                format!("state=blocked{kind}:app=whodo:msg={}", base64(text.as_bytes()))
             }
             None => "state=idle:app=whodo".into(),
         };
