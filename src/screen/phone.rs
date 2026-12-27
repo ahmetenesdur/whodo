@@ -1,0 +1,907 @@
+//! The screens for a phone, after Apple's Human Interface Guidelines: who needs the user comes first, one clear action on
+//! each screen, targets a finger can hit, and everything else one tap away. The keys work as everywhere.
+
+use super::street::{self, Light};
+use super::{Folder, GROUPS, Group, Hit, Key, Kind, Row, Screen, TALL, color_of, header, label, mark, text_lines, whole, wrapped};
+use crate::canvas::{Canvas, Color, Parts, bold, heading, load, part, wide};
+use crate::lang::{ago, gigabytes, money, percent, tx};
+use crate::model::{Agent, Off, View};
+use crate::text::{clip, shorten};
+use crate::words::{alarms, program, split_time};
+use crate::{clock, tf};
+
+/// A line of a page: what a tap on it does, and whether it belongs to the selected row.
+#[derive(Default)]
+pub(super) struct Line {
+    hit: Option<Hit>,
+    parts: Parts,
+    lit: bool,
+}
+
+impl Line {
+    /// Whether no part of it covers another one.
+    #[cfg(test)]
+    pub(super) fn is_clear(&self) -> bool {
+        let mut parts: Vec<_> = self.parts.iter().filter(|p| !p.text.is_empty()).map(|p| (p.x, p.x + wide(&p.text))).collect();
+        parts.sort_unstable();
+        parts.windows(2).all(|two| two[0].1 <= two[1].0)
+    }
+}
+
+fn line(hit: Option<Hit>, parts: Parts) -> Line {
+    Line { hit, parts, lit: false }
+}
+
+/// Text in the middle of `w` columns.
+fn centered(text: &str, w: i32) -> String {
+    let text = clip(text, w.max(1) as usize);
+    let left = (w - wide(&text)).max(0) / 2;
+    format!("{}{text}{}", " ".repeat(left as usize), " ".repeat((w - wide(&text) - left).max(0) as usize))
+}
+
+/// How a button looks. There is one filled one on a screen at most.
+#[derive(Clone, Copy, PartialEq)]
+enum Look {
+    Filled,
+    Plain,
+    /// For what cannot be taken back.
+    Danger,
+    /// It cannot be pressed yet.
+    Off,
+}
+
+/// Three lines high, which is as much as a finger needs.
+fn button(x: i32, w: i32, text: &str, look: Look) -> [Parts; 3] {
+    let across = |sign: &str| sign.repeat((w - 2).max(0) as usize);
+    let color = match look {
+        Look::Filled => {
+            let rim = |sign: &str| vec![part(x, sign.repeat(w.max(0) as usize), Color::Rim)];
+            return [rim("▄"), vec![bold(x, centered(text, w), Color::Button)], rim("▀")];
+        }
+        Look::Plain => Color::Plain,
+        Look::Danger => Color::Bad,
+        Look::Off => Color::Dim,
+    };
+    let inside = centered(text, w - 2);
+    let middle = if look == Look::Off { part(x + 1, inside, color) } else { bold(x + 1, inside, color) };
+    let side = |x| part(x, "│", Color::Line);
+    [
+        vec![part(x, format!("╭{}╮", across("─")), Color::Line)],
+        vec![side(x), middle, side(x + w - 1)],
+        vec![part(x, format!("╰{}╯", across("─")), Color::Line)],
+    ]
+}
+
+/// The bar of a page below another one: back on the left, the one main action on the right.
+struct Bar {
+    back: String,
+    others: Vec<(Key, String)>,
+    main: Option<(Key, String)>,
+}
+
+impl Screen {
+    // ---- the list
+
+    pub(super) fn phone_view(&mut self, c: &mut Canvas, view: &View) {
+        let (h, w) = (c.grid.h, c.grid.w);
+        let start = self.phone_title(c, view);
+        let bottom = if self.typing { h - 4 } else { h - 3 };
+        let lines = match self.folder {
+            Some(folder) => self.folder_lines(view, folder, w),
+            None => self.home_lines(view, w, bottom - start),
+        };
+        let left = self.scrolled(c, lines, start, bottom);
+        if self.typing {
+            return self.search_bar(c, view);
+        }
+        if self.folder.is_some() {
+            return self.bar(c, Bar { back: tx("MY AGENTS").into(), others: vec![], main: None }, left);
+        }
+        self.tabs(c, view, 0, left);
+    }
+
+    /// The first line; returns where the page begins.
+    fn phone_title(&mut self, c: &mut Canvas, view: &View) -> i32 {
+        let (s, w) = (&view.now, c.grid.w);
+        if self.stale() {
+            let closed = self.error == Some(crate::model::Trouble::Closed);
+            let text = if closed { tf!("Paseo is off. Data: %s", &s.time) } else { tf!("! No response. Data: %s", &s.time) };
+            c.put(0, 2, &text, if closed { Color::Wait } else { Color::Bad });
+            self.zones.push((0, 0, w, Hit::Key(Key::Char('r'))));
+        } else if s.off == Off::Broken {
+            c.put(0, 2, &format!("! {}", tx("Paseo is not responding")), Color::Bad);
+        } else if let Some(folder) = self.folder {
+            let (title, color) = match folder {
+                Folder::Group(group) => (format!("{} {}", mark(group), label(group)), color_of(group)),
+                Folder::Others => (tx("OTHER LOAD").to_owned(), Color::Dim),
+            };
+            c.parts(0, &heading(&title, color, &self.rows_here(view).len().to_string(), w));
+        } else {
+            c.put_bold(0, 2, tx("MY AGENTS"), Color::Head);
+            let ill = |m: &&crate::model::MachineLook| {
+                !m.problem.is_empty() && m.problem != tx("connecting…") || m.look.as_ref().is_some_and(|s| s.off == Off::Broken)
+            };
+            match view.machines.iter().filter(ill).count() {
+                0 => c.put_right(0, w - 2, crate::text::first(&s.time, 5), Color::Dim),
+                ill => c.put_right(0, w - 2, &format!("! {}", tf!("problems: %d", ill)), Color::Wait),
+            }
+        }
+        if c.grid.h >= 18 { 2 } else { 1 }
+    }
+
+    /// Draw what fits of a page between two lines; returns how many lines follow.
+    fn scrolled(&mut self, c: &mut Canvas, lines: Vec<Line>, start: i32, bottom: i32) -> i32 {
+        let (room, count) = ((bottom - start).max(1), lines.len() as i32);
+        if std::mem::take(&mut self.show) {
+            // A key moved the selection: it has to be in sight.
+            let mine = || lines.iter().enumerate().filter(|(_, line)| line.lit).map(|(i, _)| i as i32);
+            if let (Some(first), Some(last)) = (mine().next(), mine().next_back()) {
+                let is_first = lines.iter().take(first as usize).all(|line| line.hit.is_none());
+                self.top = if is_first { 0 } else { self.top.max(last - room + 1).min(first) };
+            }
+        }
+        self.top = self.top.min(count - room).max(0);
+        for (y, line) in (start..).zip(lines.into_iter().skip(self.top as usize).take(room as usize)) {
+            if line.lit {
+                c.put(y, 0, "▌", Color::Head);
+            }
+            c.parts(y, &line.parts);
+            if let Some(hit) = line.hit {
+                self.zones.push((y, 0, c.grid.w, hit));
+            }
+        }
+        (count - room - self.top).max(0)
+    }
+
+    /// Everything the first page shows: as much as fits, what matters least left out or folded.
+    pub(super) fn home_lines(&self, view: &View, w: i32, room: i32) -> Vec<Line> {
+        let shown = self.agents(view);
+        let mut lines: Vec<Line> = vec![];
+        let warn = |lines: &mut Vec<Line>, what: &str, text: &str, color| {
+            let text = wrapped(4, &format!("{what}: {text}"), 2, w);
+            lines.extend(text.into_iter().enumerate().map(|(i, text)| {
+                line(Some(Hit::Key(Key::Char('o'))), vec![bold(2, if i == 0 { "!" } else { "" }, color), part(4, text, color)])
+            }));
+        };
+        for note in alarms(view).iter().filter(|note| note.urgent).take(1) {
+            warn(&mut lines, &note.what, &note.text, Color::Bad);
+            lines.push(Line::default());
+        }
+        if !self.query.is_empty() {
+            let clear = tx("clear");
+            let parts = vec![
+                part(2, tx("Search: %s▏").replace("%s▏", clip(&self.query, (w - 16 - wide(clear)).max(4) as usize).as_ref()), Color::Head),
+                bold(w - 2 - wide(clear), clear, Color::Head),
+            ];
+            lines.extend([line(Some(Hit::Key(Key::Esc)), parts), Line::default()]);
+        }
+        let above = lines.len() as i32;
+        let groups: Vec<(Group, Vec<&Agent>, Parts)> = GROUPS
+            .into_iter()
+            .filter(|group| *group != Group::Needs)
+            .filter_map(|group| {
+                let title = self.group_heading(view, group, &shown, w - 2)?;
+                Some((group, shown.iter().copied().filter(|a| a.group == group).collect(), title))
+            })
+            .collect();
+        let folded = 3 * groups.len() as i32;
+        let mut front = self.front(view, &shown, w, true);
+        // The window goes before the groups do; only the idle ones may slip below the edge for it.
+        let kept = 3 * groups.iter().filter(|(group, ..)| *group != Group::Idle).count() as i32;
+        if above + front.len() as i32 + kept > room + 1 {
+            front = self.front(view, &shown, w, false);
+        }
+        lines.extend(front);
+
+        let mut free = room - lines.len() as i32 - folded;
+        let mut notes: Vec<Line> = vec![];
+        for note in alarms(view).iter().filter(|note| !note.urgent).take(2) {
+            warn(&mut notes, &note.what, &note.text, Color::Wait);
+        }
+        for m in view.machines.iter().filter(|m| !m.problem.is_empty() && m.problem != tx("connecting…")).take(2) {
+            warn(&mut notes, &m.name, &m.problem, Color::Wait);
+        }
+        if let Some(ended) = self.absent().map(|since| Self::ended(view, since).len()).filter(|ended| *ended > 0) {
+            let parts = vec![bold(2, "o", Color::Head), part(4, tf!("%d finished", ended), Color::Plain)];
+            notes.push(line(Some(Hit::Key(Key::Char('o'))), parts));
+        }
+        if !notes.is_empty() && self.query.is_empty() && notes.len() as i32 + 1 + 2 * i32::from(!groups.is_empty()) <= free {
+            free -= notes.len() as i32 + 1;
+            lines.append(&mut notes);
+            lines.push(Line::default());
+        }
+        if !self.query.is_empty() {
+            free = i32::MAX; // what was searched for is shown whole
+        }
+        for (group, agents, mut title) in groups {
+            title.push(bold(w - 3, "›", Color::Head));
+            let open = Hit::Folder(Folder::Group(group));
+            lines.push(line(Some(open.clone()), title));
+            let extra = agents.len() as i32 - 1;
+            let (whole, some) = (extra <= free, (free >= 3).then_some(free));
+            let mine = |a: &Agent| self.moved && self.selected.as_ref() == Some(&a.id);
+            let hit = |a: &Agent| if agents.len() == 1 { Hit::Row(a.id.clone()) } else { open.clone() };
+            if whole || some.is_some() {
+                let count = if whole { agents.len() } else { some.unwrap_or(0) as usize };
+                // The selected one is among those shown.
+                let at = agents.iter().position(|a| mine(a)).unwrap_or(0);
+                let from = (at + 1).saturating_sub(count);
+                for a in agents.iter().skip(from).take(count) {
+                    lines.push(Line { hit: Some(hit(a)), parts: self.brief(a, w), lit: mine(a) });
+                }
+                if whole {
+                    free -= extra.max(0);
+                } else {
+                    lines.push(line(Some(open), vec![part(4, tf!("and %d more", agents.len() - count), Color::Dim)]));
+                    free = 0;
+                }
+            } else {
+                let held = agents.iter().find(|a| mine(a));
+                let parts = held.map_or_else(|| self.folded(group, &agents, w), |a| self.brief(a, w));
+                lines.push(Line { hit: Some(open), parts, lit: held.is_some() });
+            }
+            lines.push(Line::default());
+        }
+        lines.extend(self.computer_lines(view, w, free));
+        while lines.last().is_some_and(|line| line.parts.is_empty()) {
+            lines.pop();
+        }
+        lines
+    }
+
+    /// What else the computer does, and how it is: only where there is room.
+    fn computer_lines(&self, view: &View, w: i32, mut free: i32) -> Vec<Line> {
+        let mut lines = vec![];
+        let others = &view.now.others;
+        if !self.query.is_empty() {
+            return lines;
+        }
+        let mine = |id: &str| self.moved && self.selected.as_deref() == Some(id);
+        let held = others.iter().any(|o| mine(&o.id));
+        if !others.is_empty() && (held || others.len() as i32 + 2 <= free) {
+            let mut title = heading(tx("OTHER LOAD"), Color::Dim, "", w - 2);
+            title.push(bold(w - 3, "›", Color::Head));
+            let open = Some(Hit::Folder(Folder::Others));
+            lines.push(line(open.clone(), title));
+            for o in others {
+                let mut parts = vec![part(4, clip(&(o.name.clone() + &o.at_machine()), (w - 11).max(1) as usize), Color::Plain)];
+                parts.extend(load(w - 17, o.cpu, &[], 25.0));
+                lines.push(Line { hit: open.clone(), parts, lit: mine(&o.id) });
+            }
+            lines.push(Line::default());
+            free -= others.len() as i32 + 2;
+        }
+        let open = || Some(Hit::Key(Key::Char('o')));
+        if view.machines.is_empty() && free >= 1 {
+            lines.push(line(open(), header::figures(&view.now, 2, w)));
+        } else if !view.machines.is_empty() && view.machines.len() as i32 <= free {
+            for m in &view.machines {
+                let mut parts = vec![part(2, shorten(&m.name, 14), Color::Dim)];
+                match &m.look {
+                    Some(s) if m.problem.is_empty() => parts.extend(header::figures(s, 18, w)),
+                    _ => parts.push(part(18, "–", Color::Dim)),
+                }
+                lines.push(line(open(), parts));
+            }
+        }
+        lines
+    }
+
+    /// The window: lit, with the cat, and beside it who needs the user; or dark. `tall`: there is room for it.
+    fn front(&self, view: &View, shown: &[&Agent], w: i32, tall: bool) -> Vec<Line> {
+        let needs: Vec<&Agent> = shown.iter().copied().filter(|a| a.group == Group::Needs).collect();
+        let first = needs.first().copied().or_else(|| shown.iter().copied().find(|a| Self::may_need(a)));
+        let Some(a) = first else {
+            return if self.query.is_empty() || shown.is_empty() { self.quiet(view, shown, w, tall) } else { vec![] };
+        };
+        let certain = a.group == Group::Needs;
+        let row = Hit::Row(a.id.clone());
+        let mine = self.moved && self.selected.as_ref() == Some(&a.id);
+        let color = if a.lost {
+            Color::Dim // it is only what the agent did last
+        } else if certain {
+            Color::Bad
+        } else {
+            Color::Wait
+        };
+        let (doing, since) = split_time(&a.doing);
+        let since = if since.is_empty() { ago(a.quiet) } else { since.to_owned() };
+        let title = if certain { tx("▲ NEEDS YOU") } else { tx("? MAY NEED YOU") };
+        let count = if needs.len() > 1 { needs.len().to_string() } else { String::new() };
+        let kind = program(&a.tool);
+        let from = a.project.clone() + &a.at_machine() + &if kind.is_empty() { kind } else { format!(" · {kind}") };
+        let mut lines: Vec<Line> = vec![];
+        if tall {
+            let x = 4 + street::WIDTH;
+            let room = (w - x - 2).max(8);
+            let mut side = vec![vec![bold(x, title, color), part(x + 1 + wide(title), count, Color::Dim)]];
+            side.extend(crate::text::wrap(&a.name, room as usize, Some(2)).into_iter().map(|text| vec![bold(x, text, Color::Plain)]));
+            // Which program it is comes last, whole or not at all.
+            let from = if wide(&from) > room { a.project.clone() + &a.at_machine() } else { from };
+            side.push(vec![part(x, clip(&from, room as usize), Color::Dim)]);
+            side.push(vec![part(x, clip(doing, room as usize), color)]);
+            side.push(vec![part(x, since, Color::Dim)]);
+            let light = if certain && !a.lost { Light::On } else { Light::Off };
+            for (window, beside) in street::window(2, light).into_iter().zip(side.into_iter().chain(std::iter::repeat(vec![]))) {
+                lines.push(Line { hit: Some(row.clone()), parts: window.into_iter().chain(beside).collect(), lit: mine });
+            }
+        } else {
+            lines.push(Line { hit: Some(row.clone()), parts: heading(title, color, &count, w), lit: mine });
+            let place = clip(a.machine.as_deref().unwrap_or(&a.project), (w / 3) as usize).into_owned();
+            let name = shorten(&a.name, (w - 6 - wide(&place)).max(1) as usize).into_owned();
+            let parts = vec![bold(2, name, Color::Plain), part(w - 2 - wide(&place), place, Color::Dim)];
+            lines.push(Line { hit: Some(row.clone()), parts, lit: mine });
+        }
+        if tall {
+            lines.push(Line::default());
+        }
+        if a.question.is_empty() {
+            let said = if a.note.is_empty() { doing } else { &a.note };
+            lines.extend(
+                text_lines(2, wrapped(2, said, if tall { 3 } else { 1 }, w), Color::Dim).map(|parts| line(Some(row.clone()), parts)),
+            );
+        } else {
+            if tall {
+                let tool = a.requests.first().map_or("", |r| r.tool.as_str());
+                lines.push(line(Some(row.clone()), heading(tx("ASKS FOR"), Color::Head, tool, w)));
+            }
+            let text = wrapped(2, &a.question, 3, w);
+            lines.extend(text.into_iter().map(|text| line(Some(row.clone()), vec![bold(2, text, Color::Plain)])));
+        }
+        match self.main_action(a) {
+            Some((key, text)) => {
+                let hit = Hit::On(a.id.clone(), key);
+                lines.extend(button(2, w - 4, &text, Look::Filled).map(|parts| line(Some(hit.clone()), parts)));
+            }
+            None if a.lost => lines.push(line(None, vec![part(2, tx("No connection to its machine"), Color::Wait)])),
+            None if a.alone => lines.push(line(None, vec![part(2, tx("Answer in its terminal"), Color::Dim)])),
+            None => lines.push(line(None, vec![part(2, tx("Answer in Paseo"), Color::Dim)])),
+        }
+        lines.push(Line::default());
+        // Whoever else waits: two lines and a gap for each.
+        for other in needs.iter().skip(1) {
+            let hit = Some(Hit::Row(other.id.clone()));
+            let lit = self.moved && self.selected.as_ref() == Some(&other.id);
+            let place = clip(other.machine.as_deref().unwrap_or(&other.project), (w / 3) as usize).into_owned();
+            let name = shorten(&other.name, (w - 8 - wide(&place)).max(1) as usize).into_owned();
+            let says = if other.question.is_empty() { &other.doing } else { &other.question };
+            let color = if other.lost { Color::Dim } else { Color::Bad };
+            let title =
+                vec![bold(2, mark(Group::Needs), color), bold(4, name, Color::Plain), part(w - 2 - wide(&place), place, Color::Dim)];
+            lines.push(Line { hit: hit.clone(), parts: title, lit });
+            lines.push(Line { hit: hit.clone(), parts: vec![part(4, clip(says, (w - 6).max(1) as usize), color)], lit });
+            lines.push(line(hit, vec![]));
+        }
+        lines
+    }
+
+    /// Nobody needs the user, as far as is known.
+    fn quiet(&self, view: &View, shown: &[&Agent], w: i32, tall: bool) -> Vec<Line> {
+        if let Some(text) = self.nobody(view, shown) {
+            let mut lines: Vec<Line> = vec![];
+            if tall && self.query.is_empty() {
+                lines.extend(street::window(2, Light::Eyes).map(|parts| line(None, parts)));
+                lines.push(Line::default());
+            }
+            lines.extend(text_lines(2, wrapped(2, &text, 6, w), Color::Plain).map(|parts| line(None, parts)));
+            lines.push(Line::default());
+            return lines;
+        }
+        let sure = self.is_sure(view, shown);
+        let odd = shown.iter().find(|a| a.stuck || a.failing);
+        let x = if tall { 4 + street::WIDTH } else { 2 };
+        let room = (w - x - 2).max(8) as usize;
+        let mut side: Vec<Parts> = if tall { vec![vec![]] } else { vec![] };
+        let mut hit = None;
+        if let Some(a) = odd {
+            let text = tf!("All dark, but have a look at %s.", shorten(&a.name, 2 * room - 34.min(room)).as_ref());
+            side.extend(crate::text::wrap(&text, room, Some(4)).into_iter().map(|text| vec![bold(x, text, Color::Wait)]));
+            hit = Some(Hit::Row(a.id.clone()));
+        } else if sure {
+            for text in tx("All dark. Nobody needs you.").split_inclusive(". ") {
+                side.extend(crate::text::wrap(text, room, Some(2)).into_iter().map(|text| vec![bold(x, text, Color::Plain)]));
+            }
+            if tall {
+                let count = |group| shown.iter().filter(|a| a.group == group).count();
+                let (working, waiting) = (count(Group::Working), count(Group::Waiting));
+                let counts = [(working, tf!("%d working", working)), (waiting, tf!("%d waiting", waiting))];
+                let counts: Vec<String> = counts.into_iter().filter(|(count, _)| *count > 0).map(|(_, text)| text).collect();
+                side.extend([vec![], vec![part(x, clip(&counts.join(", "), room), Color::Dim)]]);
+            }
+        } else {
+            side.extend(
+                crate::text::wrap(tx("Not everything is known right now."), room, Some(3))
+                    .into_iter()
+                    .map(|text| vec![part(x, text, Color::Wait)]),
+            );
+        }
+        if !tall {
+            return side.into_iter().map(|parts| line(hit.clone(), parts)).chain([Line::default()]).collect();
+        }
+        let light = if sure && odd.is_none() { Light::Eyes } else { Light::Off };
+        let beside = side.into_iter().chain(std::iter::repeat(vec![]));
+        let lines = street::window(2, light).into_iter().zip(beside);
+        lines.map(|(window, beside)| line(hit.clone(), window.into_iter().chain(beside).collect())).chain([Line::default()]).collect()
+    }
+
+    /// A group in one line: whoever deserves a look, else the names.
+    fn folded(&self, group: Group, agents: &[&Agent], w: i32) -> Parts {
+        if let Some(a) = agents.iter().find(|a| self.sign(a).is_some()) {
+            return self.brief(a, w);
+        }
+        if let [a] = agents {
+            return self.brief(a, w);
+        }
+        let new = agents.iter().filter(|a| a.new).count();
+        if let (Group::Idle, Some(a), true) = (group, agents.first(), new > 0) {
+            let when = ago(a.quiet);
+            let text = clip(&tf!("%d done, not viewed", new), (w - 8 - wide(&when)).max(1) as usize).into_owned();
+            return vec![part(4, text, Color::Plain), part(w - 2 - wide(&when), when, Color::Dim)];
+        }
+        let names: Vec<&str> = agents.iter().map(|a| a.name.as_str()).collect();
+        vec![part(4, clip(&names.join(", "), (w - 6).max(1) as usize), if group == Group::Idle { Color::Dim } else { Color::Plain })]
+    }
+
+    /// Someone who can wait: the name, and in a word or two what it does.
+    fn brief(&self, a: &Agent, w: i32) -> Parts {
+        let (text, since) = split_time(&a.doing);
+        let (says, color) = match self.kept.sort {
+            _ if a.lost => (text.to_owned(), Color::Dim),
+            _ if a.stuck => {
+                let all = if since.is_empty() { tx("may be stuck").to_owned() } else { tf!("may be stuck, %s", since) };
+                // The mark says that it may be stuck already, but not for how long.
+                let fits = since.is_empty() || wide(&a.name) + wide(&all) <= w - 8;
+                (if fits { all } else { since.to_owned() }, Color::Wait)
+            }
+            _ if Self::may_need(a) => (tx("may need you").to_owned(), Color::Wait),
+            1 if a.found => (percent(a.cpu), Color::Dim),
+            2 => (if a.priced { money(a.usd) } else { "–".into() }, Color::Dim),
+            _ if a.group == Group::Idle && !since.is_empty() => (since.to_owned(), Color::Dim),
+            // The group says already that it waits.
+            _ => (
+                text.strip_prefix(tx("Waiting for ")).map_or(text, |rest| rest.strip_prefix("its ").unwrap_or(rest)).to_owned(),
+                Color::Dim,
+            ),
+        };
+        // The name gets what it needs, but leaves some words for the state.
+        let room = w - 8;
+        let name_w = wide(&a.name).min((room - wide(&says)).max(room * 11 / 20));
+        let name = shorten(&a.name, name_w.max(1) as usize);
+        let says = clip(&says, (room - wide(&name)).max(1) as usize).into_owned();
+        let name = if a.group == Group::Idle { part(4, name, Color::Dim) } else { part(4, name, Color::Plain) };
+        let mut parts = vec![name, part(w - 2 - wide(&says), says, color)];
+        parts.extend(self.sign(a).map(|(sign, color)| bold(2, sign, color)));
+        parts
+    }
+
+    /// The rows of an opened group, three lines each.
+    fn folder_lines(&self, view: &View, folder: Folder, w: i32) -> Vec<Line> {
+        let mut lines = vec![];
+        for row in self.rows_here(view) {
+            let hit = Some(Hit::Row(row.id().to_owned()));
+            let lit = self.moved && self.selected.as_deref() == Some(row.id());
+            let (place, says, color) = match row {
+                Row::Agent(a) => {
+                    let kind = program(&a.tool);
+                    let place = a.machine.clone().unwrap_or_else(|| a.project.clone());
+                    let says = [split_time(&a.doing).0, split_time(&a.doing).1, &kind].map(str::to_owned);
+                    let says = says.into_iter().filter(|text| !text.is_empty()).collect::<Vec<_>>().join(" · ");
+                    (place, says, if a.stuck || Self::may_need(a) { Color::Wait } else { Color::Dim })
+                }
+                Row::Other(o) => (percent(o.cpu), gigabytes(o.mem) + &o.at_machine(), Color::Dim),
+            };
+            let place = clip(&place, (w / 3) as usize).into_owned();
+            let name = shorten(row.name(), (w - 8 - wide(&place)).max(1) as usize).into_owned();
+            let mut title = vec![bold(4, name, Color::Plain), part(w - 2 - wide(&place), place, Color::Dim)];
+            title.extend(row.agent().and_then(|a| self.sign(a)).map(|(sign, color)| bold(2, sign, color)));
+            lines.push(Line { hit: hit.clone(), parts: title, lit });
+            lines.push(Line { hit: hit.clone(), parts: vec![part(4, clip(&says, (w - 6).max(1) as usize), color)], lit });
+            lines.push(line(hit, vec![]));
+        }
+        if lines.is_empty() {
+            lines.push(line(None, vec![part(2, tx("Nobody is here now."), Color::Dim)]));
+        }
+        if folder == Folder::Group(Group::Idle) {
+            let text = if self.kept.idle { tx("Hide older ones") } else { tx("Show all idle agents") };
+            lines.extend(button(2, w - 4, text, Look::Plain).map(|parts| line(Some(Hit::Key(Key::Char(first_of(tx("i"))))), parts)));
+        }
+        lines
+    }
+
+    // ---- what stands at the bottom
+
+    /// What a tap on an agent's one button does, and its words.
+    fn main_action(&self, a: &Agent) -> Option<(Key, String)> {
+        let (key, text) = self.agent_keys(Some(a)).into_iter().find(|(key, _)| matches!(*key, "a" | "p"))?;
+        let text = if key == "a" { tx("Allow or deny").to_owned() } else { capital(&text) };
+        Some((Key::Char(first_of(key)), text))
+    }
+
+    /// News of what was just done, above the bar.
+    fn news(&mut self, c: &mut Canvas, bottom: i32) {
+        if clock::mono() >= self.said_until {
+            return;
+        }
+        let (sign, color) = if self.said_well { ("✓ ", Color::Ok) } else { ("! ", Color::Bad) };
+        let lines = wrapped(2, &format!("{sign}{}", self.said), 4, c.grid.w);
+        let top = bottom - lines.len() as i32;
+        self.zones.retain(|(line, ..)| !(top..bottom).contains(line));
+        for (i, text) in lines.iter().enumerate() {
+            c.grid.clear_row(top + i as i32);
+            c.put_bold(top + i as i32, 2, text, color);
+            self.zones.push((top + i as i32, 0, c.grid.w, Hit::Key(Key::Opened))); // a tap takes it away
+        }
+    }
+
+    fn rule(c: &mut Canvas, y: i32, left: i32) {
+        let w = c.grid.w;
+        c.put(y, 2, &"─".repeat((w - 4).max(0) as usize), Color::Line);
+        if left > 0 {
+            let text = format!(" {} ", super::below(left));
+            c.put_right(y, w - 4, &text, Color::Dim);
+        }
+    }
+
+    /// The three places of the program. `active`: where the user is; `left`: lines that follow.
+    pub(super) fn tabs(&mut self, c: &mut Canvas, view: &View, active: usize, left: i32) {
+        let (h, w) = (c.grid.h, c.grid.w);
+        let y = h - 3;
+        self.news(c, y);
+        self.zones.retain(|(line, ..)| *line < y);
+        Self::rule(c, y, left);
+        let third = (w - 4) / 3;
+        let news = !alarms(view).is_empty()
+            || view.machines.iter().any(|m| !m.problem.is_empty() && m.problem != tx("connecting…"))
+            || self.absent().is_some_and(|since| !Self::ended(view, since).is_empty());
+        for (i, text) in [tx("Agents"), tx("Overview"), tx("More")].into_iter().enumerate() {
+            let x = 2 + i as i32 * third;
+            let at = x + (third - wide(text)).max(0) / 2;
+            if i == active {
+                c.put(y, x, &"━".repeat(third as usize), Color::Rim);
+                c.put_bold(y + 1, at, text, Color::Head);
+            } else {
+                c.put(y + 1, at, text, Color::Plain);
+                let zone = |line| (line, x, x + third, Hit::Tab(i));
+                self.zones.extend([zone(y), zone(y + 1), zone(y + 2)]);
+            }
+            if i == 1 && news && active != 1 {
+                c.put_bold(y + 1, at + wide(text) + 1, "!", Color::Wait);
+            }
+        }
+    }
+
+    fn bar(&mut self, c: &mut Canvas, bar: Bar, left: i32) {
+        let (h, w) = (c.grid.h, c.grid.w);
+        let y = h - 3;
+        self.news(c, y - 1);
+        self.zones.retain(|(line, ..)| *line < y - 1);
+        for line in y - 1..h {
+            c.grid.clear_row(line);
+        }
+        Self::rule(c, y - 1, left);
+        let mut end = w - 2;
+        let others: i32 = bar.others.iter().map(|(_, text)| wide(text) + 4).sum();
+        if let Some((key, text)) = bar.main {
+            // Where the words do not fit beside the others, there are shorter ones.
+            let long = wide(&text) + 4 + others + 10 <= w - 4;
+            let text = if long || key != Key::Char('a') { text } else { tx("Review").into() };
+            let width = (wide(&text) + 4).max(12).min(w - 14 - others);
+            for (i, parts) in button(end - width, width, &text, Look::Filled).iter().enumerate() {
+                c.parts(y + i as i32, parts);
+                self.zones.push((y + i as i32, end - width - 1, w, Hit::Key(key.clone())));
+            }
+            end -= width + 1;
+        }
+        for (key, text) in bar.others.into_iter().rev() {
+            let width = wide(&text) + 4;
+            c.put(y + 1, end - width + 2, &text, if key == Key::Char('x') { Color::Bad } else { Color::Plain });
+            self.zones.extend((y..h).map(|line| (line, end - width, end, Hit::Key(key.clone()))));
+            end -= width;
+        }
+        let room = end - 5;
+        let back = if wide(&bar.back) <= room { bar.back } else { capital(tx("back")) };
+        c.put_bold(y + 1, 2, "‹", Color::Head);
+        c.put(y + 1, 4, &clip(&back, room.max(1) as usize), Color::Head);
+        self.zones.extend((y..h).map(|line| (line, 0, end - 1, Hit::Key(Key::Esc))));
+    }
+
+    fn search_bar(&mut self, c: &mut Canvas, view: &View) {
+        let shown = self.agents(view).len();
+        let y = c.grid.h - 4;
+        let main = Some((Key::Enter, tx("Done").to_owned()));
+        self.bar(c, Bar { back: tx("Cancel").into(), others: vec![], main }, 0);
+        c.grid.clear_row(y);
+        let count = tf!("%d found", shown);
+        c.put_right(y, c.grid.w - 2, &count, Color::Dim);
+        let room = (c.grid.w - 6 - wide(&count)).max(4) as usize;
+        let text = tf!("Search: %s▏", &self.query);
+        // The end of what is typed stays in sight.
+        let skip = text.chars().count().saturating_sub(room);
+        c.put_bold(y, 2, &text.chars().skip(skip).collect::<String>(), Color::Head);
+    }
+
+    /// A page of text: details, the overview or the help. `links`: lines that lead to an agent.
+    pub(super) fn phone_page(&mut self, c: &mut Canvas, view: Option<&View>, lines: Vec<Parts>, links: &[(usize, String)]) {
+        let (h, open) = (c.grid.h, self.detail.clone().filter(|_| !self.help && self.summary.is_none()));
+        let tabs = self.summary.is_some() && !self.help;
+        let bottom = if tabs { h - 3 } else { h - 4 };
+        let (room, count) = (bottom.max(1), lines.len() as i32);
+        self.scroll = self.scroll.min(count - room).max(0);
+        for (i, parts) in lines.iter().enumerate().skip(self.scroll as usize).take(room as usize) {
+            let y = i as i32 - self.scroll;
+            c.parts(y, parts);
+            if let Some((_, id)) = links.iter().find(|(line, _)| *line == i) {
+                self.zones.push((y, 0, c.grid.w, Hit::Row(id.clone())));
+            }
+        }
+        let left = (count - room - self.scroll).max(0);
+        if let (true, Some(view)) = (tabs, view) {
+            return self.tabs(c, view, 1, left);
+        }
+        let back = match self.folder {
+            _ if self.help => tx("More").to_owned(),
+            _ if self.from.is_some() => tx("Overview").to_owned(),
+            Some(Folder::Group(group)) => label(group).to_owned(),
+            Some(Folder::Others) => tx("OTHER LOAD").to_owned(),
+            None => tx("MY AGENTS").to_owned(),
+        };
+        let mut bar = Bar { back, others: vec![], main: None };
+        if let Some(a) = open.as_ref().and_then(|open| open.row().agent()) {
+            let keys = self.agent_keys(Some(a));
+            let has = |key: &str| keys.iter().any(|(known, _)| *known == key);
+            bar.main = self.main_action(a);
+            // Where there is little room, a message matters more than to stop one that waits.
+            let short = matches!(bar.main, None | Some((Key::Char('a'), _)));
+            if has("x") && (bar.main.is_none() || short && c.grid.w >= 46 || c.grid.w >= 60) {
+                bar.others.push((Key::Char('x'), tx("Stop").into()));
+            }
+            if has("m") {
+                let message = (Key::Char('m'), tx("Message").to_owned());
+                if bar.main.is_none() {
+                    bar.main = Some(message);
+                } else {
+                    bar.others.push(message);
+                }
+            }
+            if bar.main.is_none() {
+                bar.main = Self::visit_key(Some(a)).map(|(_, text)| (Key::Char('p'), capital(&text)));
+            }
+        }
+        self.bar(c, bar, left);
+    }
+
+    // ---- More
+
+    /// (key, name, how it is now, what it does)
+    pub(super) fn choices(&self) -> Vec<(Key, &'static str, &'static str, &'static str)> {
+        let on = |yes: bool| if yes { tx("on") } else { tx("off") };
+        let sorted = [tx("name"), tx("load"), tx("cost")][self.kept.sort];
+        vec![
+            (Key::Char('/'), tx("Search"), "", tx("By name, project or activity")),
+            (Key::Char('s'), tx("Sort by"), sorted, tx("By name, load or cost")),
+            (Key::Char('i'), tx("Show all idle agents"), on(self.kept.idle), tx("Older ones are hidden otherwise")),
+            (Key::Char('n'), tx("Notifications"), on(self.kept.alerts), tx("On the computer whodo runs on")),
+            (Key::Char('l'), tx("Language"), tx("English"), tx("Switch to Turkish / Türkçe")),
+            (Key::Char('?'), tx("Help"), "", tx("What everything means")),
+            (Key::Char('q'), tx("Quit"), "", tx("Your agents keep working")),
+        ]
+    }
+
+    pub(super) fn more_view(&mut self, c: &mut Canvas, view: &View) {
+        let (h, w) = (c.grid.h, c.grid.w);
+        c.put_bold(0, 2, tx("MORE"), Color::Head);
+        let mut lines = vec![];
+        for (i, (_, name, now, about)) in self.choices().into_iter().enumerate() {
+            let (hit, lit) = (Some(Hit::Choice(i)), self.choice == Some(i));
+            let title = vec![bold(4, name, Color::Plain), part(w - 2 - wide(now), now, Color::Head)];
+            lines.push(Line { hit: hit.clone(), parts: title, lit });
+            lines.push(Line { hit: hit.clone(), parts: vec![part(4, clip(about, (w - 6).max(1) as usize), Color::Dim)], lit });
+            lines.push(line(hit, vec![]));
+        }
+        lines.pop();
+        let kept = std::mem::replace(&mut self.top, self.scroll);
+        let left = self.scrolled(c, lines, 2, h - 3);
+        self.scroll = std::mem::replace(&mut self.top, kept);
+        self.tabs(c, view, 2, left);
+    }
+
+    // ---- before anything is sent
+
+    /// The message, stop or permission being prepared, on a screen of its own. The buttons stay where they are, and what
+    /// allows is never where something else was a moment ago.
+    pub(super) fn phone_ask(&mut self, c: &mut Canvas) {
+        let (h, w) = (c.grid.h, c.grid.w);
+        let Some(mut ask) = self.ask.take() else { return };
+        self.zones.clear();
+        for y in 0..h {
+            c.grid.clear_row(y);
+        }
+        let complete = ask.request.as_ref().is_none_or(|r| r.complete);
+        let yes = Key::Char(first_of(tx("y")));
+        let no = Key::Char(first_of(tx("n")));
+        let mut buttons: Vec<(Option<Key>, &str, Look)> = vec![];
+        let (title, color) = match ask.kind {
+            Kind::Permit => {
+                if complete {
+                    buttons.push((Some(yes), tx("Allow"), Look::Filled));
+                }
+                buttons.extend([(Some(no), tx("Deny"), Look::Plain), (Some(Key::Esc), tx("Later"), Look::Plain)]);
+                (tx("PERMISSION"), Color::Wait)
+            }
+            Kind::Stop => {
+                buttons.extend([(Some(yes), tx("Stop"), Look::Danger), (Some(Key::Esc), tx("Cancel"), Look::Filled)]);
+                (tx("STOP"), Color::Bad)
+            }
+            Kind::Message if ask.sure => {
+                buttons.extend([(Some(yes), tx("Send"), Look::Filled), (Some(Key::Esc), tx("Cancel"), Look::Plain)]);
+                (tx("SEND THIS?"), Color::Head)
+            }
+            Kind::Message => {
+                let empty = ask.text.trim().is_empty();
+                let next = if empty { (None, tx("Continue"), Look::Off) } else { (Some(Key::Enter), tx("Continue"), Look::Filled) };
+                buttons.extend([next, (Some(Key::Esc), tx("Cancel"), Look::Plain)]);
+                (tx("MESSAGE"), Color::Head)
+            }
+        };
+        // Below each other; in a low window the lesser ones, or all, side by side.
+        let count = buttons.len() as i32;
+        let rows: Vec<usize> = match h {
+            _ if h >= 14 + 3 * count => vec![1; count as usize],
+            18.. if count > 2 => vec![1, count as usize - 1],
+            _ => vec![count as usize],
+        };
+        let bottom = h - 3 * rows.len() as i32;
+
+        // Whose it is, in full: a machine's name is never cut.
+        c.parts(0, &heading(title, color, ask.place.trim_start_matches(" · "), w));
+        let mut y = 1;
+        c.put_bold(y, 2, &shorten(&ask.agent.name, (w - 4) as usize), Color::Plain);
+        y += 1;
+        if let Some(machine) = &ask.agent.machine {
+            for text in crate::text::broken(&crate::text::steady(&tf!("on %s", machine)), (w - 4).max(1) as usize) {
+                c.put_bold(y, 2, &text, color);
+                y += 1;
+            }
+        } else if h >= 16 {
+            c.put(y, 2, &clip(&ask.agent.project, (w - 4) as usize), Color::Dim);
+            y += 1;
+        }
+        y += i32::from(h >= 20);
+        match ask.kind {
+            Kind::Permit => {
+                let tool = ask.request.as_ref().map(|r| r.tool.clone()).unwrap_or_default();
+                if h >= 16 {
+                    c.parts(y, &heading(tx("ASKS FOR"), Color::Head, &tool, w));
+                    y += 1;
+                }
+                let unsure = tx("whodo cannot verify the full request, so you cannot allow it here. Deny it, or decide in Paseo.");
+                let unsure = if complete { vec![] } else { wrapped(2, unsure, 5, w) };
+                let end = bottom - 1 - unsure.len() as i32;
+                let lines = ask.request.as_ref().map_or(vec![], |r| whole(&r.text, w));
+                let page = Self::request_page(&mut ask, (end - y).max(1), w);
+                let after = lines.len() as i32 - ask.top - page.len() as i32;
+                for (i, text) in page.iter().enumerate() {
+                    c.put_bold(y + i as i32, 2, text, Color::Plain);
+                }
+                if lines.len() > page.len() {
+                    // The whole text is the target, far from the button that allows.
+                    let hit = Hit::Key(if after > 0 { Key::PageDown } else { Key::Home });
+                    self.zones.extend((y..end + 1).map(|line| (line, 0, w, hit.clone())));
+                    let text =
+                        if after > 0 { tf!("↓ Tap here to read on, %d more", after) } else { tx("↑ Back to its beginning").into() };
+                    let look = if ask.read { Color::Dim } else { Color::Button };
+                    c.put_bold(end, 2, &centered(&text, w - 4), look);
+                }
+                y += page.len() as i32;
+                for (i, text) in unsure.iter().enumerate() {
+                    c.put(end + 1 + i as i32, 2, text, Color::Wait);
+                }
+                // What it said helps to decide, where there is room.
+                let said = wrapped(2, &ask.agent.note, 6, w);
+                if complete && lines.len() <= page.len() && !ask.agent.note.is_empty() && y + 3 + said.len() as i32 <= bottom {
+                    c.parts(y + 1, &heading(tx("LATEST REPLY"), Color::Head, "", w));
+                    for (i, text) in said.iter().enumerate() {
+                        c.put(y + 2 + i as i32, 2, text, Color::Plain);
+                    }
+                }
+                if end <= y - page.len() as i32 {
+                    ask.read = false; // not a line of it had room
+                }
+                if !ask.read && complete {
+                    buttons[0] = (None, tx("Allow"), Look::Off); // not before its end was shown
+                }
+            }
+            Kind::Stop => {
+                let about = tx("This interrupts its current work. The agent is not deleted; a message resumes it.");
+                for text in wrapped(2, about, (bottom - y).max(1) as usize, w) {
+                    c.put(y, 2, &text, Color::Plain);
+                    y += 1;
+                }
+            }
+            Kind::Message => {
+                let words = if ask.sure { ask.text.trim().to_owned() } else { format!("{}▏", ask.text) };
+                let text = wrapped(2, &words, usize::MAX, w);
+                let end = bottom - 1;
+                let room = (end - y).max(1);
+                let hidden = (text.len() as i32 - room).max(0);
+                // While it is written its end is shown; before it is sent, all of it can be read.
+                ask.top = if ask.sure { ask.top.clamp(0, hidden) } else { hidden };
+                ask.room = room;
+                for (i, text) in text.iter().skip(ask.top as usize).take(room as usize).enumerate() {
+                    c.put(y + i as i32, 2, text, Color::Plain);
+                }
+                let after = hidden - ask.top;
+                if ask.sure && hidden > 0 {
+                    let hit = Hit::Key(if after > 0 { Key::PageDown } else { Key::Home });
+                    self.zones.extend((y..end + 1).map(|line| (line, 0, w, hit.clone())));
+                    let text =
+                        if after > 0 { tf!("↓ Tap here to read on, %d more", after) } else { tx("↑ Back to its beginning").into() };
+                    c.put(end, 2, &centered(&text, w - 4), Color::Dim);
+                } else {
+                    let idle = ask.agent.group == Group::Idle;
+                    let about = if idle { tx("Idle. Your message will start it again") } else { tx("Does not interrupt its work") };
+                    c.put(end, 2, &clip(about, (w - 4) as usize), Color::Dim);
+                }
+            }
+        }
+        let mut all = buttons.into_iter();
+        for (i, count) in rows.into_iter().enumerate() {
+            let top = bottom + 3 * i as i32;
+            let count = count as i32;
+            let width = (w - 4 - 2 * (count - 1)) / count;
+            for (j, (key, text, look)) in all.by_ref().take(count as usize).enumerate() {
+                let x = 2 + j as i32 * (width + 2);
+                for (k, parts) in button(x, width, text, look).iter().enumerate() {
+                    c.parts(top + k as i32, parts);
+                    if let Some(key) = &key {
+                        self.zones.push((top + k as i32, x, x + width, Hit::Key(key.clone())));
+                    }
+                }
+            }
+        }
+        self.ask = Some(ask);
+    }
+
+    /// Before the first look has ended, or when there is nothing to look at.
+    pub(super) fn phone_first(&mut self, c: &mut Canvas, text: &str, color: Color, again: bool) {
+        let (h, w) = (c.grid.h, c.grid.w);
+        let mut y = 2;
+        if h >= TALL - 12 {
+            for (i, parts) in street::window(2, Light::Off).iter().enumerate() {
+                c.parts(y + i as i32, parts);
+            }
+            y += street::TALLEST + 1;
+        }
+        let mut buttons = vec![(Key::Char('q'), tx("Quit"), Look::Plain)];
+        if again {
+            buttons.insert(0, (Key::Char('r'), tx("Try again"), Look::Filled));
+        }
+        let bottom = h - 3;
+        for text in wrapped(2, text, (bottom - y).max(1) as usize, w) {
+            c.put(y, 2, &text, color);
+            y += 1;
+        }
+        let count = buttons.len() as i32;
+        let width = (w - 4 - 2 * (count - 1)) / count;
+        for (j, (key, text, look)) in buttons.into_iter().enumerate() {
+            let x = 2 + j as i32 * (width + 2);
+            for (k, parts) in button(x, width, text, look).iter().enumerate() {
+                c.parts(bottom + k as i32, parts);
+                self.zones.push((bottom + k as i32, x, x + width, Hit::Key(key.clone())));
+            }
+        }
+    }
+}
+
+fn first_of(key: &str) -> char {
+    key.chars().next().unwrap_or(' ')
+}
+
+/// `go to its terminal` as the words of a button.
+fn capital(text: &str) -> String {
+    let mut letters = text.chars();
+    let Some(first) = letters.next() else { return String::new() };
+    let turkish = crate::lang::lang() == crate::lang::Lang::Tr && first == 'i';
+    let first: String = if turkish { "İ".into() } else { first.to_uppercase().collect() };
+    first + letters.as_str()
+}

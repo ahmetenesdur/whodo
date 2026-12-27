@@ -1,6 +1,6 @@
 [package]
 name = "whodo"
-version = "1.2.1"
+version = "1.3.0"
 edition = "2024"
 rust-version = "1.89"
 description = "See which of your AI coding agents needs you: Claude Code, Codex, omp and Paseo in one terminal screen"

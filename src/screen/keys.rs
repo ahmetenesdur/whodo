@@ -35,6 +35,7 @@ impl Screen {
             // Nothing is shown, so nothing may happen unseen.
             return if matches!(key, Key::Char('q' | 'Q')) { Flow::Quit } else { Flow::GoOn };
         }
+        self.phone = w < super::PHONE;
         let key = match key {
             Key::Resize => return Flow::GoOn,
             Key::Tap(..) | Key::Wheel(_) => match self.tap(&key) {
@@ -46,17 +47,21 @@ impl Screen {
         self.welcome = false;
         self.away = self.absent();
         self.kept.last = clock::now();
-        if self.said_until.is_infinite() {
+        if self.said_until.is_infinite() || self.phone {
             self.said_until = 0.0;
         }
         if self.ask.is_some() {
-            self.answer(key, h, w);
+            self.answer(key);
         } else if let Key::Paste(text) = &key {
             if self.typing {
                 self.query += &pasted(text); // anywhere else a paste is no key
             }
         } else if self.typing {
             self.type_query(key);
+        } else if key == Key::Opened {
+            // The tap has done it all.
+        } else if self.menu && !self.help {
+            return self.choose(key, h);
         } else {
             return self.command(key, h);
         }
@@ -69,7 +74,7 @@ impl Screen {
         let step = step_of(&key);
         match (&key, step) {
             (Key::Char('q' | 'Q'), _) => {
-                if !open {
+                if !open && self.folder.is_none() {
                     return Flow::Quit;
                 }
                 self.close();
@@ -111,15 +116,18 @@ impl Screen {
             }
             (Key::Enter, _) => {
                 (self.moved, self.scroll) = (true, 0);
-                self.detail = if self.detail.is_some() { None } else { self.with_selected(|row| row.kept()) };
+                if !self.leave_details() {
+                    self.detail = self.with_selected(|row| row.kept());
+                }
             }
             (Key::Esc | Key::Left, _) => {
-                if self.detail.take().is_none() {
+                if !self.leave_details() && !self.leave_folder() {
                     self.query.clear();
                 }
             }
             (_, Some((step, _))) => self.move_by(step),
             _ if self.detail.is_some() => {}
+            (Key::Char(','), _) if self.phone => (self.menu, self.choice, self.scroll) = (true, Some(0), 0),
             (Key::Char('/'), _) => {
                 self.typing = true;
                 self.query.clear();
@@ -140,10 +148,62 @@ impl Screen {
     fn close(&mut self) {
         if self.help {
             self.help = false;
-        } else if self.summary.take().is_none() {
-            self.detail = None;
+        } else if self.summary.take().is_none() && (self.leave_details() || self.leave_folder()) {
+            return;
         }
         self.scroll = 0;
+    }
+
+    /// From the details back to the list, or to the overview that led there; false if none are open.
+    pub(super) fn leave_details(&mut self) -> bool {
+        let left = self.detail.take().is_some();
+        if left {
+            let from = self.from.take();
+            (self.summary, self.scroll) = (from.map(|(since, _)| since), from.map_or(0, |(_, scroll)| scroll));
+        }
+        left
+    }
+
+    /// Back from an opened group to everything; false if there is none.
+    fn leave_folder(&mut self) -> bool {
+        let left = self.folder.take().is_some();
+        if left {
+            (self.moved, self.top) = (false, 0);
+        }
+        left
+    }
+
+    /// A key on a phone's page More. The letters do there what they do everywhere.
+    fn choose(&mut self, key: Key, h: i32) -> Flow {
+        let choices = self.choices();
+        match key {
+            Key::Up | Key::Down => {
+                let last = choices.len() - 1;
+                self.choice = Some(match self.choice {
+                    None => 0,
+                    Some(at) if key == Key::Up => at.saturating_sub(1),
+                    Some(at) => (at + 1).min(last),
+                });
+                self.show = true;
+            }
+            Key::Enter => {
+                let Some((key, ..)) = self.choice.and_then(|at| choices.into_iter().nth(at)) else { return Flow::GoOn };
+                if key == Key::Char('q') {
+                    return Flow::Quit;
+                }
+                self.menu = key != Key::Char('/');
+                return self.command(key, h);
+            }
+            Key::Esc | Key::Left | Key::Char('q' | 'Q' | ',') => (self.menu, self.scroll) = (false, 0),
+            Key::Char('s' | 'S' | 'i' | 'I' | 'b' | 'B' | 'n' | 'N' | 'l' | 'L' | 'r' | 'R' | '?') => return self.command(key, h),
+            Key::Char(_) => {
+                self.menu = false;
+                return self.command(key, h);
+            }
+            _ => {}
+        }
+        self.follow();
+        Flow::GoOn
     }
 
     fn show_idle(&mut self) {
@@ -167,6 +227,11 @@ impl Screen {
                 self.scroll = (self.scroll + 3 * turn).clamp(0, 1_000_000);
                 return None;
             }
+            Key::Wheel(turn) if self.phone && self.ask.is_none() => {
+                let top = if self.menu { &mut self.scroll } else { &mut self.top };
+                *top = (*top + 3 * turn).clamp(0, 1_000_000);
+                return None;
+            }
             Key::Wheel(turn) => return Some(if *turn > 0 { Key::Down } else { Key::Up }),
             Key::Tap(x, y) => (*x, *y),
             _ => return None,
@@ -181,12 +246,34 @@ impl Screen {
         }
         match hit {
             Hit::Key(key) => {
-                self.typing = false; // a tap is no letter
+                self.typing &= matches!(key, Key::Enter | Key::Esc | Key::Opened); // a tap is no letter
                 Some(key)
             }
             Hit::Row(id) => {
                 // Select it and open its details.
                 (self.selected, self.moved, self.typing) = (Some(id), true, false);
+                (self.from, self.detail) = (self.summary.take().map(|since| (since, self.scroll)), None);
+                if self.from.is_some() {
+                    self.query.clear(); // it lists everybody
+                }
+                Some(Key::Enter)
+            }
+            Hit::On(id, key) => {
+                (self.selected, self.moved, self.typing) = (Some(id), true, false);
+                Some(key)
+            }
+            Hit::Folder(folder) => {
+                (self.folder, self.moved, self.top, self.typing) = (Some(folder), false, 0, false);
+                Some(Key::Opened)
+            }
+            Hit::Tab(place) => {
+                (self.help, self.summary, self.from, self.detail, self.typing) = (false, None, None, None, false);
+                (self.menu, self.choice, self.scroll) = (place == 2, None, 0);
+                self.leave_folder();
+                Some(if place == 1 { Key::Char('o') } else { Key::Opened })
+            }
+            Hit::Choice(at) => {
+                self.choice = Some(at);
                 Some(Key::Enter)
             }
         }
@@ -209,9 +296,9 @@ impl Screen {
     }
 
     fn move_by(&mut self, step: i32) {
-        self.moved = true;
+        (self.moved, self.show) = (true, true);
         let Some(view) = self.view.clone() else { return };
-        let rows = self.rows(&view);
+        let rows = self.rows_here(&view);
         let at = rows.iter().position(|row| Some(row.id()) == self.selected.as_deref()).unwrap_or(0) as i32;
         let Some(row) = rows.get((at + step).clamp(0, (rows.len() as i32 - 1).max(0)) as usize) else { return };
         self.selected = Some(row.id().into());
@@ -285,6 +372,8 @@ impl Screen {
             read: false,
             missing: 0,
             width: 0,
+            room: 1,
+            size: (0, 0),
             sure: kind != Kind::Message,
             at: clock::mono(),
         });
@@ -314,7 +403,7 @@ impl Screen {
     }
 
     /// A key while a message, stop or permission is being prepared.
-    fn answer(&mut self, key: Key, h: i32, w: i32) {
+    fn answer(&mut self, key: Key) {
         let Some(mut ask) = self.ask.take() else { return };
         // Keys right after the question are the rest of a paste, not an answer.
         let settled = clock::mono() - ask.at > 0.5;
@@ -334,8 +423,8 @@ impl Screen {
         match ask.kind {
             Kind::Permit => {
                 if let Some((step, _)) = step_of(&key) {
-                    let page = (super::size_of(h, w).0 - 10).max(1); // a page at most, so that no part is jumped over
-                    ask.top += step.clamp(-page, page);
+                    let page = ask.room.max(1); // a page at most, so that no part is jumped over
+                    ask.top = if key == Key::Home { 0 } else { ask.top + step.clamp(-page, page) };
                 } else if settled
                     && (no || yes && ask.read)
                     && let Some(request) = ask.request.clone()
@@ -352,8 +441,8 @@ impl Screen {
                 if ask.kind == Kind::Message
                     && let Some((step, _)) = step_of(&key)
                 {
-                    let page = (super::size_of(h, w).0 - 10).max(1);
-                    ask.top += step.clamp(-page, page);
+                    let page = ask.room.max(1);
+                    ask.top = if key == Key::Home { 0 } else { ask.top + step.clamp(-page, page) };
                 } else if yes && settled {
                     let full = ask.agent.full.clone();
                     let command = if ask.kind == Kind::Stop {

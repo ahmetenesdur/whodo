@@ -199,6 +199,7 @@ pub fn run(term: &mut Term, screen: &mut Screen, world: &mut impl World, (to, fr
         term.show(&canvas.grid)?;
         term.set_touch(w < PHONE || h < 18)?; // a phone, upright or on its side
         term.set_title(&screen.title())?;
+        term.set_status(screen.calls())?;
         // Every key is answered on the screen before the next one counts: nobody confirms what was not shown.
         let event = match waiting.pop_front() {
             Some(event) => event,

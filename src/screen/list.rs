@@ -3,7 +3,7 @@
 use super::{GROUPS, Group, Key, Row, SPLIT, Screen, TALL, lately, street, wrapped};
 use crate::canvas::{Canvas, Color, Parts, Style, heading, load, part, wide};
 use crate::lang::{ago, gigabytes, money, tx};
-use crate::model::{Off, View};
+use crate::model::View;
 use crate::text::{first, fold, shorten};
 use crate::words::{alarms, split_time};
 use crate::{clock, tf};
@@ -201,11 +201,7 @@ impl Screen {
             }
         }
         if (split || chosen.is_none()) && room - count > street::HEIGHT && self.query.is_empty() && self.ask.is_none() && !self.stale() {
-            // A machine that is away, or an agent that may need the user: then nobody can say that all is well.
-            let sure = view.computers().iter().all(|(s, _)| s.mute.is_empty())
-                && view.now.off != Off::Broken
-                && view.machines.iter().all(|m| m.problem.is_empty() && m.look.as_ref().is_some_and(|s| s.off != Off::Broken))
-                && !shown.iter().any(|a| a.lost || Self::may_need(a));
+            let sure = self.is_sure(view, &shown);
             street::street(c, h - 2 - street::HEIGHT, w, &shown, sure);
         }
         let agent = chosen.and_then(Row::agent);
