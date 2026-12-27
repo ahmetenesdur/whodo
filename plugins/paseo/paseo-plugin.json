@@ -1,0 +1,8 @@
+{
+  "id": "whodo",
+  "name": "whodo",
+  "description": "Tells you, also on your phone, when an AI agent outside Paseo needs you: in a terminal or on one of your servers.",
+  "icon": "assets/icon.png",
+  "media": ["assets/phone.png", "assets/screen.png"],
+  "requirements": { "paseo": ">=0.22.4" }
+}

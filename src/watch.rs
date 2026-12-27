@@ -35,6 +35,8 @@ struct Line {
 
 #[derive(Debug, PartialEq, Serialize)]
 struct Need {
+    /// The same for the same agent, and nothing to read out of.
+    id: String,
     /// Its title; without one its project, since the words of the user are not for this.
     name: String,
     project: String,
@@ -47,6 +49,8 @@ struct Need {
     kind: &'static str,
     /// Unix seconds.
     since: i64,
+    /// Whether its log tells since when; otherwise that is when it was first seen so.
+    dated: bool,
 }
 
 /// Where an agent is answered.
@@ -66,6 +70,8 @@ fn terminal(of: &dyn Fn(&str) -> Option<String>) -> String {
     match of("TERM_PROGRAM").as_deref() {
         Some("tern") => "Tern".into(),
         Some("tmux") => "tmux".into(),
+        // Paseo's own terminals give themselves that name.
+        Some("kitty") if of("PASEO_TERMINAL_ID").is_some() => "a Paseo terminal".into(),
         _ if of("REX_BLOCK").is_some() => "Rex".into(),
         Some("Apple_Terminal") => "Terminal".into(),
         Some("iTerm.app") => "iTerm2".into(),
@@ -89,6 +95,7 @@ fn line(view: &View, now: i64, since: &mut HashMap<String, i64>, variable: impl 
     for a in agents() {
         if asks(a) {
             let need = Need {
+                id: format!("{}/{}", machine(a), a.full), // the same with other machines or without
                 name: if a.untitled { a.project.clone() } else { a.name.clone() },
                 project: a.project.clone(),
                 tool: a.tool.clone(),
@@ -96,6 +103,7 @@ fn line(view: &View, now: i64, since: &mut HashMap<String, i64>, variable: impl 
                 machine: machine(a).into(),
                 kind: words::call(a),
                 since: *since.entry(a.id.clone()).or_insert(now - a.quiet.max(0)),
+                dated: a.ended.is_some(),
             };
             if a.group == Group::Needs { &mut line.needs } else { &mut line.maybe }.push(need);
         } else if a.group == Group::Working {
@@ -184,6 +192,7 @@ mod tests {
         let of = |line: &Line| line.needs.iter().map(|n| (n.place.clone(), n.kind, n.since)).collect::<Vec<_>>();
         assert_eq!(of(&said)[1], ("Tern".into(), "permission", 970));
         assert_eq!(of(&said)[0].0, "Paseo");
+        assert!(said.needs[1].dated && said.needs[1].id == format!("/{}", a.full), "{said:?}");
         let text = serde_json::to_string(&said).unwrap();
         assert!(!text.contains("git push") && !text.contains(&a.task), "{text}");
         // The first words of the user are no title.
@@ -206,6 +215,10 @@ mod tests {
         let mut b = a.clone();
         (b.pid, b.near) = (None, vec![7, 8]);
         assert_eq!(place(&b, &tern), "Tern");
+        let kitty = |name: &str| (name == "TERM_PROGRAM").then(|| "kitty".to_owned());
+        assert_eq!(terminal(&kitty), "kitty");
+        let paseo = |name: &str| kitty(name).or(["PASEO_TERMINAL_ID", "REX_BLOCK"].contains(&name).then(String::new));
+        assert_eq!(terminal(&paseo), "a Paseo terminal");
         assert_eq!(place(&b, &|pid, name| tern(pid, name).filter(|_| pid == 7)), "a terminal");
         // One that cannot be reached is told, and not whatever it said last.
         (view.now.agents[0].lost, view.now.off) = (true, Off::Broken);

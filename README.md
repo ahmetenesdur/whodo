@@ -136,7 +136,7 @@ Connect to your computer with a terminal app, such as Rex or any app for SSH, an
 - **Any window of 32 to 75 columns** gets this view, also a narrow pane on your computer.
 - **Nothing is allowed by accident.** A long request has to be read to its end, and the place you tap to read on is never the button that
   allows.
-- **Notifications** appear on the computer that whodo runs on, not on the phone. A Linux computer without a desktop rings the
+- **Notifications** appear on the computer that whodo runs on. For your phone there is [the plugin for Paseo](#in-paseo). A Linux computer without a desktop rings the
   terminal's bell instead.
 
 ## In Tern
@@ -155,6 +155,19 @@ tern plugin install github.com/ahmetenesdur/whodo/plugins/tern
 
 Then press ⇧⌘P (on Linux Ctrl+Shift+F1), type `whodo` and choose **Add whodo to the widget bar**. The cat stays dark until someone needs you, and a click opens whodo. The
 plugin only shows; it cannot answer an agent. [More about it](plugins/tern/README.md)
+
+## In Paseo
+
+[Paseo](https://paseo.sh) already tells you about its own agents. The plugin adds those in your terminals and on your servers, and
+tells you through Paseo's notifications, also on your phone.
+
+<img src="plugins/paseo/assets/screen.png" alt="Paseo with a lit cat and the number 2 in its sidebar, and a list: Release notes for 2.4, Claude Code asks for permission, Terminal, 4 min; Nightly import, Codex asks for permission, a terminal on studio, 12 min.">
+
+```sh
+paseo plugin add git:ahmetenesdur/whodo:plugins/paseo
+```
+
+You answer in the agent's own terminal; the plugin only shows. [More about it](plugins/paseo/README.md)
 
 ## While you were away
 

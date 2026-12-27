@@ -1,6 +1,6 @@
 [package]
 name = "whodo"
-version = "1.4.1"
+version = "1.4.2"
 edition = "2024"
 rust-version = "1.89"
 description = "See which of your AI coding agents needs you: Claude Code, Codex, omp and Paseo in one terminal screen"
@@ -9,7 +9,7 @@ repository = "https://github.com/ahmetenesdur/whodo"
 readme = "README.md"
 keywords = ["tui", "dashboard", "agents", "claude-code", "codex"]
 categories = ["command-line-utilities", "development-tools"]
-exclude = ["docs/*.svg", "docs/*.png", ".github"]
+exclude = ["docs/*.svg", "docs/*.png", "plugins", ".github"]
 
 [dependencies]
 crossterm = { version = "0.29", default-features = false, features = ["events", "bracketed-paste"] }
