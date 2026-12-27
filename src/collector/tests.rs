@@ -647,6 +647,34 @@ fn codex_in_a_terminal() {
     own.facts().procs.push((33, Proc { ppid: 30, ..proc("/bin/zsh -c git push", 8.0) }));
     assert_eq!(own.agent().group, Group::Working);
     assert_eq!(codex("codex --no-daemon", true, &[exec(1)]).agent().group, Group::Working); // it may just begin
+
+    // Codex starts the host of its tools with the first call, so that says nothing. A call that has to ask is certain.
+    let host = Proc { ppid: 30, ..proc("/x/bin/codex-code-mode-host --listen grpc+stdio://", 8.0) };
+    let mut hosted = codex("codex --no-daemon", true, &[exec(9)]);
+    hosted.facts().procs.push((33, host.clone()));
+    assert_eq!(hosted.agent().doing, "May be waiting for your answer");
+    let asks = |reviewer: &str| {
+        let input = r#"text(await tools.exec_command({cmd:"git push",sandbox_permissions:"require_escalated"}))"#;
+        let turn = json!({"timestamp": at(20), "type": "turn_context", "payload": {"approvals_reviewer": reviewer}});
+        let call = json!({"timestamp": at(9), "type": "response_item", "payload": {"type": "custom_tool_call", "name": "exec", "call_id": "c", "input": input}});
+        let home = codex("codex --no-daemon", true, &[turn, call]);
+        home.facts().procs.push((33, host.clone()));
+        home
+    };
+    let mut sure = asks("user");
+    let a = sure.agent();
+    assert_eq!((a.group, a.doing.as_str(), a.question.as_str()), (Group::Needs, "Needs your permission", "git push"));
+    sure.facts().procs.push((34, Proc { ppid: 30, ..proc("/bin/zsh -c git push", 8.0) }));
+    assert_eq!(sure.agent().group, Group::Working); // it was allowed
+    sure.facts().procs.pop();
+    assert_eq!(sure.agent().doing, "May be waiting for your answer"); // it ended, and the script goes on
+    // A model decides, or nobody knows who does.
+    assert_eq!(asks("auto_review").agent().group, Group::Waiting);
+    assert_eq!(asks("").agent().group, Group::Waiting);
+    // What an earlier call still runs says nothing about this one.
+    let mut both = asks("user");
+    both.facts().procs.push((34, Proc { ppid: 30, ..proc("/bin/zsh -c pnpm dev", 300.0) }));
+    assert_eq!(both.agent().group, Group::Needs);
 }
 
 #[test]

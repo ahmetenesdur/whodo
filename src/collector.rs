@@ -184,6 +184,8 @@ pub struct Collector {
     owners_at: Option<f64>,
     /// Permission request -> what the log says it is about, since when.
     guessed: HashMap<String, (String, f64)>,
+    /// Session of Codex -> its latest call that was seen to run.
+    allowed: HashMap<String, String>,
     questions: HashMap<String, Vec<Request>>,
     questions_at: Option<f64>,
     /// Reading old logs takes a moment: 0 skips costs, 1 has the listed agents', 2 the whole day's.
@@ -225,6 +227,7 @@ impl Collector {
             sources: vec![],
             owners_at: None,
             guessed: HashMap::new(),
+            allowed: HashMap::new(),
             questions: HashMap::new(),
             questions_at: None,
             costed: 0,
@@ -637,6 +640,7 @@ impl Collector {
         self.found.retain(|_, (_, at)| now - *at <= 900.0);
         self.meta.retain(|_, (_, used)| now - *used <= 900.0);
         self.guessed.retain(|_, (_, since)| now - *since <= 86400.0);
+        self.allowed.retain(|session, _| self.history.contains_key(session));
     }
 
     /// Keep `self.limits` fresh without waiting for it. omp answers from its own cache and asks the providers rarely.
@@ -901,11 +905,25 @@ impl Collector {
         }
         let recent = &history[history.len().saturating_sub(3)..];
         // In Codex's log a command that waits for a permission looks like one that runs, but then nothing was started for it.
-        let silent = state.is_none()
-            && row.alone.as_ref().is_some_and(|a| a.kind == Kind::Codex)
-            && quiet >= 5
-            && s.is_some_and(|s| !s.turn_over && s.running.values().any(|(_, tool, _)| matches!(tool.as_str(), "bash" | "edit")))
-            && !started.iter().any(|p| Some(*p) != pid && procs[p].age < quiet as f64 + 5.0);
+        let called = s.filter(|s| state.is_none() && s.kind == Kind::Codex && alone && !s.turn_over && quiet >= 5).and_then(|s| {
+            let calls = s.running.iter().filter(|(_, (_, tool, _))| matches!(tool.as_str(), "bash" | "edit"));
+            // The latest: what an earlier one started does not belong to it.
+            calls
+                .map(|(id, (at, ..))| (clock::seconds_since(at.as_deref()), id.clone(), s.escalated.contains(id)))
+                .min_by_key(|(since, ..)| *since)
+        });
+        let runs = |p: &i32, since: i64| {
+            // Codex starts the host of its tools with the first call, whether it may run or not.
+            Some(*p) != pid && procs[p].age < since as f64 + 3.0 && !procs[p].args.contains("codex-code-mode-host")
+        };
+        let ran = called.as_ref().is_some_and(|(since, ..)| started.iter().any(|p| runs(p, *since)));
+        if let Some((_, id, _)) = called.as_ref().filter(|_| ran) {
+            self.allowed.insert(row.id.clone(), id.clone()); // whatever it does next, this one no longer waits
+        }
+        let waits = called.filter(|_| !ran);
+        let silent = waits.is_some();
+        // One that asks before it runs, and does not run, waits for the user.
+        let state = state.or(waits.filter(|(_, id, asks)| *asks && self.allowed.get(&row.id) != Some(id)).map(|_| State::Permission));
         let (group, text, stuck) = doing(&words::Facts {
             told: state,
             silent,

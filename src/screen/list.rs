@@ -1,9 +1,9 @@
 //! The list as a table, with the details of the selected row beside or below it.
 
-use super::{GROUPS, Group, Key, Row, SPLIT, Screen, TALL, lately, wrapped};
+use super::{GROUPS, Group, Key, Row, SPLIT, Screen, TALL, lately, street, wrapped};
 use crate::canvas::{Canvas, Color, Parts, Style, heading, load, part, wide};
 use crate::lang::{ago, gigabytes, money, tx};
-use crate::model::View;
+use crate::model::{Off, View};
 use crate::text::{first, fold, shorten};
 use crate::words::{alarms, split_time};
 use crate::{clock, tf};
@@ -200,6 +200,14 @@ impl Screen {
                 self.peek(c, row, w, room - count, 8, h);
             }
         }
+        if (split || chosen.is_none()) && room - count > street::HEIGHT && self.query.is_empty() && self.ask.is_none() && !self.stale() {
+            // A machine that is away, or an agent that may need the user: then nobody can say that all is well.
+            let sure = view.computers().iter().all(|(s, _)| s.mute.is_empty())
+                && view.now.off != Off::Broken
+                && view.machines.iter().all(|m| m.problem.is_empty() && m.look.as_ref().is_some_and(|s| s.off != Off::Broken))
+                && !shown.iter().any(|a| a.lost || Self::may_need(a));
+            street::street(c, h - 2 - street::HEIGHT, w, &shown, sure);
+        }
         let agent = chosen.and_then(Row::agent);
         if self.typing {
             let search = tf!("Search: %s▏", &self.query);
@@ -323,8 +331,14 @@ impl Screen {
                 c.draw(y, t.project(), &a.project, dim, Some(t.project_w - 2));
             }
             let (text, since) = split_time(&a.doing);
-            let text = if a.question.is_empty() || apart && c.lit { text.to_owned() } else { format!("{text}: {}", a.question) };
             let room = t.until - t.doing() - 1;
+            let text = if a.question.is_empty() || apart && c.lit { text.to_owned() } else { format!("{text}: {}", a.question) };
+            // The heading says already that it needs the user; what for matters more.
+            let text = if a.group == Group::Needs && wide(&text) > room && !a.question.is_empty() && !(apart && c.lit) {
+                a.question.clone()
+            } else {
+                text
+            };
             let color = match a.group {
                 _ if a.lost => Color::Dim, // without a connection it is only what the agent did last
                 Group::Needs => Color::Bad,

@@ -1,17 +1,13 @@
-<img src="docs/hero.png" alt="whodo: a black cat sits in a lit window beside the program, which shows that one agent needs you">
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/hero-light.png">
+  <img src="docs/hero-dark.png" alt="When one of your AI agents needs you, its light comes on. A black cat sits beside whodo, in a wide window: on the left all agents, the one that needs you first; on the right what it asks for, its latest reply, its task, its steps and its cost; below, a row of dark windows and a lit one with a cat in it.">
+</picture>
 
 # whodo
 
-**See which of your AI coding agents need you.**
+**See which of your AI coding agents needs you.**
 
 For Claude Code, Codex, [omp](https://omp.sh) and everything in [Paseo](https://paseo.sh), on this computer and on your servers.
-
-<picture>
-  <source media="(max-width: 600px) and (prefers-color-scheme: light)" srcset="docs/small-light.svg">
-  <source media="(max-width: 600px)" srcset="docs/small-dark.svg">
-  <source media="(prefers-color-scheme: light)" srcset="docs/light.svg">
-  <img src="docs/dark.svg" alt="whodo lists agents in groups. One asks for permission: its command is reviewed and allowed, and the agent resumes its work. Then come the details of an agent and an overview with today's cost.">
-</picture>
 
 ```sh
 brew install ahmetenesdur/tap/whodo
@@ -20,10 +16,21 @@ whodo           # yours
 ```
 
 - **Who needs you comes first,** with the command or the question.
+- **Every agent in the list has a window.** A light goes on where one needs you. When nobody does, two eyes look out of the dark.
 - **Nothing to set up.** It finds the sessions in all your terminals.
-- **Answer right there** what runs in Paseo. For the rest, `p` takes you to its terminal on this computer.
+- **Answer agents in Paseo right there.** For the others, `p` takes you to their terminal on this computer.
 - **Also:** who may be stuck, what has finished, which agents change the same file, what it costs, and how much of your plans is
   used.
+
+## Answer without leaving
+
+Press `a` to read the whole command, then `y` to allow it.
+
+![The screen with a question at the bottom: allow git push origin release/2.4? Yes, no, or decide later](docs/permission.png)
+
+The agent goes on, and its light goes out.
+
+![Nobody needs you: every window is dark, and two eyes look out of one](docs/allowed.png)
 
 ## What works with what
 
@@ -33,7 +40,7 @@ whodo           # yours
 | Any agent in Paseo | ✓ | allow, deny, message, stop |
 
 - **Claude Code and Codex** tell whodo themselves what they are doing. A Codex that runs without its shared server does not;
-  whodo then says that it may need you.
+  then whodo reads its log, and where that is not clear, it says that the agent may need you.
 - **Questions** with several options are answered in the Paseo app or in the terminal.
 - **Costs** are known for omp, and for other agents if Paseo reports them. They are estimates at API prices; subscriptions are
   billed differently.
@@ -82,7 +89,10 @@ your servers.
 | `n` | turn notifications on or off; they are off by default |
 | `?` | the other keys, and what the words and marks mean |
 
-`p` finds the tab in tmux, Terminal, iTerm2 and [Rex](https://superlogical.com/rex). Other terminal apps it brings to the front on a Mac;
+With at least 140 columns and 20 lines, the details of the selected agent stand beside the list. With nine free lines below the list, the
+windows appear too.
+
+`p` finds the tab in tmux, Terminal, iTerm2 and [Rex](https://superlogical.com/rex). On a Mac it brings other terminal apps to the front;
 where it cannot, it tells you which terminal the agent is in. macOS asks once whether whodo may control Terminal or iTerm2. Over
 SSH, `p` works inside tmux and Rex.
 
@@ -92,7 +102,7 @@ SSH, `p` works inside tmux and Rex.
 whodo --add-machine me@server.example.com
 ```
 
-![Agents from three computers in one list, with a line at the top for each computer](docs/machines.svg)
+![Agents from three computers in one list, with a line at the top for each computer; a fourth cannot be reached](docs/machines.png)
 
 - **Use the name or address you type after `ssh`.** Ports and other options belong in `~/.ssh/config`. It has to work without a
   password; if it does not yet, `ssh-copy-id` copies your public key there.
@@ -105,23 +115,18 @@ whodo cannot find agents inside containers yet.
 
 ## On your phone
 
-<img src="docs/phone.svg" alt="whodo in a terminal app on a phone: the agent that needs you with its command and a button to review it, everybody else with one line" width="280" align="right">
-
 Connect to your computer with a terminal app, such as Rex or any app for SSH, and run `whodo`.
 
 - **One line for each agent,** so that most fit above the keyboard. Only who needs you gets more.
 - **Tap** an agent for its details, or the button under the selected one to answer. This needs an app that passes taps on; the
   keys always work.
-- **Agents in Paseo** can be answered from here. The others wait in their terminals.
 - **Notifications** appear on the computer that whodo runs on, not on the phone.
 
-<br clear="right">
+## While you were away
 
-## On a wide screen
+Press `o` for what happened since you last looked, what today cost, and how much of your plans is used.
 
-![whodo in a wide window](docs/wide.svg)
-
-With at least 140 columns and 20 lines, the details of the selected agent stand beside the list.
+![The overview: who needs you, who may be stuck, the cost of each hour, the limits of each account, and what has finished](docs/overview.png)
 
 ## Privacy and safety
 
@@ -149,8 +154,8 @@ projects. Run `whodo --help` for all other options.
 
 ## Questions
 
-**An agent is missing.** Older idle agents are hidden until you press `i`. One of Claude
-Code has to appear in `claude agents --json`, one of Paseo in `paseo ls`.
+**An agent is missing.** Older idle agents are hidden until you press `i`. A session of
+Claude Code has to appear in `claude agents --json`, an agent of Paseo in `paseo ls`.
 
 **It says "may be stuck," but the agent is waiting for something real.** whodo saw no running job. If your project has a command that
 waits for its turn, give it a name in the [configuration](#scripts-and-settings).

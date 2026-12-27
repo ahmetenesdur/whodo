@@ -3,6 +3,7 @@
 use std::env;
 use std::io::{self, Read, Write};
 use std::os::fd::AsRawFd;
+use std::sync::LazyLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
@@ -48,6 +49,30 @@ impl Colors {
         Colors::Many(light_background())
     }
 
+    /// The colors of the street of windows, whodo's own: as they are where the terminal can show them, else the nearest.
+    fn painted(self, color: Color) -> String {
+        static EXACT: LazyLock<bool> = LazyLock::new(|| matches!(env::var("COLORTERM").as_deref(), Ok("truecolor" | "24bit")));
+        const LAMP: (&str, &str) = ("2;255;196;90", "5;221");
+        const CAT: (&str, &str) = ("2;13;19;48", "5;233");
+        let light = match self {
+            Colors::Many(light) => light == Some(true),
+            Colors::Few => return [";34", ";34;44", ";33", ";30;43", ";33;44"][color as usize - Color::Window as usize].into(),
+            Colors::None => return if color >= Color::Cat { ";7" } else { "" }.into(),
+        };
+        let window = if light { ("2;52;80;143", "5;60") } else { ("2;27;40;82", "5;236") };
+        let edge = if light { ("2;120;144;200", "5;103") } else { ("2;52;80;143", "5;60") };
+        let words = if light { ("2;135;95;0", "5;94") } else { LAMP };
+        let (front, back) = match color {
+            Color::Edge => (edge, Some(window)),
+            Color::Lamp => (words, None),
+            Color::Cat => (CAT, Some(LAMP)),
+            Color::Eyes => (LAMP, Some(window)),
+            _ => (window, None),
+        };
+        let code = |(exact, near): (&'static str, &'static str)| if *EXACT { exact } else { near };
+        back.map_or(format!(";38;{}", code(front)), |back| format!(";38;{};48;{}", code(front), code(back)))
+    }
+
     /// The codes of a style, from a plain start.
     fn codes(self, style: Style) -> String {
         let mut codes = String::from("\x1b[0");
@@ -56,6 +81,9 @@ impl Colors {
         }
         if style.underline {
             codes += ";4";
+        }
+        if style.color >= Color::Window {
+            return codes + &self.painted(style.color) + "m";
         }
         let at = style.color as usize;
         let soft = matches!(style.color, Color::Dim | Color::Line);

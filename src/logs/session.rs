@@ -68,6 +68,8 @@ pub struct Session {
     pub commands: IndexMap<String, Command>,
     /// Tool calls that wait for the user's permission.
     pub approvals: IndexSet<String>,
+    /// Codex: calls that do nothing but ask the user for one and then run. Its log does not tell when it was given.
+    pub escalated: IndexSet<String>,
     /// (done, all, the one in work) of its to-do list.
     pub plan: Option<(i64, i64, String)>,
     /// File -> when it was changed; tool call -> the files it is about to change.
@@ -81,6 +83,8 @@ pub struct Session {
     pub error: String,
     /// Codex: this log lists what was done as items.
     pub(super) itemized: bool,
+    /// Codex: this turn is known to ask the user for permissions, not a model.
+    pub(super) asks_user: bool,
     tail: Option<u64>,
 }
 

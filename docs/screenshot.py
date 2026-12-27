@@ -1,27 +1,28 @@
 #!/usr/bin/env python3
-"""Draw the screenshots of the README from whodo --demo. Needs tmux, and `cargo build --release` before.
+"""Take the pictures of the README from whodo --demo.
 
-    python3 docs/screenshot.py        writes docs/*.svg
+    cargo build --release && python3 docs/screenshot.py [name …]        writes docs/*.png
+
+"dark" and "light" are the main screen; they go into hero-dark.png, hero-light.png and social.png.
+
+Needs tmux, Google Chrome (or CHROME=path) and the typeface JetBrains Mono: FONT=folder with its .woff2 files.
 """
-import html, os, re, subprocess, time
+import base64, html, os, re, subprocess, sys, tempfile, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SHOTS = {  # file: (columns, lines[, option])
-    "machines": (100, 25, "--machines"),
-    "wide": (142, 36),
-}
-PHONE = (46, 21)  # above the keyboard
-STEPS = (  # on top of the README: keys, seconds on the screen, caption
-    ((), 3.5, "One agent needs you."),
-    (("a",), 3.5, "Press a to read what it wants to run."),
-    (("y",), 3.5, "Press y to allow it. The agent goes on."),
-    (("Down", "Down", "Enter"), 4, "Press Enter for the details of an agent."),
-    (("Escape", "o"), 4, "Press o for costs and usage limits."),
-)
-STORIES = {"": (100, 26), "small-": (46, 24)}  # for a computer and for a phone, dark and light
-W, H, TOP, PAD = 8.4, 18, 38, 14
-DARK = ("#0f1117", "#e6e6e6", ["#1b1d23", "#e8806f", "#5fb760", "#c99a3b", "#5b8def", "#b07fd8", "#5fc0c8", "#e6e6e6"])
+CHROME = os.environ.get("CHROME", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
+WIDE = (142, 48)  # everything whodo has to show: the list, and the selected agent beside it
+W, H, TOP, PAD, SIZE = 9, 21, 58, 26, 15
+DARK = ("#0d1017", "#e8eaed", ["#1b1d23", "#ee8379", "#69c06a", "#d7a647", "#6d9bf1", "#b98ae0", "#6cc3cc", "#e8eaed"])
 LIGHT = ("#ffffff", "#24292f", DARK[2])
+SHOTS = {  # file: (size, theme, keys, options)
+    "dark": (WIDE, DARK, (), ()),
+    "light": (WIDE, LIGHT, (), ()),
+    "permission": (WIDE, DARK, ("a",), ()),
+    "allowed": (WIDE, DARK, ("a", "y"), ()),
+    "overview": ((142, 35), DARK, ("o",), ()),
+    "machines": (WIDE, DARK, (), ("--machines",)),
+}
 DOTS = ((1, 0, 0), (2, 0, 1), (4, 0, 2), (64, 0, 3), (8, 1, 0), (16, 1, 1), (32, 1, 2), (128, 1, 3))
 
 
@@ -57,8 +58,9 @@ def cells(text, theme):
                 elif 30 <= a < 38:
                     color = palette[a - 30]
                 elif a in (38, 48):
-                    value = shade(n[1], palette)
-                    del n[:2]
+                    exact = n[0] == 2
+                    value = "#%02x%02x%02x" % tuple(n[1:4]) if exact else shade(n[1], palette)
+                    del n[:4 if exact else 2]
                     color, under = (value, under) if a == 38 else (color, value)
                 elif a == 39:
                     color = None
@@ -71,13 +73,15 @@ def drawn(c, x, y, color):
     """Bars, lines and dots as shapes, so they look the same with every font; None for other characters."""
     code = ord(c)
     if 0x2800 <= code < 0x2900:
-        return "".join('<circle cx="%.1f" cy="%.1f" r="1.2" fill="%s"/>' % (x + 2.2 + 4.1 * i, y + 2.6 + 4.3 * j, color)
+        return "".join('<circle cx="%.1f" cy="%.1f" r="1.35" fill="%s"/>' % (x + 2.3 + 4.4 * i, y + 2.9 + 5.05 * j, color)
                        for bit, i, j in DOTS if code - 0x2800 & bit)
     if 0x2581 <= code <= 0x2588:
         size = H * (code - 0x2580) / 8
         return '<rect x="%.1f" y="%.1f" width="%.1f" height="%.1f" fill="%s"/>' % (x, y + H - size, W + .1, size, color)
-    if c in "─▌":
-        box = (x, y + H / 2, W + .1, 1) if c == "─" else (x, y, W / 2, H)
+    if c == "▀":
+        return '<rect x="%.1f" y="%.1f" width="%.1f" height="%.1f" fill="%s"/>' % (x, y, W + .1, H / 2 + .1, color)
+    if c in "─│▌":
+        box = {"─": (x, y + H / 2, W + .1, 1), "│": (x + W / 2, y, 1, H + .1), "▌": (x, y, W / 2.4, H)}[c]
         return '<rect x="%.1f" y="%.1f" width="%.1f" height="%.1f" fill="%s"/>' % (box + (color,))
     return None
 
@@ -101,98 +105,57 @@ def frame(text, theme):
             else:
                 for word in re.finditer(r"\S+(?: \S+)*", "".join(cell[0] for cell in line[i:end])):
                     out.append('<text x="%.1f" y="%.1f" fill="%s"%s textLength="%.1f">%s</text>' % (
-                        PAD + (i + word.start()) * W, y + 13.5, color, ' font-weight="700"' if bold else "", len(word[0]) * W, html.escape(word[0])))
+                        PAD + (i + word.start()) * W, y + 15.5, color, ' font-weight="700"' if bold else "", len(word[0]) * W, html.escape(word[0])))
             i = end
     return "\n".join(out)
 
 
-def svg(frames, columns, lines, theme):
-    """A window with one screen, or with several (text, seconds, caption) in turn; the captions stand below it."""
-    width, height = columns * W + 2 * PAD, lines * H + TOP + PAD
-    whole = height + (38 if len(frames) > 1 else 0)
-    out = ['<svg xmlns="http://www.w3.org/2000/svg" width="%.0f" height="%.0f" viewBox="0 0 %.0f %.0f" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'
-           'monospace" font-size="14">' % (width, whole, width, whole)]
-    total, start = sum(seconds for _, seconds, _ in frames), 0
-    if len(frames) > 1:  # without motion, the first one stays
-        out.append("<style>.f{visibility:hidden}.f0{visibility:visible}@media(prefers-reduced-motion:no-preference){")
-        for i, (_, seconds, _) in enumerate(frames):
-            a, b = 100 * start / total, 100 * (start + seconds) / total
-            first = "0%%{visibility:visible}" if i == 0 else "0%%{visibility:hidden}%.2f%%{visibility:visible}" % a
-            last = "100%{visibility:hidden}" if b < 99.99 else "100%{visibility:visible}"
-            out.append(".f%d{animation:k%d %gs step-end infinite}@keyframes k%d{%s%s%s}" % (
-                i, i, total, i, first.replace("%%", "%"), "%.2f%%{visibility:hidden}" % b if b < 99.99 else "", last))
-            start += seconds
-        out.append("}</style>")
-    out.append('<rect x=".5" y=".5" width="%.0f" height="%.0f" rx="10" fill="%s" stroke="#8b949e" stroke-opacity=".4"/>' % (width - 1, height - 1, theme[0]))
-    out += ['<circle cx="%d" cy="19" r="5.5" fill="%s"/>' % (20 + 19 * i, c) for i, c in enumerate(("#ff5f57", "#febc2e", "#28c840"))]
-    for i, (text, _, caption) in enumerate(frames):
-        out.append('<g class="f f%d">' % i)
-        if caption:
-            out.append('<text x="%.0f" y="%.0f" text-anchor="middle" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" '
-                       'font-size="17" fill="%s">%s</text>' % (width / 2, height + 27, "#9198a1" if theme is DARK else "#59636e", html.escape(caption)))
-        out += [frame(text, theme), "</g>"]
-    return "\n".join(out + ["</svg>", ""])
+def window(text, columns, lines, theme):
+    """The terminal window with one screen."""
+    width, height = columns * W + 2 * PAD, lines * H + TOP + PAD - 8
+    faces = "".join("@font-face{font-family:M;font-weight:%d;src:url(data:font/woff2;base64,%s)}" % (weight, base64.b64encode(
+        open(os.path.join(os.environ["FONT"], "JetBrainsMono-%s.woff2" % name), "rb").read()).decode()) for weight, name in ((400, "Regular"), (700, "Bold")))
+    line, quiet = ("#ffffff", "#8b929c") if theme is DARK else ("#000000", "#6a727c")
+    out = ['<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d" font-family="M" font-size="%d" style="font-variant-ligatures:none">' % (width, height, SIZE),
+           "<style>%s</style>" % faces,
+           '<rect x=".5" y=".5" width="%d" height="%d" rx="12" fill="%s" stroke="%s" stroke-opacity=".16"/>' % (width - 1, height - 1, theme[0], line)]
+    out += ['<circle cx="%d" cy="23" r="6" fill="%s"/>' % (25 + 20 * i, c) for i, c in enumerate(("#ff5f57", "#febc2e", "#28c840"))]
+    out.append('<text x="%d" y="28" text-anchor="middle" font-size="13" fill="%s">whodo</text>' % (width // 2, quiet))
+    return "\n".join(out + [frame(text, theme), "</svg>"]), width, height
 
 
-def play(columns, lines, theme, steps, option=()):
-    """The screen after each step's keys."""
+def picture(name, drawing, width, height):
+    """Twice as sharp as it is shown, with nothing behind the round corners."""
+    with tempfile.TemporaryDirectory() as folder:
+        page = os.path.join(folder, "page.html")
+        with open(page, "w", encoding="utf-8") as f:
+            f.write("<!doctype html><meta charset=utf-8><style>body{margin:0}svg{display:block}</style>" + drawing)
+        subprocess.run([CHROME, "--headless", "--user-data-dir=" + folder + "/profile", "--hide-scrollbars", "--force-device-scale-factor=2",
+                        "--default-background-color=00000000", "--window-size=%d,%d" % (width, height), "--virtual-time-budget=3000",
+                        "--screenshot=" + os.path.join(HERE, name + ".png"), "file://" + page], check=True, stderr=subprocess.DEVNULL)
+
+
+def play(columns, lines, theme, keys, option=()):
+    """The screen after these keys."""
     tmux = ["tmux", "-L", "whodo-shot", "-f", "/dev/null"]
     zone = "X%+d" % (time.gmtime().tm_hour - 17)  # late afternoon, so that the day has something to show
-    subprocess.run(tmux + ["new-session", "-d", "-x", str(columns), "-y", str(lines), "sleep 1; exec env -u NO_COLOR TERM=xterm-256color "
+    subprocess.run(tmux + ["new-session", "-d", "-x", str(columns), "-y", str(lines), "sleep 1; exec env -u NO_COLOR TERM=xterm-256color COLORTERM=truecolor "
                            "WHODO_LANG=en TZ=%s '%s/../target/release/whodo' --demo %s" % (zone, HERE, " ".join(option))], check=True)
     try:
         subprocess.run(tmux + ["set", "-g", "window-style", "bg=%s,fg=%s" % theme[:2]], check=True)  # whodo asks for it
         time.sleep(3)
-        for keys in steps:
-            for key in keys:
-                subprocess.run(tmux + ["send-keys", key], check=True)
-                time.sleep(.8)  # an answer right behind the question does not count
-            yield subprocess.run(tmux + ["capture-pane", "-pe"], check=True, stdout=subprocess.PIPE).stdout.decode().rstrip("\n")
+        for key in keys:
+            subprocess.run(tmux + ["send-keys", key], check=True)
+            time.sleep(.8)  # an answer right behind the question does not count
+        return subprocess.run(tmux + ["capture-pane", "-pe"], check=True, stdout=subprocess.PIPE).stdout.decode().rstrip("\n")
     finally:
         subprocess.run(tmux + ["kill-server"])
 
 
-def phone(text, columns, lines, theme):
-    """The screen in a terminal app on a phone, with the keyboard open."""
-    width, top, keys = columns * W + 2 * PAD, 44, 226
-    height = top + lines * H + 8 + keys
-    line = "#8b949e"
-    out = ['<svg xmlns="http://www.w3.org/2000/svg" width="%.0f" height="%.0f" viewBox="-8 -8 %.0f %.0f" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'
-           'monospace" font-size="14">' % (width + 16, height + 16, width + 16, height + 16),
-           '<clipPath id="s"><rect width="%.0f" height="%.0f" rx="44"/></clipPath>' % (width, height),
-           '<rect x="-4" y="-4" width="%.0f" height="%.0f" rx="48" fill="#000" stroke="%s" stroke-width="2"/>' % (width + 8, height + 8, line),
-           '<g clip-path="url(#s)"><rect width="%.0f" height="%.0f" fill="%s"/>' % (width, height, theme[0]),
-           '<rect x="%.0f" y="11" width="104" height="25" rx="12.5" fill="#000"/>' % (width / 2 - 52),
-           '<g transform="translate(0 %d)">' % (top - TOP), frame(text, theme), "</g>",
-           '<rect y="%.0f" width="%.0f" height="%d" fill="#2a2c33"/>' % (height - keys, width, keys)]
-    unit = (width - 12) / 10
-    for row, (letters, indent) in enumerate((("qwertyuiop", 0), ("asdfghjkl", .5), ("zxcvbnm", 1.5))):
-        y = height - keys + 10 + row * 46
-        for i, letter in enumerate(letters):
-            x = 6 + (i + indent) * unit
-            out.append('<rect x="%.1f" y="%.1f" width="%.1f" height="38" rx="6" fill="#5a5d66"/>' % (x + 2.5, y, unit - 5))
-            out.append('<text x="%.1f" y="%.1f" text-anchor="middle" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="19" fill="#fff">%s</text>' % (
-                x + unit / 2, y + 25.5, letter))
-    y = height - keys + 10 + 3 * 46
-    for x, size in ((6, 2.5), (6 + 2.5 * unit, 5), (6 + 7.5 * unit, 2.5)):
-        out.append('<rect x="%.1f" y="%.1f" width="%.1f" height="38" rx="6" fill="%s"/>' % (x + 2.5, y, size * unit - 5, "#5a5d66" if size == 5 else "#43464e"))
-    return "\n".join(out + ["</g></svg>", ""])
-
-
-def write(name, text):
-    with open(os.path.join(HERE, name + ".svg"), "w", encoding="utf-8") as f:
-        f.write(text)
-
-
 def main():
-    for size, (columns, lines) in STORIES.items():
-        for name, theme in (("dark", DARK), ("light", LIGHT)):
-            texts = play(columns, lines, theme, [keys for keys, _, _ in STEPS])
-            frames = [(text, seconds, caption) for text, (_, seconds, caption) in zip(texts, STEPS)]
-            write(size + name, svg(frames, columns, lines, theme))
-    for name, (columns, lines, *option) in SHOTS.items():
-        write(name, svg([(text, 1, "") for text in play(columns, lines, DARK, [()], option)], columns, lines, DARK))
-    write("phone", phone(next(play(*PHONE, DARK, [()])), *PHONE, DARK))
+    for name, ((columns, lines), theme, keys, options) in SHOTS.items():
+        if not sys.argv[1:] or name in sys.argv[1:]:
+            picture(name, *window(play(columns, lines, theme, keys, options), columns, lines, theme))
 
 
 if __name__ == "__main__":
