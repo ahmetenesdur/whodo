@@ -2,6 +2,10 @@
 
 #[rustfmt::skip]
 pub const TURKISH: &[(&str, &str)] = &[
+    ("The windows below the list: one for each agent, and a light where one needs you", "Listenin altındaki pencereler: her agent'ın bir penceresi var, seni bekleyeninki yanar"),
+    ("All dark. Nobody needs you.", "Işıklar sönük. Seni bekleyen yok."),
+    ("%s needs you.", "%s seni bekliyor."),
+    ("%d lights are on.", "%d pencerede ışık var."),
     ("Paseo is not responding", "Paseo yanıt vermiyor"),
     ("This list may be out of date", "Bu liste güncel olmayabilir"),
     ("No confirmation, but %s may have received your message. Check before you press m to resend", "Onay gelmedi ama %s mesajını almış olabilir. m ile yeniden göndermeden önce kontrol et"),

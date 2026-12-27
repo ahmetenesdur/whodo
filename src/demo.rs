@@ -134,6 +134,12 @@ impl Agent {
         self
     }
 
+    /// What the user asked for.
+    fn task(mut self, task: &str) -> Agent {
+        self.task = task.into();
+        self
+    }
+
     fn says(mut self, note: &str) -> Agent {
         self.note = note.into();
         self
@@ -155,15 +161,24 @@ fn agents() -> Vec<Agent> {
             ..agent(1, "Release notes for 2.4", "Shop", Group::Needs, tx("Needs your permission"), 95)
         }
         .cost(0.84)
-        .says("The notes are ready. I need your permission to push the branch.")
-        .steps(&[(95, "bash", push), (130, "write", "CHANGELOG.md")]),
+        .task(
+            "Write the release notes for 2.4 from the merged changes. Keep them short, for people who use the shop. Then push the branch.",
+        )
+        .says(
+            "The notes are ready: 14 changes in three groups, in plain words. I left out two that nobody will notice. I need your \
+             permission to push the branch.",
+        )
+        .steps(&[
+            (95, "bash", push),
+            (130, "write", "CHANGELOG.md"),
+            (200, "bash", "gh pr list --state merged --label 2.4"),
+            (260, "read", "docs/releases/2.3.md"),
+            (300, "bash", "git log v2.3..HEAD --oneline"),
+        ]),
         Agent {
             tools: vec![tx("Tests").into(), "Node".into()],
             plan: Some((3, 5, "Fix the two tests that still fail".into())),
             shared: vec![("api.ts".into(), vec!["Search results page".into()])],
-            task: "Make checkout work offline: keep the cart on the device, send the order once the connection is back, and \
-                   never charge twice. Write the tests first."
-                .into(),
             jobs: vec![
                 (format!("{} · node vitest checkout", tx("Tests")), 9.4, 0.9, 8.0),
                 ("node pnpm test checkout".into(), 0.3, 0.1, 9.0),
@@ -172,6 +187,10 @@ fn agents() -> Vec<Agent> {
         }
         .load(9.7, 1.2, 7.0)
         .cost(6.42)
+        .task(
+            "Make checkout work offline: keep the cart on the device, send the order once the connection is back, and never charge \
+             twice. Write the tests first.",
+        )
         .says(
             "The cart now survives a restart and the order is sent once. Two of the 48 tests still fail: both expect the old error \
              message. I am fixing the message, not the tests.",
@@ -188,6 +207,7 @@ fn agents() -> Vec<Agent> {
         agent(3, "Search results page", "Shop", Group::Working, tx("Editing files"), 5)
             .load(0.7, 0.3, 8.0)
             .cost(3.18)
+            .task("Load more results while scrolling, and keep the filters in the address.")
             .says("Results now load as you scroll. Next, I will keep the scroll position when someone returns from a product page.")
             .steps(&[(5, "edit", "src/search/results.tsx"), (48, "read", "src/search/useResults.ts"), (110, "bash", "pnpm test search")]),
         Agent {
@@ -199,6 +219,7 @@ fn agents() -> Vec<Agent> {
         }
         .load(1.6, 0.6, 9.0)
         .cost(12.9)
+        .task("Translate the onboarding into Spanish, with the right dates and plurals.")
         .says("Three of the five parts are translated. Dates and plurals are still being checked by two subagents.")
         .steps(&[(40, "wait", ""), (75, "task", "Dates"), (76, "task", "Plurals"), (300, "edit", "locales/es.json")]),
         Agent {
@@ -209,11 +230,13 @@ fn agents() -> Vec<Agent> {
             ..agent(5, "Map tile cache", "Atlas", Group::Working, tx("Reading code and logs"), 12)
         }
         .cost(1.07)
+        .task("The app takes 2 GB after a week. Find out why.")
         .says("Old tiles are never deleted, so the cache only grows. I am looking for where that should happen.")
         .steps(&[(12, "grep", "tileCache"), (31, "read", "src/map/cache.ts"), (64, "bash", "git log --oneline src/map")]),
         agent(6, "Crash on rotation", "Atlas", Group::Waiting, tx("Waiting for its background job"), 130)
             .load(2.2, 0.5, 11.0)
             .cost(4.55)
+            .task("The map crashes when the tablet is turned. Fix it and prove it.")
             .says("I can reproduce the crash. A build with the fix is running. I'll test it on the tablet next.")
             .steps(&[(130, "bash", "pnpm build:android"), (190, "edit", "src/map/view.ts")]),
         Agent {
@@ -228,6 +251,35 @@ fn agents() -> Vec<Agent> {
         Agent { new: true, ..agent(9, "Dark mode contrast", "Shop", Group::Idle, tf!("Done, not viewed (%s)", ago(1080)), 1080) }
             .cost(1.92)
             .says("All text now meets the 4.5:1 contrast target. I changed seven colors and left the layout alone."),
+        Agent {
+            alone: true,
+            pid: Some(1),
+            model: "claude-sonnet-5-6".into(),
+            ..agent(11, "Photo upload retries", "Shop", Group::Working, tx("Thinking"), 3)
+        }
+        .load(1.1, 0.4, 12.0)
+        .cost(0.92)
+        .task("Uploads fail on slow connections. Try again, but not forever.")
+        .says("The upload gives up after one try. I will let it try four times, with a longer pause each time.")
+        .steps(&[(20, "read", "src/upload/send.ts"), (52, "grep", "uploadPhoto")]),
+        Agent {
+            tool: "codex".into(),
+            model: "gpt-6.3-astra".into(),
+            ..agent(12, "Payment webhooks", "Ledger", Group::Working, tx("Checking code"), 6)
+        }
+        .load(3.4, 0.7, 5.0)
+        .cost(2.74)
+        .task("Handle the new payment events. The same event may arrive twice.")
+        .says("Each event is now stored before it is handled, so a second one changes nothing. I am checking the types.")
+        .steps(&[(6, "bash", "pnpm lint"), (44, "edit", "src/webhooks/handle.ts"), (120, "read", "src/webhooks/events.ts")]),
+        Agent {
+            new: true,
+            tool: "omp".into(),
+            ..agent(13, "Faster start of the app", "Atlas", Group::Idle, tf!("Done, not viewed (%s)", ago(2100)), 2100)
+        }
+        .cost(3.37)
+        .task("The app takes four seconds to start. Make it two.")
+        .says("It starts in 1.7 seconds now. Most of the time went into fonts that no screen used."),
         agent(10, "Flaky login test", "Atlas", Group::Idle, tf!("Idle (%s)", ago(5400)), 5400)
             .cost(0.66)
             .says("It was a race condition in the test helper. I fixed it, and the test passed 200 times in a row."),

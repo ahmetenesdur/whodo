@@ -3,7 +3,7 @@
 use crate::lang::percent;
 use crate::text::{cells, clip, printable, steady, width_of};
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Color {
     #[default]
     Plain,
@@ -15,6 +15,12 @@ pub enum Color {
     Head,
     /// Only rules and gauge tracks, never text.
     Line,
+    /// The street of windows: a dark one, its upper edge, words about a light, the cat before the light, its eyes in the dark.
+    Window,
+    Edge,
+    Lamp,
+    Cat,
+    Eyes,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

@@ -7,10 +7,8 @@
 For Claude Code, Codex, [omp](https://omp.sh) and everything in [Paseo](https://paseo.sh), on this computer and on your servers.
 
 <picture>
-  <source media="(max-width: 600px) and (prefers-color-scheme: light)" srcset="docs/small-light.svg">
-  <source media="(max-width: 600px)" srcset="docs/small-dark.svg">
-  <source media="(prefers-color-scheme: light)" srcset="docs/light.svg">
-  <img src="docs/dark.svg" alt="whodo lists agents in groups. One asks for permission: its command is reviewed and allowed, and the agent resumes its work. Then come the details of an agent and an overview with today's cost.">
+  <source media="(prefers-color-scheme: light)" srcset="docs/light.png">
+  <img src="docs/dark.png" alt="whodo in a wide window. On the left all agents, the one that needs you first, then who works, waits or has finished. On the right what the selected agent asks for, its latest reply, its task, its steps and its cost. Below, a row of dark windows and a lit one with a cat in it.">
 </picture>
 
 ```sh
@@ -20,10 +18,21 @@ whodo           # yours
 ```
 
 - **Who needs you comes first,** with the command or the question.
+- **Every agent has a window.** A light goes on where one needs you. When all are dark, you can do something else.
 - **Nothing to set up.** It finds the sessions in all your terminals.
 - **Answer right there** what runs in Paseo. For the rest, `p` takes you to its terminal on this computer.
 - **Also:** who may be stuck, what has finished, which agents change the same file, what it costs, and how much of your plans is
   used.
+
+## Answer without leaving
+
+Press `a` to read the whole command, then `y` to allow it.
+
+![The same screen with a question at the bottom: allow git push origin release/2.4? Yes, no, or decide later](docs/permission.png)
+
+The agent goes on, and its light goes out.
+
+![Nobody needs you: every window is dark, and two eyes look out of one](docs/allowed.png)
 
 ## What works with what
 
@@ -82,6 +91,8 @@ your servers.
 | `n` | turn notifications on or off; they are off by default |
 | `?` | the other keys, and what the words and marks mean |
 
+With at least 140 columns and 20 lines, the details of the selected agent stand beside the list. The windows need some free lines below it.
+
 `p` finds the tab in tmux, Terminal, iTerm2 and [Rex](https://superlogical.com/rex). Other terminal apps it brings to the front on a Mac;
 where it cannot, it tells you which terminal the agent is in. macOS asks once whether whodo may control Terminal or iTerm2. Over
 SSH, `p` works inside tmux and Rex.
@@ -92,7 +103,7 @@ SSH, `p` works inside tmux and Rex.
 whodo --add-machine me@server.example.com
 ```
 
-![Agents from three computers in one list, with a line at the top for each computer](docs/machines.svg)
+![Agents from three computers in one list, with a line at the top for each computer](docs/machines.png)
 
 - **Use the name or address you type after `ssh`.** Ports and other options belong in `~/.ssh/config`. It has to work without a
   password; if it does not yet, `ssh-copy-id` copies your public key there.
@@ -105,8 +116,6 @@ whodo cannot find agents inside containers yet.
 
 ## On your phone
 
-<img src="docs/phone.svg" alt="whodo in a terminal app on a phone: the agent that needs you with its command and a button to review it, everybody else with one line" width="280" align="right">
-
 Connect to your computer with a terminal app, such as Rex or any app for SSH, and run `whodo`.
 
 - **One line for each agent,** so that most fit above the keyboard. Only who needs you gets more.
@@ -115,13 +124,11 @@ Connect to your computer with a terminal app, such as Rex or any app for SSH, an
 - **Agents in Paseo** can be answered from here. The others wait in their terminals.
 - **Notifications** appear on the computer that whodo runs on, not on the phone.
 
-<br clear="right">
+## While you were away
 
-## On a wide screen
+Press `o` for what happened since you last looked, what today cost, and how much of your plans is used.
 
-![whodo in a wide window](docs/wide.svg)
-
-With at least 140 columns and 20 lines, the details of the selected agent stand beside the list.
+![The overview: who needs you, who may be stuck, the cost of each hour, the limits of each account, and what has finished](docs/overview.png)
 
 ## Privacy and safety
 

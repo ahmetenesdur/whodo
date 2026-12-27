@@ -305,6 +305,7 @@ fn help() -> Vec<(&'static str, &'static str)> {
         ("✓", tx("Has just finished")),
         ("3/5", tx("How much of its own to-do list is done")),
         ("–", tx("Not known")),
+        ("■", tx("The windows below the list: one for each agent, and a light where one needs you")),
         ("", ""),
         (tx("COLUMNS"), ""),
         (tx("Load"), tx("Share of its computer's total CPU. The small graph shows the last 30 seconds.")),

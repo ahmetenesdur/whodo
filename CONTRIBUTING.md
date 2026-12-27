@@ -8,7 +8,7 @@ cargo test                                            # run the tests
 cargo run -- --demo --machines                        # see the screen with made-up agents on three computers
 cargo build --release                                 # for the next two, which need tmux
 python3 tests/live/run.py target/release/whodo        # try it with the real Claude Code and Codex, and a fake model
-python3 docs/screenshot.py                            # redraw the screenshots
+FONT=fonts/webfonts python3 docs/screenshot.py        # take the pictures again; needs Google Chrome and JetBrains Mono
 ```
 
 - `src/collector.rs` gathers information about the computer, `src/logs` reads the agents' logs, and `src/direct.rs` asks Claude Code and

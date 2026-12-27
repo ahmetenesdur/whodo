@@ -901,11 +901,17 @@ impl Collector {
         }
         let recent = &history[history.len().saturating_sub(3)..];
         // In Codex's log a command that waits for a permission looks like one that runs, but then nothing was started for it.
-        let silent = state.is_none()
-            && row.alone.as_ref().is_some_and(|a| a.kind == Kind::Codex)
-            && quiet >= 5
-            && s.is_some_and(|s| !s.turn_over && s.running.values().any(|(_, tool, _)| matches!(tool.as_str(), "bash" | "edit")))
-            && !started.iter().any(|p| Some(*p) != pid && procs[p].age < quiet as f64 + 5.0);
+        let called = s.filter(|s| state.is_none() && s.kind == Kind::Codex && alone && !s.turn_over && quiet >= 5).and_then(|s| {
+            let calls = s.running.values().filter(|(_, tool, _)| matches!(tool.as_str(), "bash" | "edit"));
+            calls.map(|(at, ..)| clock::seconds_since(at.as_deref())).max()
+        });
+        let runs = |p: &i32, since: i64| {
+            // Codex starts the host of its tools with the first call, whether it may run or not.
+            Some(*p) != pid && procs[p].age < since as f64 + 3.0 && !procs[p].args.contains("codex-code-mode-host")
+        };
+        let silent = called.is_some_and(|since| !started.iter().any(|p| runs(p, since)));
+        // One that asks before it runs, and does not run, waits for the user.
+        let state = state.or_else(|| (silent && s.is_some_and(|s| !s.escalated.is_empty())).then_some(State::Permission));
         let (group, text, stuck) = doing(&words::Facts {
             told: state,
             silent,

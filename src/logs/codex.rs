@@ -36,15 +36,18 @@ pub fn add(s: &mut Session, d: &Value) {
     let p = &d["payload"];
     if d["type"] == "turn_context" {
         keep(&mut s.model, str_of(p, "model"));
+        s.reviewed = !matches!(str_of(p, "approvals_reviewer"), "" | "user");
         return;
     }
     match str_of(p, "type") {
         "task_started" => {
             s.running.clear();
+            s.escalated.clear();
             s.turn_over = false;
         }
         "task_complete" | "turn_aborted" => {
             s.running.clear();
+            s.escalated.clear();
             s.turn_over = true;
             keep(&mut s.note, plain(str_of(p, "last_agent_message")));
         }
@@ -60,6 +63,7 @@ pub fn add(s: &mut Session, d: &Value) {
             let id = text(&p["call_id"]);
             s.running.shift_remove(&id);
             s.commands.shift_remove(&id);
+            s.escalated.shift_remove(&id);
             if !s.itemized && WELL.is_match(&text(&p["output"])) {
                 s.changed(&id); // later logs list the changes as items
             }
@@ -132,6 +136,10 @@ fn call(s: &mut Session, p: &Value) {
     } else {
         name
     };
+    static ESCALATED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"\bsandbox_permissions"?\s*:\s*"require_escalated""#).unwrap());
+    if !s.reviewed && ESCALATED.is_match(&whole) {
+        s.escalated.insert(id.clone());
+    }
     let step = Session::step_of(s.when.clone(), tool, &detail);
     s.running.insert(id, step.clone());
     if !s.itemized {

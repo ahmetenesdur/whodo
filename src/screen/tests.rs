@@ -708,3 +708,24 @@ fn a_tap_while_searching_is_no_letter() {
     d.keys([Key::Tap(5, line)]);
     assert!(d.screen.query.is_empty() && !d.screen.typing);
 }
+
+#[test]
+fn a_light_is_on_where_somebody_needs_the_user() {
+    let mut d = Desk::new();
+    d.size = (60, 150);
+    d.look();
+    assert!(d.shows("All dark. Nobody needs you."));
+    let name = d.agents[1].name.clone();
+    d.agents[1].group = Group::Needs;
+    d.look();
+    assert!(d.shows(&format!("{name} needs you.")) && !d.shows("All dark"));
+    d.size = (18, 150); // no room to spare
+    d.look();
+    assert!(!d.shows(&format!("{name} needs you.")));
+    d.agents.clear();
+    for size in [(60, 150), (40, 80)] {
+        d.size = size;
+        d.look();
+        assert!(d.shows("No agents yet") && d.shows("All dark"));
+    }
+}
