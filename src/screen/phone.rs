@@ -316,6 +316,8 @@ impl Screen {
             let room = (w - x - 2).max(8);
             let mut side = vec![vec![bold(x, title, color), part(x + 1 + wide(title), count, Color::Dim)]];
             side.extend(crate::text::wrap(&a.name, room as usize, Some(2)).into_iter().map(|text| vec![bold(x, text, Color::Plain)]));
+            // Which program it is comes last, whole or not at all.
+            let from = if wide(&from) > room { a.project.clone() + &a.at_machine() } else { from };
             side.push(vec![part(x, clip(&from, room as usize), Color::Dim)]);
             side.push(vec![part(x, clip(doing, room as usize), color)]);
             side.push(vec![part(x, since, Color::Dim)]);
@@ -649,7 +651,8 @@ impl Screen {
             let has = |key: &str| keys.iter().any(|(known, _)| *known == key);
             bar.main = self.main_action(a);
             // Where there is little room, a message matters more than to stop one that waits.
-            if has("x") && (bar.main.is_none() || c.grid.w >= 46) {
+            let short = matches!(bar.main, None | Some((Key::Char('a'), _)));
+            if has("x") && (bar.main.is_none() || short && c.grid.w >= 46 || c.grid.w >= 60) {
                 bar.others.push((Key::Char('x'), tx("Stop").into()));
             }
             if has("m") {

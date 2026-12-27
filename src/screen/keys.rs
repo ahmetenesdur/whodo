@@ -246,7 +246,7 @@ impl Screen {
         }
         match hit {
             Hit::Key(key) => {
-                self.typing &= matches!(key, Key::Enter | Key::Esc); // a tap is no letter
+                self.typing &= matches!(key, Key::Enter | Key::Esc | Key::Opened); // a tap is no letter
                 Some(key)
             }
             Hit::Row(id) => {
