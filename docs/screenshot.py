@@ -23,6 +23,8 @@ SHOTS = {  # file: (size, theme, keys, options)
     "overview": ((142, 35), DARK, ("o",), ()),
     "machines": (WIDE, DARK, (), ("--machines",)),
 }
+PHONE = (46, 26)  # with the keyboard open
+PHONES = ((), ("a",), ("a", "y"))  # side by side
 DOTS = ((1, 0, 0), (2, 0, 1), (4, 0, 2), (64, 0, 3), (8, 1, 0), (16, 1, 1), (32, 1, 2), (128, 1, 3))
 
 
@@ -110,14 +112,30 @@ def frame(text, theme):
     return "\n".join(out)
 
 
+def opened(width, height):
+    """The beginning of a drawing, with its typeface."""
+    faces = "".join("@font-face{font-family:M;font-weight:%d;src:url(data:font/woff2;base64,%s)}" % (weight, base64.b64encode(
+        open(os.path.join(os.environ["FONT"], "JetBrainsMono-%s.woff2" % name), "rb").read()).decode()) for weight, name in ((400, "Regular"), (700, "Bold")))
+    return ('<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d" font-family="M" font-size="%d" style="font-variant-ligatures:none">'
+            '<style>%s</style>' % (width, height, SIZE, faces))
+
+
+def phones(texts, columns, lines, theme):
+    """Screens in a terminal app on a phone, side by side."""
+    width, height, gap = columns * W + 2 * PAD - 8, lines * H + 90, 40
+    out = [opened(len(texts) * (width + gap) - gap + 8, height + 8)]
+    for i, text in enumerate(texts):
+        out.append('<g transform="translate(%d 4)"><rect width="%d" height="%d" rx="52" fill="%s" stroke="#5b6270" stroke-width="6"/>'
+                   '<rect x="%d" y="15" width="106" height="25" rx="12.5" fill="#000"/><g transform="translate(-4 0)">%s</g></g>' % (
+                       4 + i * (width + gap), width, height, theme[0], width // 2 - 53, frame(text, theme)))
+    return "\n".join(out + ["</svg>"]), len(texts) * (width + gap) - gap + 8, height + 8
+
+
 def window(text, columns, lines, theme):
     """The terminal window with one screen."""
     width, height = columns * W + 2 * PAD, lines * H + TOP + PAD - 8
-    faces = "".join("@font-face{font-family:M;font-weight:%d;src:url(data:font/woff2;base64,%s)}" % (weight, base64.b64encode(
-        open(os.path.join(os.environ["FONT"], "JetBrainsMono-%s.woff2" % name), "rb").read()).decode()) for weight, name in ((400, "Regular"), (700, "Bold")))
     line, quiet = ("#ffffff", "#8b929c") if theme is DARK else ("#000000", "#6a727c")
-    out = ['<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d" font-family="M" font-size="%d" style="font-variant-ligatures:none">' % (width, height, SIZE),
-           "<style>%s</style>" % faces,
+    out = [opened(width, height),
            '<rect x=".5" y=".5" width="%d" height="%d" rx="12" fill="%s" stroke="%s" stroke-opacity=".16"/>' % (width - 1, height - 1, theme[0], line)]
     out += ['<circle cx="%d" cy="23" r="6" fill="%s"/>' % (25 + 20 * i, c) for i, c in enumerate(("#ff5f57", "#febc2e", "#28c840"))]
     out.append('<text x="%d" y="28" text-anchor="middle" font-size="13" fill="%s">whodo</text>' % (width // 2, quiet))
@@ -156,6 +174,8 @@ def main():
     for name, ((columns, lines), theme, keys, options) in SHOTS.items():
         if not sys.argv[1:] or name in sys.argv[1:]:
             picture(name, *window(play(columns, lines, theme, keys, options), columns, lines, theme))
+    if not sys.argv[1:] or "phone" in sys.argv[1:]:
+        picture("phone", *phones([play(*PHONE, DARK, keys) for keys in PHONES], *PHONE, DARK))
 
 
 if __name__ == "__main__":

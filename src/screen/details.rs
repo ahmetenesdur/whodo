@@ -13,12 +13,9 @@ impl Screen {
         let lines = self.detail_lines(view, row, c.grid.w.min(150), false, c.grid.h);
         let mut keys = vec![("Esc", tx("back").into())];
         keys.extend(self.agent_keys(row.agent()));
-        if c.grid.w < 48 {
-            keys.rotate_left(1); // where there is room for few, how to answer comes first
-        }
         keys.push(("↑↓", tx("previous / next").into()));
         keys.extend(Self::visit_key(row.agent()));
-        self.page(c, &lines, keys);
+        self.page(c, lines, &[], keys);
     }
 
     /// `w` columns wide, on a screen of `h` lines. In the pane, beside the list, a bit shorter.
@@ -87,7 +84,7 @@ impl Screen {
 
     /// `3 / 12`: which row of the list it is.
     fn place_of(&self, view: &View, row: Row) -> String {
-        let rows = self.rows(view);
+        let rows = self.rows_here(view);
         rows.iter().position(|other| other.id() == row.id()).map_or(String::new(), |at| format!("{} / {}", at + 1, rows.len()))
     }
 

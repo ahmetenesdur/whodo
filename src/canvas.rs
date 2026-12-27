@@ -21,6 +21,9 @@ pub enum Color {
     Lamp,
     Cat,
     Eyes,
+    /// The one filled button of a phone's screen: its upper and lower edge, and its words.
+    Rim,
+    Button,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

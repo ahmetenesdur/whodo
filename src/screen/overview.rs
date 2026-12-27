@@ -1,6 +1,6 @@
 //! The overview, the help, and the question before anything is sent.
 
-use super::{Ask, Group, Kind, PHONE, Screen, color_of, header, mark, size, text_lines, whole, wrapped, wrapped_in};
+use super::{Ask, Group, Kind, PHONE, Screen, color_of, header, mark, text_lines, whole, wrapped, wrapped_in};
 use crate::canvas::{Canvas, Color, Parts, bold, columns, heading, part, wide};
 use crate::lang::{lasted, money, tx};
 use crate::model::{Agent, View};
@@ -36,7 +36,8 @@ impl Screen {
         }
         let maybe: Vec<&Agent> = view.now.agents.iter().filter(|a| Self::may_need(a)).collect();
         let nothing = maybe.is_empty() && needs.is_empty() && stuck.is_empty() && ended.is_empty();
-        let rows = |lines: &mut Vec<Parts>, label: &str, color, agents: &[&Agent]| {
+        let mut links = vec![];
+        let mut rows = |lines: &mut Vec<Parts>, label: &str, color, agents: &[&Agent]| {
             if agents.is_empty() {
                 return;
             }
@@ -52,10 +53,16 @@ impl Screen {
                     _ if a.note.is_empty() => tx("No final message"),
                     _ => a.note.as_str(),
                 };
+                let first = lines.len();
                 let from = part(11 + wide(&a.name), a.project.clone() + &a.at_machine(), Color::Dim);
                 lines.push(vec![part(2, at, Color::Dim), bold(9, a.name.as_str(), Color::Plain), from]);
                 lines.extend(text_lines(9, wrapped(9, what, 2, w), Color::Dim));
+                if w < PHONE {
+                    lines.push(vec![]); // room for a finger
+                }
+                links.extend((first..lines.len()).map(|line| (line, a.id.clone())));
             }
+            lines.pop_if(|last| last.is_empty()); // what follows brings its own
         };
         rows(&mut lines, tx("▲ NEEDS YOU"), Color::Bad, &needs);
         rows(&mut lines, tx("? MAY NEED YOU"), Color::Wait, &maybe);
@@ -70,25 +77,29 @@ impl Screen {
         if nothing {
             lines.extend([vec![], vec![part(2, tx("No agent has finished, and none seems stuck."), Color::Plain)]]);
         }
-        self.page(c, &lines, vec![("Esc", tx("back").into())]);
+        self.page(c, lines, &links, vec![("Esc", tx("back").into())]);
     }
 
     /// The lines of a permission request that fit on the screen. A complete one can be allowed once its end was shown.
-    pub(super) fn request_page(ask: &mut Ask, h: i32, w: i32) -> Vec<String> {
+    pub(super) fn request_page(ask: &mut Ask, room: i32, w: i32) -> Vec<String> {
+        ask.room = room;
         let Some(request) = &ask.request else { return vec![] };
         if ask.width != w {
             (ask.width, ask.top, ask.read) = (w, 0, false); // the pages are others now, so none of them counts as seen
         }
-        let (lines, room) = (whole(&request.text, w), (h - 10).max(1));
+        let lines = whole(&request.text, w);
         let count = lines.len() as i32;
         ask.top = ask.top.min(count - room).max(0);
-        ask.read |= request.complete && ask.top + room >= count;
+        if !ask.read && request.complete && ask.top + room >= count {
+            ask.read = true;
+            ask.at = ask.at.max(clock::mono() - if ask.top > 0 { 0.0 } else { f64::INFINITY }); // what moved it here is no answer
+        }
         lines.into_iter().skip(ask.top as usize).take(room as usize).collect()
     }
 
     /// The message, stop or permission being prepared, over the bottom of the screen.
     pub(super) fn ask_view(&mut self, c: &mut Canvas) {
-        let (h, w) = size(c);
+        let (h, w) = (c.grid.h, c.grid.w);
         let Some(mut ask) = self.ask.take() else { return };
         let complete = ask.request.as_ref().is_none_or(|r| r.complete);
         let question = match ask.kind {
@@ -109,11 +120,12 @@ impl Screen {
                 (wrapped(2, tx("This interrupts its current work. The agent is not deleted; a message resumes it."), 3, w), String::new())
             }
             Kind::Permit => {
-                let page = Self::request_page(&mut ask, h, w);
+                let page = Self::request_page(&mut ask, (h - 10).max(1), w);
                 (page, ask.request.as_ref().map(|r| r.tool.clone()).unwrap_or_default() + &ask.place)
             }
             Kind::Message => {
                 let room = (h - 10).max(1) as usize;
+                ask.room = room as i32;
                 let words = if ask.sure { ask.text.trim().to_owned() } else { format!("{}▏", ask.text) };
                 let mut text = wrapped(2, &words, usize::MAX, w);
                 if text.is_empty() {
@@ -161,15 +173,10 @@ impl Screen {
         let mut keys: Vec<(&'static str, String)> = vec![];
         match ask.kind {
             Kind::Permit => {
-                // No answer may be missing for want of room.
-                let few = w < 48;
                 if complete {
-                    let yes = if few { tx("yes") } else { tx("yes, allow") };
-                    let rest = if few { tx("read the rest") } else { tx("read the rest first") };
-                    keys.push(if ask.read { (tx("y"), yes.into()) } else { ("↓", rest.into()) });
+                    keys.push(if ask.read { (tx("y"), tx("yes, allow").into()) } else { ("↓", tx("read the rest first").into()) });
                 }
-                let (no, later) = if few { (tx("no"), tx("later")) } else { (tx("no, deny"), tx("decide later")) };
-                keys.extend([(tx("n"), no.into()), ("Esc", later.into())]);
+                keys.extend([(tx("n"), tx("no, deny").into()), ("Esc", tx("decide later").into())]);
             }
             _ if ask.sure => {
                 let yes = if ask.kind == Kind::Stop { tx("yes, stop") } else { tx("yes, send") };
@@ -220,7 +227,7 @@ impl Screen {
         for (line, more) in left.iter_mut().zip(right) {
             line.extend(more.into_iter().map(|p| crate::canvas::Part { x: p.x + w, ..p }));
         }
-        self.page(c, &left, vec![("Esc", tx("back").into())]);
+        self.page(c, left, &[], vec![("Esc", tx("back").into())]);
     }
 }
 

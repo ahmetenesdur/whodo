@@ -7,23 +7,23 @@ use std::sync::Arc;
 use crate::act::Outcome;
 use crate::canvas::{Canvas, Color, Parts, part, wide};
 use crate::lang::{Lang, tx};
-use crate::model::{Agent, Group, Job, Other, Request, Trouble, View, sum};
+use crate::model::{Agent, Group, Job, Off, Other, Request, Trouble, View, sum};
 use crate::state::State;
 use crate::text::{fold, wrap};
 use crate::{clock, tf, words};
 
-mod cards;
 mod details;
 mod header;
 mod keys;
 mod list;
 mod overview;
+mod phone;
 mod street;
 
 #[cfg(test)]
 mod tests;
 
-/// Columns under which the list becomes cards.
+/// Columns under which the screens are those for a phone.
 pub const PHONE: i32 = 76;
 /// Columns from which the selected row's details stand beside the list.
 const SPLIT: i32 = 140;
@@ -84,6 +84,8 @@ pub enum Key {
     Wheel(i32),
     Paste(String),
     Resize,
+    /// A tap that is dealt with already.
+    Opened,
 }
 
 /// What a tap on a place does.
@@ -91,6 +93,20 @@ pub enum Key {
 enum Hit {
     Key(Key),
     Row(String),
+    /// A button of an agent, whichever is selected.
+    On(String, Key),
+    Folder(Folder),
+    /// One of the three places at the bottom of a phone.
+    Tab(usize),
+    /// A row of its page More.
+    Choice(usize),
+}
+
+/// What a phone opens on a page of its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Folder {
+    Group(Group),
+    Others,
 }
 
 /// (line, from, to, what it does)
@@ -117,8 +133,9 @@ pub struct Ask {
     /// The first line shown of a request, and whether its end was shown.
     top: i32,
     read: bool,
-    /// The width it was shown in: another one breaks the lines elsewhere.
+    /// The width it was shown in: another one breaks the lines elsewhere. And how many lines had room.
     width: i32,
+    room: i32,
     /// In how many looks the request was missing.
     missing: u8,
     /// The question is asked: y confirms.
@@ -260,6 +277,13 @@ pub struct Screen {
     place: usize,
     top: i32,
     detail: Option<Item>,
+    /// On a phone: the opened group, the page More with the row that keys chose, and whether the selection has to be brought
+    /// into sight.
+    folder: Option<Folder>,
+    menu: bool,
+    choice: Option<usize>,
+    show: bool,
+    phone: bool,
     help: bool,
     /// Start of the time that the open overview covers.
     summary: Option<f64>,
@@ -307,6 +331,11 @@ impl Screen {
             place: 0,
             top: 0,
             detail: None,
+            folder: None,
+            menu: false,
+            choice: None,
+            show: false,
+            phone: false,
             help: false,
             summary: None,
             scroll: 0,
@@ -408,7 +437,7 @@ impl Screen {
     /// The open details and the selection go on with the new view, unless something else is in front of them.
     fn follow(&mut self) {
         let Some(view) = self.view.clone().filter(|_| !self.help && self.summary.is_none()) else { return };
-        let ids: Vec<String> = self.rows(&view).iter().map(|row| row.id().to_owned()).collect();
+        let ids: Vec<String> = self.rows_here(&view).iter().map(|row| row.id().to_owned()).collect();
         let place = |id: &Option<String>| ids.iter().position(|known| Some(known) == id.as_ref());
         if let Some(open) = &self.detail {
             let all = view.now.agents.iter().map(Row::Agent).chain(view.now.others.iter().map(Row::Other));
@@ -484,14 +513,30 @@ impl Screen {
         said.into_iter().chain(stale).fold(f64::INFINITY, f64::min).max(0.01)
     }
 
-    /// The title of the terminal's tab: whether someone waits for the user.
+    /// The title of the terminal's tab, with whodo's cat: whether someone waits for the user.
     pub fn title(&self) -> String {
-        let agents = self.view.iter().flat_map(|view| &view.now.agents);
-        match agents.filter(|a| a.group == Group::Needs).count() {
-            0 => "whodo".into(),
-            1 => format!("▲ {} · whodo", tf!("%d needs you", 1)),
-            needs => format!("▲ {} · whodo", tf!("%d need you", needs)),
+        match self.needy().len() {
+            0 => "🐈‍⬛ whodo".into(),
+            1 => format!("🐈‍⬛ {} · whodo", tf!("%d needs you", 1)),
+            needs => format!("🐈‍⬛ {} · whodo", tf!("%d need you", needs)),
         }
+    }
+
+    /// Why the user is needed, for a terminal that can tell it in its tabs: (what kind of answer, the words).
+    pub fn calls(&self) -> Option<(&'static str, String)> {
+        let needy = self.needy();
+        let first = needy.first().filter(|_| !self.stale())?;
+        let kind = match first {
+            a if !a.requests.is_empty() || a.doing == tx("Needs your permission") => "permission",
+            a if !a.question.is_empty() => "question",
+            _ => "",
+        };
+        Some((kind, if needy.len() == 1 { tf!("%s needs you.", &first.name) } else { tf!("%d agents need you.", needy.len()) }))
+    }
+
+    fn needy(&self) -> Vec<&Agent> {
+        let agents = self.view.iter().flat_map(|view| &view.now.agents);
+        agents.filter(|a| a.group == Group::Needs).collect()
     }
 
     // ---- what is shown
@@ -557,6 +602,27 @@ impl Screen {
         rows
     }
 
+    /// The rows of the opened group, or all.
+    fn rows_here<'a>(&self, view: &'a View) -> Vec<Row<'a>> {
+        let mut rows = self.rows(view);
+        match self.folder {
+            Some(Folder::Group(group)) => rows.retain(|row| row.agent().is_some_and(|a| a.group == group)),
+            Some(Folder::Others) => rows.retain(|row| row.agent().is_none()),
+            None => {}
+        }
+        rows
+    }
+
+    /// Whether everybody's state is known. With a machine away, or an agent that may need the user, nobody can say that all
+    /// is well.
+    fn is_sure(&self, view: &View, shown: &[&Agent]) -> bool {
+        !self.stale()
+            && view.computers().iter().all(|(s, _)| s.mute.is_empty())
+            && view.now.off != Off::Broken
+            && view.machines.iter().all(|m| m.problem.is_empty() && m.look.as_ref().is_some_and(|s| s.off != Off::Broken))
+            && !shown.iter().any(|a| a.lost || Self::may_need(a))
+    }
+
     /// Whether an agent asks what cannot be answered here: a question wants more than yes or no.
     fn asks_more(a: &Agent) -> bool {
         (a.group == Group::Needs && a.alone || !a.question.is_empty()) && a.requests.is_empty()
@@ -607,6 +673,12 @@ impl Screen {
             c.put(2, 0, tx("Make it larger or press q"), Color::Plain);
             return;
         }
+        self.phone = w < PHONE;
+        if !self.phone {
+            (self.folder, self.menu) = (None, false);
+        } else if self.ask.is_some() {
+            return self.phone_ask(c);
+        }
         if self.help {
             return self.help_view(c);
         }
@@ -615,8 +687,10 @@ impl Screen {
             self.summary_view(c, &view, since);
         } else if let Some(open) = self.detail.clone() {
             self.detail_view(c, &view, open.row());
-        } else if w < PHONE {
-            self.card_view(c, &view);
+        } else if self.menu {
+            self.more_view(c, &view);
+        } else if self.phone {
+            self.phone_view(c, &view);
         } else {
             self.list_view(c, &view);
         }
@@ -629,7 +703,7 @@ impl Screen {
     fn first_view(&mut self, c: &mut Canvas) {
         c.put_bold(0, 2, tx("MY AGENTS"), Color::Head);
         let w = c.grid.w;
-        if self.error == Some(Trouble::Closed) {
+        if self.error == Some(Trouble::Closed) && !self.phone {
             c.put(2, 2, mark(Group::Idle), Color::Dim);
             c.put_bold(2, 4, tx("Paseo is not running"), Color::Plain);
             let mut y = 3;
@@ -648,9 +722,15 @@ impl Screen {
             Some(Trouble::Missing) => {
                 (tx("Nothing to watch yet: Claude Code, Codex, omp and Paseo were not found here. Install one, then press r. To look around first, run: whodo --demo").into(), Color::Plain)
             }
+            Some(Trouble::Closed) => {
+                (format!("{}. {}", tx("Paseo is not running"), tx("Open the Paseo app or run: paseo start")), Color::Plain)
+            }
             Some(_) => (format!("! {}", tx("Paseo is not responding. Retrying automatically.")), Color::Bad),
             None => (tx("Loading your agents…").into(), Color::Plain),
         };
+        if self.phone {
+            return self.phone_first(c, &text, color, self.error.is_some());
+        }
         for (i, line) in wrapped(2, &text, 6, w).iter().enumerate() {
             c.put(2 + i as i32, 2, line, color);
         }
@@ -658,51 +738,46 @@ impl Screen {
         self.footer(c, again.into_iter().chain([("q", tx("quit").into())]).collect());
     }
 
-    /// Key hints as (key, what it does). When room is short the later ones drop out, but never the very last.
+    /// Key hints as (key, what it does), on the last line but one. When room is short the later ones drop out, but never the
+    /// very last.
     fn footer(&mut self, c: &mut Canvas, mut keys: Vec<(&'static str, String)>) {
-        let (h, w) = size(c);
-        let room = if w < PHONE { 2 } else { 1 };
+        let (h, w) = (c.grid.h, c.grid.w);
         if clock::mono() < self.said_until {
             let (sign, color) = if self.said_well { ("✓ ", Color::Ok) } else { ("! ", Color::Bad) };
-            for (i, line) in wrapped(2, &format!("{sign}{}", self.said), room as usize, w).iter().enumerate() {
-                c.put_bold(h - 1 + i as i32, 2, line, color);
+            for line in wrapped(2, &format!("{sign}{}", self.said), 1, w) {
+                c.put_bold(h - 1, 2, &line, color);
             }
             return;
         }
-        // (line, column) of every hint
-        let placed = |keys: &[(&str, String)]| {
-            let (mut out, mut y, mut x) = (vec![], 0, 2);
-            for (key, text) in keys {
-                let width = wide(key) + 1 + wide(text);
-                if x + width > w - 1 && x > 2 {
-                    (y, x) = (y + 1, 2);
-                }
-                out.push((y, x));
-                x += width + 3;
-            }
-            out
-        };
-        while keys.len() > 1 && placed(&keys).last().is_some_and(|(y, _)| *y >= room) {
+        let width = |(key, text): &(&str, String)| wide(key) + 1 + wide(text);
+        while keys.len() > 1 && 2 + keys.iter().map(|key| width(key) + 3).sum::<i32>() - 3 > w - 1 {
             keys.remove(keys.len() - 2);
         }
-        for ((y, x), (key, text)) in placed(&keys).into_iter().zip(&keys) {
-            c.put_bold(h - 1 + y, x, key, Color::Head);
-            c.put(h - 1 + y, x + wide(key) + 1, text, Color::Dim);
+        let mut x = 2;
+        for hint in &keys {
+            let (key, text) = hint;
+            c.put_bold(h - 1, x, key, Color::Head);
+            c.put(h - 1, x + wide(key) + 1, text, Color::Dim);
+            let end = x + width(hint);
             let pressed = match *key {
-                "Enter" => Key::Enter,
-                "Esc" => Key::Esc,
-                "↓" => Key::PageDown,
-                "↑↓" => continue,
-                key if key == tx("Space") => Key::Char(' '),
-                key => Key::Char(key.chars().next().unwrap_or(' ')),
+                "Enter" => Some(Key::Enter),
+                "Esc" => Some(Key::Esc),
+                "↓" => Some(Key::PageDown),
+                "↑↓" => None,
+                key => Some(Key::Char(key.chars().next().unwrap_or(' '))),
             };
-            self.zones.push((h - 1 + y, x - 1, x + wide(key) + wide(text) + 2, Hit::Key(pressed)));
+            self.zones.extend(pressed.map(|pressed| (h - 1, x - 1, end + 1, Hit::Key(pressed))));
+            x = end + 3;
         }
     }
 
-    /// Draw lines, scrolled to fit.
-    fn page(&mut self, c: &mut Canvas, lines: &[Parts], mut keys: Vec<(&'static str, String)>) {
-        let (h, w) = size(c);
+    /// Draw lines, scrolled to fit. `links`: lines that lead to an agent.
+    fn page(&mut self, c: &mut Canvas, lines: Vec<Parts>, links: &[(usize, String)], mut keys: Vec<(&'static str, String)>) {
+        if self.phone {
+            let view = self.view.clone();
+            return self.phone_page(c, view.as_deref(), lines, links);
+        }
+        let (h, w) = (c.grid.h, c.grid.w);
         let (room, count) = (h - 2, lines.len() as i32);
         self.scroll = self.scroll.min(count - room).max(0);
         for (y, parts) in lines.iter().skip(self.scroll as usize).take(room as usize).enumerate() {
@@ -710,14 +785,8 @@ impl Screen {
         }
         if count > room {
             let left = count - room - self.scroll;
-            if w < PHONE {
-                // Its keyboard has no PgDn.
-                c.put_right(h - 2, w - 2, &below(left), Color::Dim);
-                keys.insert(1.min(keys.len()), if left > 0 { (tx("Space"), tx("more").into()) } else { ("g", tx("to the top").into()) });
-            } else {
-                let text = if left > 0 { tf!("↓ PgDn, %d more", left) } else { tx("↑ PgUp for more").into() };
-                c.put_right(h - 2, w - 2, &text, Color::Dim);
-            }
+            let text = if left > 0 { tf!("↓ PgDn, %d more", left) } else { tx("↑ PgUp for more").into() };
+            c.put_right(h - 2, w - 2, &text, Color::Dim);
         }
         if !self.help {
             keys.push(("?", tx("all keys").into()));
@@ -813,15 +882,6 @@ fn near(a: &Agent) -> bool {
         (!set("SSH_CONNECTION") && !set("SSH_TTY"), set("TMUX") || set("REX_BLOCK"))
     });
     PLACE.0 || a.alone && PLACE.1
-}
-
-/// (lines, columns) to draw in. On a phone the last line is left to the footer, which needs two there.
-fn size(c: &Canvas) -> (i32, i32) {
-    size_of(c.grid.h, c.grid.w)
-}
-
-fn size_of(h: i32, w: i32) -> (i32, i32) {
-    (h - i32::from(w < PHONE), w)
 }
 
 fn too_small(h: i32, w: i32) -> bool {

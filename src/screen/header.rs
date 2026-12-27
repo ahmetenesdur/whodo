@@ -1,6 +1,6 @@
 //! The top of the screen: the computer, or one line for each, and the subscriptions.
 
-use super::{EVERY, Group, Hit, Key, PHONE, Screen, TALL, mark};
+use super::{EVERY, Group, Hit, Key, PHONE, Screen, TALL};
 use crate::canvas::{Canvas, Color, Parts, Style, alarm, bar, bold, curve, heading, part, trail, wide};
 use crate::lang::{lasted, money, percent, span, tx};
 use crate::limits::together;
@@ -34,58 +34,45 @@ impl Screen {
     /// Draw the top of the screen; returns the line after it.
     pub(super) fn header(&mut self, c: &mut Canvas, view: &View, w: i32, tall: bool) -> i32 {
         let s = &view.now;
-        let (stale, phone, closed) = (self.stale(), w < PHONE, self.error == Some(Trouble::Closed));
+        let (stale, closed) = (self.stale(), self.error == Some(Trouble::Closed));
         let machines = !view.machines.is_empty();
         // The agents are still listed, but nobody knows how they are now.
         let broken = format!("! {}", tx("Paseo is not responding"));
         let old = s.off == Off::Broken;
-        if old && phone && !stale {
-            c.put(0, 2, &broken, Color::Bad);
-        } else if stale && phone {
-            // No room for a title beside it.
-            let text = if closed { tf!("Paseo is off. Data: %s", &s.time) } else { tf!("! No response. Data: %s", &s.time) };
-            c.put(0, 2, &text, if closed { Color::Wait } else { Color::Bad });
+        c.put_bold(0, 2, tx("MY AGENTS"), Color::Head);
+        if stale && closed {
+            c.put_right(0, w - 2, &tf!("Paseo is not running. Data from %s", &s.time), Color::Wait);
+        } else if stale {
+            c.put_right(0, w - 2, &tf!("! Paseo is not responding. Data from %s", &s.time), Color::Bad);
         } else {
-            c.put_bold(0, 2, tx("MY AGENTS"), Color::Head);
-            if stale && closed {
-                c.put_right(0, w - 2, &tf!("Paseo is not running. Data from %s", &s.time), Color::Wait);
-            } else if stale {
-                c.put_right(0, w - 2, &tf!("! Paseo is not responding. Data from %s", &s.time), Color::Bad);
-            } else {
-                let (text, color) = if old { (broken.as_str(), Color::Bad) } else { (s.time.as_str(), Color::Dim) };
-                c.put_right(0, w - 2, text, color);
-                self.counts(c, view, w - wide(text));
-            }
+            let (text, color) = if old { (broken.as_str(), Color::Bad) } else { (s.time.as_str(), Color::Dim) };
+            c.put_right(0, w - 2, text, color);
+            self.counts(c, view, w - wide(text));
         }
         let low = c.grid.h < TALL;
         if machines {
             return if low { self.machine_strip(c, view, w) } else { self.machine_lines(c, view, w) };
         }
-        match (phone, low) {
-            (true, true) => 1, // the figures stand below the list
-            (true, false) => {
-                c.parts(1, &figures(s, 2, w));
-                2
-            }
-            (false, true) => {
-                let parts = figures(s, 2, w);
-                c.parts(1, &parts);
-                self.limits_strip(c, view, 1, parts.last().map_or(2, |last| last.x + wide(&last.text) + 3), w);
-                2
-            }
-            _ if tall => tall_header(c, s, w),
-            _ => low_header(c, s, w),
+        if low {
+            let parts = figures(s, 2, w);
+            c.parts(1, &parts);
+            self.limits_strip(c, view, 1, parts.last().map_or(2, |last| last.x + wide(&last.text) + 3), w);
+            2
+        } else if tall {
+            tall_header(c, s, w)
+        } else {
+            low_header(c, s, w)
         }
     }
 
-    /// The computers in one line, or two on a phone: how busy each is, those with a problem first.
+    /// The computers in one line: how busy each is, those with a problem first.
     fn machine_strip(&mut self, c: &mut Canvas, view: &View, w: i32) -> i32 {
         let ill = |m: &MachineLook| {
             !m.problem.is_empty() && m.problem != tx("connecting…") || m.look.as_ref().is_some_and(|s| s.off == Off::Broken)
         };
         let mut machines: Vec<_> = view.machines.iter().collect();
         machines.sort_by_key(|m| !ill(m));
-        let (mut x, mut y, last) = (2, 1, if w < PHONE { 2 } else { 1 });
+        let (mut x, y) = (2, 1);
         for (i, m) in machines.iter().enumerate() {
             let (sign, value, color) = match &m.look {
                 _ if ill(m) => ("! ", tx("problem").to_owned(), Color::Wait), // the overview says which
@@ -97,21 +84,16 @@ impl Screen {
             let more = if i + 1 < machines.len() { 3 + wide(&rest) } else { 0 };
             let name = shorten(&m.name, (w - 4 - wide(sign) - wide(&value) - more).clamp(3, 16) as usize);
             let width = wide(sign) + wide(&name) + 1 + wide(&value);
-            if x + width + if y == last { more } else { 0 } > w - 1 && x > 2 {
-                if y == last {
-                    c.put(y, x, &rest, if ill(m) { Color::Wait } else { Color::Dim });
-                    return y + 1;
-                }
-                (x, y) = (2, y + 1);
+            if x + width + more > w - 1 && x > 2 {
+                c.put(y, x, &rest, if ill(m) { Color::Wait } else { Color::Dim });
+                return y + 1;
             }
             c.put_bold(y, x, sign, color);
             c.put(y, x + wide(sign), &name, Color::Plain);
             c.put_bold(y, x + wide(sign) + wide(&name) + 1, &value, color);
             x += width + 3;
         }
-        if w >= PHONE {
-            self.limits_strip(c, view, y, x, w);
-        }
+        self.limits_strip(c, view, y, x, w);
         y + 1
     }
 
@@ -133,31 +115,29 @@ impl Screen {
         let agents = &view.now.agents;
         let count = |group| agents.iter().filter(|a| a.group == group).count();
         let needs = count(Group::Needs);
-        let (mut x, end, phone) = (5 + wide(tx("MY AGENTS")), w - 4, c.grid.w < PHONE);
+        let (mut x, end) = (5 + wide(tx("MY AGENTS")), w - 4);
         let stuck = Self::stuck(view).len();
-        for (n, sign, text, color) in [
-            (needs, mark(Group::Needs), if needs == 1 { tf!("%d needs you", needs) } else { tf!("%d need you", needs) }, Color::Bad),
+        for (n, text, color) in [
+            (needs, if needs == 1 { tf!("%d needs you", needs) } else { tf!("%d need you", needs) }, Color::Bad),
             (
                 agents.iter().filter(|a| Self::may_need(a)).count(),
-                "?",
                 tf!("%d may need you", agents.iter().filter(|a| Self::may_need(a)).count()),
                 Color::Wait,
             ),
-            (stuck, "!", tf!("%d may be stuck", stuck), Color::Wait),
-            (count(Group::Working), mark(Group::Working), tf!("%d working", count(Group::Working)), Color::Ok),
-            (count(Group::Waiting), mark(Group::Waiting), tf!("%d waiting", count(Group::Waiting)), Color::Plain),
-            (count(Group::Idle), mark(Group::Idle), tf!("%d idle", count(Group::Idle)), Color::Dim),
+            (stuck, tf!("%d may be stuck", stuck), Color::Wait),
+            (count(Group::Working), tf!("%d working", count(Group::Working)), Color::Ok),
+            (count(Group::Waiting), tf!("%d waiting", count(Group::Waiting)), Color::Plain),
+            (count(Group::Idle), tf!("%d idle", count(Group::Idle)), Color::Dim),
         ] {
             if n == 0 {
                 continue;
             }
-            let text = if phone { format!("{sign}{n}") } else { text };
             if x + wide(&text) > end {
                 break;
             }
             let strong = matches!(color, Color::Bad | Color::Wait);
             c.draw(0, x, &text, Style { color, bold: strong, ..Style::default() }, None);
-            x += wide(&text) + if phone { 2 } else { 3 };
+            x += wide(&text) + 3;
         }
         if self.kept.alerts && x + wide(tx("notifications on")) <= end {
             c.put_right(0, end, tx("notifications on"), Color::Dim);
@@ -175,22 +155,18 @@ impl Screen {
             machines.sort_by_key(|m| !ill(m)); // those with a problem first
             hidden = machines.split_off(room - 1).into_iter().filter(|m| ill(m)).count();
         }
-        let phone = w < PHONE;
-        let name_w = machines.iter().map(|m| wide(&m.name)).max().unwrap_or(0).min(if phone { 12 } else { 20 });
-        let mut y = if phone { 1 } else { 2 };
+        let name_w = machines.iter().map(|m| wide(&m.name)).max().unwrap_or(0).min(20);
+        let mut y = 2;
         for m in &machines {
             c.put_bold(y, 2, &shorten(&m.name, name_w as usize), Color::Plain);
             let mut x = 4 + name_w;
             match &m.look {
                 _ if !m.problem.is_empty() => {
-                    let short = phone && m.problem == tx("Paseo is not responding.");
-                    let problem = if short { tx("no response") } else { &m.problem };
-                    c.put(y, x, problem, if m.problem == tx("connecting…") { Color::Dim } else { Color::Wait });
+                    c.put(y, x, &m.problem, if m.problem == tx("connecting…") { Color::Dim } else { Color::Wait });
                 }
                 Some(_) if silent(m) => {
-                    c.put(y, x, if phone { tx("no response") } else { tx("Paseo is not responding") }, Color::Wait);
+                    c.put(y, x, tx("Paseo is not responding"), Color::Wait);
                 }
-                Some(s) if phone => c.parts(y, &figures(s, x, w)),
                 Some(s) => {
                     let (word, color) = busy(s.cpu);
                     c.put(y, x, tx("CPU"), Color::Dim);
@@ -241,16 +217,12 @@ impl Screen {
         if view.now.limits.is_empty() || c.grid.h < TALL {
             return y; // a low window is for the agents
         }
-        let phone = w < PHONE;
-        if !phone {
-            c.put(y, 2, tx("Limits"), Color::Dim);
-        }
-        let start = if phone { 2 } else { x.max(4 + wide(tx("Limits"))) };
-        let gap = if phone { 1 } else { 2 };
+        c.put(y, 2, tx("Limits"), Color::Dim);
+        let start = x.max(4 + wide(tx("Limits")));
         let open = |y| (y, 0, w, Hit::Key(Key::Char('o')));
         let mut x = start;
         for p in &view.now.limits {
-            let width = shares(p, 0, gap).last().map_or(0, |last| last.x + wide(&last.text));
+            let width = shares(p, 0, 2).last().map_or(0, |last| last.x + wide(&last.text));
             if width <= wide(&p.name) {
                 continue;
             }
@@ -258,14 +230,12 @@ impl Screen {
                 self.zones.push(open(y));
                 (y, x) = (y + 1, start);
             }
-            let mut parts = shares(p, x, gap);
-            parts[0].color = if phone { Color::Dim } else { Color::Plain };
+            let mut parts = shares(p, x, 2);
+            parts[0].color = Color::Plain;
             c.parts(y, &parts);
-            x += width + if phone { 2 } else { 5 };
+            x += width + 5;
         }
-        if !phone {
-            c.put(y, x - 2, tx("used"), Color::Dim);
-        }
+        c.put(y, x - 2, tx("used"), Color::Dim);
         self.zones.push(open(y));
         y + 1
     }

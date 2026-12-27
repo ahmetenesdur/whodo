@@ -2,16 +2,16 @@
 //! the user. The windows keep their places; only the light moves.
 
 use super::{Group, tx};
-use crate::canvas::{Canvas, Color, wide};
+use crate::canvas::{Canvas, Color, Parts, part, wide};
 use crate::model::Agent;
 use crate::text::shorten;
 use crate::tf;
 
 /// What it takes: a free line above, the windows, and what they mean.
 pub const HEIGHT: i32 = 8;
-const TALLEST: i32 = 6;
-/// The width of a lit window.
-const LIT: i32 = CAT[0].len() as i32;
+pub const TALLEST: i32 = 6;
+/// The width of a lit window, and of the one on a phone.
+pub const WIDTH: i32 = CAT[0].len() as i32;
 
 /// Two pixels are one character: `#` is the cat, everything else the light behind it.
 const CAT: [&str; 12] = [
@@ -29,6 +29,38 @@ const CAT: [&str; 12] = [
     "  ##########  ",
 ];
 
+/// The one window of a phone.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Light {
+    On,
+    Off,
+    /// Dark, and nobody needs the user: only the eyes of the cat are seen.
+    Eyes,
+}
+
+/// It alone, line by line, from column x.
+pub fn window(x: i32, light: Light) -> [Parts; TALLEST as usize] {
+    let wall = "█".repeat(WIDTH as usize);
+    std::array::from_fn(|row| match (light, row) {
+        (Light::On, _) => vec![part(x, pixels(row), Color::Cat)],
+        (_, 0) => vec![part(x, "▀".repeat(WIDTH as usize), Color::Edge)],
+        (Light::Eyes, 2) => vec![part(x, wall.as_str(), Color::Window), part(x + 4, "▄", Color::Eyes), part(x + 8, "▄", Color::Eyes)],
+        _ => vec![part(x, wall.as_str(), Color::Window)],
+    })
+}
+
+/// A line of the cat in the light.
+fn pixels(row: usize) -> String {
+    let both = CAT[2 * row].chars().zip(CAT[2 * row + 1].chars());
+    both.map(|both| match both {
+        ('#', '#') => '█',
+        ('#', _) => '▀',
+        (_, '#') => '▄',
+        _ => ' ',
+    })
+    .collect()
+}
+
 struct Window {
     /// Its place in the street.
     place: u32,
@@ -43,7 +75,7 @@ impl Window {
         // As different as the houses of a street, and the same every day.
         let place = id.bytes().fold(0x811c_9dc5_u32, |sum, b| (sum ^ u32::from(b)).wrapping_mul(0x0100_0193));
         let kind = ((place ^ place >> 15).wrapping_mul(0x2c1b_3c6d) >> 8) as i32;
-        let (w, h) = if lit { (LIT, TALLEST) } else { (room.min(5 + kind % 3), 3 + kind / 3 % 3) };
+        let (w, h) = if lit { (WIDTH, TALLEST) } else { (room.min(5 + kind % 3), 3 + kind / 3 % 3) };
         Window { place, lit, w, h }
     }
 }
@@ -54,7 +86,7 @@ pub fn street(c: &mut Canvas, y: i32, w: i32, agents: &[&Agent], sure: bool) {
     // With many agents the dark windows get smaller, down to two columns; whoever still finds no room has none.
     let lit = agents.iter().filter(|a| needs(a)).count() as i32;
     let others = (agents.len() as i32 - lit).max(1);
-    let size = |gap: i32| (w - 4 + gap - lit * (LIT + gap)) / others - gap;
+    let size = |gap: i32| (w - 4 + gap - lit * (WIDTH + gap)) / others - gap;
     let gap = if size(2) >= 5 { 2 } else { 1 };
     let mut windows: Vec<Window> = vec![];
     let mut room = w - 4;
@@ -81,17 +113,8 @@ pub fn street(c: &mut Canvas, y: i32, w: i32, agents: &[&Agent], sure: bool) {
             c.put(ground - window.h + row, x, &sign.repeat(window.w as usize), color);
         }
         if window.lit {
-            for (row, pair) in CAT.chunks(2).enumerate() {
-                let both = pair[0].chars().zip(pair[1].chars());
-                let pixels: String = both
-                    .map(|both| match both {
-                        ('#', '#') => '█',
-                        ('#', _) => '▀',
-                        (_, '#') => '▄',
-                        _ => ' ',
-                    })
-                    .collect();
-                c.put(y + row as i32, x, &pixels, Color::Cat);
+            for row in 0..TALLEST {
+                c.put(y + row, x, &pixels(row as usize), Color::Cat);
             }
         } else if dark && sure && Some(i) == watcher {
             // Nobody needs the user: only its eyes are seen.

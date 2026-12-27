@@ -49,24 +49,30 @@ impl Colors {
         Colors::Many(light_background())
     }
 
-    /// The colors of the street of windows, whodo's own: as they are where the terminal can show them, else the nearest.
+    /// The colors of the windows and of buttons, whodo's own: as they are where the terminal can show them, else the nearest.
     fn painted(self, color: Color) -> String {
         static EXACT: LazyLock<bool> = LazyLock::new(|| matches!(env::var("COLORTERM").as_deref(), Ok("truecolor" | "24bit")));
         const LAMP: (&str, &str) = ("2;255;196;90", "5;221");
         const CAT: (&str, &str) = ("2;13;19;48", "5;233");
         let light = match self {
             Colors::Many(light) => light == Some(true),
-            Colors::Few => return [";34", ";34;44", ";33", ";30;43", ";33;44"][color as usize - Color::Window as usize].into(),
-            Colors::None => return if color >= Color::Cat { ";7" } else { "" }.into(),
+            Colors::Few => {
+                return [";34", ";34;44", ";33", ";30;43", ";33;44", ";36", ";30;46"][color as usize - Color::Window as usize].into();
+            }
+            Colors::None => return if matches!(color, Color::Cat | Color::Eyes | Color::Button) { ";7" } else { "" }.into(),
         };
         let window = if light { ("2;52;80;143", "5;60") } else { ("2;27;40;82", "5;236") };
         let edge = if light { ("2;120;144;200", "5;103") } else { ("2;52;80;143", "5;60") };
         let words = if light { ("2;135;95;0", "5;94") } else { LAMP };
+        let button = if light { ("2;0;95;135", "5;24") } else { ("2;108;195;204", "5;80") };
+        let label = if light { ("2;255;255;255", "5;231") } else { CAT };
         let (front, back) = match color {
             Color::Edge => (edge, Some(window)),
             Color::Lamp => (words, None),
             Color::Cat => (CAT, Some(LAMP)),
             Color::Eyes => (LAMP, Some(window)),
+            Color::Rim => (button, None),
+            Color::Button => (label, Some(button)),
             _ => (window, None),
         };
         let code = |(exact, near): (&'static str, &'static str)| if *EXACT { exact } else { near };
@@ -103,6 +109,16 @@ impl Colors {
     }
 }
 
+fn base64(bytes: &[u8]) -> String {
+    const SIGNS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::new();
+    for three in bytes.chunks(3) {
+        let all = three.iter().fold(0, |sum, b| sum << 8 | u32::from(*b)) << (8 * (3 - three.len()));
+        out.extend((0..4).map(|i| if i <= three.len() { SIGNS[(all >> (18 - 6 * i)) as usize & 63] as char } else { '=' }));
+    }
+    out
+}
+
 static FULL: AtomicBool = AtomicBool::new(false);
 
 /// The full screen. Whatever happens, dropping it gives the terminal back as it was.
@@ -111,10 +127,11 @@ pub struct Term {
     drawn: Option<Grid>,
     touch: bool,
     title: String,
+    status: String,
 }
 
 const ENTER: &str = "\x1b[22;0t\x1b[?1049h\x1b[?25l\x1b[?7l\x1b[?2004h\x1b[2J";
-const LEAVE: &str = "\x1b[?1006l\x1b[?1000l\x1b[?2004l\x1b[?7h\x1b[0m\x1b[?25h\x1b[?1049l\x1b[23;0t";
+const LEAVE: &str = "\x1b]7501;state=clear\x07\x1b[?1006l\x1b[?1000l\x1b[?2004l\x1b[?7h\x1b[0m\x1b[?25h\x1b[?1049l\x1b[23;0t";
 
 fn write(text: &str) -> io::Result<()> {
     let mut out = io::stdout().lock();
@@ -148,7 +165,7 @@ impl Term {
     }
 
     pub fn new(colors: Colors) -> io::Result<Term> {
-        let mut term = Term { colors, drawn: None, touch: false, title: String::new() };
+        let mut term = Term { colors, drawn: None, touch: false, title: String::new(), status: String::new() };
         term.enter()?;
         Ok(term)
     }
@@ -158,6 +175,7 @@ impl Term {
         FULL.store(true, Ordering::Release);
         (self.drawn, self.touch) = (None, false);
         self.title.clear();
+        self.status.clear();
         write(ENTER)
     }
 
@@ -192,6 +210,25 @@ impl Term {
         }
         self.title = title.into();
         write(&format!("\x1b]2;{title}\x07"))
+    }
+
+    /// Tell the terminal whether whodo waits for the user, for its tabs: the Program Status Protocol of Rex, which others
+    /// ignore. https://www.superlogical.com/rex/docs/build/program-status
+    pub fn set_status(&mut self, calls: Option<(&str, String)>) -> io::Result<()> {
+        let status = match calls {
+            Some((kind, text)) => {
+                let kind = if kind.is_empty() { String::new() } else { format!(":kind={kind}") };
+                let text = crate::text::visible(&text);
+                format!("state=blocked{kind}:app=whodo:msg={}", base64(crate::text::clip(&text, 200).as_bytes()))
+            }
+            None => "state=idle:app=whodo".into(),
+        };
+        if self.status == status {
+            return Ok(());
+        }
+        write(&format!("\x1b]7501;{status}\x07"))?;
+        self.status = status;
+        Ok(())
     }
 
     /// Ask for taps or not: with the mouse asked for, a terminal selects text less easily.
@@ -452,5 +489,12 @@ mod tests {
         assert!(press(KeyCode::Char('a'), KeyModifiers::CONTROL).is_none());
         assert!(matches!(press(KeyCode::Char('X'), KeyModifiers::SHIFT), Some(Input::Key(Key::Char('X')))));
         assert!(matches!(press(KeyCode::Char('c'), KeyModifiers::CONTROL), Some(Input::Quit)));
+    }
+
+    #[test]
+    fn words_for_the_tab() {
+        for (text, code) in [("", ""), ("a", "YQ=="), ("ab", "YWI="), ("Apply 3 to add", "QXBwbHkgMyB0byBhZGQ="), ("ş", "xZ8=")] {
+            assert_eq!(base64(text.as_bytes()), code);
+        }
     }
 }

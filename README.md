@@ -96,6 +96,9 @@ windows appear too.
 where it cannot, it tells you which terminal the agent is in. macOS asks once whether whodo may control Terminal or iTerm2. Over
 SSH, `p` works inside tmux and Rex.
 
+In Rex, the tab tells you when an agent needs you: whodo reports it with the
+[Program Status Protocol](https://www.superlogical.com/rex/docs/build/program-status), which any terminal may support.
+
 ## Your servers
 
 ```sh
@@ -117,9 +120,13 @@ whodo cannot find agents inside containers yet.
 
 Connect to your computer with a terminal app, such as Rex or any app for SSH, and run `whodo`.
 
-- **One line for each agent,** so that most fit above the keyboard. Only who needs you gets more.
-- **Tap** an agent for its details, or the button under the selected one to answer. This needs an app that passes taps on; the
-  keys always work.
+![Three screens on a phone: the lit window with the cat, what the agent asks for and one large button; the permission with Allow, Deny and Later; and all dark, nobody needs you](docs/phone.png)
+
+- **One thing at a time.** Whoever needs you, what they ask for, and one large button.
+- **Made for a finger.** Tap a group to open it, an agent for its details, or the bar at the bottom. This needs an app that passes taps
+  on; the keys always work, and `,` opens More.
+- **Nothing is allowed by accident.** A long request has to be read to its end, and the place you tap to read on is never the button that
+  allows.
 - **Notifications** appear on the computer that whodo runs on, not on the phone.
 
 ## While you were away
