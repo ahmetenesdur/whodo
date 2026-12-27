@@ -456,7 +456,10 @@ impl Screen {
             2 => (if a.priced { money(a.usd) } else { "–".into() }, Color::Dim),
             _ if a.group == Group::Idle && !since.is_empty() => (since.to_owned(), Color::Dim),
             // The group says already that it waits.
-            _ => (text.strip_prefix("Waiting for ").map_or(text, |rest| rest.strip_prefix("its ").unwrap_or(rest)).to_owned(), Color::Dim),
+            _ => (
+                text.strip_prefix(tx("Waiting for ")).map_or(text, |rest| rest.strip_prefix("its ").unwrap_or(rest)).to_owned(),
+                Color::Dim,
+            ),
         };
         // The name gets what it needs, but leaves some words for the state.
         let room = w - 8;
@@ -524,6 +527,7 @@ impl Screen {
         for (i, text) in lines.iter().enumerate() {
             c.grid.clear_row(top + i as i32);
             c.put_bold(top + i as i32, 2, text, color);
+            self.zones.push((top + i as i32, 0, c.grid.w, Hit::Key(Key::Opened))); // a tap takes it away
         }
     }
 
@@ -644,14 +648,15 @@ impl Screen {
             let keys = self.agent_keys(Some(a));
             let has = |key: &str| keys.iter().any(|(known, _)| *known == key);
             bar.main = self.main_action(a);
-            if has("x") {
+            // Where there is little room, a message matters more than to stop one that waits.
+            if has("x") && (bar.main.is_none() || c.grid.w >= 46) {
                 bar.others.push((Key::Char('x'), tx("Stop").into()));
             }
             if has("m") {
                 let message = (Key::Char('m'), tx("Message").to_owned());
                 if bar.main.is_none() {
                     bar.main = Some(message);
-                } else if c.grid.w >= 46 {
+                } else {
                     bar.others.push(message);
                 }
             }

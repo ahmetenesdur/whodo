@@ -116,17 +116,12 @@ impl Screen {
             }
             (Key::Enter, _) => {
                 (self.moved, self.scroll) = (true, 0);
-                self.detail = if self.detail.is_some() {
-                    self.summary = self.from.take();
-                    None
-                } else {
-                    self.with_selected(|row| row.kept())
-                };
+                if !self.leave_details() {
+                    self.detail = self.with_selected(|row| row.kept());
+                }
             }
             (Key::Esc | Key::Left, _) => {
-                if self.detail.take().is_some() {
-                    self.summary = self.from.take();
-                } else if !self.leave_folder() {
+                if !self.leave_details() && !self.leave_folder() {
                     self.query.clear();
                 }
             }
@@ -153,14 +148,20 @@ impl Screen {
     fn close(&mut self) {
         if self.help {
             self.help = false;
-        } else if self.summary.take().is_none() {
-            if self.detail.take().is_some() {
-                self.summary = self.from.take();
-            } else {
-                self.leave_folder();
-            }
+        } else if self.summary.take().is_none() && (self.leave_details() || self.leave_folder()) {
+            return;
         }
         self.scroll = 0;
+    }
+
+    /// From the details back to the list, or to the overview that led there; false if none are open.
+    pub(super) fn leave_details(&mut self) -> bool {
+        let left = self.detail.take().is_some();
+        if left {
+            let from = self.from.take();
+            (self.summary, self.scroll) = (from.map(|(since, _)| since), from.map_or(0, |(_, scroll)| scroll));
+        }
+        left
     }
 
     /// Back from an opened group to everything; false if there is none.
@@ -251,7 +252,7 @@ impl Screen {
             Hit::Row(id) => {
                 // Select it and open its details.
                 (self.selected, self.moved, self.typing) = (Some(id), true, false);
-                (self.from, self.detail) = (self.summary.take(), None);
+                (self.from, self.detail) = (self.summary.take().map(|since| (since, self.scroll)), None);
                 if self.from.is_some() {
                     self.query.clear(); // it lists everybody
                 }

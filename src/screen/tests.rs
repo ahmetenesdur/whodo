@@ -526,8 +526,15 @@ fn the_overview_leads_to_everybody_and_back() {
     d.tap("Overview");
     d.tap("Agent b");
     assert!(d.screen.detail.is_some() && d.shows("‹ Overview"));
-    d.keys([Key::Esc]);
-    assert!(d.shows("OVERVIEW"));
+    for back in [Key::Esc, Key::Enter, Key::Char('q')] {
+        d.screen.scroll = 3;
+        d.keys([back]);
+        assert!(d.shows("Overview") && d.screen.summary.is_some() && d.screen.detail.is_none());
+        d.tap("Agent b");
+    }
+    d.agents.remove(1); // it is gone: back to where the user came from
+    d.look();
+    assert!(d.screen.summary.is_some() && d.screen.from.is_none());
 }
 
 #[test]

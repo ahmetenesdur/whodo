@@ -286,8 +286,8 @@ pub struct Screen {
     choice: Option<usize>,
     show: bool,
     phone: bool,
-    /// The overview that the open details were reached from.
-    from: Option<f64>,
+    /// The overview that the open details were reached from, and how far it was scrolled.
+    from: Option<(f64, i32)>,
     help: bool,
     /// Start of the time that the open overview covers.
     summary: Option<f64>,
@@ -447,11 +447,16 @@ impl Screen {
         if let Some(open) = &self.detail {
             let all = view.now.agents.iter().map(Row::Agent).chain(view.now.others.iter().map(Row::Other));
             let now = all.into_iter().find(|row| Some(row.id()) == self.selected.as_deref()).map(Row::kept);
-            self.detail = now.or_else(|| match open {
+            let now = now.or_else(|| match open {
                 // A load that calmed down leaves the list.
                 Item::Other(o) => Some(Item::Other(Box::new(Other { cpu: 0.0, jobs: vec![], ..(**o).clone() }))),
                 Item::Agent(_) => None,
             });
+            if now.is_none() {
+                self.leave_details();
+            } else {
+                self.detail = now;
+            }
             self.place = place(&self.selected).unwrap_or(self.place);
         }
         if self.detail.is_none() {
@@ -547,7 +552,7 @@ impl Screen {
 
     fn needy(&self) -> Vec<&Agent> {
         let agents = self.view.iter().flat_map(|view| &view.now.agents);
-        agents.filter(|a| a.group == Group::Needs).collect()
+        agents.filter(|a| a.group == Group::Needs && !a.lost).collect()
     }
 
     // ---- what is shown
@@ -733,6 +738,9 @@ impl Screen {
             return self.footer(c, vec![("q", tx("quit").into())]);
         }
         let (text, color) = match self.error {
+            Some(Trouble::Missing) if self.phone => {
+                (tx("Nothing to watch yet: Claude Code, Codex, omp and Paseo were not found here. Install one, then try again. To look around first, run: whodo --demo").into(), Color::Plain)
+            }
             Some(Trouble::Missing) => {
                 (tx("Nothing to watch yet: Claude Code, Codex, omp and Paseo were not found here. Install one, then press r. To look around first, run: whodo --demo").into(), Color::Plain)
             }
