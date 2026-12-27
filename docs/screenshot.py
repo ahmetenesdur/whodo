@@ -3,6 +3,8 @@
 
     cargo build --release && python3 docs/screenshot.py [name …]        writes docs/*.png
 
+"dark" and "light" are the main screen; they go into hero-dark.png, hero-light.png and social.png.
+
 Needs tmux, Google Chrome (or CHROME=path) and the typeface JetBrains Mono: FONT=folder with its .woff2 files.
 """
 import base64, html, os, re, subprocess, sys, tempfile, time

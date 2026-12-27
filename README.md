@@ -1,15 +1,13 @@
-<img src="docs/hero.png" alt="whodo: a black cat sits in a lit window beside the program, which shows that one agent needs you">
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/hero-light.png">
+  <img src="docs/hero-dark.png" alt="When one of your AI agents needs you, its light comes on. A black cat sits beside whodo, in a wide window: on the left all agents, the one that needs you first; on the right what it asks for, its latest reply, its task, its steps and its cost; below, a row of dark windows and a lit one with a cat in it.">
+</picture>
 
 # whodo
 
 **See which of your AI coding agents needs you.**
 
 For Claude Code, Codex, [omp](https://omp.sh) and everything in [Paseo](https://paseo.sh), on this computer and on your servers.
-
-<picture>
-  <source media="(prefers-color-scheme: light)" srcset="docs/light.png">
-  <img src="docs/dark.png" alt="whodo in a wide window. On the left all agents, the one that needs you first, then who works, waits or has finished. On the right what the selected agent asks for, its latest reply, its task, its steps and its cost. Below, a row of dark windows and a lit one with a cat in it.">
-</picture>
 
 ```sh
 brew install ahmetenesdur/tap/whodo
@@ -18,7 +16,7 @@ whodo           # yours
 ```
 
 - **Who needs you comes first,** with the command or the question.
-- **Every agent has a window.** A light goes on where one needs you. When all are dark, you can do something else.
+- **Every agent has a window.** A light goes on where one needs you. When nobody does, two eyes look out of the dark.
 - **Nothing to set up.** It finds the sessions in all your terminals.
 - **Answer agents in Paseo right there.** For the rest, `p` takes you to its terminal on this computer.
 - **Also:** who may be stuck, what has finished, which agents change the same file, what it costs, and how much of your plans is
