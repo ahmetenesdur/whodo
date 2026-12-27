@@ -37,21 +37,31 @@ impl Screen {
         }
         self.phone = w < super::PHONE;
         let key = match key {
-            Key::Resize => return Flow::GoOn,
+            Key::Resize => {
+                self.show = true; // what is chosen has to stay in sight
+                return Flow::GoOn;
+            }
             Key::Tap(..) | Key::Wheel(_) => match self.tap(&key) {
                 Some(key) => key,
                 None => return Flow::GoOn,
             },
             key => key,
         };
+        let at = self.pressed.take().unwrap_or_else(clock::mono);
         self.welcome = false;
         self.away = self.absent();
         self.kept.last = clock::now();
-        if self.said_until.is_infinite() || self.phone {
+        // A key that was on its way when the failure came was not for it.
+        if let Some(since) = self.seen {
+            if at - since > 0.5 {
+                self.failures.pop_front();
+                self.seen = None;
+            }
+        } else if self.phone {
             self.said_until = 0.0;
         }
         if self.ask.is_some() {
-            self.answer(key);
+            self.answer(key, at);
         } else if let Key::Paste(text) = &key {
             if self.typing {
                 self.query += &pasted(text); // anywhere else a paste is no key
@@ -80,7 +90,7 @@ impl Screen {
                 self.close();
             }
             (_, Some((step, line))) if open && (!line || self.help || self.summary.is_some()) => {
-                let page = (h - 3).max(1);
+                let page = (h - if self.phone { 4 } else { 3 }).max(1);
                 self.scroll += if step.abs() == 10 { step.clamp(-page, page) } else { step };
                 self.scroll = self.scroll.clamp(0, 1_000_000);
             }
@@ -357,7 +367,7 @@ impl Screen {
             }
         }
         if kind == Kind::Message
-            && let Some((_, draft)) = self.draft.take_if(|(who, _)| *who == whose(&agent))
+            && let Some(draft) = self.drafts.remove(&whose(&agent))
         {
             text = draft; // it lives in the question now
         }
@@ -403,10 +413,10 @@ impl Screen {
     }
 
     /// A key while a message, stop or permission is being prepared.
-    fn answer(&mut self, key: Key) {
+    fn answer(&mut self, key: Key, at: f64) {
         let Some(mut ask) = self.ask.take() else { return };
         // Keys right after the question are the rest of a paste, not an answer.
-        let settled = clock::mono() - ask.at > 0.5;
+        let settled = at - ask.at > 0.5;
         let is = |key: &Key, letter: &str| matches!(key, Key::Char(c) if c.to_lowercase().eq(letter.chars()));
         let (yes, no) = (is(&key, tx("y")), is(&key, tx("n")));
         if key == Key::Esc {
@@ -416,7 +426,7 @@ impl Screen {
                 Kind::Stop => tx("Canceled. The agent was not stopped"),
             };
             if ask.kind == Kind::Message {
-                self.draft = Some((whose(&ask.agent), ask.text));
+                self.drafts.insert(whose(&ask.agent), ask.text);
             }
             return self.say(text, true, 1.5);
         }
@@ -450,8 +460,8 @@ impl Screen {
                         vec!["paseo".into(), "stop".into(), full]
                     } else {
                         self.say(tx("Sending…"), true, 1.5);
-                        // steer joins a running turn; Paseo's default would cut it off.
-                        let words = ["paseo", "send", "--no-wait", "--behavior", "steer"].map(str::to_owned);
+                        let how = if ask.joins() { "steer" } else { "queue" }; // Paseo's default would cut a running turn off
+                        let words = ["paseo", "send", "--no-wait", "--behavior", how].map(str::to_owned);
                         words.into_iter().chain([format!("--prompt={}", ask.text.trim()), full]).collect()
                     };
                     return self.tasks.push(Task::Act(Box::new(ask), command));

@@ -5,7 +5,7 @@ use crate::canvas::{Canvas, Color, Parts, bold, curve, heading, load, part, wide
 use crate::lang::{ago, gigabytes, lasted, money, percent, tx};
 use crate::model::{Agent, View};
 use crate::text::{clip, shorten};
-use crate::words::{about, action, split_time, tidy};
+use crate::words::{about, action, discreet, split_time, tidy};
 use crate::{clock, tf};
 
 impl Screen {
@@ -32,7 +32,9 @@ impl Screen {
             }
             for request in self.requests(a) {
                 lines.extend(head(tx("ASKS FOR"), &request.tool));
-                lines.extend(text_lines(2, whole(&request.text, w), Color::Plain));
+                // Beside the list nobody opened it, so passwords stay hidden.
+                let text = if pane { discreet(&request.text) } else { request.text.as_str().into() };
+                lines.extend(text_lines(2, whole(&text, w), Color::Plain));
             }
             if Self::asks_more(a) && !a.question.is_empty() {
                 lines.extend(head(tx("ASKS FOR"), ""));
@@ -69,8 +71,9 @@ impl Screen {
             Row::Other(o) => vec![(tx("Memory"), gigabytes(o.mem), Color::Dim)],
         };
         for (label, text, color) in facts {
-            for (i, text) in wrapped_in(17, &text, 3, w).into_iter().enumerate() {
-                lines.push(vec![part(2, if i == 0 { label } else { "" }, color), part(17, text, Color::Plain)]);
+            let x = 17.max(3 + wide(label));
+            for (i, text) in wrapped_in(x, &text, 3, w).into_iter().enumerate() {
+                lines.push(vec![part(2, if i == 0 { label } else { "" }, color), part(x, text, Color::Plain)]);
             }
         }
         if !row.jobs().is_empty() {

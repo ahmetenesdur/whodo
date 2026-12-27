@@ -27,6 +27,9 @@ pub struct Request {
     pub text: String,
     /// Whether `text` is surely all of it; only then it can be allowed.
     pub complete: bool,
+    /// It is about to be, if nothing speaks against it for a few seconds.
+    #[serde(default)]
+    pub checking: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -202,6 +205,12 @@ impl Agent {
     /// ` · server` behind a name when there are several machines.
     pub fn at_machine(&self) -> String {
         self.machine.as_ref().map(|m| format!(" · {m}")).unwrap_or_default()
+    }
+
+    /// Its name where others may read it, as on a locked screen. Without a title that is its project, for the name is what
+    /// the user wrote first.
+    pub fn title(&self) -> &str {
+        if self.untitled { &self.project } else { &self.name }
     }
 }
 

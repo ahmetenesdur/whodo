@@ -456,18 +456,23 @@ fn notices(view: &View) -> Vec<Notice> {
     out
 }
 
+/// What a notification is about: the machine, who or what there, and what about it.
+pub type Matter = (String, String, String);
+
 /// What it is, and the text, of all that deserves a notification. The text says who and why, but not the command an agent
 /// asks for: a locked screen may show it. The first part stays the same while the matter does, so it is told once.
-pub fn news(view: &View) -> Vec<((String, String), String)> {
+pub fn news(view: &View) -> Vec<(Matter, String)> {
     let agents = || view.now.agents.iter();
-    let name = |a: &crate::model::Agent| a.name.clone() + &a.at_machine();
+    let name = |a: &crate::model::Agent| a.title().to_owned() + &a.at_machine();
+    let matter = |a: &crate::model::Agent, what: &str| (a.machine.clone().unwrap_or_default(), a.full.clone(), what.to_owned());
     let needs = agents().filter(|a| a.group == Group::Needs);
-    let mut out: Vec<_> = needs.map(|a| ((a.id.clone(), a.doing.clone()), format!("{}: {}", name(a), a.doing))).collect();
+    let mut out: Vec<_> = needs.map(|a| (matter(a, &a.doing), format!("{}: {}", name(a), a.doing))).collect();
     let failing = agents().filter(|a| a.failing);
-    out.extend(failing.map(|a| ((a.id.clone(), "failing".into()), format!("{}: {}", name(a), tx("Failing repeatedly")))));
+    out.extend(failing.map(|a| (matter(a, "failing"), format!("{}: {}", name(a), tx("Failing repeatedly")))));
     out.extend(alarms(view).into_iter().filter(|n| n.urgent).map(|n| {
         let text = format!("{}: {}", n.what, n.text);
-        ((n.what, String::new()), text)
+        let there = view.machines.iter().map(|m| &m.name).filter(|name| n.what.ends_with(&format!(" · {name}")));
+        ((there.max_by_key(|name| name.len()).cloned().unwrap_or_default(), n.what, String::new()), text)
     }));
     out
 }

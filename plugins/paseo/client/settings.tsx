@@ -21,7 +21,7 @@ export function Settings({ theme }: PluginSurfaceProps) {
       <SettingsCard>
         <SettingsSwitch
           label="When an agent outside Paseo needs you"
-          hint="They name the session and where it runs, but not what it asks for."
+          hint="Everybody you gave access to this Paseo gets them, on their phones too."
           error={saveError ?? undefined}
           value={values.alerts}
           disabled={saving}
@@ -34,6 +34,13 @@ export function Settings({ theme }: PluginSurfaceProps) {
           disabled={saving || !values.alerts}
           options={WAITS.map((value) => ({ value, label: WORDS[value] }))}
           onValueChange={(value) => void save({ ...values, wait: WAITS.find((wait) => wait === value) ?? "30" }, revision)}
+        />
+        <SettingsSwitch
+          label="With the title of the session"
+          hint="Without it they say which program needs you and where. What it asks for is never in them."
+          value={values.titles}
+          disabled={saving || !values.alerts}
+          onValueChange={(titles) => void save({ ...values, titles }, revision)}
         />
       </SettingsCard>
     </SettingsSection>

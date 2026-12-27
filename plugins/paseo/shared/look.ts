@@ -58,17 +58,22 @@ export const settings = defineSettings({
     alerts: z.boolean().default(true),
     /** Seconds an agent waits before the user is told. */
     wait: z.enum(WAITS).default("30"),
+    /** Whether the title of the session is in it. */
+    titles: z.boolean().default(true),
   }),
 });
 
-export const inPaseoTerminal = (need: Need) => need.place === "a Paseo terminal";
+/** The programs whose state Paseo follows in its terminals, if it is set to. */
+const FOLLOWED = ["claude", "codex"];
 
-/** Without the agents that Paseo itself tells about: its own and, if it is set to, those in its terminals. */
+export const isFollowed = (need: Need) => need.place === "a Paseo terminal" && FOLLOWED.includes(need.tool);
+
+/** Without the agents that Paseo itself tells about: its own and, if it is set to, those it follows in its terminals. */
 export function outside(all: Line, terminals: boolean): Line {
-  const elsewhere = (place: string) => place !== "Paseo" && !(terminals && place === "a Paseo terminal");
-  const working = Object.fromEntries(Object.entries(all.working).filter(([place]) => elsewhere(place)));
-  const others = (needs: Need[]) => needs.filter((need) => elsewhere(need.place));
-  return { ...all, needs: others(all.needs), maybe: others(all.maybe), working };
+  const others = (needs: Need[]) => needs.filter((need) => need.place !== "Paseo" && !(terminals && isFollowed(need)));
+  const { Paseo: _, ...working } = all.working;
+  const unseen = all.unseen.filter((what) => what !== "Paseo" && !what.startsWith("Paseo · "));
+  return { ...all, needs: others(all.needs), maybe: others(all.maybe), working, unseen };
 }
 
 const TOOLS: Record<string, string> = { claude: "Claude Code", codex: "Codex" };

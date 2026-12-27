@@ -2,13 +2,13 @@
 //! each screen, targets a finger can hit, and everything else one tap away. The keys work as everywhere.
 
 use super::street::{self, Light};
-use super::{Folder, GROUPS, Group, Hit, Key, Kind, Row, Screen, TALL, color_of, header, label, mark, text_lines, whole, wrapped};
+use super::{Folder, GROUPS, Group, Hit, Key, Kind, Row, Screen, TALL, color_of, header, label, mark, text_lines, whole, wrapped, written};
 use crate::canvas::{Canvas, Color, Parts, bold, heading, load, part, wide};
 use crate::lang::{ago, gigabytes, money, percent, tx};
 use crate::model::{Agent, Off, View};
 use crate::text::{clip, shorten};
+use crate::tf;
 use crate::words::{alarms, program, split_time};
-use crate::{clock, tf};
 
 /// A line of a page: what a tap on it does, and whether it belongs to the selected row.
 #[derive(Default)]
@@ -519,11 +519,8 @@ impl Screen {
 
     /// News of what was just done, above the bar.
     fn news(&mut self, c: &mut Canvas, bottom: i32) {
-        if clock::mono() >= self.said_until {
-            return;
-        }
-        let (sign, color) = if self.said_well { ("✓ ", Color::Ok) } else { ("! ", Color::Bad) };
-        let lines = wrapped(2, &format!("{sign}{}", self.said), 4, c.grid.w);
+        let Some((text, color)) = self.told() else { return };
+        let lines = wrapped(2, &text, 4, c.grid.w);
         let top = bottom - lines.len() as i32;
         self.zones.retain(|(line, ..)| !(top..bottom).contains(line));
         for (i, text) in lines.iter().enumerate() {
@@ -536,9 +533,14 @@ impl Screen {
     fn rule(c: &mut Canvas, y: i32, left: i32) {
         let w = c.grid.w;
         c.put(y, 2, &"─".repeat((w - 4).max(0) as usize), Color::Line);
+        Self::follows(c, y, left);
+    }
+
+    /// How many lines follow, on the line below the page.
+    fn follows(c: &mut Canvas, y: i32, left: i32) {
         if left > 0 {
             let text = format!(" {} ", super::below(left));
-            c.put_right(y, w - 4, &text, Color::Dim);
+            c.put_right(y, c.grid.w - 4, &text, Color::Dim);
         }
     }
 
@@ -548,7 +550,7 @@ impl Screen {
         let y = h - 3;
         self.news(c, y);
         self.zones.retain(|(line, ..)| *line < y);
-        Self::rule(c, y, left);
+        Self::rule(c, y, 0);
         let third = (w - 4) / 3;
         let news = !alarms(view).is_empty()
             || view.machines.iter().any(|m| !m.problem.is_empty() && m.problem != tx("connecting…"))
@@ -568,6 +570,7 @@ impl Screen {
                 c.put_bold(y + 1, at + wide(text) + 1, "!", Color::Wait);
             }
         }
+        Self::follows(c, y, left);
     }
 
     fn bar(&mut self, c: &mut Canvas, bar: Bar, left: i32) {
@@ -606,7 +609,7 @@ impl Screen {
     }
 
     fn search_bar(&mut self, c: &mut Canvas, view: &View) {
-        let shown = self.agents(view).len();
+        let shown = self.rows_here(view).iter().filter(|row| row.agent().is_some()).count();
         let y = c.grid.h - 4;
         let main = Some((Key::Enter, tx("Done").to_owned()));
         self.bar(c, Bar { back: tx("Cancel").into(), others: vec![], main }, 0);
@@ -616,8 +619,13 @@ impl Screen {
         let room = (c.grid.w - 6 - wide(&count)).max(4) as usize;
         let text = tf!("Search: %s▏", &self.query);
         // The end of what is typed stays in sight.
-        let skip = text.chars().count().saturating_sub(room);
-        c.put_bold(y, 2, &text.chars().skip(skip).collect::<String>(), Color::Head);
+        let mut used = 0;
+        let fits = text.char_indices().rev().take_while(|(_, c)| {
+            used += crate::text::width_of(*c);
+            used <= room
+        });
+        let from = fits.last().map_or(text.len(), |(at, _)| at);
+        c.put_bold(y, 2, &text[from..], Color::Head);
     }
 
     /// A page of text: details, the overview or the help. `links`: lines that lead to an agent.
@@ -639,7 +647,8 @@ impl Screen {
             return self.tabs(c, view, 1, left);
         }
         let back = match self.folder {
-            _ if self.help => tx("More").to_owned(),
+            _ if self.help && self.menu => tx("More").to_owned(),
+            _ if self.help && self.detail.is_some() => capital(tx("back")),
             _ if self.from.is_some() => tx("Overview").to_owned(),
             Some(Folder::Group(group)) => label(group).to_owned(),
             Some(Folder::Others) => tx("OTHER LOAD").to_owned(),
@@ -693,6 +702,7 @@ impl Screen {
         let mut lines = vec![];
         for (i, (_, name, now, about)) in self.choices().into_iter().enumerate() {
             let (hit, lit) = (Some(Hit::Choice(i)), self.choice == Some(i));
+            let name = clip(name, (w - 7 - wide(now)).max(1) as usize);
             let title = vec![bold(4, name, Color::Plain), part(w - 2 - wide(now), now, Color::Head)];
             lines.push(Line { hit: hit.clone(), parts: title, lit });
             lines.push(Line { hit: hit.clone(), parts: vec![part(4, clip(about, (w - 6).max(1) as usize), Color::Dim)], lit });
@@ -722,10 +732,11 @@ impl Screen {
         let mut buttons: Vec<(Option<Key>, &str, Look)> = vec![];
         let (title, color) = match ask.kind {
             Kind::Permit => {
-                if complete {
-                    buttons.push((Some(yes), tx("Allow"), Look::Filled));
-                }
-                buttons.extend([(Some(no), tx("Deny"), Look::Plain), (Some(Key::Esc), tx("Later"), Look::Plain)]);
+                buttons.extend([
+                    if complete { (Some(yes), tx("Allow"), Look::Filled) } else { (None, tx("Allow"), Look::Off) },
+                    (Some(no), tx("Deny"), Look::Plain),
+                    (Some(Key::Esc), tx("Later"), Look::Plain),
+                ]);
                 (tx("PERMISSION"), Color::Wait)
             }
             Kind::Stop => {
@@ -774,8 +785,9 @@ impl Screen {
                     c.parts(y, &heading(tx("ASKS FOR"), Color::Head, &tool, w));
                     y += 1;
                 }
-                let unsure = tx("whodo cannot verify the full request, so you cannot allow it here. Deny it, or decide in Paseo.");
-                let unsure = if complete { vec![] } else { wrapped(2, unsure, 5, w) };
+                let unsure = ask.unsure();
+                // The request itself has at least a line, and one below it that leads on.
+                let unsure = if complete { vec![] } else { wrapped(2, unsure, (bottom - y - 2).clamp(1, 5) as usize, w) };
                 let end = bottom - 1 - unsure.len() as i32;
                 let lines = ask.request.as_ref().map_or(vec![], |r| whole(&r.text, w));
                 let page = Self::request_page(&mut ask, (end - y).max(1), w);
@@ -820,7 +832,7 @@ impl Screen {
             }
             Kind::Message => {
                 let words = if ask.sure { ask.text.trim().to_owned() } else { format!("{}▏", ask.text) };
-                let text = wrapped(2, &words, usize::MAX, w);
+                let text = written(&words, w);
                 let end = bottom - 1;
                 let room = (end - y).max(1);
                 let hidden = (text.len() as i32 - room).max(0);
@@ -838,9 +850,7 @@ impl Screen {
                         if after > 0 { tf!("↓ Tap here to read on, %d more", after) } else { tx("↑ Back to its beginning").into() };
                     c.put(end, 2, &centered(&text, w - 4), Color::Dim);
                 } else {
-                    let idle = ask.agent.group == Group::Idle;
-                    let about = if idle { tx("Idle. Your message will start it again") } else { tx("Does not interrupt its work") };
-                    c.put(end, 2, &clip(about, (w - 4) as usize), Color::Dim);
+                    c.put(end, 2, &clip(ask.arrives(), (w - 4) as usize), Color::Dim);
                 }
             }
         }

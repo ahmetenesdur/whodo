@@ -129,33 +129,35 @@ pub fn child_logs(base: &Path) -> Vec<PathBuf> {
     logs
 }
 
-/// Whether a subagent's turn is open: its log does not end with a final answer or an exit.
-pub fn at_work(path: &Path) -> bool {
-    let end = || -> io::Result<Vec<u8>> {
-        let about = fs::metadata(path)?;
-        let quiet = about.modified()?.elapsed().unwrap_or_default().as_secs();
-        if quiet > 1800 || !about.is_file() {
-            return Err(io::Error::other("over"));
-        }
-        let mut file = File::open(path)?;
-        file.seek(SeekFrom::Start(about.len().saturating_sub(65536)))?;
+/// Whether a subagent's turn is open: its log does not end with a final answer, an interruption or an exit.
+pub fn is_open(path: &Path) -> io::Result<bool> {
+    let size = fs::metadata(path)?;
+    if !size.is_file() {
+        return Err(io::Error::other("not a file"));
+    }
+    let mut file = File::open(path)?;
+    // The last record may be long.
+    for bytes in [1 << 16, 1 << 20, 1 << 24] {
         let mut end = vec![];
-        file.read_to_end(&mut end)?;
-        Ok(end)
-    };
-    let Ok(end) = end() else { return false };
-    for line in end.rsplit(|b| *b == b'\n') {
-        let Some(d) = crate::json::parse(line) else { continue };
-        if d["customType"] == "session_exit" {
-            return false;
+        file.seek(SeekFrom::Start(size.len().saturating_sub(bytes)))?;
+        file.by_ref().take(bytes).read_to_end(&mut end)?;
+        for line in end.rsplit(|b| *b == b'\n') {
+            let Some(d) = crate::json::parse(line) else { continue };
+            if d["customType"] == "session_exit" {
+                return Ok(false);
+            }
+            let msg = &d["message"];
+            if crate::json::is_some(msg) {
+                let why = msg["stopReason"].as_str().or(msg["stop_reason"].as_str());
+                let over = matches!(why, Some("stop" | "aborted" | "end_turn" | "stop_sequence"));
+                return Ok(!over && !session::words_of(&msg["content"]).starts_with("[Request interrupted"));
+            }
         }
-        let msg = &d["message"];
-        if crate::json::is_some(msg) {
-            let why = msg["stopReason"].as_str().or(msg["stop_reason"].as_str());
-            return !matches!(why, Some("stop" | "aborted" | "end_turn"));
+        if size.len() <= bytes {
+            break;
         }
     }
-    true
+    Ok(true)
 }
 
 #[cfg(test)]

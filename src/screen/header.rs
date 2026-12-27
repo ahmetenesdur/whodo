@@ -43,7 +43,11 @@ impl Screen {
         if stale && closed {
             c.put_right(0, w - 2, &tf!("Paseo is not running. Data from %s", &s.time), Color::Wait);
         } else if stale {
-            c.put_right(0, w - 2, &tf!("! Paseo is not responding. Data from %s", &s.time), Color::Bad);
+            // Without an answer of Paseo itself: whodo was asleep, or something else takes its time.
+            let paseo = self.error.is_some();
+            let text =
+                if paseo { tf!("! Paseo is not responding. Data from %s", &s.time) } else { tf!("! No response. Data: %s", &s.time) };
+            c.put_right(0, w - 2, &text, Color::Bad);
         } else {
             let (text, color) = if old { (broken.as_str(), Color::Bad) } else { (s.time.as_str(), Color::Dim) };
             c.put_right(0, w - 2, text, color);

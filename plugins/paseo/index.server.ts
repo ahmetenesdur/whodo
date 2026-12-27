@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { type Alert, Alerts, sent } from "./server/alerts.ts";
 import { Watch } from "./server/watch.ts";
-import { type Look, inPaseoTerminal, looks, outside, settings } from "./shared/look.ts";
+import { type Look, isFollowed, looks, outside, settings } from "./shared/look.ts";
 
 const clock = () => Date.now() / 1000;
 const now = () => performance.now() / 1000;
@@ -24,7 +24,7 @@ export default function contribute(server: PluginServerContext) {
   const alerts = new Alerts();
   const chosen = server.registerSettings(settings);
   // Silent until it is known that the user wants to be told.
-  let wants = { alerts: false, wait: 30 };
+  let wants = { alerts: false, wait: 30, titles: false };
   let terminals = false;
   let watch: Watch | undefined;
   let seen: Look = { state: "starting", why: "", line: null, now: clock() };
@@ -47,7 +47,7 @@ export default function contribute(server: PluginServerContext) {
     clearTimeout(timer);
     if (over) return;
     if (!wants.alerts) return alerts.hush();
-    const { alerts: due, next } = alerts.due(now(), wants.wait);
+    const { alerts: due, next } = alerts.due(now(), wants.wait, wants.titles);
     for (const alert of due) void send(alert);
     if (next !== null) timer = setTimeout(check, next * 1000);
   };
@@ -56,7 +56,7 @@ export default function contribute(server: PluginServerContext) {
     seen = { ...look, line: look.line && outside(look.line, terminals) };
     if (look.line) alerts.see(outside(look.line, false), clock(), now(), wants.wait);
     else alerts.lose();
-    if (terminals) alerts.hush(inPaseoTerminal); // Paseo tells
+    if (terminals) alerts.hush(isFollowed); // Paseo tells
     check();
     for (const listener of listeners) listener(seen);
   };
@@ -65,13 +65,13 @@ export default function contribute(server: PluginServerContext) {
   const unsubscribe = chosen.subscribe((state) => {
     if (state.status !== "ready") return;
     saved = true;
-    wants = { alerts: state.values.alerts, wait: Number(state.values.wait) };
+    wants = { ...state.values, wait: Number(state.values.wait) };
     check();
   });
   const begin = async () => {
     terminals = await tellsOfTerminals();
     const state = await chosen.read();
-    if (state.status === "ready" && !saved) wants = { alerts: state.values.alerts, wait: Number(state.values.wait) };
+    if (state.status === "ready" && !saved) wants = { ...state.values, wait: Number(state.values.wait) };
   };
   // The first line has to meet what the user chose.
   void begin()

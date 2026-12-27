@@ -77,7 +77,7 @@ fn refusal(said: &str, ssh: &str) -> String {
     } else if said.contains("verification failed") {
         tf!("its identity is not confirmed yet. Connect once: ssh %s", ssh)
     } else if said.contains("Permission denied") {
-        tf!("refused the login. Copy your SSH key there once: ssh-copy-id %s", ssh)
+        tf!("refused the login. Add your SSH key to the ssh-agent: ssh-add. If it was never there: ssh-copy-id %s", ssh)
     } else {
         tx("not reachable, trying again").into()
     }
@@ -160,6 +160,9 @@ impl Link {
             "-T",
             "-a",
             "-x",
+            // It may use a connection that the user shares, but the user's own must not hang on this one.
+            "-o",
+            "ControlMaster=no",
             "-o",
             "BatchMode=yes",
             "-o",
@@ -419,7 +422,8 @@ impl Machine {
         let now = clock::mono();
         let (data, at, mut problem) = {
             let mut state = self.link.state();
-            if state.process.is_some() && now - state.heard > 90.0 {
+            // Before it is ready it may still take the program, over a slow line.
+            if state.process.is_some() && now - state.heard > if state.ready { 90.0 } else { 600.0 } {
                 state.hang_up();
             }
             (state.data.clone(), state.at.unwrap_or(f64::NEG_INFINITY), state.problem.clone())
@@ -495,6 +499,13 @@ pub fn add(ssh: &str, name: &str) -> i32 {
         println!("{}", tf!("This machine has already been added as '%s'", &known.name));
         return 0;
     }
+    if rules().machine.iter().any(|m| m.name == name) {
+        eprintln!(
+            "whodo: {}",
+            tf!("Another machine is called '%s' already. Give this one a name: whodo --add-machine %s NAME", &name, ssh)
+        );
+        return 2;
+    }
     let section = format!("[machine.{name}]\nssh = {ssh}\n");
     if name.contains(['[', ']']) || ssh.is_empty() {
         eprintln!("whodo: {}", tf!("[%s]: '%s' is missing", format!("machine.{name}"), "ssh"));
@@ -520,7 +531,20 @@ pub fn add(ssh: &str, name: &str) -> i32 {
     println!("{}", tf!("Connecting to %s…", ssh));
     // With the terminal, so that ssh can ask whether to trust a computer it does not know.
     let tried = Command::new("ssh")
-        .args(["-T", "-o", "ConnectTimeout=10", "-o", "PreferredAuthentications=publickey", "--", ssh, "exit 0"])
+        .args([
+            "-T",
+            "-a",
+            "-x",
+            "-o",
+            "ControlMaster=no",
+            "-o",
+            "ConnectTimeout=10",
+            "-o",
+            "PreferredAuthentications=publickey",
+            "--",
+            ssh,
+            "exit 0",
+        ])
         .stdin(Stdio::inherit())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
@@ -533,10 +557,10 @@ pub fn add(ssh: &str, name: &str) -> i32 {
             let lost = said.contains("Could not resolve");
             return failed(&if lost { tf!("cannot find a computer at this address: %s", ssh) } else { refusal(&said, ssh) });
         }
-        Ok(_) => println!("✓ {}", tx("SSH works without a password")),
+        Ok(_) => println!("✓ {}", tx("SSH lets you in")),
     }
     let machine = Machine::new(&MachineRule { name: name.clone(), ssh: ssh.into() }).start();
-    let end = clock::mono() + 60.0;
+    let end = clock::mono() + 300.0; // a slow line takes its time for the program
     let (data, problem) = loop {
         std::thread::sleep(Duration::from_millis(100));
         let state = machine.link.state();
@@ -553,6 +577,7 @@ pub fn add(ssh: &str, name: &str) -> i32 {
         None if problem == refusal("Permission denied", ssh) => {
             return failed(tx("SSH asks for something each time, like the passphrase of your key. Add the key to your ssh-agent: ssh-add"));
         }
+        None if problem == tx("connecting…") => return failed(tx("it took too long to answer")),
         None => return failed(&problem),
     }
     let place = FILE.display().to_string();

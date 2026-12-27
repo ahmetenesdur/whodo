@@ -8,7 +8,7 @@ notifications tell you too, also on your phone.
 
 ## Install
 
-You need [whodo](https://github.com/ahmetenesdur/whodo) 1.4.2 or later on the computer that runs Paseo (macOS or Linux), and Paseo 0.22.4
+You need [whodo](https://github.com/ahmetenesdur/whodo) 1.4.3 or later on the computer that runs Paseo (macOS or Linux), and Paseo 0.22.4
 or later with plugins turned on:
 
 ```sh

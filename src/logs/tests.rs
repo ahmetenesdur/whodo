@@ -145,7 +145,7 @@ fn a_pipe_is_not_waited_for() {
     let path = folder.0.join("pipe.jsonl");
     assert!(std::process::Command::new("mkfifo").arg(&path).status().unwrap().success());
     assert!(Tail::new(path.clone()).update(&mut Session::new(Kind::Omp)).is_err());
-    assert!(!at_work(&path));
+    assert!(is_open(&path).is_err());
 }
 
 #[test]
@@ -292,10 +292,27 @@ fn a_link_leads_nowhere() {
 }
 
 #[test]
-fn only_open_turns_are_at_work() {
+fn only_open_turns_are_is_open() {
     let folder = Folder::new();
-    assert!(at_work(&folder.write("a.jsonl", &[said(5, "toolUse", "x"), started("a", "bash", 4, json!({}))])));
-    assert!(!at_work(&folder.write("b.jsonl", &[said(5, "stop", "x")])));
-    assert!(!at_work(&folder.write("c.jsonl", &[said(5, "toolUse", "x"), event("session_exit", 1, json!({}))])));
-    assert!(!at_work(&folder.0.join("none.jsonl")));
+    assert!(is_open(&folder.write("a.jsonl", &[said(5, "toolUse", "x"), started("a", "bash", 4, json!({}))])).unwrap());
+    assert!(!is_open(&folder.write("b.jsonl", &[said(5, "stop", "x")])).unwrap());
+    assert!(!is_open(&folder.write("c.jsonl", &[said(5, "toolUse", "x"), event("session_exit", 1, json!({}))])).unwrap());
+    assert!(is_open(&folder.0.join("none.jsonl")).is_err());
+}
+
+#[test]
+fn a_long_last_record_is_read_whole() {
+    let folder = Folder::new();
+    let long = |why: &str| said(5, why, &"x".repeat(200_000));
+    assert!(!is_open(&folder.write("a.jsonl", &[said(9, "toolUse", "x"), long("stop")])).unwrap());
+    assert!(is_open(&folder.write("b.jsonl", &[said(9, "stop", "x"), long("toolUse")])).unwrap());
+}
+
+#[test]
+fn a_call_that_was_never_answered_ends_with_the_next_turn() {
+    let ask = json!([{"type": "tool_use", "id": "q", "name": "AskUserQuestion", "input": {"questions": [{"question": "Which?"}]}}]);
+    let mut log = vec![claude("user", 60, json!("Pay"), json!({})), claude("assistant", 50, ask, json!({}))];
+    assert_eq!(read(Kind::Claude, &log).running.len(), 1);
+    log.push(claude("user", 5, json!("Go on"), json!({}))); // the computer was off in between
+    assert!(read(Kind::Claude, &log).running.is_empty());
 }

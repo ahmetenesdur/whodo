@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { type Line, type Need, inPaseoTerminal, outside } from "../shared/look.ts";
+import { type Line, type Need, isFollowed, outside } from "../shared/look.ts";
 import { Alerts, sent } from "./alerts.ts";
 
 const need = (id: string, since: number, more: Partial<Need> = {}): Need => ({
@@ -43,15 +43,17 @@ test("an agent is told about once, after it has waited", () => {
   see(1000, [need("old", 0)]);
   assert.deepEqual(alerts.due(1000, 30), { alerts: [], next: null }); // it waited before
   see(1001, [need("old", 0), need("new", 1000)]);
-  assert.deepEqual(alerts.due(1001, 30), { alerts: [], next: 29 });
-  const [alert] = alerts.due(1030, 30).alerts;
+  assert.deepEqual(alerts.due(1001, 30), { alerts: [], next: 49 });
+  assert.deepEqual(alerts.due(1030, 30).alerts, []); // it may have been answered since the last line
+  see(1031, [need("old", 0), need("new", 1000)]);
+  const [alert] = alerts.due(1031, 30).alerts;
   assert.deepEqual([alert.title, alert.body], ["Claude Code asks for permission", "new · Terminal"]);
-  sent(alert, true, 1030);
+  sent(alert, true, 1031);
   see(1040, [need("new", 1000, { kind: "question", name: "renamed" })]); // the same wait
   assert.deepEqual(told(1099), []);
   see(1100, []); // answered
   see(1200, [need("new", 1200)]);
-  assert.deepEqual([told(1201), told(1230)], [[], ["new · Terminal"]]);
+  assert.deepEqual([told(1201), told(1249), told(1250)], [[], [], ["new · Terminal"]]); // an older whodo says no more
 });
 
 test("one that is answered in time is not told about", () => {
@@ -66,7 +68,7 @@ test("a notification that does not get through is tried again", () => {
   const { see, told } = desk(0);
   see(0, []);
   see(1, [need("a", 1)]);
-  assert.deepEqual([told(1, false), told(2), told(31), told(99)], [["a · Terminal"], [], ["a · Terminal"], []]);
+  assert.deepEqual([told(1, false), told(31), told(51), told(99)], [["a · Terminal"], [], ["a · Terminal"], []]);
 });
 
 test("a slow notification is not sent twice, and counts only for its own wait", () => {
@@ -120,6 +122,15 @@ test("a request that cannot be dated is one request", () => {
   assert.deepEqual(told(150), []);
 });
 
+test("the next question of the same agent is another wait", () => {
+  const { alerts, see } = desk(0);
+  see(100, []);
+  see(110, [need("a", 110)]);
+  sent(alerts.due(110, 0).alerts[0], true, 110);
+  see(115, [need("a", 114)]); // answered, and it asks again, all between two lines
+  assert.equal(alerts.due(115, 0, false).alerts[0].body, "Terminal"); // without the title
+});
+
 test("what happens while whodo does not run", () => {
   const { alerts, see, told } = desk(0);
   see(100, []);
@@ -134,7 +145,7 @@ test("those that Paseo tells about are no news when it stops", () => {
   const { alerts, see, told } = desk(0);
   see(100, []);
   see(110, [need("a", 110, { place: "a Paseo terminal" }), need("b", 110)]);
-  alerts.hush(inPaseoTerminal);
+  alerts.hush(isFollowed);
   assert.deepEqual([told(110), told(200)], [["b · Terminal"], []]);
 });
 
@@ -153,6 +164,16 @@ test("many at once are one notification, twins are two agents", () => {
   assert.deepEqual(told(99), []);
 });
 
+test("without titles many still tell which programs", () => {
+  const { alerts, see } = desk(0);
+  see(0, []);
+  see(
+    1,
+    ["b", "c", "d", "e"].map((id) => need(id, 1)),
+  );
+  assert.equal(alerts.due(1, 0, false).alerts[0].body.slice(0, 35), "Claude Code · Terminal, Claude Code");
+});
+
 test("who waits while notifications are off is no news later", () => {
   const { alerts, see, told } = desk(30);
   see(0, []);
@@ -165,13 +186,21 @@ test("a clock that is set changes nothing", () => {
   const alerts = new Alerts();
   alerts.see(line([]), 1e9, 0, 30);
   alerts.see(line([need("a", 1e9)]), 5e8, 1, 30); // years back
-  assert.equal(alerts.due(1, 30).next, 30);
-  assert.equal(alerts.due(31, 30).alerts.length, 1);
+  assert.equal(alerts.due(1, 30).next, 50);
+  assert.equal(alerts.due(51, 30).alerts.length, 1);
 });
 
-test("Paseo tells about its own agents, and about those in its terminals if it is set to", () => {
-  const needs = [need("a", 1, { place: "Paseo" }), need("b", 1, { place: "a Paseo terminal" }), need("c", 1)];
-  const all = { ...line(needs), working: { Paseo: 2, tmux: 1 } };
+test("Paseo tells about its own agents, and if it is set to, about those it follows in its terminals", () => {
+  const there = { place: "a Paseo terminal" };
+  const needs = [need("a", 1, { place: "Paseo" }), need("b", 1, there), need("c", 1, { ...there, tool: "omp" }), need("d", 1)];
+  const all = { ...line(needs, ["Paseo", "Paseo · dev", "dev"]), working: { Paseo: 2, tmux: 1 } };
   const names = (terminals: boolean) => outside(all, terminals).needs.map(({ name }) => name);
-  assert.deepEqual([names(false), names(true), outside(all, true).working], [["b", "c"], ["c"], { tmux: 1 }]);
+  assert.deepEqual(
+    [names(false), names(true)],
+    [
+      ["b", "c", "d"],
+      ["c", "d"],
+    ],
+  );
+  assert.deepEqual([outside(all, true).working, outside(all, true).unseen], [{ tmux: 1 }, ["dev"]]);
 });

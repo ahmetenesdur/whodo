@@ -76,6 +76,9 @@ pub fn serve() -> ! {
         }
         std::process::exit(0);
     });
+    // What the first look tells counts as known to the user.
+    let _ = collector.snapshot();
+    collector.wait_for_programs();
     let (mut sent, mut limits) = (HashMap::new(), Value::Null);
     while clock::mono() - *heard.lock().unwrap() < SILENCE {
         while woken.try_recv().is_ok() {}

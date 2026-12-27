@@ -1,6 +1,6 @@
 //! The overview, the help, and the question before anything is sent.
 
-use super::{Ask, Group, Kind, PHONE, Screen, color_of, header, mark, text_lines, whole, wrapped, wrapped_in};
+use super::{Ask, Group, Kind, PHONE, Screen, color_of, header, mark, text_lines, whole, wrapped, wrapped_in, written};
 use crate::canvas::{Canvas, Color, Parts, bold, columns, heading, part, wide};
 use crate::lang::{lasted, money, tx};
 use crate::model::{Agent, View};
@@ -107,7 +107,7 @@ impl Screen {
             Kind::Stop => tx("Stop this agent?"),
             Kind::Message => tx("Send this message?"),
             Kind::Permit if complete => tx("Allow this?"),
-            Kind::Permit => tx("whodo cannot verify the full request, so you cannot allow it here. Deny it, or decide in Paseo."),
+            Kind::Permit => ask.unsure(),
         };
         let question = wrapped(2, question, 5, w);
         let (title, color) = match ask.kind {
@@ -128,17 +128,13 @@ impl Screen {
                 let room = (h - 10).max(1) as usize;
                 ask.room = room as i32;
                 let words = if ask.sure { ask.text.trim().to_owned() } else { format!("{}▏", ask.text) };
-                let mut text = wrapped(2, &words, usize::MAX, w);
-                if text.is_empty() {
-                    text.push("▏".into());
-                }
+                let text = written(&words, w);
                 let hidden = text.len().saturating_sub(room);
                 // While it is written its end is shown; before it is sent, all of it can be read.
                 ask.top = if ask.sure { ask.top.clamp(0, hidden as i32) } else { hidden as i32 };
                 more = if ask.sure { hidden as i32 } else { 0 };
                 let text = text.into_iter().skip(ask.top as usize).take(room).collect::<Vec<_>>();
-                let idle = ask.agent.group == Group::Idle;
-                (text, if idle { tx("Idle. Your message will start it again") } else { tx("Does not interrupt its work") }.into())
+                (text, ask.arrives().into())
             }
         };
         let place = ask.agent.at_machine();
@@ -175,9 +171,8 @@ impl Screen {
         match ask.kind {
             Kind::Permit => {
                 // What allows keeps its place, so that a second tap on what reads on, or on the no, never hits it.
-                if complete {
-                    keys.push(if ask.read { (tx("y"), tx("yes, allow").into()) } else { ("", format!(" {}", tx("yes, allow"))) });
-                }
+                let ready = complete && ask.read;
+                keys.push(if ready { (tx("y"), tx("yes, allow").into()) } else { ("", format!(" {}", tx("yes, allow"))) });
                 keys.extend([(tx("n"), tx("no, deny").into()), ("Esc", tx("decide later").into())]);
                 if complete && !ask.read {
                     keys.push(("↓", tx("read the rest first").into()));
@@ -190,9 +185,7 @@ impl Screen {
             _ => keys.extend([("Enter", tx("continue").into()), ("Esc", tx("cancel, keep my text").into())]),
         }
         self.ask = Some(ask);
-        let held = std::mem::replace(&mut self.said_until, 0.0); // the keys come first; news of an earlier action wait
         self.footer(c, keys);
-        self.said_until = held;
     }
 
     pub(super) fn help_view(&mut self, c: &mut Canvas) {
@@ -244,8 +237,9 @@ fn cost_lines(view: &View, w: i32) -> Vec<Parts> {
         return vec![];
     }
     if w < 80 {
-        // No room for the hours. On a phone the sum stands with the other figures, unless there are several computers.
-        if w < PHONE && view.machines.is_empty() {
+        // No room for the hours. On a phone the sum stands with the other figures, unless there are several computers or no room for it.
+        let told = || header::figures(&view.now, 2, w).iter().any(|p| p.text == tx("Today ").trim());
+        if w < PHONE && view.machines.is_empty() && told() {
             return vec![];
         }
         let label = tx("Today ");
@@ -312,6 +306,7 @@ fn help() -> Vec<(&'static str, &'static str)> {
         (tx("Machines"), tx("Other computers whose agents are listed here. Add one with: whodo --add-machine me@server")),
         ("", ""),
         (tx("MARKS"), ""),
+        ("↳", tx("In a request: the line above goes on here")),
         ("?", tx("May need you: its log looks like it, but cannot tell for sure")),
         ("!", tx("May be stuck, or fails repeatedly")),
         ("✓", tx("Has just finished")),

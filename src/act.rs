@@ -1,7 +1,10 @@
 //! Reaching out of the screen: Paseo's commands, links, and the terminal an agent runs in.
 
 use std::collections::HashMap;
-use std::process::Command;
+use std::fs::File;
+use std::io::{self, ErrorKind, Seek, Write};
+use std::os::unix::fs::OpenOptionsExt;
+use std::process::{Command, Stdio};
 use std::sync::LazyLock;
 
 use regex::Regex;
@@ -10,7 +13,7 @@ use serde_json::Value;
 use crate::json::{list, parse, str_of};
 use crate::lang::tx;
 use crate::paths::HOME;
-use crate::run::{output, run_for, starts, which};
+use crate::run::{output, run_for, run_with, starts, which};
 use crate::sys::{MAC, variable};
 use crate::tf;
 
@@ -26,11 +29,30 @@ pub enum Outcome {
 /// Run a paseo command that changes something.
 pub fn act(command: &[String]) -> Outcome {
     let Some((program, args)) = command.split_first() else { return Outcome::Failed };
-    match run_for(30, Command::new(program).args(args)) {
+    // Everybody on the computer can read the arguments of a program, so a message is its input.
+    const PROMPT: &str = "--prompt=";
+    let input = match args.iter().find_map(|arg| arg.strip_prefix(PROMPT)).map(letter) {
+        None => Stdio::null(),
+        Some(Ok(letter)) => letter.into(),
+        Some(Err(_)) => return Outcome::Failed,
+    };
+    let args = args.iter().map(|arg| if arg.starts_with(PROMPT) { "--prompt-file=/dev/stdin" } else { arg });
+    match run_with(30, Command::new(program).args(args).env_remove("PASEO_HOST"), input) {
         Ok(done) if done.well => Outcome::Done,
-        Err(e) if e.kind() == std::io::ErrorKind::TimedOut => Outcome::Unknown,
+        Err(e) if e.kind() == ErrorKind::TimedOut => Outcome::Unknown,
         _ => Outcome::Failed,
     }
+}
+
+/// A text as an open file without a name: only whoever gets it can read it, and it is gone with its last reader.
+fn letter(text: &str) -> io::Result<File> {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
+    let path = std::env::temp_dir().join(format!("whodo-{}-{now}", std::process::id()));
+    let mut file = File::options().read(true).write(true).create_new(true).mode(0o600).open(&path)?;
+    std::fs::remove_file(&path)?;
+    file.write_all(text.as_bytes())?;
+    file.rewind()?;
+    Ok(file)
 }
 
 /// Open a link in its app; whether that worked. xdg-open may last as long as the app, so it is not stopped.
@@ -233,6 +255,13 @@ mod tests {
     #[test]
     fn tern_gets_only_numbers() {
         assert!(["", "--help", "5; rm", "@focused"].iter().all(|pane| go_to_tern(pane, None).is_none()));
+    }
+
+    #[test]
+    fn a_message_is_in_no_argument() {
+        let script = r#"case "$*" in *secret*) exit 1 ;; esac; [ "$(cat "${1#--prompt-file=}")" = "a secret 'x' çığ" ]"#;
+        let words = ["/bin/sh", "-c", script, "sh", "--prompt=a secret 'x' çığ"].map(str::to_owned);
+        assert_eq!(act(&words), Outcome::Done);
     }
 
     #[test]

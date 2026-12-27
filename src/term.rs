@@ -289,8 +289,9 @@ fn changes(old: Option<&Grid>, new: &Grid, colors: Colors) -> String {
                 style = Some(cell.style);
             }
             out.extend(cell.sign.into_iter().filter(|c| *c != '\0'));
-            // After letters on whose width terminals may disagree the cursor is put anew.
-            at = (cell.sign[0].is_ascii() || matches!(cell.sign[0], '\u{2500}'..='\u{28ff}')).then_some(end);
+            // After signs on whose width terminals may disagree the cursor is put anew; whodo's own lines and graphs are fine.
+            let own = cell.style.color != Color::Plain && matches!(cell.sign[0], '\u{2500}'..='\u{28ff}');
+            at = (cell.sign[1] == '\0' && (cell.sign[0].is_ascii() || own)).then_some(end);
             x = end;
         }
     }
@@ -311,9 +312,10 @@ fn light_background() -> Option<bool> {
         let mut quiet = before;
         quiet.c_lflag &= !(libc::ICANON | libc::ECHO);
         libc::tcsetattr(fd, libc::TCSANOW, &quiet);
-        // Every terminal answers the second question, so its answer ends the wait even if the first is ignored.
+        // Every terminal answers the second question, so its answer ends the wait even if the first is ignored. Over a slow
+        // line it takes a while, and one that comes later would be taken for keys.
         if tty.write_all(b"\x1b]11;?\x1b\\\x1b[c").is_ok() {
-            let end = Instant::now() + Duration::from_millis(500);
+            let end = Instant::now() + Duration::from_secs(2);
             while !answered(&reply) {
                 let left = end.saturating_duration_since(Instant::now()).as_millis() as libc::c_int;
                 let mut ready = libc::pollfd { fd, events: libc::POLLIN, revents: 0 };
@@ -327,7 +329,8 @@ fn light_background() -> Option<bool> {
                 }
             }
         }
-        libc::tcsetattr(fd, libc::TCSAFLUSH, &before);
+        // What was typed after the answer is for whodo.
+        libc::tcsetattr(fd, if answered(&reply) { libc::TCSADRAIN } else { libc::TCSAFLUSH }, &before);
     }
     light(&String::from_utf8_lossy(&reply))
 }

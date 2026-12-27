@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, mpsc};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use indexmap::IndexMap;
 use regex::Regex;
@@ -17,7 +17,7 @@ use crate::costs::Costs;
 use crate::direct::{self, Source, Told};
 use crate::json::{self, is_some, list, str_of};
 use crate::lang::tx;
-use crate::logs::{Kind, Session, Tail, at_work, child_logs, claude_tool};
+use crate::logs::{Kind, Session, Tail, child_logs, claude_tool, is_open};
 use crate::model::{Agent, Group, Off, Other, Provider, Request, Snapshot, Trouble, sum};
 use crate::paths::{Folders, base_name};
 use crate::sys::{self, Procs, cores, kids, tree};
@@ -85,7 +85,8 @@ impl World for Here {
         sys::memory_free()
     }
     fn paseo(&self, args: &[&str]) -> Answer {
-        match run::run_for(20, Command::new("paseo").args(args)) {
+        // This computer's Paseo, whatever else the user's shell points the command at.
+        match run::run_for(20, Command::new("paseo").args(args).env_remove("PASEO_HOST")) {
             Ok(done) if done.well => Answer::Said(String::from_utf8_lossy(&done.out).into_owned()),
             Ok(done) => Answer::Failed(String::from_utf8_lossy(&[done.err, done.out].concat()).into_owned()),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Answer::Missing,
@@ -150,11 +151,21 @@ struct Paseo {
     files: HashSet<PathBuf>,
 }
 
-/// When Paseo told all requests last, and for every request of then, when it surely was not there yet.
+/// When Paseo told all requests last, and those of then.
 #[derive(Default)]
 struct Absent {
     asked: f64,
-    since: HashMap<String, f64>,
+    since: HashMap<String, Listed>,
+}
+
+/// What is known about the time of a request.
+#[derive(Clone, Copy, Debug, Default)]
+struct Listed {
+    /// When it surely was not there yet, and when it was listed first.
+    absent: f64,
+    seen: f64,
+    /// A subagent was at work since: it may be that one's.
+    shared: bool,
 }
 
 type Before = (f64, [u64; 4], HashMap<i32, (i32, f64, f64)>);
@@ -190,8 +201,12 @@ pub struct Collector {
     guessed: HashMap<String, (String, f64)>,
     /// Session of Codex -> its latest call that was seen to run.
     allowed: HashMap<String, String>,
+    /// Log of a subagent -> its size and when it was changed last, whether its turn is open, and when it was needed last.
+    children: HashMap<PathBuf, (u64, SystemTime, bool, f64)>,
     questions: HashMap<String, Vec<Request>>,
     questions_at: Option<f64>,
+    /// Whether Paseo did not answer that time.
+    unanswered: bool,
     /// Reading old logs takes a moment: 0 skips costs, 1 has the listed agents', 2 the whole day's.
     pub costed: u8,
     /// Leave out what only the screen shows and costs more: free memory, and the subscriptions, for which omp asks the providers.
@@ -234,8 +249,10 @@ impl Collector {
             owners_at: None,
             guessed: HashMap::new(),
             allowed: HashMap::new(),
+            children: HashMap::new(),
             questions: HashMap::new(),
             questions_at: None,
+            unanswered: false,
             costed: 0,
             frugal: false,
             before: None,
@@ -268,16 +285,16 @@ impl Collector {
         };
         // What a parent collected from a child that ended, less what earlier rounds showed for that child. When a whole
         // chain ended, its time arrives at the nearest ancestor still alive.
+        let owed = std::mem::take(&mut self.owed);
         let mut shown: HashMap<i32, f64> = HashMap::new();
-        for (_, (ppid, spent, reaped)) in old.iter().filter(|(pid, _)| !procs.contains_key(*pid)) {
+        for (pid, (ppid, spent, reaped)) in old.iter().filter(|(pid, _)| !procs.contains_key(*pid)) {
             let (mut up, mut left) = (*ppid, 64);
             while !procs.contains_key(&up) && left > 0 {
                 let Some((above, _, _)) = old.get(&up) else { break };
                 (up, left) = (*above, left - 1);
             }
-            *shown.entry(up).or_default() += spent + reaped;
+            *shown.entry(up).or_default() += spent + reaped + owed.get(pid).copied().unwrap_or(0.0);
         }
-        let owed = std::mem::take(&mut self.owed);
         for (pid, p) in procs.iter_mut() {
             let (_, spent, reaped) = old.get(pid).copied().filter(|(_, spent, _)| *spent <= p.spent).unwrap_or_default(); // new, or its number was reused
             let shown = shown.get(pid).copied().unwrap_or(0.0);
@@ -335,9 +352,14 @@ impl Collector {
         let patience = match self.paseo.off {
             Off::No => 30.0,
             Off::Broken => 15.0, // asking may take long, and the other agents wait for that
+            // One that runs leaves this note.
+            Off::Closed if !self.folders.paseo.join("paseo.pid").exists() => 30.0,
             _ => 5.0,
         };
         let asked = self.look_again.swap(false, Ordering::AcqRel); // before asking: another wish may come meanwhile
+        if asked {
+            self.questions_at = None; // what it told before may be answered
+        }
         if asked || self.paseo.at.is_none_or(|at| now - at > patience) || !files.is_subset(&self.paseo.files) {
             let found = self.ask_listing();
             (self.paseo.at, self.paseo.files) = (Some(clock::mono()), files);
@@ -654,6 +676,7 @@ impl Collector {
         self.found.retain(|_, (_, at)| now - *at <= 900.0);
         self.meta.retain(|_, (_, used)| now - *used <= 900.0);
         self.guessed.retain(|_, (_, since)| now - *since <= 86400.0);
+        self.children.retain(|_, (.., used)| now - *used <= 900.0);
         self.allowed.retain(|session, _| self.history.contains_key(session));
     }
 
@@ -684,11 +707,29 @@ impl Collector {
         }
     }
 
-    /// Wait a moment for the subscriptions, when there will be no second look.
-    pub fn wait_for_limits(&mut self) {
+    /// Wait a moment for what the programs say, when the first look has to be right.
+    pub fn wait_for_programs(&mut self) {
+        let end = Instant::now() + Duration::from_secs(12);
+        self.sources.iter_mut().for_each(|source| source.listen(end));
+    }
+
+    /// Wait a moment for the subscriptions and for what the programs say, when there will be no other look.
+    pub fn wait_for_answers(&mut self) {
+        self.wait_for_programs();
         let answer =
             self.asking.as_ref().map(|from| from.recv_timeout(Duration::from_secs(15)).map_err(|_| mpsc::TryRecvError::Disconnected));
         self.heard(answer);
+    }
+
+    /// For how many seconds the open turn of a subagent has been silent; None if it is over.
+    fn silent_child(&mut self, path: &Path) -> Option<f64> {
+        let about = fs::metadata(path).ok()?;
+        let changed = about.modified().ok()?;
+        let now = clock::mono();
+        let known = self.children.get(path).filter(|(size, at, ..)| (*size, *at) == (about.len(), changed)).map(|(.., open, _)| *open);
+        let open = known.or_else(|| is_open(path).ok())?;
+        self.children.insert(path.into(), (about.len(), changed, open, now));
+        open.then(|| changed.elapsed().unwrap_or_default().as_secs_f64())
     }
 
     /// Fill in the texts of an agent's requests. Only omp's requests for a shell command come with that command. What Paseo
@@ -697,8 +738,9 @@ impl Collector {
     /// by its tool. The log has the command, but it may be allowed here only if it surely is the one asked for: the log,
     /// read again after Paseo was asked, has to point to the same single command for a while, since a call that is not
     /// written down yet must not be mistaken for one that already runs; and a call from before the request, while nothing
-    /// was asked, is not the one either. omp even notes which call waits for a permission.
-    fn told(&mut self, asks: &mut [Request], provider: &str, log: Option<&mut Log>) {
+    /// was asked, is not the one either. With a subagent at work it may be that one's request, which this log does not have.
+    /// omp even notes which call waits for a permission.
+    fn told(&mut self, asks: &mut [Request], provider: &str, log: Option<&mut Log>, subagents: bool) {
         let kind = log.as_ref().map(|(_, s)| s.kind);
         let (omp, claude) = (provider == "omp" || kind == Some(Kind::Omp), provider == "claude" || kind == Some(Kind::Claude));
         let mut told = vec![String::new(); asks.len()];
@@ -718,15 +760,21 @@ impl Collector {
         let twins: Vec<bool> = asks.iter().map(|ask| asks.iter().filter(|other| other.text == ask.text).count() > 1).collect();
         for ((ask, twin), told) in asks.iter_mut().zip(twins).zip(told) {
             if is_whole(&ask.text) {
-                ask.complete = true;
+                (ask.complete, ask.checking) = (true, false);
                 continue;
             }
-            let absent = self.absent.since.get(&ask.id).copied().unwrap_or(0.0);
-            let later = |at: &Option<String>| at.as_deref().is_some_and(|at| clock::moment(at) as f64 > (absent - 2.0).max(0.0));
+            let mut unknown = Listed { seen: clock::now(), ..Listed::default() };
+            let listed = self.absent.since.get_mut(&ask.id).unwrap_or(&mut unknown);
+            listed.shared |= subagents;
+            let Listed { absent, seen, shared } = *listed;
+            // The call it is about began after the last time without it, and before it was listed.
+            let near = |at: f64| at > (absent - 2.0).max(0.0) && at < seen + 2.0;
+            let later = |at: &Option<String>| at.as_deref().is_some_and(|at| near(clock::moment(at) as f64));
             let (text, sure) = if ask.text.is_empty() {
-                let (text, began) = unsaid(&ask.tool, session);
-                let sure = claude && only && began.is_some_and(|began| later(&began));
-                match text {
+                let (text, began, command) = unsaid(&ask.tool, session.filter(|_| !shared));
+                let fits = later(&began);
+                let sure = claude && only && command && fits;
+                match if fits { text } else { ask.tool.clone() } {
                     _ if is_question(&ask.tool) && !told.is_empty() => (told, false),
                     text if text != ask.tool || told.is_empty() => (text, sure),
                     _ if omp => (told, false),
@@ -746,6 +794,7 @@ impl Collector {
             // A request that was there before whodo looked may be older than the call, so that has to hold for longer.
             let patience = if absent > 0.0 { 1.5 } else { 5.0 };
             ask.complete = read && sure && clock::mono() - guess.1 >= patience;
+            ask.checking = read && sure && !ask.complete;
         }
     }
 
@@ -754,6 +803,7 @@ impl Collector {
         let asked = clock::now();
         self.questions_at = Some(clock::mono());
         self.questions.clear(); // without an answer the state still shows, without the words
+        self.unanswered = true;
         let Answer::Said(said) = self.world.paseo(&["permit", "ls", "--json"]) else { return };
         let Some(all) = json::parse(said.as_bytes()).filter(Value::is_array) else { return };
         for p in list(&all) {
@@ -763,12 +813,14 @@ impl Collector {
             }
             let text = str_of(p, "description"); // anything but words tells nothing
             let text = if text == "-" { "" } else { text };
-            let ask = Request { id: id.into(), tool: json::text(&p["name"]), text: text.into(), complete: false };
+            let ask = Request { id: id.into(), tool: json::text(&p["name"]), text: text.into(), complete: false, checking: false };
             self.questions.entry(agent.into()).or_default().push(ask);
         }
-        let known = |id: &String| self.absent.since.get(id).copied().unwrap_or(self.absent.asked);
+        let new = Listed { absent: self.absent.asked, seen: clock::now(), shared: false };
+        let known = |id: &String| self.absent.since.get(id).copied().unwrap_or(new);
         let since = self.questions.values().flatten().map(|r| (r.id.clone(), known(&r.id))).collect();
         self.absent = Absent { asked, since };
+        self.unanswered = false;
     }
 
     pub fn snapshot(&mut self) -> Result<Snapshot, Trouble> {
@@ -788,7 +840,12 @@ impl Collector {
         alone.extend(self.direct(&procs, &sessions));
         // What an agent started is one of its jobs, so the oldest come first.
         let age = |row: &Row| row.alone.as_ref().and_then(|a| Some(procs.get(&a.pid?)?.age)).unwrap_or(0.0);
-        alone.sort_by(|a, b| age(b).total_cmp(&age(a)).then_with(|| a.id.cmp(&b.id)));
+        // Two of the same second: whoever has fewer above it.
+        let depth = |row: &Row| {
+            let first = row.alone.as_ref().and_then(|a| a.pid);
+            std::iter::successors(first, |pid| procs.get(pid).map(|p| p.ppid)).take(64).count()
+        };
+        alone.sort_by(|a, b| age(b).total_cmp(&age(a)).then_with(|| depth(a).cmp(&depth(b))).then_with(|| a.id.cmp(&b.id)));
         rows.extend(alone);
         let omp = self.folders.home.join(".omp/agent").is_dir();
         let others = self.folders.claude.is_dir() || self.folders.codex.is_dir();
@@ -863,7 +920,7 @@ impl Collector {
         if row.alone.as_ref().and_then(|a| a.pid).is_some_and(|pid| round.taken.contains(&pid)) {
             return None;
         }
-        let state = row.alone.as_ref().and_then(|a| a.state);
+        let mut state = row.alone.as_ref().and_then(|a| a.state);
         let sid = if alone { &row.id } else { str_of(&meta["runtimeInfo"], "sessionId") };
         let pid = match &row.alone {
             Some(a) => a.pid,
@@ -898,11 +955,15 @@ impl Collector {
             let base = tail.path.with_extension("");
             child_logs(&if s.kind == Kind::Claude { base.join("subagents") } else { base })
         });
-        let subs: Vec<String> = children
+        let silent: Vec<(&PathBuf, f64)> = children.iter().filter_map(|path| Some((path, self.silent_child(path)?))).collect();
+        let subs: Vec<String> = silent
             .iter()
-            .filter(|path| at_work(path))
-            .map(|path| path.file_stem().unwrap_or_default().to_string_lossy().into_owned())
+            .filter(|(_, silent)| *silent <= 1800.0)
+            .map(|(path, _)| path.file_stem().unwrap_or_default().to_string_lossy().into_owned())
             .collect();
+        // One that waits for the user says nothing, for however long. What was left open by a process before this one is over.
+        let age = pid.map_or(f64::INFINITY, |pid| procs[&pid].age);
+        let shared = silent.iter().any(|(_, silent)| *silent <= age);
         let cpu = sum(own.iter().map(|pid| procs[pid].cpu)) / cores();
         let history = self.past(&row.id, cpu);
         let s = log.as_ref().map(|(_, s)| s);
@@ -924,7 +985,7 @@ impl Collector {
             && !prices
             && status == "running"
             && attention.is_none_or(str::is_empty)
-            && s.is_none_or(|s| !s.running.is_empty() && quiet >= 3)
+            && s.is_none_or(|s| shared || !s.running.is_empty() && quiet >= 3)
         {
             // Only omp's log tells a tool that runs from one that waits for permission, so Paseo is asked, but not all the time.
             if !round.asked {
@@ -934,14 +995,23 @@ impl Collector {
                 round.asked = true;
             }
             attention = self.questions.contains_key(&row.id).then_some("permission");
+            // It may work or wait for the user, unless its log tells that it asks something.
+            if self.unanswered && !s.is_some_and(|s| s.running.values().any(|(_, tool, _)| tool == "ask")) {
+                state = Some(State::Unknown);
+            }
         } else if !alone
             && !prices
             && status == "running"
             && attention.is_none_or(str::is_empty)
-            && round.asked
+            && self.questions_at.is_some_and(|at| clock::mono() - at <= 6.0)
             && self.questions.contains_key(&row.id)
         {
-            attention = Some("permission"); // its log is behind
+            // Its log is behind, or it was answered elsewhere in the meantime.
+            if !round.asked {
+                self.ask_questions();
+                round.asked = true;
+            }
+            attention = self.questions.contains_key(&row.id).then_some("permission");
         }
         let recent = &history[history.len().saturating_sub(3)..];
         // In Codex's log a command that waits for a permission looks like one that runs, but then nothing was started for it.
@@ -1003,9 +1073,10 @@ impl Collector {
                 tool: String::new(),
                 text: command.text.clone(),
                 complete: false,
+                checking: false,
             }));
             let state = if silent { Some(State::Permission) } else { state };
-            asks.extend(s.and_then(|s| asked_for(state, s)));
+            asks.extend(s.filter(|_| !shared).and_then(|s| asked_for(state, s)));
         } else {
             if group == Group::Needs && !round.asked {
                 self.ask_questions();
@@ -1016,7 +1087,7 @@ impl Collector {
             }
         }
         if !alone {
-            self.told(&mut asks, row.provider.split('/').next().unwrap_or(""), log.as_mut());
+            self.told(&mut asks, row.provider.split('/').next().unwrap_or(""), log.as_mut(), shared);
         }
         let s = log.as_ref().map(|(_, s)| s);
         let label = if row.label.is_empty() { base_name(row.cwd.trim_end_matches('/')) } else { &row.label };
@@ -1198,7 +1269,7 @@ fn asked_for(state: Option<State>, s: &Session) -> Option<Request> {
     let (Some((call, (_, tool, detail))), None) = (calls.next(), calls.next()) else { return None };
     // A subagent's request is not in this log.
     let text = if tool == "task" { "" } else { s.commands.get(call).map_or(detail.as_str(), |command| &command.text) };
-    (!text.is_empty()).then(|| Request { id: String::new(), tool: String::new(), text: text.into(), complete: false })
+    (!text.is_empty()).then(|| Request { id: String::new(), tool: String::new(), text: text.into(), complete: false, checking: false })
 }
 
 fn is_question(tool: &str) -> bool {
@@ -1252,6 +1323,11 @@ fn noted_sessions(folders: &Folders, terminals: &HashMap<i32, String>, procs: &P
     };
     let latest = |(pid, terminal): (&i32, &String)| {
         let age = procs.get(pid)?.age;
+        // Of several in one terminal, all but one suspended, only the youngest can have opened the last session there.
+        let younger = |(other, there): (&i32, &String)| other != pid && there == terminal && procs.get(other).is_some_and(|p| p.age < age);
+        if terminals.iter().any(younger) {
+            return None;
+        }
         let (_, path) = omp.iter().filter_map(|folder| note(folder, terminal, age)).max()?;
         UUID.is_match(&path.file_name()?.to_string_lossy()).then_some((*pid, path))
     };
@@ -1307,14 +1383,18 @@ fn uncut<'a>(text: &str, commands: impl Iterator<Item = &'a String>) -> (String,
     }
 }
 
-/// The text of a permission request that Paseo names only by its tool, and since when that runs, if it can be all of it: the
-/// log has a single call that may be meant, and that is a command. What an edit would write is not shown.
-fn unsaid(tool: &str, session: Option<&Session>) -> (String, Option<Option<String>>) {
-    let mut calls = session.into_iter().flat_map(|s| &s.running).filter(|(_, (_, name, _))| name == claude_tool(tool));
-    let (Some((call, (began, _, detail))), None) = (calls.next(), calls.next()) else { return (tool.into(), None) };
+/// The text of a permission request that Paseo names only by its tool, if the log has a single call that may be meant; since
+/// when that runs; and whether the text can be all of it, as for a command. What an edit would write is not shown.
+fn unsaid(tool: &str, session: Option<&Session>) -> (String, Option<String>, bool) {
+    let running = || session.into_iter().flat_map(|s| &s.running);
+    if running().any(|(_, (_, name, _))| name == "task") {
+        return (tool.into(), None, false);
+    }
+    let mut calls = running().filter(|(_, (_, name, _))| name == claude_tool(tool));
+    let (Some((call, (began, _, detail))), None) = (calls.next(), calls.next()) else { return (tool.into(), None, false) };
     match session.and_then(|s| s.commands.get(call)).filter(|command| !command.text.is_empty()) {
-        Some(command) => (command.text.clone(), Some(began.clone())),
-        None => (format!("{tool} {detail}"), None),
+        Some(command) => (command.text.clone(), began.clone(), true),
+        None => (format!("{tool} {detail}"), began.clone(), false),
     }
 }
 

@@ -1,5 +1,6 @@
 //! `whodo --watch`: who needs the user, for programs that show it elsewhere, such as the plugin for Tern. It writes a line of
-//! JSON at the start and whenever something in it changes, and takes no orders. Commands, questions and replies are left out:
+//! JSON at the start and whenever something in it changes, and while someone waits after every look, so that a reader knows
+//! how things are. It takes no orders. Commands, questions and replies are left out:
 //! nobody knows where a reader shows them.
 
 use std::collections::{BTreeMap, HashMap};
@@ -86,26 +87,49 @@ fn machine(a: &Agent) -> &str {
     a.machine.as_deref().filter(|name| *name != tx("here")).unwrap_or_default()
 }
 
-/// `since`: agent -> when it began to need the user.
-fn line(view: &View, now: i64, since: &mut HashMap<String, i64>, variable: impl Fn(i32, &str) -> Option<String>) -> Line {
+/// What an agent asks for, and since when.
+#[derive(Default)]
+struct Wait {
+    sure: bool,
+    question: String,
+    since: i64,
+}
+
+/// `waits`: what each agent asked for in the last line.
+fn line(view: &View, now: i64, waits: &mut HashMap<String, Wait>, variable: impl Fn(i32, &str) -> Option<String>) -> Line {
     let mut line = Line { v: 1, ..Line::default() };
     let agents = || view.now.agents.iter().filter(|a| !a.lost);
     let asks = |a: &Agent| a.group == Group::Needs || Screen::may_need(a);
-    since.retain(|id, _| agents().any(|a| a.id == *id && asks(a)));
+    waits.retain(|id, _| agents().any(|a| a.id == *id && asks(a)));
     for a in agents() {
         if asks(a) {
+            let sure = a.group == Group::Needs;
+            // Without how many more there are.
+            let more = |rest: &str| rest.strip_suffix(')').is_some_and(|n| n.parse::<usize>().is_ok());
+            let question = a.question.rsplit_once(" (+").filter(|(_, rest)| more(rest)).map_or(a.question.as_str(), |(first, _)| first);
+            let wait = waits.entry(a.id.clone()).or_default();
+            // What a subagent asks is not in the log of its parent, nor since when.
+            let child = question.is_empty() && !a.subagents.is_empty();
+            // Answered and asked again between two looks. The words may come a little later than the question.
+            if wait.since == 0 || wait.sure != sure || !wait.question.is_empty() && !question.is_empty() && wait.question != question {
+                wait.since = if child { now } else { now - a.quiet.max(0) };
+            }
+            wait.sure = sure;
+            if !question.is_empty() {
+                wait.question = question.into();
+            }
             let need = Need {
                 id: format!("{}/{}", machine(a), a.full), // the same with other machines or without
-                name: if a.untitled { a.project.clone() } else { a.name.clone() },
+                name: a.title().into(),
                 project: a.project.clone(),
                 tool: a.tool.clone(),
                 place: place(a, &variable),
                 machine: machine(a).into(),
                 kind: words::call(a),
-                since: *since.entry(a.id.clone()).or_insert(now - a.quiet.max(0)),
-                dated: a.ended.is_some(),
+                since: wait.since,
+                dated: a.ended.is_some() && !child,
             };
-            if a.group == Group::Needs { &mut line.needs } else { &mut line.maybe }.push(need);
+            if sure { &mut line.needs } else { &mut line.maybe }.push(need);
         } else if a.group == Group::Working {
             *line.working.entry(place(a, &variable)).or_default() += 1;
         }
@@ -114,11 +138,13 @@ fn line(view: &View, now: i64, since: &mut HashMap<String, i64>, variable: impl 
         let paseo = (computer.off == Off::Broken).then(|| "Paseo".to_owned());
         line.unseen.extend(paseo.into_iter().chain(computer.mute.iter().cloned()).map(|what| what + &name));
     }
-    for m in view.machines.iter().filter(|m| !m.problem.is_empty()) {
+    // The user closed it, or there is none: nothing is missing.
+    let fine = [tx("Paseo is not running"), tx("no Claude Code, Codex, omp or Paseo found")];
+    for m in view.machines.iter().filter(|m| !m.problem.is_empty() && !fine.contains(&m.problem.as_str())) {
         match m.name.as_str() {
             name if name != tx("here") => line.unseen.push(name.into()),
             _ if m.problem == tx("Paseo is not responding.") => line.unseen.push("Paseo".into()),
-            _ => {} // the user closed it
+            _ => {}
         }
     }
     line
@@ -143,7 +169,7 @@ pub fn serve(with: Option<SystemTime>) -> ! {
     let mut machines = machines();
     let mut collector = Collector::default();
     collector.frugal = true;
-    let (mut told, mut since, mut looks) = (None, HashMap::new(), 0);
+    let (mut told, mut waits, mut looks) = (None, HashMap::new(), 0);
     loop {
         if !sys::is_read(1) {
             std::process::exit(0);
@@ -161,10 +187,10 @@ pub fn serve(with: Option<SystemTime>) -> ! {
             view.now.off = if why == crate::model::Trouble::Broken { Off::Broken } else { Off::No };
             view
         });
-        let line = line(&view, clock::now() as i64, &mut since, sys::variable);
+        let line = line(&view, clock::now() as i64, &mut waits, sys::variable);
         // The first look may come before the programs have answered.
         looks += 1;
-        if looks > 1 && told.as_ref() != Some(&line) {
+        if looks > 1 && (told.as_ref() != Some(&line) || !line.needs.is_empty()) {
             send(&serde_json::to_value(&line).unwrap_or_default());
             told = Some(line);
         }
@@ -176,6 +202,7 @@ pub fn serve(with: Option<SystemTime>) -> ! {
 mod tests {
     use super::*;
     use crate::demo;
+    use crate::model::MachineLook;
 
     #[test]
     fn a_line_tells_who_where_and_since_when() {
@@ -202,6 +229,17 @@ mod tests {
         // Later nothing is new.
         view.now.agents[1].quiet = 95;
         assert_eq!(line(&view, 1065, &mut since, tern), said);
+        // Answered, and asked for something else before the next look.
+        (view.now.agents[1].question, view.now.agents[1].quiet) = ("rm -r x".into(), 2);
+        let again = line(&view, 1070, &mut since, tern);
+        assert_eq!((again.needs[1].since, &again.needs[1].id), (1068, &said.needs[1].id));
+        // A subagent asks: the log of its parent does not tell what, nor since when.
+        let mut parent = a.clone();
+        (parent.id, parent.question, parent.quiet, parent.subagents) = ("p".into(), String::new(), 1200, vec!["agent-1".into()]);
+        view.now.agents.push(parent);
+        let child = line(&view, 1070, &mut since, tern);
+        assert_eq!((child.needs[2].since, child.needs[2].dated), (1070, false));
+        view.now.agents.pop();
         // Work is counted by place, on another machine without a guess at the terminal.
         view.now.agents[1].group = Group::Working;
         view.now.agents[1].machine = Some("studio".into());
@@ -224,5 +262,9 @@ mod tests {
         (view.now.agents[0].lost, view.now.off) = (true, Off::Broken);
         let said = line(&view, 1070, &mut since, tern);
         assert_eq!((said.needs.len(), said.unseen), (0, vec!["Paseo".to_owned()]));
+        // A server without anything open lacks nothing.
+        let machine = |name: &str, problem: &str| MachineLook { name: name.into(), problem: problem.into(), look: None };
+        view.machines = vec![machine("closed", tx("Paseo is not running")), machine("away", tx("not reachable, trying again"))];
+        assert_eq!(line(&view, 1070, &mut since, tern).unseen, ["away"]);
     }
 }

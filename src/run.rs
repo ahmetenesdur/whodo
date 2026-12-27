@@ -17,7 +17,12 @@ const MOST: usize = 100_000_000;
 /// Run a program to its end, or stop it after `seconds`. What it leaves running in the background, with its output still
 /// open, is not waited for.
 pub fn run_for(seconds: u64, command: &mut Command) -> io::Result<Done> {
-    let mut child = command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
+    run_with(seconds, command, Stdio::null())
+}
+
+/// The same with something to read.
+pub fn run_with(seconds: u64, command: &mut Command, input: Stdio) -> io::Result<Done> {
+    let mut child = command.stdin(input).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
     let (mut out, mut err) = (child.stdout.take(), child.stderr.take());
     let end = Instant::now() + Duration::from_secs(seconds);
     let mut done = Done { well: false, out: vec![], err: vec![] };

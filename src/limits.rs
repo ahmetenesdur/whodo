@@ -42,7 +42,12 @@ fn window(limit: &Value, now: f64) -> Option<Window> {
     let length = limit["window"]["durationMs"].as_f64().filter(|ms| *ms != 0.0)?;
     let resets = limit["window"]["resetsAt"].as_f64().unwrap_or(0.0) / 1000.0;
     let over = 0.0 < resets && resets <= now;
-    Some(Window { key: length as i64 / 1000, tier: text(&limit["scope"]["tier"]), used: if over { 0.0 } else { 100.0 * used }, resets })
+    Some(Window {
+        key: length as i64 / 1000,
+        tier: text(&limit["scope"]["tier"]),
+        used: if over { 0.0 } else { 100.0 * used },
+        resets: if over { 0.0 } else { resets },
+    })
 }
 
 /// A kind of window of all accounts of a provider together.
@@ -112,10 +117,14 @@ pub fn add(all: &mut Vec<Provider>, more: &[Provider]) {
         }
         for (i, j) in &same {
             let windows = &mut known.accounts[*i].windows;
-            // One machine may know a window that the other does not.
-            let new = p.accounts[*j].windows.iter().filter(|w| !windows.iter().any(|v| (v.key, &v.tier) == (w.key, &w.tier)));
-            let new: Vec<Window> = new.cloned().collect();
-            windows.extend(new);
+            for w in &p.accounts[*j].windows {
+                match windows.iter_mut().find(|v| (v.key, &v.tier) == (w.key, &w.tier)) {
+                    // Of two reports the later one counts: its window ends later, or more of the same one is used.
+                    Some(v) if w.resets - v.resets >= 120.0 || (w.resets - v.resets).abs() < 120.0 && w.used > v.used => *v = w.clone(),
+                    Some(_) => {}
+                    None => windows.push(w.clone()), // one machine may know a window that the other does not
+                }
+            }
         }
         let new = p.accounts.iter().enumerate().filter(|(j, _)| !same.iter().any(|(_, known)| known == j));
         known.accounts.extend(new.map(|(_, account)| account.clone()));
@@ -126,7 +135,7 @@ pub fn add(all: &mut Vec<Provider>, more: &[Provider]) {
 pub fn renewed(mut limits: Vec<Provider>, now: f64) -> Vec<Provider> {
     for w in limits.iter_mut().flat_map(|p| &mut p.accounts).flat_map(|a| &mut a.windows) {
         if 0.0 < w.resets && w.resets <= now {
-            w.used = 0.0;
+            (w.used, w.resets) = (0.0, 0.0); // when the next one ends is not known
         }
     }
     limits
@@ -197,6 +206,19 @@ mod tests {
             two.accounts.extend(named(order[1], if order[1] == "wor*" { 1e5 } else { 2e5 }).accounts);
             add(&mut all, &[two]); // one machine knows two where the other knows one
             assert_eq!(all[0].accounts.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(), ["wo*", "wom*"]);
+        }
+    }
+
+    #[test]
+    fn the_latest_report_of_an_account_counts() {
+        let told = |windows: &[(i64, f64, i64)], now: f64| of_report(&report("openai-codex", &[windows]), now);
+        // Here Codex was used yesterday, and its short window is over; there it works now.
+        let (here, there) = (told(&[(5, 0.12, 1), (168, 0.4, 90)], 9000.0), told(&[(5, 0.95, 5), (168, 0.62, 90)], 9000.0));
+        for (one, two) in [(&here, &there), (&there, &here)] {
+            let mut all = one.clone();
+            add(&mut all, two);
+            let seen: Vec<(i64, f64)> = together(&all[0]).iter().map(|t| (t.key, t.used)).collect();
+            assert_eq!((all[0].accounts.len(), seen), (1, vec![(18000, 95.0), (604_800, 62.0)]));
         }
     }
 

@@ -26,6 +26,9 @@ local function open(cx: WindowCx)
 	end
 	-- The widget is the one of the computer shown, if the plugin runs there, else the one of this computer.
 	cx.hosts:send(nil, "there?", { timeout_ms = 2000 }):next(function(_, err, cx)
+		if cx.hosts:current().id ~= shown.id then
+			return -- the user went to another computer meanwhile
+		end
 		for _, host in cx.hosts:list() do
 			if if err then host.kind == "local" else host.current then
 				return go(cx, host)

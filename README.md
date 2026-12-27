@@ -7,7 +7,7 @@
 
 **See which of your AI coding agents needs you.**
 
-For Claude Code, Codex, [omp](https://omp.sh) and everything in [Paseo](https://paseo.sh), on this computer and on your servers.
+For Claude Code, Codex, [omp](https://omp.sh) and your agents in [Paseo](https://paseo.sh), on this computer and on your servers.
 
 ```sh
 brew install ahmetenesdur/tap/whodo
@@ -16,8 +16,8 @@ whodo           # yours
 ```
 
 - **Who needs you comes first,** with the command or the question.
-- **A light goes on.** Under the list stands a street of small windows, one for each agent. The one that needs you is lit, with a cat
-  in it. When nobody does, two eyes look out of the dark. This takes [a large terminal](#keys).
+- **A light goes on.** Under the list stands a street of small windows, one for each agent, as many as fit. The one that needs
+  you is lit, with a cat in it. When nobody does, two eyes look out of the dark. This takes [a large terminal](#keys).
 - **Nothing to set up.** It finds the sessions in all your terminals.
 - **Answer agents in Paseo right there.** For the others, `p` takes you to their terminal on this computer.
 - **Also:** who may be stuck, what has finished and which agents change the same file. With omp, also what it costs and how much
@@ -39,7 +39,7 @@ The agent goes on, and its light goes out.
 | | See it | Answer it |
 |---|:---:|:---:|
 | Claude Code, Codex or omp in a terminal | ✓ | `p` goes there, on this computer |
-| Any agent in Paseo | ✓ | allow, deny, message, stop |
+| Your agents in Paseo | ✓ | allow, deny, message, stop |
 
 - **Claude Code and Codex** tell whodo themselves what they are doing. Codex does it through its app server, which it may run without;
   then whodo reads its log, and where that is not clear, the agent stands under *Waiting* with a `?` and its light stays off.
@@ -133,11 +133,11 @@ Connect to your computer with a terminal app, such as Rex or any app for SSH, an
 - **One thing at a time.** Whoever needs you, what they ask for, and one large button.
 - **Made for a finger.** Tap a group to open it, an agent for its details, or the bar at the bottom. This needs an app that passes taps
   on; the keys always work, and `,` opens More.
-- **Any window of 32 to 75 columns** gets this view, also a narrow pane on your computer.
+- **Any window of 32 to 75 columns** and at least 12 lines gets this view, also a narrow pane on your computer.
 - **Nothing is allowed by accident.** A long request has to be read to its end, and the place you tap to read on is never the button that
   allows.
-- **Notifications** appear on the computer that whodo runs on. For your phone there is [the plugin for Paseo](#in-paseo). A Linux computer without a desktop rings the
-  terminal's bell instead.
+- **Notifications** appear on the computer that whodo runs on. A Linux computer without a desktop rings the terminal's bell
+  instead. For your phone there is [the plugin for Paseo](#in-paseo).
 
 ## In Tern
 
@@ -153,8 +153,8 @@ terminal, or on one of your servers.
 tern plugin install github.com/ahmetenesdur/whodo/plugins/tern
 ```
 
-Then press ⇧⌘P (on Linux Ctrl+Shift+F1), type `whodo` and choose **Add whodo to the widget bar**. The cat stays dark until someone needs you, and a click opens whodo. The
-plugin only shows; it cannot answer an agent. [More about it](plugins/tern/README.md)
+Then press ⇧⌘P (on Linux Ctrl+Shift+F1), type `whodo` and choose **Add whodo to the widget bar**. The cat stays dark until
+someone needs you, and a click opens whodo. The plugin only shows; it cannot answer an agent. [More about it](plugins/tern/README.md)
 
 ## In Paseo
 
@@ -162,6 +162,8 @@ plugin only shows; it cannot answer an agent. [More about it](plugins/tern/READM
 tells you through Paseo's notifications, also on your phone.
 
 <img src="plugins/paseo/assets/screen.png" alt="Paseo with a lit cat and the number 2 in its sidebar, and a list: Release notes for 2.4, Claude Code asks for permission, Terminal, 4 min; Nightly import, Codex asks for permission, a terminal on studio, 12 min.">
+
+Turn on plugins in Paseo, in the settings of the computer whodo runs on. Then:
 
 ```sh
 paseo plugin add git:ahmetenesdur/whodo:plugins/paseo
@@ -171,7 +173,7 @@ You answer in the agent's own terminal; the plugin only shows. [More about it](p
 
 ## While you were away
 
-Press `o` for what happened since you last looked and, with omp, what today cost and how much of your plans is used.
+Press `o` for what happened since you last looked, or in the last hour, and, with omp, what today cost and how much of your plans is used.
 
 ![The overview: who needs you, who may be stuck, the cost of each hour, the limits of each account, and what has finished](docs/overview.png)
 
@@ -181,12 +183,12 @@ Press `o` for what happened since you last looked and, with omp, what today cost
   contacts your providers with the accounts you set up in omp.
 - **It acts only when you confirm.** To allow a long permission request, you have to scroll to its end first. If whodo cannot verify the
   full request, you can only deny it or decide in Paseo: an agent's own description of a command is never taken for the command.
-- **It asks** `claude agents --json`, the `paseo` command, and the server that Codex runs on your computer for the state of their
+- **It asks** `claude agents --json --all`, the `paseo` command, and the server that Codex runs on your computer for the state of their
   sessions. It joins none of them and starts no server.
 - **It reads** the session logs of omp, Claude Code and Codex, the files omp and Paseo keep about running agents, and the system's list
   of processes, with their folders, open files and a few environment variables that tell which agent each one belongs to.
-- **It shows private information:** tasks, replies and commands. What looks like a password is masked in lists and notifications, but no such
-  filter is perfect, and a permission request that you open is shown as it is. Check screenshots and `--json` output before you share them.
+- **It shows private information:** tasks, replies and commands. What looks like a password is masked in lists, but no such filter is
+  perfect, and a permission request that you open is shown as it is. Notifications name the session, not what it asks for. Check screenshots and `--json` output before you share them.
 
 Found a security issue? See [SECURITY.md](SECURITY.md), which also tells how to verify a download.
 
@@ -196,16 +198,17 @@ Found a security issue? See [SECURITY.md](SECURITY.md), which also tells how to 
 whodo --json | jq -r '.agents[] | select(.group == "needs") | .name'
 ```
 
-For a plugin or a status bar of your own, `whodo --watch` prints a line of JSON whenever it changes who needs you, on all your machines.
+For a plugin or a status bar of your own, `whodo --watch` prints a line of JSON whenever it changes who needs you, on all your machines, and
+every few seconds while somebody does.
 It leaves out commands, questions and replies, and ends when whoever started it closes the pipe to its input.
 
-`whodo --init-config` writes a commented example, unless a configuration file already exists. Use it to name the jobs of your own
+`whodo --init-config` writes a commented example, or only shows it if you have a configuration file already. Use it to name the jobs of your own
 projects. Run `whodo --help` for all other options.
 
 ## Questions
 
 **An agent is missing.** Older idle agents are hidden until you press `i`. A session of
-Claude Code has to appear in `claude agents --json`, an agent of Paseo in `paseo ls`.
+Claude Code has to appear in `claude agents --json --all`, an agent of Paseo in `paseo ls`.
 
 **It says "may be stuck," but the agent is waiting for something real.** whodo saw no running job. If your project has a command that
 waits for its turn, give it a name in the [configuration](#scripts-and-settings).

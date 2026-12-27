@@ -80,6 +80,10 @@ pub fn add(s: &mut Session, d: &Value) {
                 s.turn_over = false;
                 s.told(String::new());
             } else if !words.is_empty() && !is_some(&d["isMeta"]) {
+                // A new turn: what the last one left without a result, as when the computer went off, is over.
+                s.running.clear();
+                s.commands.clear();
+                s.touching.clear();
                 s.turn_over = false;
                 s.told(words);
             }

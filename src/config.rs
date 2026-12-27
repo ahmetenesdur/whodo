@@ -7,7 +7,7 @@ use std::sync::{LazyLock, OnceLock};
 
 use serde::{Deserialize, Serialize};
 
-use crate::lang::lang;
+use crate::lang::{lang, tx};
 use crate::{paths, tf};
 
 pub static FILE: LazyLock<PathBuf> = LazyLock::new(|| paths::base("XDG_CONFIG_HOME", ".config").join("config.ini"));
@@ -174,7 +174,9 @@ pub fn write_example() -> i32 {
     let place = FILE.display().to_string();
     match made {
         Ok(()) => println!("{}", tf!("Written: %s", place)),
-        Err(e) if e.kind() == ErrorKind::AlreadyExists => println!("{}", tf!("Already exists, not changed: %s", place)),
+        Err(e) if e.kind() == ErrorKind::AlreadyExists => {
+            println!("{}\n\n{EXAMPLE}", tf!("Already exists, not changed: %s", place) + ". " + tx("What it can have in it:"));
+        }
         Err(e) => {
             eprintln!("{}", tf!("Could not write %s: %s", place, reason(&e)));
             return 1;

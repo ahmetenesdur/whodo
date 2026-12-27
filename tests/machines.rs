@@ -20,6 +20,7 @@ case "$1" in
 ls) echo '[{"id":"0000-same","shortId":"0000","name":"Agent of '$MACHINE'","status":"running","provider":"omp/a/b","cwd":"/shop","thinking":"high"}]' ;;
 permit) [ "$2" = ls ] && echo '[]' ;;
 stop) [ "$MACHINE" != two ] ;;
+send) cat "${2#--prompt-file=}" > "$FOLDER/letter" ;;
 esac
 "#;
 // Instead of connecting, runs what ssh would run over there; the greeting and the missing PATH are what real servers do.
@@ -101,7 +102,9 @@ fn orders_reach_only_the_machine_of_the_agent() {
     assert_eq!(machines[1].link.act(&command(&["paseo", "stop", "0000-same"])), Outcome::Failed); // it fails there, and that is told
     assert_eq!(calls("stop"), ["one stop 0000-same", "two stop 0000-same"]);
     assert_eq!(machines[0].link.act(&command(&["paseo", "send", "--prompt=$(touch x); 'a' \"b\" çığ", "id"])), Outcome::Done);
-    assert_eq!(calls("send"), ["one send --prompt=$(touch x); 'a' \"b\" çığ id"]);
+    let sent = calls("send");
+    assert!(sent.len() == 1 && sent[0] == "one send --prompt-file=/dev/stdin id", "{sent:?}");
+    assert_eq!(fs::read_to_string(folder().join("letter")).unwrap(), "$(touch x); 'a' \"b\" çığ");
     assert_eq!(machines[0].link.act(&command(&["touch", "x"])), Outcome::Failed); // nothing but paseo runs there
 }
 

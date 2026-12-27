@@ -15,10 +15,11 @@ use crate::machine::{Link, Machine, merged};
 use crate::model::{MachineLook, Trouble, View};
 use crate::screen::{Ask, Choice, EVERY, Flow, Key, PHONE, Screen, Task};
 use crate::term::{self, Input, Term};
-use crate::{act, state, sys};
+use crate::{act, clock, state, sys};
 
 pub enum Event {
-    Input(Input),
+    /// And when it came.
+    Input(Input, f64),
     /// There is a new view in the box.
     Look(Latest),
     Acted(Box<Ask>, Outcome),
@@ -183,7 +184,7 @@ fn listen(to: mpsc::Sender<Event>) {
         loop {
             let input = term::read();
             let over = input.is_err(); // the terminal is gone
-            if to.send(input.map_or(Event::Signal(libc::SIGHUP), Event::Input)).is_err() || over {
+            if to.send(input.map_or(Event::Signal(libc::SIGHUP), |input| Event::Input(input, clock::mono()))).is_err() || over {
                 return;
             }
         }
@@ -205,7 +206,11 @@ pub fn run(term: &mut Term, screen: &mut Screen, world: &mut impl World, (to, fr
         let (h, w) = Term::size();
         let mut canvas = Canvas::new(h, w);
         screen.draw(&mut canvas);
+        let began = clock::mono();
         term.show(&canvas.grid)?;
+        if clock::mono() - began > 0.3 {
+            screen.stalled();
+        }
         term.set_touch(w < PHONE || h < 18)?; // a phone, upright or on its side
         term.set_title(&screen.title(world.name()))?;
         term.set_status(screen.calls())?;
@@ -219,20 +224,21 @@ pub fn run(term: &mut Term, screen: &mut Screen, world: &mut impl World, (to, fr
             },
         };
         match event {
-            Event::Input(Input::Quit) => return Ok(End::Flow(Flow::Quit)),
-            Event::Input(Input::Suspend) => term.suspend()?,
-            Event::Input(Input::Key(mut key)) => {
+            Event::Input(Input::Quit, _) => return Ok(End::Flow(Flow::Quit)),
+            Event::Input(Input::Suspend, _) => term.suspend()?,
+            Event::Input(Input::Key(mut key), at) => {
                 if key == Key::Resize {
                     term.forget();
                 } else if key == Key::Enter && screen.is_typing() {
                     // More right behind it: a line break inside a text that a terminal pastes letter by letter.
                     if let Ok(next) = from.recv_timeout(Duration::from_millis(20)) {
-                        if matches!(next, Event::Input(Input::Key(Key::Char(_) | Key::Enter))) {
+                        if matches!(next, Event::Input(Input::Key(Key::Char(_) | Key::Enter), _)) {
                             key = Key::Paste("\n".into());
                         }
                         waiting.push_back(next);
                     }
                 }
+                screen.pressed = Some(at);
                 let flow = screen.press(key, h, w);
                 if flow != Flow::GoOn {
                     std::mem::take(&mut screen.tasks).into_iter().for_each(|task| world.carry_out(task, screen.last()));

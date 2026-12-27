@@ -38,6 +38,10 @@ fn main() {
             print!("{}", include_str!("help.txt"));
             0
         }
+        ["--add-machine"] => {
+            eprintln!("whodo: {}", tx("the address is missing, as in: whodo --add-machine me@server"));
+            2
+        }
         _ => {
             eprintln!("whodo: unknown arguments: {}\nTry: whodo --help", args.join(" "));
             2
@@ -76,7 +80,7 @@ fn print(json: bool) -> i32 {
     let mut collector = Collector::default();
     let look = collector.snapshot().and_then(|_| {
         collector.costed = 2;
-        collector.wait_for_limits();
+        collector.wait_for_answers();
         collector.snapshot()
     });
     let text = match look {

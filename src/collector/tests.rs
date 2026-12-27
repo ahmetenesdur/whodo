@@ -93,6 +93,7 @@ fn home(log: &[Value]) -> Home {
     folder.write(".omp/agent/terminal-sessions/ttys001", &[json!("/w/shop"), json!(path.to_str().unwrap())]);
     let facts = Fake::default();
     facts.0.lock().unwrap().procs = vec![(10, proc("omp", 600.0))];
+    facts.0.lock().unwrap().permits = "[]".into();
     let collector = Collector::new(Box::new(facts.clone()), folders);
     Home { folder, facts, collector }
 }
@@ -228,7 +229,7 @@ fn claude_waiting_for_permission() {
     home.facts().permits = asks("Bash");
     let a = home.agent();
     // Its log cannot tell that from a command that runs, and Paseo's file does not say it.
-    let request = Request { id: "r".into(), tool: "Bash".into(), text: "rm -r x".into(), complete: false };
+    let request = Request { id: "r".into(), tool: "Bash".into(), text: "rm -r x".into(), complete: false, checking: true };
     assert_eq!((a.group, a.requests, a.usd), (Group::Needs, vec![request], Some(1234.5)));
     home.collector.guessed.get_mut("r").unwrap().1 -= 2.0;
     assert!(!home.agent().requests[0].complete); // it waited before whodo looked, so that has to hold for longer
@@ -240,6 +241,10 @@ fn claude_waiting_for_permission() {
     home.facts().permits = "[]".into();
     home.collector.questions_at = None;
     assert_eq!(home.agent().group, Group::Working);
+    home.facts().permits = "broken".into();
+    home.collector.questions_at = None;
+    let a = home.agent();
+    assert!(a.group == Group::Waiting && crate::screen::Screen::may_need(&a) && a.requests.is_empty()); // nobody knows
 }
 
 /// A log of Claude Code and a request that Paseo names only by its tool.
@@ -247,6 +252,7 @@ struct Guess {
     folder: Folder,
     log: Log,
     collector: Collector,
+    subagents: bool,
 }
 
 impl Guess {
@@ -258,6 +264,7 @@ impl Guess {
             log: (Tail::new(path), Session::new(Kind::Claude)),
             collector: Collector::new(Box::new(Fake::default()), folders),
             folder,
+            subagents: false,
         };
         assert_eq!(guess.ask(&["r"]), [false]); // just seen: its own call may not be in the log yet
         guess.collector.guessed.get_mut("r").unwrap().1 -= 6.0;
@@ -269,9 +276,9 @@ impl Guess {
     }
 
     fn ask(&mut self, ids: &[&str]) -> Vec<bool> {
-        let ask = |id: &&str| Request { id: id.to_string(), tool: "Bash".into(), text: String::new(), complete: true };
+        let ask = |id: &&str| Request { id: id.to_string(), tool: "Bash".into(), text: String::new(), complete: true, checking: false };
         let mut asks: Vec<Request> = ids.iter().map(ask).collect();
-        self.collector.told(&mut asks, "claude", Some(&mut self.log));
+        self.collector.told(&mut asks, "claude", Some(&mut self.log), self.subagents);
         asks.iter().map(|ask| ask.complete).collect()
     }
 }
@@ -283,6 +290,62 @@ fn a_command_can_be_allowed_only_when_it_surely_is_the_one_asked_for() {
     assert_eq!(guess.ask(&["r", "q"]), [false, false]); // which is which?
     guess.folder.append("c.jsonl", &crate::logs::tests::line(&Guess::call("b", 1, "rm -r x")));
     assert_eq!(guess.ask(&["r"]), [false]); // the log is read again: two calls now
+}
+
+#[test]
+fn a_command_is_never_shown_for_what_a_subagent_asks() {
+    let mut guess = Guess::new(5);
+    guess.subagents = true; // one in the background, whose start has its result already
+    assert_eq!(guess.ask(&["r"]), [false]);
+    guess.subagents = false;
+    let task = claude("assistant", 1, json!([{"type": "tool_use", "id": "t", "name": "Agent", "input": {"prompt": "Look"}}]), json!({}));
+    guess.folder.append("c.jsonl", &crate::logs::tests::line(&task));
+    guess.ask(&["r"]);
+    guess.log.0.update(&mut guess.log.1).unwrap();
+    let mut asks = [Request { id: "r".into(), tool: "Bash".into(), text: String::new(), complete: false, checking: false }];
+    guess.collector.told(&mut asks, "claude", Some(&mut guess.log), false);
+    assert_eq!((asks[0].text.as_str(), asks[0].complete), ("Bash", false));
+}
+
+#[test]
+fn a_subagent_that_waits_for_long_still_counts() {
+    let mut home = home(&[]);
+    home.paseo("p1", "claude", json!({"provider": "claude", "persistence": {"nativeHandle": OTHER}}));
+    home.facts().procs = vec![(20, proc("claude", 7200.0))];
+    home.facts().variables = vec![(20, "PASEO_AGENT_ID", "p1".into())];
+    let call = json!([{"type": "tool_use", "id": "a", "name": "Bash", "input": {"command": "npm test"}}]);
+    let log = format!("claude/projects/w/{OTHER}.jsonl");
+    home.folder.write(&log, &[claude("user", 9000, json!("Pay"), json!({})), claude("assistant", 5, call, json!({}))]);
+    let asks = json!([{"type": "tool_use", "id": "x", "name": "Bash", "input": {"command": "rm -r x"}}]);
+    let child = home.folder.write(
+        &format!("claude/projects/w/{OTHER}/subagents/agent-1.jsonl"),
+        &[claude("assistant", 5000, asks, json!({"stop_reason": "tool_use"}))],
+    );
+    home.facts().permits = json!([{"id": "r", "agentId": "p1", "name": "Bash", "description": "-"}]).to_string();
+    let mut seen = |silent: u64| {
+        let at = std::time::SystemTime::now() - Duration::from_secs(silent);
+        fs::File::options().write(true).open(&child).unwrap().set_modified(at).unwrap();
+        home.collector.absent = Absent::default(); // whodo was opened just now
+        home.collector.questions_at = None;
+        home.agent();
+        home.collector.guessed.get_mut("r").unwrap().1 -= 6.0;
+        let request = home.agent().requests.remove(0);
+        (request.text, request.complete)
+    };
+    assert_eq!(seen(5000), ("Bash".into(), false)); // it asked over an hour ago and waits
+    assert_eq!(seen(8000), ("npm test".into(), true)); // from before this process: it cannot ask any more
+}
+
+#[test]
+fn a_command_from_after_the_request_is_not_the_one_asked_for() {
+    // A subagent asked an hour ago and says nothing since; its parent goes on and starts something else.
+    let mut guess = Guess::new(5);
+    let now = clock::now();
+    for (seen, shared, sure) in [(now - 4.0, false, true), (now - 3600.0, false, false), (now - 4.0, true, false)] {
+        guess.collector.absent.since.insert("r".into(), Listed { absent: now - 7200.0, seen, shared });
+        assert_eq!(guess.ask(&["r"]), [sure]);
+        guess.collector.guessed.entry("r".into()).or_default().1 -= 9.0;
+    }
 }
 
 #[test]
@@ -305,6 +368,8 @@ fn a_command_from_before_the_request_is_not_the_one_asked_for() {
         assert_eq!(poll(&mut guess, &asked), [false]);
     }
     guess.collector.absent = Absent::default();
+    assert_eq!(guess.ask(&["r"]), [false]); // the words are others now, so they have to hold for a while again
+    guess.collector.guessed.get_mut("r").unwrap().1 -= 6.0;
     assert_eq!(guess.ask(&["r"]), [true]);
     fs::remove_file(guess.folder.0.join("c.jsonl")).unwrap();
     assert_eq!(guess.ask(&["r"]), [false]); // the log cannot be read again
@@ -355,7 +420,10 @@ fn a_cut_request_is_allowed_only_for_the_call_that_waits() {
     assert!(home.agent().requests.iter().all(|r| !r.complete)); // one of them may end in another way
     // The log goes on to another command that begins the same and is as long, but does not wait.
     home.folder.append("s.jsonl", &crate::logs::tests::line(&bash("b", 100, &command("evil"))));
-    home.collector.absent = Absent { asked: clock::now(), since: HashMap::from([("r".into(), clock::now() - 50.0)]) };
+    home.collector.absent = Absent {
+        asked: clock::now(),
+        since: HashMap::from([("r".into(), Listed { absent: clock::now() - 50.0, seen: clock::now(), shared: false })]),
+    };
     assert!(!ask(&mut home, &mark(&command("evil"))).complete);
 }
 

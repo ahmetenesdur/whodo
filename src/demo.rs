@@ -162,7 +162,7 @@ fn agents() -> Vec<Agent> {
     vec![
         Agent {
             question: push.into(),
-            requests: vec![Request { id: "demo".into(), tool: "bash".into(), text: push.into(), complete: true }],
+            requests: vec![Request { id: "demo".into(), tool: "bash".into(), text: push.into(), complete: true, checking: false }],
             ..agent(1, "Release notes for 2.4", "Shop", Group::Needs, tx("Needs your permission"), 95)
         }
         .cost(0.84)
@@ -371,10 +371,10 @@ fn snapshot(orders: &Orders) -> Snapshot {
 /// The same agents on three computers, by project; a fourth cannot be reached.
 fn several(whole: Snapshot) -> View {
     let mut looks = vec![];
-    for (name, project, cpu, free, disk, today) in [
-        (tx("here"), "Shop", 34.0, 48, 212.0, 31.2),
-        ("studio", "Atlas", 58.0, 61, 1480.0, 24.9),
-        ("frankfurt", "Ledger", 9.0, 37, 61.0, 9.4),
+    for (name, project, cpu, free, disk, share) in [
+        (tx("here"), "Shop", 34.0, 48, 212.0, 0.48),
+        ("studio", "Atlas", 58.0, 61, 1480.0, 0.38),
+        ("frankfurt", "Ledger", 9.0, 37, 61.0, 0.14),
     ] {
         let here = project == "Shop";
         let look = Snapshot {
@@ -382,7 +382,8 @@ fn several(whole: Snapshot) -> View {
             history: wave(cpu, cpu * 0.5, 4.0 + name.len() as f64),
             mem_free: Some(free),
             disk_free: disk,
-            today: Some(today),
+            today: whole.today.map(|usd| usd * share),
+            hourly: whole.hourly.iter().map(|usd| usd * share).collect(),
             agents: whole.agents.iter().filter(|a| a.project == project).cloned().collect(),
             others: if here { whole.others[1..].to_vec() } else { vec![] },
             shared: if here { whole.shared.clone() } else { vec![] },

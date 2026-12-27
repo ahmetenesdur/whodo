@@ -70,6 +70,11 @@ impl Desk {
         self.screen.ask.as_mut().unwrap().at -= 1.0;
     }
 
+    /// As if a failure had been in sight for a while.
+    fn read(&mut self) {
+        *self.screen.seen.as_mut().unwrap() -= 1.0;
+    }
+
     /// The commands that would run now.
     fn sent(&mut self) -> Vec<String> {
         let commands = std::mem::take(&mut self.screen.tasks).into_iter().filter_map(|task| match task {
@@ -85,6 +90,7 @@ impl Desk {
             tool: "bash".into(),
             text: text.to_string(),
             complete: !text.contains("elided"),
+            checking: false,
         };
         self.agents[1].requests = texts.iter().enumerate().map(request).collect();
         self.look();
@@ -98,6 +104,8 @@ impl Desk {
 #[test]
 fn a_message_goes_to_the_selected_agent() {
     let mut d = Desk::new();
+    d.agents[1].tool = "claude".into();
+    d.look();
     d.letters("m-run the tests\n");
     d.later();
     assert!(d.sent().is_empty() && d.shows("Send this message?"));
@@ -105,6 +113,21 @@ fn a_message_goes_to_the_selected_agent() {
     d.look();
     d.letters("y");
     assert_eq!(d.sent(), ["paseo send --no-wait --behavior steer --prompt=-run the tests full-b"]);
+    // What cannot join a running turn waits for its end; Paseo would cut the turn off for it.
+    d.agents.insert(1, agent("b", "working"));
+    d.look();
+    d.screen.selected = Some(d.agents[1].id.clone());
+    for (tool, text, how) in [("claude", "/compact", "queue"), ("new-one", "go on", "queue")] {
+        d.agents[1].tool = tool.into();
+        d.look();
+        d.letters("m");
+        d.letters(text);
+        d.letters("\n");
+        assert!(d.shows("once its current turn ends"));
+        d.later();
+        d.letters("y");
+        assert_eq!(d.sent(), [format!("paseo send --no-wait --behavior {how} --prompt={text} full-b")]);
+    }
 }
 
 #[test]
@@ -285,9 +308,81 @@ fn a_request_known_in_part_cannot_be_allowed() {
 fn nothing_hides_in_a_request() {
     let text = "# just a comment\nrm\x1b[8m a\u{202e}b\u{200b}\n".to_owned() + &"x".repeat(200) + "END\n" + &"漢".repeat(100) + "END";
     let shown = whole(&text, 60);
-    assert_eq!(shown[..2], ["# just a comment", "rm\\x1b[8m a\\u202eb\\u200b"]);
+    assert_eq!(shown[..2], ["  # just a comment", "  rm\\x1b[8m a\\u202eb\\u200b"]);
     assert!(shown.iter().all(|line| cells(line) <= 56));
-    assert_eq!(shown[2..].concat(), "x".repeat(200) + "END" + &"漢".repeat(100) + "END");
+    let rest: String = shown[2..].iter().flat_map(|line| line.chars().skip(2)).collect();
+    assert_eq!(rest, "x".repeat(200) + "END" + &"漢".repeat(100) + "END");
+    assert_eq!(whole("git push\n# done", 60), ["git push", "# done"]);
+}
+
+#[test]
+fn a_line_that_ends_differs_from_one_that_had_to_be_broken() {
+    let comment = "# ".to_owned() + &"tidy ".repeat(5);
+    for w in 32..60 {
+        let (one, two) = (whole(&(comment.clone() + "git push"), w), whole(&(comment.clone() + "\ngit push"), w));
+        assert_ne!(one, two);
+    }
+    // A request cannot draw the sign itself.
+    assert_eq!(whole("ls\n↳ rm -r x", 60), ["  ls", "  ↳ rm -r x"]);
+}
+
+#[test]
+fn a_failure_behind_another_question_is_not_lost() {
+    let mut d = Desk::new();
+    d.letters("x");
+    d.later();
+    d.letters("y");
+    let Some(Task::Act(ask, _)) = d.screen.tasks.pop() else { panic!() };
+    d.letters("mone");
+    d.screen.acted(*ask, Outcome::Failed);
+    d.letters(" two");
+    assert!(!d.shows("Could not stop"));
+    d.keys([Key::Esc]);
+    assert!(d.shows("Could not stop Agent b"));
+    d.letters("r"); // this one was on its way already
+    assert!(d.shows("Could not stop Agent b"));
+    d.read();
+    d.letters("r");
+    assert!(!d.shows("Could not stop"));
+}
+
+#[test]
+fn a_key_that_was_pressed_before_the_question_stood_there_is_no_answer() {
+    let mut d = Desk::new();
+    d.asks(&["git push"]);
+    d.letters("a");
+    d.later();
+    d.screen.stalled(); // the terminal took nothing for a while
+    d.screen.pressed = Some(clock::mono() - 0.4);
+    d.letters("y");
+    assert!(d.sent().is_empty() && d.shows("Allow this?"));
+}
+
+#[test]
+fn a_machine_that_comes_back_brings_no_old_news() {
+    let mut d = Desk::new();
+    d.screen.kept.alerts = true;
+    let mut far = agent("x", "needs");
+    (far.id, far.machine) = ("studio/x".into(), Some("studio".into()));
+    let mut told = |agents: &[Agent], away: bool| {
+        let now = Snapshot { agents: agents.to_vec(), omp: true, ..Snapshot::default() };
+        let look = (!away).then(|| std::sync::Arc::new(Snapshot::default()));
+        let problem = if away { "not reachable" } else { "" }.to_owned();
+        d.screen.looked(Ok(View { now, machines: vec![crate::model::MachineLook { name: "studio".into(), problem, look }] }));
+        std::mem::take(&mut d.screen.tasks).into_iter().filter(|task| matches!(task, Task::Notify(_))).count()
+    };
+    let far = [far];
+    assert_eq!((told(&[], true), told(&[], true)), (0, 0));
+    assert_eq!((told(&far, false), told(&[], true), told(&far, false)), (0, 0, 0)); // it waited before, and still does
+    assert_eq!((told(&[], false), told(&far, false)), (0, 1));
+    // While it was away the request was answered there, and the agent asked for something else.
+    let ask = |id: &str| {
+        let mut a = far[0].clone();
+        a.requests = vec![Request { id: id.into(), tool: "bash".into(), text: "ls".into(), complete: true, checking: false }];
+        [a]
+    };
+    assert_eq!((told(&ask("one"), false), told(&[], true), told(&ask("one"), false)), (0, 0, 0));
+    assert_eq!((told(&[], true), told(&ask("two"), false)), (0, 1));
 }
 
 #[test]
@@ -472,6 +567,26 @@ fn a_permission_by_taps_alone() {
     d.later();
     d.tap("Deny");
     assert_eq!(d.sent(), ["paseo permit deny full-b req-1"]);
+}
+
+#[test]
+fn nothing_moves_when_a_request_becomes_known_in_full() {
+    for size in [(12, 32), (18, 40), (21, 46), (26, 46), (24, 100)] {
+        let mut d = phone(size, "git push");
+        let place = |d: &mut Desk| {
+            let word = if size.1 < super::PHONE { "Deny" } else { "no, deny" };
+            let screen = d.draw();
+            let (y, line) = screen.lines().enumerate().filter(|(_, l)| l.contains(word)).last().unwrap();
+            (y, line.find(word).map(|at| line[..at].chars().count()))
+        };
+        d.agents[1].requests[0].complete = false;
+        d.look();
+        d.letters("a");
+        let before = place(&mut d);
+        d.agents[1].requests[0].complete = true;
+        d.look();
+        assert_eq!(place(&mut d), before, "{size:?}");
+    }
 }
 
 #[test]
@@ -999,4 +1114,71 @@ fn the_street_fits_every_window() {
             d.look();
         }
     }
+}
+
+#[test]
+fn a_phone_acts_on_the_agent_it_shows_first() {
+    let mut d = phone((26, 46), "git push");
+    let mut lost = d.agents[1].clone();
+    (lost.id, lost.full, lost.name, lost.project) = ("0".into(), "full-0".into(), "Aaa".into(), "Aaa".into());
+    (lost.lost, lost.machine) = (true, Some("studio".into()));
+    d.agents.insert(0, lost);
+    d.look();
+    d.screen.moved = false;
+    d.look();
+    d.letters("a");
+    d.later();
+    d.letters("n");
+    assert_eq!(d.sent(), ["paseo permit deny full-b req-1"]);
+}
+
+#[test]
+fn a_failure_is_not_dismissed_before_it_was_shown() {
+    let mut d = Desk::new();
+    d.screen.failures.push_back("It failed".into());
+    assert!(d.shows("It failed"));
+    d.read();
+    d.screen.stalled(); // the terminal shows it only now
+    d.letters("r");
+    assert!(d.shows("It failed"));
+    d.read();
+    d.letters("r");
+    assert!(!d.shows("It failed"));
+}
+
+#[test]
+fn an_unanswered_look_at_the_requests_ends_no_question() {
+    let mut d = Desk::new();
+    d.screen.kept.alerts = true;
+    let asks = |d: &mut Desk, id: &str| {
+        (d.agents[1].group, d.agents[1].doing) = (Group::Needs, "Needs your permission".into());
+        let (tool, text) = ("bash".into(), "git push".into());
+        d.agents[1].requests = vec![Request { id: id.into(), tool, text, complete: true, checking: false }];
+        d.look();
+        std::mem::take(&mut d.screen.tasks).iter().filter(|task| matches!(task, Task::Notify(_))).count()
+    };
+    d.look();
+    assert_eq!((asks(&mut d, "one") > 0, asks(&mut d, "one")), (true, 0));
+    d.letters("a");
+    (d.agents[1].group, d.agents[1].doing) = (Group::Waiting, "State unknown".into());
+    d.agents[1].requests.clear();
+    for _ in 0..4 {
+        d.look();
+    }
+    assert!(d.screen.ask.is_some());
+    assert_eq!(asks(&mut d, "one"), 0); // it is the same one
+    assert!(asks(&mut d, "two") > 0); // answered elsewhere, and it asks again
+}
+
+#[test]
+fn a_request_that_is_still_checked_says_so() {
+    let mut d = Desk::new();
+    d.asks(&["git push"]);
+    (d.agents[1].requests[0].complete, d.agents[1].requests[0].checking) = (false, true);
+    d.look();
+    d.letters("a");
+    assert!(d.shows("Checking for a few seconds") && !d.shows("cannot verify"));
+    d.later();
+    d.letters("y");
+    assert!(d.sent().is_empty());
 }
