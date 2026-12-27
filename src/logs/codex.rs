@@ -43,6 +43,7 @@ pub fn add(s: &mut Session, d: &Value) {
         "task_started" => {
             s.running.clear();
             s.escalated.clear();
+            s.asks_user = false; // until this turn says who is asked
             s.turn_over = false;
         }
         "task_complete" | "turn_aborted" => {
@@ -136,9 +137,11 @@ fn call(s: &mut Session, p: &Value) {
     } else {
         name
     };
-    static ESCALATED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"\bsandbox_permissions"?\s*:\s*["']require_escalated["']"#).unwrap());
+    static ESCALATED: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r#"\bsandbox_permissions["']?\s*:\s*["']require_escalated["']"#).unwrap());
     // A script with more in it may be past the command by now.
-    if s.asks_user && ESCALATED.is_match(&whole) && whole.matches("tools.").count() <= 1 {
+    static CALL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\btools\.\w+\s*\(").unwrap());
+    if s.asks_user && ESCALATED.is_match(&whole) && CALL.find_iter(&whole).count() <= 1 {
         s.escalated.insert(id.clone());
     }
     let step = Session::step_of(s.when.clone(), tool, &detail);

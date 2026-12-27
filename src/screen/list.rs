@@ -200,9 +200,9 @@ impl Screen {
                 self.peek(c, row, w, room - count, 8, h);
             }
         }
-        if (split || chosen.is_none()) && room - count > street::HEIGHT && self.query.is_empty() && self.ask.is_none() {
+        if (split || chosen.is_none()) && room - count > street::HEIGHT && self.query.is_empty() && self.ask.is_none() && !self.stale() {
             // A machine that is away, or an agent that may need the user: then nobody can say that all is well.
-            let sure = !self.stale()
+            let sure = view.computers().iter().all(|(s, _)| s.mute.is_empty())
                 && view.now.off != Off::Broken
                 && view.machines.iter().all(|m| m.problem.is_empty() && m.look.as_ref().is_some_and(|s| s.off != Off::Broken))
                 && !shown.iter().any(|a| a.lost || Self::may_need(a));

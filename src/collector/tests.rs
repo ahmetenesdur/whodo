@@ -666,6 +666,8 @@ fn codex_in_a_terminal() {
     assert_eq!((a.group, a.doing.as_str(), a.question.as_str()), (Group::Needs, "Needs your permission", "git push"));
     sure.facts().procs.push((34, Proc { ppid: 30, ..proc("/bin/zsh -c git push", 8.0) }));
     assert_eq!(sure.agent().group, Group::Working); // it was allowed
+    sure.facts().procs.pop();
+    assert_eq!(sure.agent().doing, "May be waiting for your answer"); // it ended, and the script goes on
     // A model decides, or nobody knows who does.
     assert_eq!(asks("auto_review").agent().group, Group::Waiting);
     assert_eq!(asks("").agent().group, Group::Waiting);

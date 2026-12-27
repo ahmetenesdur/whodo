@@ -16,9 +16,9 @@ whodo           # yours
 ```
 
 - **Who needs you comes first,** with the command or the question.
-- **Every agent has a window.** A light goes on where one needs you. When nobody does, two eyes look out of the dark.
+- **Every agent in the list has a window.** A light goes on where one needs you. When nobody does, two eyes look out of the dark.
 - **Nothing to set up.** It finds the sessions in all your terminals.
-- **Answer agents in Paseo right there.** For the rest, `p` takes you to its terminal on this computer.
+- **Answer agents in Paseo right there.** For the others, `p` takes you to their terminal on this computer.
 - **Also:** who may be stuck, what has finished, which agents change the same file, what it costs, and how much of your plans is
   used.
 
