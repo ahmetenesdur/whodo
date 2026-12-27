@@ -1,3 +1,5 @@
+<img src="docs/hero.png" alt="whodo: a black cat sits in a lit window beside the program, which shows that one agent needs you">
+
 # whodo
 
 **See which of your AI coding agents need you, and answer them from the terminal.**
