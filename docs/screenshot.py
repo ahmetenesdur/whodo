@@ -4,6 +4,7 @@
     cargo build --release && python3 docs/screenshot.py [name …]        writes docs/*.png
 
 "dark" and "light" are the main screen; they go into hero-dark.png, hero-light.png and social.png.
+"phone-needs" and "phone-quiet" go into phone-dark.png and phone-light.png.
 
 Needs tmux, Google Chrome (or CHROME=path) and the typeface JetBrains Mono: FONT=folder with its .woff2 files.
 """
@@ -12,6 +13,7 @@ import base64, html, os, re, subprocess, sys, tempfile, time
 HERE = os.path.dirname(os.path.abspath(__file__))
 CHROME = os.environ.get("CHROME", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
 WIDE = (142, 48)  # everything whodo has to show: the list, and the selected agent beside it
+PHONE = (46, 46)
 W, H, TOP, PAD, SIZE = 9, 21, 58, 26, 15
 DARK = ("#0d1017", "#e8eaed", ["#1b1d23", "#ee8379", "#69c06a", "#d7a647", "#6d9bf1", "#b98ae0", "#6cc3cc", "#e8eaed"])
 LIGHT = ("#ffffff", "#24292f", DARK[2])
@@ -22,9 +24,9 @@ SHOTS = {  # file: (size, theme, keys, options)
     "allowed": (WIDE, DARK, ("a", "y"), ()),
     "overview": ((142, 35), DARK, ("o",), ()),
     "machines": (WIDE, DARK, (), ("--machines",)),
+    "phone-needs": (PHONE, DARK, (), ()),
+    "phone-quiet": (PHONE, DARK, ("a", "y"), ()),
 }
-PHONE = (46, 26)  # with the keyboard open
-PHONES = ((), ("a",), ("a", "y"))  # side by side
 DOTS = ((1, 0, 0), (2, 0, 1), (4, 0, 2), (64, 0, 3), (8, 1, 0), (16, 1, 1), (32, 1, 2), (128, 1, 3))
 
 
@@ -120,15 +122,11 @@ def opened(width, height):
             '<style>%s</style>' % (width, height, SIZE, faces))
 
 
-def phones(texts, columns, lines, theme):
-    """Screens in a terminal app on a phone, side by side."""
-    width, height, gap = columns * W + 2 * PAD - 8, lines * H + 90, 40
-    out = [opened(len(texts) * (width + gap) - gap + 8, height + 8)]
-    for i, text in enumerate(texts):
-        out.append('<g transform="translate(%d 4)"><rect width="%d" height="%d" rx="52" fill="%s" stroke="#5b6270" stroke-width="6"/>'
-                   '<rect x="%d" y="15" width="106" height="25" rx="12.5" fill="#000"/><g transform="translate(-4 0)">%s</g></g>' % (
-                       4 + i * (width + gap), width, height, theme[0], width // 2 - 53, frame(text, theme)))
-    return "\n".join(out + ["</svg>"]), len(texts) * (width + gap) - gap + 8, height + 8
+def bare(text, columns, lines, theme):
+    """The screen alone, as it fills a phone."""
+    width, height = columns * W + 2 * PAD - 8, lines * H + 20
+    return ('%s<rect width="%d" height="%d" fill="%s"/><g transform="translate(-4 %d)">%s</g></svg>' % (
+        opened(width, height), width, height, theme[0], 10 - TOP, frame(text, theme))), width, height
 
 
 def window(text, columns, lines, theme):
@@ -173,9 +171,8 @@ def play(columns, lines, theme, keys, option=()):
 def main():
     for name, ((columns, lines), theme, keys, options) in SHOTS.items():
         if not sys.argv[1:] or name in sys.argv[1:]:
-            picture(name, *window(play(columns, lines, theme, keys, options), columns, lines, theme))
-    if not sys.argv[1:] or "phone" in sys.argv[1:]:
-        picture("phone", *phones([play(*PHONE, DARK, keys) for keys in PHONES], *PHONE, DARK))
+            draw = bare if name.startswith("phone-") else window
+            picture(name, *draw(play(columns, lines, theme, keys, options), columns, lines, theme))
 
 
 if __name__ == "__main__":

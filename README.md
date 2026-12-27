@@ -120,7 +120,10 @@ whodo cannot find agents inside containers yet.
 
 Connect to your computer with a terminal app, such as Rex or any app for SSH, and run `whodo`.
 
-![Three screens on a phone: the lit window with the cat, what the agent asks for and one large button; the permission with Allow, Deny and Later; and all dark, nobody needs you](docs/phone.png)
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/phone-light.png">
+  <img src="docs/phone-dark.png" alt="Two phones on a street at night. On the left an agent needs you: a lit window with a cat, what it asks for and one large button, and its light falls on the ground beside a black cat. On the right all is dark, nobody needs you.">
+</picture>
 
 - **One thing at a time.** Whoever needs you, what they ask for, and one large button.
 - **Made for a finger.** Tap a group to open it, an agent for its details, or the bar at the bottom. This needs an app that passes taps
