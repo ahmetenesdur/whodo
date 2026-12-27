@@ -902,16 +902,18 @@ impl Collector {
         let recent = &history[history.len().saturating_sub(3)..];
         // In Codex's log a command that waits for a permission looks like one that runs, but then nothing was started for it.
         let called = s.filter(|s| state.is_none() && s.kind == Kind::Codex && alone && !s.turn_over && quiet >= 5).and_then(|s| {
-            let calls = s.running.values().filter(|(_, tool, _)| matches!(tool.as_str(), "bash" | "edit"));
-            calls.map(|(at, ..)| clock::seconds_since(at.as_deref())).max()
+            let calls = s.running.iter().filter(|(_, (_, tool, _))| matches!(tool.as_str(), "bash" | "edit"));
+            // The latest: what an earlier one started does not belong to it.
+            calls.map(|(id, (at, ..))| (clock::seconds_since(at.as_deref()), s.escalated.contains(id))).min_by_key(|(since, _)| *since)
         });
         let runs = |p: &i32, since: i64| {
             // Codex starts the host of its tools with the first call, whether it may run or not.
             Some(*p) != pid && procs[p].age < since as f64 + 3.0 && !procs[p].args.contains("codex-code-mode-host")
         };
-        let silent = called.is_some_and(|since| !started.iter().any(|p| runs(p, since)));
+        let waits = called.filter(|(since, _)| !started.iter().any(|p| runs(p, *since)));
+        let silent = waits.is_some();
         // One that asks before it runs, and does not run, waits for the user.
-        let state = state.or_else(|| (silent && s.is_some_and(|s| !s.escalated.is_empty())).then_some(State::Permission));
+        let state = state.or(waits.filter(|(_, asks)| *asks).map(|_| State::Permission));
         let (group, text, stuck) = doing(&words::Facts {
             told: state,
             silent,

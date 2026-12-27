@@ -657,7 +657,7 @@ fn codex_in_a_terminal() {
         let input = r#"text(await tools.exec_command({cmd:"git push",sandbox_permissions:"require_escalated"}))"#;
         let turn = json!({"timestamp": at(20), "type": "turn_context", "payload": {"approvals_reviewer": reviewer}});
         let call = json!({"timestamp": at(9), "type": "response_item", "payload": {"type": "custom_tool_call", "name": "exec", "call_id": "c", "input": input}});
-        let mut home = codex("codex --no-daemon", true, &[turn, call]);
+        let home = codex("codex --no-daemon", true, &[turn, call]);
         home.facts().procs.push((33, host.clone()));
         home
     };
@@ -666,7 +666,13 @@ fn codex_in_a_terminal() {
     assert_eq!((a.group, a.doing.as_str(), a.question.as_str()), (Group::Needs, "Needs your permission", "git push"));
     sure.facts().procs.push((34, Proc { ppid: 30, ..proc("/bin/zsh -c git push", 8.0) }));
     assert_eq!(sure.agent().group, Group::Working); // it was allowed
-    assert_eq!(asks("auto_review").agent().group, Group::Waiting); // a model decides, not the user
+    // A model decides, or nobody knows who does.
+    assert_eq!(asks("auto_review").agent().group, Group::Waiting);
+    assert_eq!(asks("").agent().group, Group::Waiting);
+    // What an earlier call still runs says nothing about this one.
+    let mut both = asks("user");
+    both.facts().procs.push((34, Proc { ppid: 30, ..proc("/bin/zsh -c pnpm dev", 300.0) }));
+    assert_eq!(both.agent().group, Group::Needs);
 }
 
 #[test]

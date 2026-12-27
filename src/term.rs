@@ -56,7 +56,7 @@ impl Colors {
         const CAT: (&str, &str) = ("2;13;19;48", "5;233");
         let light = match self {
             Colors::Many(light) => light == Some(true),
-            Colors::Few => return [";34", ";34", ";33", ";30;43", ";33;44"][color as usize - Color::Window as usize].into(),
+            Colors::Few => return [";34", ";34;44", ";33", ";30;43", ";33;44"][color as usize - Color::Window as usize].into(),
             Colors::None => return if color >= Color::Cat { ";7" } else { "" }.into(),
         };
         let window = if light { ("2;52;80;143", "5;60") } else { ("2;27;40;82", "5;236") };

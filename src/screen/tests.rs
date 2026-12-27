@@ -716,9 +716,20 @@ fn a_light_is_on_where_somebody_needs_the_user() {
     d.look();
     assert!(d.shows("All dark. Nobody needs you."));
     let name = d.agents[1].name.clone();
+    (d.agents[1].group, d.agents[1].question) = (Group::Waiting, "git push".into()); // it may need the user
+    d.look();
+    assert!(!d.shows("Nobody needs you"));
     d.agents[1].group = Group::Needs;
     d.look();
     assert!(d.shows(&format!("{name} needs you.")) && !d.shows("All dark"));
+    d.agents[1].group = Group::Working;
+    d.agents[0].stuck = true;
+    let odd = d.agents[0].name.clone();
+    d.look();
+    assert!(d.shows(&format!("All dark, but have a look at {odd}.")) && !d.shows("Nobody needs you"));
+    d.agents[0].stuck = false;
+    d.agents[1].group = Group::Needs;
+    d.look();
     d.size = (18, 150); // no room to spare
     d.look();
     assert!(!d.shows(&format!("{name} needs you.")));
@@ -727,5 +738,23 @@ fn a_light_is_on_where_somebody_needs_the_user() {
         d.size = size;
         d.look();
         assert!(d.shows("No agents yet") && d.shows("All dark"));
+    }
+}
+
+#[test]
+fn the_street_fits_every_window() {
+    let mut d = Desk::new();
+    for count in [1, 2, 7, 20, 45, 90] {
+        d.agents = (0..count)
+            .map(|i| {
+                let mut a = agent(&format!("agent-{i}"), if i % 5 == 0 { "needs" } else { "working" });
+                a.name = "名前 with wide letters ".repeat(1 + i % 4);
+                a
+            })
+            .collect();
+        for w in (140..260).step_by(7) {
+            d.size = (110, w);
+            d.look();
+        }
     }
 }

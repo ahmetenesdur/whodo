@@ -1,4 +1,4 @@
-See which of your AI coding agents need you. For Claude Code, Codex, omp and everything in Paseo.
+See which of your AI coding agents needs you. For Claude Code, Codex, omp and everything in Paseo.
 
 A session in a terminal appears after its first message; for Claude Code, claude has to be on your PATH. Paseo agents
 appear when Paseo is running and its paseo command is on your PATH. whodo only watches: it asks you to confirm before it

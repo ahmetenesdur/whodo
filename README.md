@@ -2,7 +2,7 @@
 
 # whodo
 
-**See which of your AI coding agents need you.**
+**See which of your AI coding agents needs you.**
 
 For Claude Code, Codex, [omp](https://omp.sh) and everything in [Paseo](https://paseo.sh), on this computer and on your servers.
 
@@ -20,7 +20,7 @@ whodo           # yours
 - **Who needs you comes first,** with the command or the question.
 - **Every agent has a window.** A light goes on where one needs you. When all are dark, you can do something else.
 - **Nothing to set up.** It finds the sessions in all your terminals.
-- **Answer right there** what runs in Paseo. For the rest, `p` takes you to its terminal on this computer.
+- **Answer agents in Paseo right there.** For the rest, `p` takes you to its terminal on this computer.
 - **Also:** who may be stuck, what has finished, which agents change the same file, what it costs, and how much of your plans is
   used.
 
@@ -28,7 +28,7 @@ whodo           # yours
 
 Press `a` to read the whole command, then `y` to allow it.
 
-![The same screen with a question at the bottom: allow git push origin release/2.4? Yes, no, or decide later](docs/permission.png)
+![The screen with a question at the bottom: allow git push origin release/2.4? Yes, no, or decide later](docs/permission.png)
 
 The agent goes on, and its light goes out.
 
@@ -91,9 +91,10 @@ your servers.
 | `n` | turn notifications on or off; they are off by default |
 | `?` | the other keys, and what the words and marks mean |
 
-With at least 140 columns and 20 lines, the details of the selected agent stand beside the list. The windows need some free lines below it.
+With at least 140 columns and 20 lines, the details of the selected agent stand beside the list. With nine free lines below the list, the
+windows appear too.
 
-`p` finds the tab in tmux, Terminal, iTerm2 and [Rex](https://superlogical.com/rex). Other terminal apps it brings to the front on a Mac;
+`p` finds the tab in tmux, Terminal, iTerm2 and [Rex](https://superlogical.com/rex). On a Mac it brings other terminal apps to the front;
 where it cannot, it tells you which terminal the agent is in. macOS asks once whether whodo may control Terminal or iTerm2. Over
 SSH, `p` works inside tmux and Rex.
 
@@ -103,7 +104,7 @@ SSH, `p` works inside tmux and Rex.
 whodo --add-machine me@server.example.com
 ```
 
-![Agents from three computers in one list, with a line at the top for each computer](docs/machines.png)
+![Agents from three computers in one list, with a line at the top for each computer; a fourth cannot be reached](docs/machines.png)
 
 - **Use the name or address you type after `ssh`.** Ports and other options belong in `~/.ssh/config`. It has to work without a
   password; if it does not yet, `ssh-copy-id` copies your public key there.
@@ -121,7 +122,6 @@ Connect to your computer with a terminal app, such as Rex or any app for SSH, an
 - **One line for each agent,** so that most fit above the keyboard. Only who needs you gets more.
 - **Tap** an agent for its details, or the button under the selected one to answer. This needs an app that passes taps on; the
   keys always work.
-- **Agents in Paseo** can be answered from here. The others wait in their terminals.
 - **Notifications** appear on the computer that whodo runs on, not on the phone.
 
 ## While you were away
@@ -156,8 +156,8 @@ projects. Run `whodo --help` for all other options.
 
 ## Questions
 
-**An agent is missing.** Older idle agents are hidden until you press `i`. One of Claude
-Code has to appear in `claude agents --json`, one of Paseo in `paseo ls`.
+**An agent is missing.** Older idle agents are hidden until you press `i`. A session of
+Claude Code has to appear in `claude agents --json`, an agent of Paseo in `paseo ls`.
 
 **It says "may be stuck," but the agent is waiting for something real.** whodo saw no running job. If your project has a command that
 waits for its turn, give it a name in the [configuration](#scripts-and-settings).

@@ -5,6 +5,7 @@ a larger change, so that no work is wasted.
 
 ```sh
 cargo test                                            # run the tests
+cargo fmt && cargo clippy --all-targets               # tidy up; the checks on GitHub accept no warning
 cargo run -- --demo --machines                        # see the screen with made-up agents on three computers
 cargo build --release                                 # for the next two, which need tmux
 python3 tests/live/run.py target/release/whodo        # try it with the real Claude Code and Codex, and a fake model

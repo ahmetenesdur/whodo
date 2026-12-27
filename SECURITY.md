@@ -8,7 +8,7 @@ What matters most here:
 - anything that makes whodo act on an agent without your confirmation, or on an agent other than the one shown;
 - a permission request that shows something other than what is actually allowed;
 - a name, log or machine that makes whodo run a command or control your terminal;
-- anything that reaches a session of Claude Code or Codex in a terminal: whodo only looks at these;
+- anything that reaches a session of Claude Code, Codex or omp in a terminal: whodo only looks at these;
 - a password or key that shows up where it should be masked.
 
 Fixes go into the latest release only.

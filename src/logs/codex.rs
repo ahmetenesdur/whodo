@@ -36,7 +36,7 @@ pub fn add(s: &mut Session, d: &Value) {
     let p = &d["payload"];
     if d["type"] == "turn_context" {
         keep(&mut s.model, str_of(p, "model"));
-        s.reviewed = !matches!(str_of(p, "approvals_reviewer"), "" | "user");
+        s.asks_user = str_of(p, "approvals_reviewer") == "user";
         return;
     }
     match str_of(p, "type") {
@@ -136,8 +136,9 @@ fn call(s: &mut Session, p: &Value) {
     } else {
         name
     };
-    static ESCALATED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"\bsandbox_permissions"?\s*:\s*"require_escalated""#).unwrap());
-    if !s.reviewed && ESCALATED.is_match(&whole) {
+    static ESCALATED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"\bsandbox_permissions"?\s*:\s*["']require_escalated["']"#).unwrap());
+    // A script with more in it may be past the command by now.
+    if s.asks_user && ESCALATED.is_match(&whole) && whole.matches("tools.").count() <= 1 {
         s.escalated.insert(id.clone());
     }
     let step = Session::step_of(s.when.clone(), tool, &detail);

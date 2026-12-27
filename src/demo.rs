@@ -322,6 +322,12 @@ fn snapshot(orders: &Orders) -> Snapshot {
         [2.1, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.4, 6.8, 9.9, 7.2, 3.1, 8.4, 11.6, 9.3, 5.2, 6.1, 3.3, 1.2, 0.0, 0.0, 0.0, 0.0];
     let mut agents = agents();
     agents.iter_mut().for_each(|a| follow(a, orders));
+    if orders.contains_key("demo-1") {
+        // Meanwhile the job that it waited for has reported back.
+        for a in agents.iter_mut().filter(|a| a.stuck) {
+            (a.group, a.doing, a.stuck, a.quiet, a.ended) = (Group::Working, tx("Thinking").into(), false, 5, Some(at(5)));
+        }
+    }
     agents.sort_by_key(|a| a.group);
     let others = vec![
         other(tx("macOS file indexing (Spotlight)"), 11.2, 0.4, &[("mds_stores", 8.1, 0.2, 90000.0), ("mds", 3.1, 0.1, 90000.0)]),
@@ -339,7 +345,7 @@ fn snapshot(orders: &Orders) -> Snapshot {
         history: wave(cpu, 14.0, 11.0),
         limits: vec![
             Provider { name: "Claude".into(), accounts: claude },
-            Provider { name: "Codex".into(), accounts: vec![account("wo*", "plus", [(5, 12.0, 3.0), (168, 24.0, 130.0)])] },
+            Provider { name: "Codex".into(), accounts: vec![account("wo*", "Plus", [(5, 12.0, 3.0), (168, 24.0, 130.0)])] },
         ],
         omp: true,
         off: Off::No,
@@ -371,7 +377,7 @@ fn several(whole: Snapshot) -> View {
             disk_free: disk,
             today: Some(today),
             agents: whole.agents.iter().filter(|a| a.project == project).cloned().collect(),
-            others: if here { whole.others[..2].to_vec() } else { vec![] },
+            others: if here { whole.others[1..].to_vec() } else { vec![] },
             shared: if here { whole.shared.clone() } else { vec![] },
             ..whole.clone()
         };
