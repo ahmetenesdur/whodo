@@ -16,6 +16,8 @@ brew install ahmetenesdur/tap/whodo
 paseo plugin add git:ahmetenesdur/whodo:plugins/paseo
 ```
 
+Paseo then asks once in each app, on the computer and on the phone, whether to allow the plugin.
+
 What it shows, reads and sends is in the [overview](OVERVIEW.md).
 
 ## Development
