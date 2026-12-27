@@ -13,6 +13,9 @@ impl Screen {
         let lines = self.detail_lines(view, row, c.grid.w.min(150), false, c.grid.h);
         let mut keys = vec![("Esc", tx("back").into())];
         keys.extend(self.agent_keys(row.agent()));
+        if c.grid.w < 48 {
+            keys.rotate_left(1); // where there is room for few, how to answer comes first
+        }
         keys.push(("↑↓", tx("previous / next").into()));
         keys.extend(Self::visit_key(row.agent()));
         self.page(c, &lines, keys);
@@ -181,8 +184,8 @@ fn facts(a: &Agent) -> Vec<(&'static str, String, Color)> {
         _ if !a.priced => tx("unknown").into(),
         None => money(a.usd),
         Some(today) => {
-            let subs = a.subs_usd.filter(|usd| *usd != 0.0).map_or(String::new(), |usd| tf!("   subagents' share %s", money(Some(usd))));
-            tf!("%s   today %s%s", money(a.usd), money(Some(today)), subs)
+            let subs = a.subs_usd.filter(|usd| *usd != 0.0).map_or(String::new(), |usd| tf!(", subagents' share %s", money(Some(usd))));
+            tf!("%s, today %s%s", money(a.usd), money(Some(today)), subs)
         }
     };
     let subagents = match a.subagents.len() {
@@ -190,7 +193,7 @@ fn facts(a: &Agent) -> Vec<(&'static str, String, Color)> {
         0 => tf!("none working, %d in total", a.subs_total),
         _ => String::new(), // they have a part of their own
     };
-    let memory = gigabytes(a.mem) + if a.found { "" } else { tx("   incomplete: not all of its processes are known") };
+    let memory = gigabytes(a.mem) + if a.found { "" } else { tx(", incomplete: not all of its processes are known") };
     let (id, id_label) = if a.alone { (a.full.as_str(), tx("Session")) } else { (crate::paths::base_name(&a.id), tx("Paseo ID")) };
     let model = match &a.thinking {
         Some(level) => tf!("%s, thinking: %s", &a.model, level),

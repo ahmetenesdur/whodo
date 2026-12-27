@@ -119,9 +119,9 @@ Connect to your computer with a terminal app, such as Rex or any app for SSH, an
 
 ## On a wide screen
 
-![A wide window shows the list on the left and the details of the selected agent on the right](docs/wide.svg)
+![whodo in a wide window](docs/wide.svg)
 
-From 140 columns on, the details of the selected agent stand beside the list.
+With at least 140 columns and 20 lines, the details of the selected agent stand beside the list.
 
 ## Privacy and safety
 

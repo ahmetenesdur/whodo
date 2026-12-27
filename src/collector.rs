@@ -506,7 +506,8 @@ impl Collector {
         let wanted: Vec<(Kind, Option<PathBuf>)> = own.iter().map(|(pid, kind)| (*kind, self.started[pid].set.clone())).collect();
         let runs = |source: &Source| wanted.iter().any(|(kind, set)| (*kind, set) == (source.kind, &source.set));
         self.sources.retain(|source| runs(source) || source.has_background());
-        for (kind, set) in wanted.iter().cloned().chain([(Kind::Claude, None)]) {
+        let usual = Some(self.folders.claude.clone()).filter(|folder| *folder != self.folders.home.join(".claude"));
+        for (kind, set) in wanted.iter().cloned().chain([(Kind::Claude, None), (Kind::Claude, usual)]) {
             if !self.sources.iter().any(|source| (source.kind, &source.set) == (kind, &set)) {
                 let source = Source::new(kind, set, &self.folders.home);
                 if runs(&source) || source.has_background() {
@@ -514,7 +515,7 @@ impl Collector {
                 }
             }
         }
-        let mut told: Vec<Told> = vec![];
+        let mut told: Vec<(Told, Option<PathBuf>)> = vec![]; // and the folder its program was given
         for source in &mut self.sources {
             let running = runs(source);
             source.ask(running, |source| match source.kind {
@@ -528,13 +529,13 @@ impl Collector {
             for mut session in source.sessions() {
                 // Claude Code also names those that Paseo started.
                 let paseo = session.pid.and_then(|pid| self.started.get(&pid)).is_some_and(|s| s.paseo.is_some());
-                if paseo || sessions.contains(&session.id) || told.iter().any(|known| known.id == session.id) {
+                if paseo || sessions.contains(&session.id) || told.iter().any(|(known, _)| known.id == session.id) {
                     continue;
                 }
                 if session.kind == Kind::Claude {
                     session.log = claude_log(&mut self.found, &source.folder, &session.id);
                 }
-                told.push(session);
+                told.push((session, source.set.clone()));
             }
         }
 
@@ -550,25 +551,36 @@ impl Collector {
             }
         }
         let mut served: HashMap<i32, usize> = HashMap::new();
-        told.iter().filter_map(|session| holder.get(&session.id)).for_each(|pid| *served.entry(*pid).or_default() += 1);
+        told.iter().filter_map(|(session, _)| holder.get(&session.id)).for_each(|pid| *served.entry(*pid).or_default() += 1);
         // The windows of sessions that a server has; npm's `codex` starts the real one.
-        let windows: Vec<(i32, String)> = codex
+        let windows: Vec<(i32, String, &Option<PathBuf>)> = codex
             .iter()
             .filter(|pid| !alone.contains_key(pid) && !is_server(&procs[*pid].args) && !codex.contains(&procs[*pid].ppid))
-            .filter_map(|pid| Some((*pid, self.world.folder(*pid)?)))
+            .filter_map(|pid| Some((*pid, self.world.folder(*pid)?, &self.started[pid].set)))
             .collect();
 
         // How many sessions a folder has: with two, nobody knows which window is whose.
-        let mut there: HashMap<String, usize> = HashMap::new();
-        told.iter().filter(|session| session.kind == Kind::Codex).for_each(|session| *there.entry(session.cwd.clone()).or_default() += 1);
+        let mut there: HashMap<(String, Option<PathBuf>), usize> = HashMap::new();
+        let of_codex = told.iter().filter(|(session, _)| session.kind == Kind::Codex);
+        of_codex.for_each(|(session, set)| *there.entry((session.cwd.clone(), set.clone())).or_default() += 1);
+        // Which session is in which window, before the logs are read.
+        let window = |session: &Told, set: &Option<PathBuf>| {
+            let mut here = windows.iter().filter(|(_, folder, of)| *folder == session.cwd && *of == set);
+            let only = here.next().filter(|_| here.next().is_none() && there[&(session.cwd.clone(), set.clone())] == 1);
+            only.map(|(pid, ..)| *pid)
+        };
+        let told: Vec<(Told, Option<i32>)> = told
+            .into_iter()
+            .map(|(session, set)| {
+                let pid = if session.kind == Kind::Codex { window(&session, &set) } else { session.pid };
+                (session, pid.filter(|pid| procs.contains_key(pid)))
+            })
+            .collect();
 
         let mut rows = vec![];
-        for session in told {
-            let (mut pid, mut server) = (session.pid.filter(|pid| procs.contains_key(pid)), None);
-            let mut all = pid.is_some();
+        for (session, pid) in told {
+            let (mut server, mut all) = (None, pid.is_some());
             if session.kind == Kind::Codex {
-                let mut here = windows.iter().filter(|(_, folder)| *folder == session.cwd);
-                pid = here.next().filter(|_| here.next().is_none() && there[&session.cwd] == 1).map(|(pid, _)| *pid);
                 server = holder.get(&session.id).copied().filter(|server| served[server] == 1);
                 all = server.is_some();
             }

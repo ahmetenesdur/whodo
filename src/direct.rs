@@ -75,7 +75,7 @@ impl Source {
         let pause = match running {
             _ if now.is_empty() => 3.0,
             true => 15.0,
-            false => 60.0,
+            false => 20.0, // before the last answer gets too old
         };
         let due = now != self.seen || since > pause;
         self.seen = now;
@@ -208,18 +208,15 @@ pub fn ask_codex(folder: &Path) -> Option<Vec<Value>> {
     let about = json!({"name": "whodo", "title": "whodo", "version": env!("CARGO_PKG_VERSION")});
     server.call("initialize", json!({"clientInfo": about})).ok()?;
     server.send(&json!({"method": "initialized"})).ok()?;
-    let loaded = server.call("thread/loaded/list", json!({})).ok()?;
-    if !loaded["data"].is_array() {
-        return None;
-    }
-    let (mut threads, mut refused) = (vec![], false);
-    for id in list(&loaded["data"]).filter_map(Value::as_str).take(200) {
+    let loaded = server.loaded()?;
+    let (mut threads, mut refused) = (vec![], vec![]);
+    for id in loaded.iter().take(200) {
         let mut read = server.call("thread/read", json!({"threadId": id})).ok()?;
         if read.is_null() {
-            refused = true; // it was closed in between
+            refused.push(id);
             continue;
         }
-        let mut thread = read["thread"].take();
+        let mut thread = read.as_object_mut()?.remove("thread")?;
         if !thread["status"].is_object() {
             return None; // not the answer this program knows
         }
@@ -227,8 +224,14 @@ pub fn ask_codex(folder: &Path) -> Option<Vec<Value>> {
         thread.as_object_mut()?.retain(|key, _| WANTED.contains(&key.as_str()));
         threads.push(thread);
     }
-    // A server that lists sessions and tells about none is not the one this program knows.
-    (!refused || !threads.is_empty()).then_some(threads)
+    // One that was closed in between is no longer listed. Else something is missing, and nobody may take it for finished.
+    if !refused.is_empty() {
+        let still = server.loaded()?;
+        if refused.iter().any(|id| still.contains(id)) {
+            return None;
+        }
+    }
+    Some(threads)
 }
 
 /// Connect without waiting: one that does not take connections must not hold a thread.
@@ -382,6 +385,12 @@ impl Server {
         }
     }
 
+    /// The sessions it has open.
+    fn loaded(&mut self) -> Option<Vec<String>> {
+        let all = self.call("thread/loaded/list", json!({})).ok()?;
+        Some(all["data"].as_array()?.iter().filter_map(|id| id.as_str().map(str::to_owned)).collect())
+    }
+
     /// The result of a call, null if the server refused it; what it says besides is passed over.
     fn call(&mut self, method: &str, params: Value) -> io::Result<Value> {
         self.calls += 1;
@@ -512,7 +521,12 @@ mod tests {
             [list(json!({"data": ["t"]})), vec![text(&json!({"id": 3, "result": {"thread": {"id": "t"}}}))]].concat(),
             vec![vec![0x81, 127, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff]],
             vec![[&[0x01, 1, b'x'][..], &[0x80, 127, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff]].concat()],
-            [list(json!({"data": ["t"]})), vec![text(&json!({"id": 3, "error": {"code": 1}}))]].concat(),
+            [list(json!({"data": ["t"]})), vec![text(&json!({"id": 3, "result": [1]}))]].concat(),
+            [
+                list(json!({"data": ["t"]})),
+                vec![text(&json!({"id": 3, "error": {"code": 1}})), text(&json!({"id": 4, "result": {"data": ["t"]}}))],
+            ]
+            .concat(),
         ];
         for (i, answers) in cases.into_iter().enumerate() {
             let folder = server(&format!("odd{i}"), answers);
@@ -520,6 +534,21 @@ mod tests {
             let _ = std::fs::remove_dir_all(folder);
         }
         assert_eq!(ask_codex(Path::new("/no/such/folder")), Some(vec![]));
+    }
+
+    #[test]
+    fn a_session_that_closes_meanwhile_is_no_fault() {
+        let folder = server(
+            "gone",
+            vec![
+                text(&json!({"id": 1, "result": {}})),
+                text(&json!({"id": 2, "result": {"data": ["t"]}})),
+                text(&json!({"id": 3, "error": {"code": 1}})),
+                text(&json!({"id": 4, "result": {"data": []}})),
+            ],
+        );
+        assert_eq!(ask_codex(&folder), Some(vec![]));
+        let _ = std::fs::remove_dir_all(folder);
     }
 
     #[test]

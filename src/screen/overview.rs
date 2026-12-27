@@ -25,7 +25,7 @@ impl Screen {
                 text.into_iter().enumerate().map(|(i, line)| vec![bold(2, if i == 0 { "!" } else { "" }, color), part(4, line, color)]),
             );
         }
-        for m in view.machines.iter().filter(|m| !m.problem.is_empty()) {
+        for m in view.machines.iter().filter(|m| !m.problem.is_empty() && m.problem != tx("connecting…")) {
             let text = wrapped(4, &format!("{}: {}", m.name, m.problem), 4, w);
             lines.push(vec![]);
             lines.extend(

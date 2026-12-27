@@ -154,6 +154,7 @@ impl Screen {
         let (key, text) = match self.agent_keys(Some(a)).into_iter().find(|(key, _)| matches!(*key, "a" | "p")) {
             Some(("a", _)) => ("a", tx("Review").to_owned()),
             Some((key, text)) => (key, text),
+            None if a.question.is_empty() => return, // it failed: there is nothing to answer
             None if a.alone => return rows.push((Of::Row(row), vec![part(4, tx("Answer in its terminal"), Color::Dim)])),
             None if Self::asks_more(a) => return rows.push((Of::Row(row), vec![part(4, tx("Answer in Paseo"), Color::Dim)])),
             None => return,
