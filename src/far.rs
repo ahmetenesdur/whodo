@@ -22,7 +22,7 @@ const SILENCE: f64 = 90.0;
 
 /// SSH starts without the user's own PATH; ask an interactive shell for it.
 fn find_programs() {
-    if run::which("paseo").is_some() && run::which("omp").is_some() {
+    if ["paseo", "omp", "claude"].iter().all(|program| run::which(program).is_some()) {
         return;
     }
     let shell = std::env::var("SHELL").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "/bin/sh".into());

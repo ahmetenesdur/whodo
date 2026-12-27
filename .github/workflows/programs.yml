@@ -1,0 +1,41 @@
+name: Claude Code and Codex
+
+# Whether whodo still understands the latest Claude Code and Codex. They run with a fake model, see tests/live.
+
+on:
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+  pull_request:
+    paths: [src/direct.rs, src/collector.rs, "src/logs/**", "src/sys/**", "tests/live/**", .github/workflows/programs.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  live:
+    runs-on: ${{ matrix.system }}
+    strategy:
+      fail-fast: false
+      matrix:
+        system: [macos-latest, ubuntu-latest]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - uses: Swatinem/rust-cache@v2
+      - run: npm install -g @anthropic-ai/claude-code @openai/codex
+      - run: which tmux || brew install tmux || (sudo apt-get update && sudo apt-get install -y tmux)
+      - run: cargo build --release --locked
+      - run: python3 tests/live/run.py target/release/whodo
+      - name: The same over SSH
+        if: runner.os == 'Linux'
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          ssh-keygen -q -t ed25519 -N "" -f ~/.ssh/id_ed25519
+          cat ~/.ssh/id_ed25519.pub >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys
+          chmod go-w ~
+          sudo systemctl start ssh
+          ssh-keyscan -H localhost >> ~/.ssh/known_hosts
+          python3 tests/live/run.py target/release/whodo localhost

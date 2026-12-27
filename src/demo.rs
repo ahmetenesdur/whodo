@@ -83,6 +83,7 @@ fn agent(number: i32, name: &str, project: &str, group: Group, doing: impl Into<
         full: format!("demo-{number}"),
         server: "demo".into(),
         alone: false,
+        tool: "claude".into(),
         pid: None,
         name: name.into(),
         project: project.into(),
@@ -202,6 +203,7 @@ fn agents() -> Vec<Agent> {
         .steps(&[(40, "wait", ""), (75, "task", "Dates"), (76, "task", "Plurals"), (300, "edit", "locales/es.json")]),
         Agent {
             alone: true,
+            tool: "codex".into(),
             pid: Some(1),
             model: "gpt-6.3-astra".into(),
             ..agent(5, "Map tile cache", "Atlas", Group::Working, tx("Reading code and logs"), 12)
@@ -289,6 +291,7 @@ fn snapshot(orders: &Orders) -> Snapshot {
         ],
         omp: true,
         off: Off::No,
+        mute: vec![],
         shared: vec![("src/checkout/api.ts".into(), vec!["Offline checkout".into(), "Search results page".into()])],
         today: Some(sum(hourly.iter().copied())),
         hourly,

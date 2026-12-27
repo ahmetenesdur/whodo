@@ -52,7 +52,7 @@ pub fn title(name: &str, project: &str) -> (String, String) {
 /// Processes that only carry others: shells, waits, omp's own workers, interpreters with nothing to run.
 pub fn helper(args: &str) -> bool {
     pattern!(concat!(
-        r"^(?:omp\b|(?:\S*/)?(?:(?:ba|z)?sh|sleep|tail|tee|lockf|flock|caffeinate|uv|npm|pnpm)(?:\s|$)|-\w*sh\b|\[.*\] <defunct>|",
+        r"^(?:omp\b|(?:\S*/)?(?:claude|codex|(?:ba|z)?sh|sleep|tail|tee|lockf|flock|caffeinate|uv|npm|pnpm)(?:\s|$)|-\w*sh\b|\[.*\] <defunct>|",
         r"\S*esbuild|npm exec|\S*[Pp]ython[\d.]*(?:\s*$|.*/runner-\w+\.py)|\S*python\S* -c from multiprocessing)"
     ))
     .is_match(args)
@@ -163,6 +163,16 @@ fn purpose(command: &str) -> &'static str {
     }
 }
 
+/// A program's name as people write it.
+pub fn program(name: &str) -> String {
+    match name {
+        "" | "omp" => name.into(),
+        "claude" => "Claude Code".into(),
+        "opencode" => "OpenCode".into(),
+        name => titled(&name.replace('-', " ")),
+    }
+}
+
 /// What a tool call does.
 pub fn action(tool: &str, detail: &str) -> String {
     match tool {
@@ -183,8 +193,27 @@ pub fn action(tool: &str, detail: &str) -> String {
     .into()
 }
 
+/// What a program says about one of its sessions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum State {
+    Working,
+    /// Between two steps of work that goes on by itself.
+    Between,
+    Permission,
+    Question,
+    /// It waits for the user, and does not say for what.
+    Blocked,
+    Idle,
+    Failed,
+    Unknown,
+}
+
 /// What is known about an agent when its state is put into words.
 pub struct Facts<'a> {
+    /// What its own program says; then nothing is guessed from the log.
+    pub told: Option<State>,
+    /// Its log cannot tell a command that runs from one that waits for a permission, and nothing runs.
+    pub silent: bool,
     pub status: &'a str,
     pub attention: Option<&'a str>,
     pub session: Option<&'a Session>,
@@ -202,6 +231,15 @@ pub struct Facts<'a> {
 /// (group, plain sentence, looks stuck) for one agent.
 pub fn doing(f: &Facts) -> (Group, String, bool) {
     let told = |group, text: &str| (group, text.to_owned(), false);
+    match f.told {
+        Some(State::Permission) => return told(Group::Needs, tx("Needs your permission")),
+        Some(State::Question) => return told(Group::Needs, tx("Asking you a question")),
+        Some(State::Blocked) => return told(Group::Needs, tx("Waiting for you")),
+        Some(State::Failed) => return told(Group::Needs, tx("Failed and stopped")),
+        Some(State::Between) => return told(Group::Waiting, tx("Between two steps")),
+        Some(State::Unknown) => return told(Group::Waiting, tx("State unknown")),
+        Some(State::Working | State::Idle) | None => {}
+    }
     if f.attention == Some("permission") {
         return told(Group::Needs, tx("Needs your permission"));
     }
@@ -224,9 +262,13 @@ pub fn doing(f: &Facts) -> (Group, String, bool) {
     if f.session.is_some_and(|s| !s.approvals.is_empty()) {
         return told(Group::Needs, tx("Needs your permission"));
     }
-    let running = || f.session.into_iter().flat_map(|s| s.running.values());
+    // A question that was answered may stay open in the log for a moment; the program knows better.
+    let running = || f.session.into_iter().flat_map(|s| s.running.values()).filter(|(_, tool, _)| f.told.is_none() || tool != "ask");
     if running().any(|(_, tool, _)| tool == "ask") {
         return told(Group::Needs, tx("Asking you a question"));
+    }
+    if f.silent {
+        return told(Group::Waiting, tx("May be waiting for your answer"));
     }
     if let Some((name, since)) = &f.queue {
         return (Group::Waiting, format!("{name} ({})", lasted(*since)), false);
@@ -246,7 +288,7 @@ pub fn doing(f: &Facts) -> (Group, String, bool) {
         return (Group::Working, action(tool, detail) + &long, false);
     }
     let waits = running().next().is_some();
-    if waits || f.session.is_some_and(|s| s.turn_over) {
+    if waits || f.told.is_none() && f.session.is_some_and(|s| s.turn_over) {
         return if f.subagents == 1 {
             (Group::Working, tf!("Waiting for %d subagent", 1), false)
         } else if f.subagents > 1 {
@@ -302,6 +344,7 @@ pub fn other_name(p: &Proc, procs: &Procs) -> String {
     match base {
         "omp" => tx("omp (other sessions)").into(),
         "node" => tx("Other Node processes").into(),
+        "codex" if p.args.contains(" app-server") => tx("Codex (all sessions)").into(),
         base => base.into(),
     }
 }
@@ -361,6 +404,9 @@ pub fn alarms(view: &View) -> Vec<Notice> {
             // Each agent's details have all of its own.
             let more = if s.shared.len() > 1 { tf!(", +%d more", s.shared.len() - 1) } else { String::new() };
             tell(false, tx("Same file").to_owned() + &place, tf!("%s, changed by %s", base_name(path), names.join(tx(" and "))) + &more);
+        }
+        for name in &s.mute {
+            tell(false, tf!("%s does not tell its state", name) + &place, tx("Updating it may help").into());
         }
         match s.off {
             Off::No => {}
@@ -440,6 +486,8 @@ mod tests {
         let s = read(Kind::Omp, records);
         let quiet = clock::seconds_since(s.when.as_deref());
         let mut facts = Facts {
+            told: None,
+            silent: false,
             status: "running",
             attention: None,
             session: Some(&s),

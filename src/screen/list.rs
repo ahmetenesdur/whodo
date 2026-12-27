@@ -1,6 +1,6 @@
 //! The list as a table, with the details of the selected row beside or below it.
 
-use super::{GROUPS, Group, Key, Row, SPLIT, Screen, lately};
+use super::{GROUPS, Group, Key, Row, SPLIT, Screen, TALL, lately, wrapped};
 use crate::canvas::{Canvas, Color, Parts, Style, heading, load, part, wide};
 use crate::lang::{ago, gigabytes, money, tx};
 use crate::model::View;
@@ -12,6 +12,8 @@ use crate::{clock, tf};
 enum Line<'a> {
     Parts(Parts),
     Row(Row<'a>),
+    /// What the selected row asks for, where it needs more than its line.
+    More(String),
 }
 
 /// Where the columns are; 0 for one that is left out.
@@ -73,6 +75,13 @@ impl Table {
         self.machine() + self.machine_w
     }
 
+    /// Whether the line has no room for all that an agent asks for.
+    fn is_cut(&self, a: &crate::model::Agent) -> bool {
+        a.group == Group::Needs
+            && !a.question.is_empty()
+            && wide(split_time(&a.doing).0) + 2 + wide(&a.question) > self.until - self.doing() - 1
+    }
+
     fn titles(&self, c: &mut Canvas, y: i32, sort: usize) {
         c.put(y, 4, if sort == 0 { "Agent ▴" } else { "Agent" }, Color::Dim);
         if self.project_w > 0 {
@@ -97,7 +106,7 @@ impl Screen {
         let h = c.grid.h;
         let full = c.grid.w.min(240);
         let mut w = full;
-        let tall = w >= 104 && h >= 30;
+        let tall = w >= 104 && h >= TALL;
         let names = view.machines.iter().map(|m| wide(&m.name)).max();
         // In line with what is above.
         let beside = names.map_or(if tall { 11 } else { 0 }, |longest| 4 + longest.min(20));
@@ -105,7 +114,7 @@ impl Screen {
         if tall && !view.now.limits.is_empty() {
             y += 1; // a subject of its own, not one more line about the computer
         }
-        y = self.limits_line(c, view, y, w, beside) + 1;
+        y = self.limits_line(c, view, y, w, beside) + i32::from(h >= 20); // a very low window has no line to spare
         let start = y;
         let split = w >= SPLIT && h >= 20;
         if split {
@@ -123,12 +132,18 @@ impl Screen {
         for group in GROUPS {
             if let Some(title) = self.group_heading(view, group, &shown, w) {
                 lines.push(Line::Parts(title));
-                lines.extend(shown.iter().filter(|a| a.group == group).map(|a| Line::Row(Row::Agent(a))));
+                for a in shown.iter().filter(|a| a.group == group) {
+                    lines.push(Line::Row(Row::Agent(a)));
+                    let selected = Some(&a.id) == self.selected.as_ref();
+                    if selected && !split && table.is_cut(a) {
+                        lines.extend(wrapped(table.doing(), &a.question, 3, w).into_iter().map(Line::More));
+                    }
+                }
                 lines.push(Line::Parts(vec![]));
             }
         }
         if let Some(text) = self.nobody(view, &shown) {
-            lines.push(Line::Parts(vec![part(2, text, Color::Plain)]));
+            lines.extend(wrapped(2, &text, 5, w).into_iter().map(|line| Line::Parts(vec![part(2, line, Color::Plain)])));
             if self.query.is_empty() {
                 lines.push(Line::Parts(vec![]));
             }
@@ -147,24 +162,35 @@ impl Screen {
         let first_row = lines.iter().position(is_row);
         let chosen = lines.iter().position(|line| matches!(line, Line::Row(row) if Some(row.id()) == self.selected.as_deref()));
         let at = chosen.unwrap_or(0) as i32;
+        let more = lines.iter().filter(|line| matches!(line, Line::More(_))).count() as i32;
         self.top = if first_row.is_some_and(|first| at == first as i32) {
             0
         } else {
-            self.top.max(at - room + 1).min(at).min((count - room).max(0))
+            self.top.max(at + more - room + 1).min(at).min((count - room).max(0))
         };
         for line in lines.iter().skip(self.top as usize).take(room as usize) {
             match line {
                 Line::Parts(parts) => c.parts(y, parts),
-                Line::Row(row) => self.row(c, y, *row, &table, peak),
+                Line::Row(row) => {
+                    self.row(c, y, *row, &table, peak, more > 0);
+                    self.open_on_tap(y, w, row.id());
+                }
+                Line::More(text) => {
+                    c.lit = true;
+                    c.put(y, 1, &" ".repeat((w - 2).max(0) as usize), Color::Plain);
+                    c.put(y, 1, "▌", Color::Head);
+                    c.put_bold(y, table.doing(), text, Color::Plain);
+                    c.lit = false;
+                }
             }
             y += 1;
         }
-        if count > room {
-            c.put_right(h - 2, w - 2, &super::below(count - room - self.top), Color::Dim);
-        }
+        let below = if count > room { super::below(count - room - self.top) } else { String::new() };
+        c.put_right(h - 2, w - 2, &below, Color::Dim);
+        self.last_note(c, view, h - 2, w - 2 - wide(&below), w);
         let chosen = chosen.map(|i| match &lines[i] {
             Line::Row(row) => *row,
-            Line::Parts(_) => unreachable!("only rows are chosen"),
+            _ => unreachable!("only rows are chosen"),
         });
         c.edge = None;
         if let Some(row) = chosen {
@@ -199,11 +225,9 @@ impl Screen {
     fn notes(&self, c: &mut Canvas, view: &View, mut y: i32, w: i32, start: i32) -> i32 {
         let h = c.grid.h;
         let notes = alarms(view);
-        let limit = match h {
-            24.. => 3,
-            14.. => 1,
-            _ => 0,
-        };
+        let limit = if h < 14 { 1 } else { 3 };
+        // In a low window only the urgent ones stand above those who need the user.
+        let notes: Vec<_> = notes.iter().filter(|note| h >= TALL || note.urgent).collect();
         for (i, note) in notes.iter().take(limit).enumerate() {
             let color = if note.urgent { Color::Bad } else { Color::Wait };
             c.put_bold(y, 2, if note.urgent { "▲" } else { "!" }, color);
@@ -215,11 +239,13 @@ impl Screen {
             }
             y += 1;
         }
-        if self.welcome {
-            c.put(y, 2, tx("Welcome. Select an agent with ↑ ↓ and press Enter for details. Press ? for help."), Color::Head);
-            y += 1;
+        if self.welcome && !view.now.agents.is_empty() {
+            for line in wrapped(2, tx("Welcome. Select an agent with ↑ ↓ and press Enter for details. Press ? for help."), 2, w) {
+                c.put(y, 2, &line, Color::Head);
+                y += 1;
+            }
         }
-        let since = self.absent().filter(|_| h >= 14);
+        let since = self.absent().filter(|_| h >= TALL);
         let ended = since.map_or(0, |since| Self::ended(view, since).len());
         if let Some(since) = since.filter(|_| ended > 0) {
             // Who is stuck stands in the first line, for as long as it lasts.
@@ -229,10 +255,44 @@ impl Screen {
             c.put(y, 6 + wide(&text), &ago((clock::now() - since) as i64), Color::Dim);
             y += 1;
         }
-        y + i32::from(y > start)
+        y + i32::from(y > start && h >= 20)
     }
 
-    fn row(&self, c: &mut Canvas, y: i32, row: Row, t: &Table, peak: f64) {
+    /// In a low window the rest of the notes has one line below the list, up to column `end`; the overview tells more.
+    pub(super) fn last_note(&mut self, c: &mut Canvas, view: &View, y: i32, end: i32, w: i32) {
+        if c.grid.h >= TALL {
+            return;
+        }
+        let notes: Vec<_> = alarms(view).into_iter().filter(|note| !note.urgent).collect();
+        let ended = self.absent().map_or(0, |since| Self::ended(view, since).len());
+        let mut ended = if ended > 0 { tf!("%d finished", ended) } else { String::new() };
+        if notes.first().is_some_and(|note| 4 + wide(&note.what) + 5 + wide(&ended) > end) {
+            ended.clear(); // no room for both
+        }
+        let (mut x, room) = (2, end - 2 - if ended.is_empty() { 0 } else { wide(&ended) + 5 });
+        if let Some(note) = notes.first() {
+            let more = if notes.len() > 1 { format!(" +{}", notes.len() - 1) } else { String::new() };
+            let text = format!("{}  {}", note.what, note.text);
+            let text = crate::text::clip(
+                if x + 2 + wide(&note.what) + 8 > room { &note.what } else { &text },
+                (room - 4 - wide(&more)).max(1) as usize,
+            );
+            c.put_bold(y, x, "!", Color::Wait);
+            let text = text.into_owned() + &more;
+            c.put(y, x + 2, &text, Color::Wait);
+            x += 5 + wide(&text);
+        }
+        if !ended.is_empty() {
+            c.put_bold(y, x, "o", Color::Head);
+            c.put(y, x + 2, &ended, Color::Plain);
+        }
+        if x > 2 || !ended.is_empty() {
+            self.key_on_tap(y, w, Key::Char('o'));
+        }
+    }
+
+    /// `apart`: what it asks for stands below.
+    fn row(&self, c: &mut Canvas, y: i32, row: Row, t: &Table, peak: f64, apart: bool) {
         c.lit = Some(row.id()) == self.selected.as_deref();
         let strong = c.lit;
         let strongly = |color| Style { color, bold: strong, ..Style::default() };
@@ -263,12 +323,12 @@ impl Screen {
                 c.draw(y, t.project(), &a.project, dim, Some(t.project_w - 2));
             }
             let (text, since) = split_time(&a.doing);
-            let text = if a.question.is_empty() { text.to_owned() } else { format!("{text}: {}", a.question) };
+            let text = if a.question.is_empty() || apart && c.lit { text.to_owned() } else { format!("{text}: {}", a.question) };
             let room = t.until - t.doing() - 1;
             let color = match a.group {
                 _ if a.lost => Color::Dim, // without a connection it is only what the agent did last
                 Group::Needs => Color::Bad,
-                _ if a.stuck => Color::Wait,
+                _ if a.stuck || Self::may_need(a) => Color::Wait,
                 _ => Color::Plain,
             };
             c.draw(y, t.doing(), &text, strongly(color), Some(room));
@@ -288,8 +348,12 @@ impl Screen {
             let room = if t.machine_w > 0 { t.machine() - 6 } else { t.until - 5 };
             c.draw(y, 4, row.name(), strongly(Color::Plain), Some(room));
         }
-        let history = if t.wide { lately(row.history(), 10) } else { &[] };
-        c.parts(y, &load(t.load, row.cpu(), history, peak));
+        if row.agent().is_some_and(|a| !a.found) {
+            c.put_right(y, t.load + 15, "–", Color::Dim); // nobody knows all of its processes
+        } else {
+            let history = if t.wide { lately(row.history(), 10) } else { &[] };
+            c.parts(y, &load(t.load, row.cpu(), history, peak));
+        }
         if t.memory {
             c.put_right(y, t.memory_end, &gigabytes(row.mem()), Color::Dim);
         }

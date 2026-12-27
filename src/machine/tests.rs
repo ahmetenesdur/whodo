@@ -62,7 +62,7 @@ fn another_format_is_told_and_does_no_harm() {
 #[test]
 fn problems_from_over_there() {
     for (sent, expected) in
-        [("closed", "Paseo is not running"), ("missing", "neither Paseo nor omp was found"), ("x", "Paseo is not responding.")]
+        [("closed", "Paseo is not running"), ("missing", "no Claude Code, Codex, omp or Paseo found"), ("x", "Paseo is not responding.")]
     {
         let mut one = machine();
         one.link.hear(&look(json!([]))).unwrap();

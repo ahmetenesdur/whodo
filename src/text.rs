@@ -152,8 +152,6 @@ pub fn titled(text: &str) -> String {
         .collect()
 }
 
-const MORE: &str = " …";
-
 /// A line in parts of at most `room` cells, broken behind a space where there is one. Together they are the line.
 pub fn broken(line: &str, room: usize) -> Vec<String> {
     let mut parts = vec![];
@@ -175,69 +173,47 @@ pub fn broken(line: &str, room: usize) -> Vec<String> {
     parts
 }
 
-/// Lines of at most `width` characters. With a limit, the last one says that there is more. Without `drop_spaces` every
-/// space stays, so that a command reads as it was written.
-pub fn wrap(text: &str, width: usize, limit: Option<usize>, drop_spaces: bool) -> Vec<String> {
-    use std::ops::Range;
-    let is_space = |c: char| matches!(c, ' ' | '\t' | '\n' | '\x0b' | '\x0c' | '\r');
-    let width = width.max(1);
-    let text: Vec<char> = text.chars().map(|c| if is_space(c) { ' ' } else { c }).collect();
-    // Words and the spaces between them, the next one last.
-    let mut chunks: Vec<Range<usize>> = vec![];
-    for (i, c) in text.iter().enumerate() {
-        match chunks.last_mut() {
-            Some(chunk) if (text[chunk.start] == ' ') == (*c == ' ') => chunk.end = i + 1,
-            _ => chunks.push(i..i + 1),
+/// The words of a text in lines of at most `width` cells. With a limit, the last one says that there is more.
+pub fn wrap(text: &str, width: usize, limit: Option<usize>) -> Vec<String> {
+    let width = width.max(2); // a double-width letter fits
+    let (mut lines, mut line, mut used) = (vec![], String::new(), 0);
+    for word in text.split_whitespace() {
+        let size = cells(word);
+        if used > 0 && (used + 1 + size <= width || size > width && used + 3 <= width) {
+            line.push(' ');
+            used += 1;
+        } else if used > 0 {
+            lines.push(std::mem::take(&mut line));
+            used = 0;
+        }
+        for c in word.chars() {
+            let wide = width_of(c);
+            if used + wide > width {
+                lines.push(std::mem::take(&mut line));
+                used = 0;
+            }
+            line.push(c);
+            used += wide;
+        }
+        if limit.is_some_and(|limit| lines.len() > limit) {
+            break;
         }
     }
-    chunks.reverse();
-    let blank = |chunk: &Range<usize>| text[chunk.clone()].iter().all(|c| c.is_whitespace());
-    let line = |chunks: &[Range<usize>]| chunks.iter().flat_map(|chunk| &text[chunk.clone()]).collect::<String>();
-    let mut lines: Vec<String> = vec![];
-    while let Some(next) = chunks.last() {
-        if drop_spaces && !lines.is_empty() && blank(next) {
-            chunks.pop();
-        }
-        let (mut current, mut used) = (Vec::<Range<usize>>::new(), 0);
-        while let Some(chunk) = chunks.pop_if(|chunk| used + chunk.len() <= width) {
-            used += chunk.len();
-            current.push(chunk);
-        }
-        if let Some(chunk) = chunks.last_mut().filter(|chunk| chunk.len() > width) {
-            let at = chunk.start + width - used;
-            current.push(chunk.start..at);
-            chunk.start = at;
-            used = width;
-        }
-        if drop_spaces && let Some(chunk) = current.pop_if(|chunk| blank(chunk)) {
-            used -= chunk.len();
-        }
-        if current.is_empty() {
-            continue;
-        }
-        let ends = chunks.is_empty() || drop_spaces && chunks.len() == 1 && blank(&chunks[0]);
-        if limit.is_none_or(|limit| lines.len() + 1 < limit) || ends && used <= width {
-            lines.push(line(&current));
-            continue;
-        }
-        let more = MORE.chars().count();
-        while let Some(chunk) = current.last() {
-            if !blank(chunk) && used + more <= width {
-                lines.push(line(&current) + MORE);
-                return lines;
-            }
-            used -= chunk.len();
-            current.pop();
-        }
-        if let Some(last) = lines.last_mut() {
-            let kept = last.trim_end();
-            if kept.chars().count() + more <= width {
-                *last = format!("{kept}{MORE}");
-                return lines;
+    if !line.is_empty() {
+        lines.push(line);
+    }
+    let Some(limit) = limit.filter(|limit| lines.len() > *limit) else { return lines };
+    lines.truncate(limit);
+    if let Some(last) = lines.last_mut() {
+        while cells(last) + 2 > width {
+            // A whole word, or the end of one that fills the line.
+            let at = last.rfind(' ').or_else(|| last.char_indices().next_back().map(|(at, _)| at)).unwrap_or(0);
+            last.truncate(at);
+            if last.is_empty() {
+                break;
             }
         }
-        lines.push(MORE.trim_start().into());
-        return lines;
+        last.push_str(if last.is_empty() { "…" } else { " …" });
     }
     lines
 }
@@ -312,12 +288,13 @@ mod tests {
 
     #[test]
     fn wrapping() {
-        assert_eq!(wrap("one two three", 7, None, true), ["one two", "three"]);
-        assert_eq!(wrap("one two three", 7, Some(1), true), ["one …"]);
-        assert_eq!(wrap("abcdefghij", 4, None, true), ["abcd", "efgh", "ij"]);
-        assert_eq!(wrap("a  b", 2, None, false).concat(), "a  b");
-        assert_eq!(wrap("", 5, None, true), Vec::<String>::new());
+        assert_eq!(wrap("one two three", 7, None), ["one two", "three"]);
+        assert_eq!(wrap("one two three", 7, Some(1)), ["one …"]);
+        assert_eq!(wrap("abcdefghij", 4, None), ["abcd", "efgh", "ij"]);
+        assert_eq!(wrap("店店店 ab 店", 6, None), ["店店店", "ab 店"]);
+        assert_eq!(wrap("abcdefghij", 4, Some(1)), ["ab …"]);
+        assert_eq!(wrap("", 5, None), Vec::<String>::new());
         let long = "x".repeat(2_000_000);
-        assert_eq!(wrap(&long, 100, None, false).len(), 20_000);
+        assert_eq!(wrap(&long, 100, None).len(), 20_000);
     }
 }

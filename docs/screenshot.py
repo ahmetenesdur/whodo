@@ -6,17 +6,19 @@
 import html, os, re, subprocess, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SHOTS = {  # file: (columns, lines, keys[, option])
-    "machines": (110, 30, ("Down",) * 4, "--machines"),
-    "phone": (48, 42, ()),
+SHOTS = {  # file: (columns, lines[, option])
+    "machines": (100, 25, "--machines"),
+    "wide": (142, 36),
 }
-STORY = (110, 29, (  # on top of the README, dark and light: keys, seconds on the screen, caption
-    ((), 3.5, "One agent needs you"),
-    (("a",), 3.5, "Press a: review the command"),
-    (("y",), 3.5, "Press y: allow it, and the agent resumes"),
-    (("Down", "Down", "Enter"), 4, "Press Enter: details of an agent"),
-    (("Escape", "o"), 4, "Press o: today's cost and your usage limits"),
-))
+PHONE = (46, 21)  # above the keyboard
+STEPS = (  # on top of the README: keys, seconds on the screen, caption
+    ((), 3.5, "One agent needs you."),
+    (("a",), 3.5, "Press a to read what it wants to run."),
+    (("y",), 3.5, "Press y to allow it. The agent goes on."),
+    (("Down", "Down", "Enter"), 4, "Press Enter for the details of an agent."),
+    (("Escape", "o"), 4, "Press o for costs and usage limits."),
+)
+STORIES = {"": (100, 26), "small-": (46, 24)}  # for a computer and for a phone, dark and light
 W, H, TOP, PAD = 8.4, 18, 38, 14
 DARK = ("#0f1117", "#e6e6e6", ["#1b1d23", "#e8806f", "#5fb760", "#c99a3b", "#5b8def", "#b07fd8", "#5fc0c8", "#e6e6e6"])
 LIGHT = ("#ffffff", "#24292f", DARK[2])
@@ -105,10 +107,11 @@ def frame(text, theme):
 
 
 def svg(frames, columns, lines, theme):
-    """A window with one screen, or with several (text, seconds, caption) in turn."""
+    """A window with one screen, or with several (text, seconds, caption) in turn; the captions stand below it."""
     width, height = columns * W + 2 * PAD, lines * H + TOP + PAD
+    whole = height + (38 if len(frames) > 1 else 0)
     out = ['<svg xmlns="http://www.w3.org/2000/svg" width="%.0f" height="%.0f" viewBox="0 0 %.0f %.0f" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'
-           'monospace" font-size="14">' % (width, height, width, height)]
+           'monospace" font-size="14">' % (width, whole, width, whole)]
     total, start = sum(seconds for _, seconds, _ in frames), 0
     if len(frames) > 1:  # without motion, the first one stays
         out.append("<style>.f{visibility:hidden}.f0{visibility:visible}@media(prefers-reduced-motion:no-preference){")
@@ -125,7 +128,8 @@ def svg(frames, columns, lines, theme):
     for i, (text, _, caption) in enumerate(frames):
         out.append('<g class="f f%d">' % i)
         if caption:
-            out.append('<text x="%.0f" y="24" text-anchor="middle" font-weight="700" fill="%s">%s</text>' % (width / 2, theme[1], html.escape(caption)))
+            out.append('<text x="%.0f" y="%.0f" text-anchor="middle" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" '
+                       'font-size="17" fill="%s">%s</text>' % (width / 2, height + 27, "#9198a1" if theme is DARK else "#59636e", html.escape(caption)))
         out += [frame(text, theme), "</g>"]
     return "\n".join(out + ["</svg>", ""])
 
@@ -148,18 +152,47 @@ def play(columns, lines, theme, steps, option=()):
         subprocess.run(tmux + ["kill-server"])
 
 
-def write(name, *what):
+def phone(text, columns, lines, theme):
+    """The screen in a terminal app on a phone, with the keyboard open."""
+    width, top, keys = columns * W + 2 * PAD, 44, 226
+    height = top + lines * H + 8 + keys
+    line = "#8b949e"
+    out = ['<svg xmlns="http://www.w3.org/2000/svg" width="%.0f" height="%.0f" viewBox="-8 -8 %.0f %.0f" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'
+           'monospace" font-size="14">' % (width + 16, height + 16, width + 16, height + 16),
+           '<clipPath id="s"><rect width="%.0f" height="%.0f" rx="44"/></clipPath>' % (width, height),
+           '<rect x="-4" y="-4" width="%.0f" height="%.0f" rx="48" fill="#000" stroke="%s" stroke-width="2"/>' % (width + 8, height + 8, line),
+           '<g clip-path="url(#s)"><rect width="%.0f" height="%.0f" fill="%s"/>' % (width, height, theme[0]),
+           '<rect x="%.0f" y="11" width="104" height="25" rx="12.5" fill="#000"/>' % (width / 2 - 52),
+           '<g transform="translate(0 %d)">' % (top - TOP), frame(text, theme), "</g>",
+           '<rect y="%.0f" width="%.0f" height="%d" fill="#2a2c33"/>' % (height - keys, width, keys)]
+    unit = (width - 12) / 10
+    for row, (letters, indent) in enumerate((("qwertyuiop", 0), ("asdfghjkl", .5), ("zxcvbnm", 1.5))):
+        y = height - keys + 10 + row * 46
+        for i, letter in enumerate(letters):
+            x = 6 + (i + indent) * unit
+            out.append('<rect x="%.1f" y="%.1f" width="%.1f" height="38" rx="6" fill="#5a5d66"/>' % (x + 2.5, y, unit - 5))
+            out.append('<text x="%.1f" y="%.1f" text-anchor="middle" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="19" fill="#fff">%s</text>' % (
+                x + unit / 2, y + 25.5, letter))
+    y = height - keys + 10 + 3 * 46
+    for x, size in ((6, 2.5), (6 + 2.5 * unit, 5), (6 + 7.5 * unit, 2.5)):
+        out.append('<rect x="%.1f" y="%.1f" width="%.1f" height="38" rx="6" fill="%s"/>' % (x + 2.5, y, size * unit - 5, "#5a5d66" if size == 5 else "#43464e"))
+    return "\n".join(out + ["</g></svg>", ""])
+
+
+def write(name, text):
     with open(os.path.join(HERE, name + ".svg"), "w", encoding="utf-8") as f:
-        f.write(svg(*what))
+        f.write(text)
 
 
 def main():
-    columns, lines, steps = STORY
-    for name, theme in (("dark", DARK), ("light", LIGHT)):
-        texts = play(columns, lines, theme, [keys for keys, _, _ in steps])
-        write(name, [(text, seconds, caption) for text, (_, seconds, caption) in zip(texts, steps)], columns, lines, theme)
-    for name, (columns, lines, keys, *option) in SHOTS.items():
-        write(name, [(text, 1, "") for text in play(columns, lines, DARK, [keys], option)], columns, lines, DARK)
+    for size, (columns, lines) in STORIES.items():
+        for name, theme in (("dark", DARK), ("light", LIGHT)):
+            texts = play(columns, lines, theme, [keys for keys, _, _ in STEPS])
+            frames = [(text, seconds, caption) for text, (_, seconds, caption) in zip(texts, STEPS)]
+            write(size + name, svg(frames, columns, lines, theme))
+    for name, (columns, lines, *option) in SHOTS.items():
+        write(name, svg([(text, 1, "") for text in play(columns, lines, DARK, [()], option)], columns, lines, DARK))
+    write("phone", phone(next(play(*PHONE, DARK, [()])), *PHONE, DARK))
 
 
 if __name__ == "__main__":

@@ -16,6 +16,7 @@ pub fn opening(s: &mut Session, line: &[u8]) -> Option<String> {
     let p = &d["payload"];
     if d["type"] == "session_meta" {
         s.cwd = str_of(p, "cwd").into();
+        s.child = p["source"].is_object() || is_some(&p["parent_thread_id"]);
     }
     let item = if p["type"] == "item_completed" { &p["item"] } else { p };
     (item["type"] == "UserMessage" || item["role"] == "user").then(|| words(item))

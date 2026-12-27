@@ -74,6 +74,11 @@ pub fn variable(pid: i32, name: &str) -> Option<String> {
     Some(String::from_utf8_lossy(found).into_owned()).filter(|v| !v.is_empty())
 }
 
+/// The folder a process works in.
+pub fn folder(pid: i32) -> Option<String> {
+    Some(fs::read_link(format!("/proc/{pid}/cwd")).ok()?.to_string_lossy().into_owned())
+}
+
 /// The terminal of a process, like `pts/3`.
 pub fn terminal(pid: i32) -> Option<String> {
     let device = fs::read_link(format!("/proc/{pid}/fd/0")).ok()?;

@@ -124,6 +124,7 @@ mod tests {
         assert!(procs[&me].mem > 0.0 && procs[&me].age >= 0.0 && tree(me, &kids(&procs)).contains(&id));
         child.kill().unwrap();
         child.wait().unwrap();
+        assert_eq!(folder(me).as_deref(), std::env::current_dir().unwrap().canonicalize().unwrap().to_str());
         assert!(cpu_ticks().iter().sum::<u64>() > 0);
         assert!(memory_free().is_none_or(|free| (0..=100).contains(&free)));
         let (free, whole) = disk(std::path::Path::new("/"));

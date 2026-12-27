@@ -34,8 +34,11 @@ pub struct Agent {
     pub id: String,
     pub full: String,
     pub server: String,
-    /// An omp that runs without Paseo.
+    /// It runs without Paseo.
     pub alone: bool,
+    /// The program: `omp`, `claude`, `codex` or what Paseo calls it.
+    #[serde(default)]
+    pub tool: String,
     pub pid: Option<i32>,
     pub name: String,
     pub project: String,
@@ -141,6 +144,9 @@ pub struct Snapshot {
     pub omp: bool,
     /// Why Paseo's agents are missing.
     pub off: Off,
+    /// Programs that run, but do not tell about their sessions.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mute: Vec<String>,
     pub shared: Vec<Shared>,
     pub today: Option<f64>,
     pub hourly: Vec<f64>,

@@ -76,7 +76,10 @@ fn print(json: bool) -> i32 {
         Err(why) => {
             let (what, how) = match why {
                 Trouble::Closed => (tx("Paseo is not running"), tx("Open the Paseo app or run: paseo start")),
-                Trouble::Missing => (tx("Neither Paseo nor omp was found. Install one of them first."), ""),
+                Trouble::Missing => (
+                    tx("Nothing to watch yet: Claude Code, Codex, omp and Paseo were not found here."),
+                    tx("Try it with made-up agents: whodo --demo"),
+                ),
                 Trouble::Broken => (tx("Paseo is not responding."), ""),
             };
             eprintln!("{what}{}{how}", if how.is_empty() { "" } else { ". " });

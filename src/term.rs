@@ -22,14 +22,16 @@ pub enum Colors {
     Many(Option<bool>),
 }
 
-/// Status colors on a dark background are the theme's own. The grays, and every color on a light background, are fixed
-/// shades that keep text at WCAG's 4.5:1. In the order Plain, Ok, Wait, Bad, Dim, Head, Line.
+/// Status colors on a dark background are the theme's own, but red is too dark in many. The grays, and every color on a light background, are fixed
+/// shades that keep text at WCAG's 4.5:1, and so is every color on the selected row. In the order Plain, Ok, Wait, Bad, Dim, Head, Line.
 struct Shades {
     colors: [u8; 7],
     lit: [u8; 7],
     back: u8,
 }
-const DARK: Shades = Shades { colors: [0, 2, 3, 1, 246, 6, 239], lit: [255, 2, 3, 1, 250, 6, 243], back: 237 };
+const DARK: Shades = Shades { colors: [0, 2, 3, 210, 246, 6, 239], lit: [255, 114, 221, 210, 250, 80, 243], back: 237 };
+/// The theme's own, in the same order.
+const THEME: [u8; 7] = [7, 2, 3, 1, 7, 6, 7];
 const LIGHT: Shades = Shades { colors: [0, 22, 94, 124, 241, 24, 250], lit: [232, 22, 94, 124, 239, 24, 247], back: 254 };
 
 impl Colors {
@@ -66,7 +68,7 @@ impl Colors {
             Colors::Many(Some(light)) if at > 0 => codes += &format!(";38;5;{}", if light { &LIGHT } else { &DARK }.colors[at]),
             _ if soft => codes += ";2",
             Colors::None => {}
-            _ if at > 0 => codes += &format!(";3{}", DARK.colors[at]),
+            _ if at > 0 => codes += &format!(";3{}", THEME[at]),
             _ => {}
         }
         codes + "m"

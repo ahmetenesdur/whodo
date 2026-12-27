@@ -1,10 +1,10 @@
 //! The top of the screen: the computer, or one line for each, and the subscriptions.
 
-use super::{EVERY, Group, Hit, Key, PHONE, Screen, mark};
+use super::{EVERY, Group, Hit, Key, PHONE, Screen, TALL, mark};
 use crate::canvas::{Canvas, Color, Parts, Style, alarm, bar, bold, curve, heading, part, trail, wide};
 use crate::lang::{lasted, money, percent, span, tx};
 use crate::limits::together;
-use crate::model::{MachineLook, Off, Snapshot, Trouble, View, sum};
+use crate::model::{MachineLook, Off, Provider, Snapshot, Trouble, View, sum};
 use crate::text::{clip, shorten, titled};
 use crate::{clock, tf};
 
@@ -32,7 +32,7 @@ fn today(s: &Snapshot, counting: &str) -> String {
 
 impl Screen {
     /// Draw the top of the screen; returns the line after it.
-    pub(super) fn header(&self, c: &mut Canvas, view: &View, w: i32, tall: bool) -> i32 {
+    pub(super) fn header(&mut self, c: &mut Canvas, view: &View, w: i32, tall: bool) -> i32 {
         let s = &view.now;
         let (stale, phone, closed) = (self.stale(), w < PHONE, self.error == Some(Trouble::Closed));
         let machines = !view.machines.is_empty();
@@ -57,14 +57,75 @@ impl Screen {
                 self.counts(c, view, w - wide(text));
             }
         }
+        let low = c.grid.h < TALL;
         if machines {
-            return self.machine_lines(c, view, w);
+            return if low { self.machine_strip(c, view, w) } else { self.machine_lines(c, view, w) };
         }
-        if phone {
-            phone_line(c, 1, 2, s);
-            return 2;
+        match (phone, low) {
+            (true, true) => 1, // the figures stand below the list
+            (true, false) => {
+                c.parts(1, &figures(s, 2, w));
+                2
+            }
+            (false, true) => {
+                let parts = figures(s, 2, w);
+                c.parts(1, &parts);
+                self.limits_strip(c, view, 1, parts.last().map_or(2, |last| last.x + wide(&last.text) + 3), w);
+                2
+            }
+            _ if tall => tall_header(c, s, w),
+            _ => low_header(c, s, w),
         }
-        if tall { tall_header(c, s, w) } else { low_header(c, s, w) }
+    }
+
+    /// The computers in one line, or two on a phone: how busy each is, those with a problem first.
+    fn machine_strip(&mut self, c: &mut Canvas, view: &View, w: i32) -> i32 {
+        let ill = |m: &MachineLook| {
+            !m.problem.is_empty() && m.problem != tx("connecting…") || m.look.as_ref().is_some_and(|s| s.off == Off::Broken)
+        };
+        let mut machines: Vec<_> = view.machines.iter().collect();
+        machines.sort_by_key(|m| !ill(m));
+        let (mut x, mut y, last) = (2, 1, if w < PHONE { 2 } else { 1 });
+        for (i, m) in machines.iter().enumerate() {
+            let (sign, value, color) = match &m.look {
+                _ if ill(m) => ("! ", tx("problem").to_owned(), Color::Wait), // the overview says which
+                Some(s) => ("", percent(s.cpu), busy(s.cpu).1),
+                None => ("", "…".into(), Color::Dim),
+            };
+            // Room for this one and, unless it is the last, for the number of those left out.
+            let rest = tf!("+%d", machines.len() - i);
+            let more = if i + 1 < machines.len() { 3 + wide(&rest) } else { 0 };
+            let name = shorten(&m.name, (w - 4 - wide(sign) - wide(&value) - more).clamp(3, 16) as usize);
+            let width = wide(sign) + wide(&name) + 1 + wide(&value);
+            if x + width + if y == last { more } else { 0 } > w - 1 && x > 2 {
+                if y == last {
+                    c.put(y, x, &rest, if ill(m) { Color::Wait } else { Color::Dim });
+                    return y + 1;
+                }
+                (x, y) = (2, y + 1);
+            }
+            c.put_bold(y, x, sign, color);
+            c.put(y, x + wide(sign), &name, Color::Plain);
+            c.put_bold(y, x + wide(sign) + wide(&name) + 1, &value, color);
+            x += width + 3;
+        }
+        if w >= PHONE {
+            self.limits_strip(c, view, y, x, w);
+        }
+        y + 1
+    }
+
+    /// The subscriptions behind the figures of a low window, as far as there is room.
+    fn limits_strip(&mut self, c: &mut Canvas, view: &View, y: i32, mut x: i32, w: i32) {
+        for p in &view.now.limits {
+            let parts = shares(p, x, 1);
+            let end = parts.last().map_or(0, |last| last.x + wide(&last.text));
+            if parts.len() > 1 && end < w - 1 {
+                c.parts(y, &parts);
+                self.zones.push((y, x, end, Hit::Key(Key::Char('o'))));
+                x = end + 3;
+            }
+        }
     }
 
     /// How many agents are in which state, as far as there is room.
@@ -76,6 +137,12 @@ impl Screen {
         let stuck = Self::stuck(view).len();
         for (n, sign, text, color) in [
             (needs, mark(Group::Needs), if needs == 1 { tf!("%d needs you", needs) } else { tf!("%d need you", needs) }, Color::Bad),
+            (
+                agents.iter().filter(|a| Self::may_need(a)).count(),
+                "?",
+                tf!("%d may need you", agents.iter().filter(|a| Self::may_need(a)).count()),
+                Color::Wait,
+            ),
             (stuck, "!", tf!("%d may be stuck", stuck), Color::Wait),
             (count(Group::Working), mark(Group::Working), tf!("%d working", count(Group::Working)), Color::Ok),
             (count(Group::Waiting), mark(Group::Waiting), tf!("%d waiting", count(Group::Waiting)), Color::Plain),
@@ -123,7 +190,7 @@ impl Screen {
                 Some(_) if silent(m) => {
                     c.put(y, x, if phone { tx("no response") } else { tx("Paseo is not responding") }, Color::Wait);
                 }
-                Some(s) if phone => phone_line(c, y, x, s),
+                Some(s) if phone => c.parts(y, &figures(s, x, w)),
                 Some(s) => {
                     let (word, color) = busy(s.cpu);
                     c.put(y, x, tx("CPU"), Color::Dim);
@@ -171,8 +238,8 @@ impl Screen {
 
     /// How much of the subscriptions is used, on line y if there are any; returns the line after it.
     pub(super) fn limits_line(&mut self, c: &mut Canvas, view: &View, mut y: i32, w: i32, x: i32) -> i32 {
-        if view.now.limits.is_empty() || c.grid.h < 16 {
-            return y; // a low window is for the agents; the overview has them
+        if view.now.limits.is_empty() || c.grid.h < TALL {
+            return y; // a low window is for the agents
         }
         let phone = w < PHONE;
         if !phone {
@@ -183,28 +250,18 @@ impl Screen {
         let open = |y| (y, 0, w, Hit::Key(Key::Char('o')));
         let mut x = start;
         for p in &view.now.limits {
-            let window = |key: i64| if key >= 86400 { tf!("%dd", key / 86400) } else { tf!("%dh", key / 3600) };
-            let shares: Vec<(String, String, Color)> = together(p)
-                .into_iter()
-                .filter(|t| t.tier.is_empty())
-                .map(|t| (percent(t.used), format!("/{}", window(t.key)), alarm(t.used, 70.0, 90.0, Color::Plain)))
-                .collect();
-            if shares.is_empty() {
+            let width = shares(p, 0, gap).last().map_or(0, |last| last.x + wide(&last.text));
+            if width <= wide(&p.name) {
                 continue;
             }
-            let width = wide(&p.name) + shares.iter().map(|(number, window, _)| gap + wide(number) + wide(window)).sum::<i32>();
             if x > start && x + width > w - 1 {
                 self.zones.push(open(y));
                 (y, x) = (y + 1, start);
             }
-            c.put(y, x, &p.name, if phone { Color::Dim } else { Color::Plain });
-            x += wide(&p.name) + 1;
-            for (number, window, color) in shares {
-                c.put_bold(y, x, &number, color);
-                c.put(y, x + wide(&number), &window, Color::Dim);
-                x += wide(&number) + wide(&window) + gap;
-            }
-            x += if phone { 1 } else { 3 };
+            let mut parts = shares(p, x, gap);
+            parts[0].color = if phone { Color::Dim } else { Color::Plain };
+            c.parts(y, &parts);
+            x += width + if phone { 2 } else { 5 };
         }
         if !phone {
             c.put(y, x - 2, tx("used"), Color::Dim);
@@ -288,9 +345,24 @@ fn agents_share(s: &Snapshot) -> String {
     tf!("agents %.0f%%", sum(s.agents.iter().map(|a| a.cpu)))
 }
 
-/// The state of one computer in as many words as fit.
-fn phone_line(c: &mut Canvas, y: i32, mut x: i32, s: &Snapshot) {
+/// `Claude 40%/5h 58%/7d` from column x: how much of a provider's subscriptions is used.
+fn shares(p: &Provider, x: i32, gap: i32) -> Parts {
+    let window = |key: i64| if key >= 86400 { tf!("%dd", key / 86400) } else { tf!("%dh", key / 3600) };
+    let mut parts = vec![part(x, p.name.as_str(), Color::Dim)];
+    let mut at = x + wide(&p.name) + 1;
+    for t in together(p).iter().filter(|t| t.tier.is_empty()) {
+        let (number, window) = (percent(t.used), format!("/{}", window(t.key)));
+        parts.push(bold(at, number.as_str(), alarm(t.used, 70.0, 90.0, Color::Plain)));
+        parts.push(part(at + wide(&number), window.as_str(), Color::Dim));
+        at += wide(&number) + wide(&window) + gap;
+    }
+    parts
+}
+
+/// The state of one computer from column x, in as many words as fit.
+pub(super) fn figures(s: &Snapshot, mut x: i32, w: i32) -> Parts {
     let used = s.mem_free.map(|free| 100 - free);
+    let mut parts = vec![];
     for (label, value, color) in [
         (tx("CPU"), percent(s.cpu), busy(s.cpu).1),
         (
@@ -301,13 +373,13 @@ fn phone_line(c: &mut Canvas, y: i32, mut x: i32, s: &Snapshot) {
         (tx("Today "), today(s, ""), Color::Plain),
     ] {
         let label = label.trim();
-        if x + wide(label) + 1 + wide(&value) > c.grid.w - 1 {
+        if x + wide(label) + 1 + wide(&value) > w - 1 {
             break;
         }
-        c.put(y, x, label, Color::Dim);
-        c.put_bold(y, x + wide(label) + 1, &value, color);
+        parts.extend([part(x, label, Color::Dim), bold(x + wide(label) + 1, value.as_str(), color)]);
         x += wide(label) + wide(&value) + 3;
     }
+    parts
 }
 
 /// The overview's table of subscriptions: one line per account.
