@@ -324,7 +324,7 @@ that already run; only agents in Paseo you can also message, stop, or answer fro
 <details>
 <summary>Does it work with Gemini, OpenCode or Cursor?</summary>
 
-Only if they run in Paseo. There is no version for Windows.
+Only if they run in Paseo. Codex inside the ChatGPT app is not shown yet. There is no version for Windows.
 
 </details>
 
