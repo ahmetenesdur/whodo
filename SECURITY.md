@@ -14,5 +14,26 @@ What matters most here:
 Fixes go into the latest release only. Two earlier ones matter here: [1.4.1](https://github.com/ahmetenesdur/whodo/releases/tag/v1.4.1)
 and [1.4.3](https://github.com/ahmetenesdur/whodo/releases/tag/v1.4.3) corrected how permission requests are shown and answered.
 
-The downloads come with checksums and proof of where they were built. Check the archive before you unpack it:
-`gh attestation verify whodo-Darwin-arm64.tar.gz -R ahmetenesdur/whodo`.
+## Check a download
+
+GitHub builds the downloads and signs a record of that. Get the file for your computer, without unpacking it:
+
+```sh
+file="whodo-$(uname -s)-$(uname -m).tar.gz"
+curl -fsSLO "https://github.com/ahmetenesdur/whodo/releases/latest/download/$file"
+```
+
+With GitHub's command `gh`, once you are logged in with `gh auth login`:
+
+```sh
+gh attestation verify "$file" -R ahmetenesdur/whodo
+```
+
+Without it, compare the checksum:
+
+```sh
+curl -fsSLO https://github.com/ahmetenesdur/whodo/releases/latest/download/sha256.txt
+shasum -a 256 -c --ignore-missing sha256.txt
+```
+
+Then unpack it: `mkdir -p ~/.local/bin && tar -xzf "$file" -C ~/.local/bin whodo`.

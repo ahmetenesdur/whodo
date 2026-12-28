@@ -763,7 +763,7 @@ impl Screen {
         !self.stale()
             && view.computers().iter().all(|(s, _)| s.mute.is_empty())
             && view.now.off != Off::Broken
-            && view.machines.iter().all(|m| m.problem.is_empty() && m.look.as_ref().is_some_and(|s| s.off != Off::Broken))
+            && view.machines.iter().all(|m| m.is_empty() || m.problem.is_empty() && m.look.as_ref().is_some_and(|s| s.off != Off::Broken))
             && !shown.iter().any(|a| a.lost || Self::may_need(a))
     }
 
@@ -1045,7 +1045,7 @@ impl Screen {
             });
         }
         let quiet = view.now.agents.is_empty() && view.machines.iter().all(|m| m.problem.is_empty());
-        quiet.then(|| tx("No agents yet. Start Claude Code, Codex or omp in any terminal, or an agent in Paseo. They show up here after their first message.").into())
+        quiet.then(|| crate::words::no_agents().into())
     }
 }
 

@@ -31,6 +31,8 @@ pub struct Told {
     pub name: String,
     pub log: Option<PathBuf>,
     pub state: State,
+    /// One of its subagents is in this state.
+    pub child: bool,
 }
 
 /// How to ask one program: a job for a thread, with nothing if there is no usable answer.
@@ -55,6 +57,12 @@ impl Source {
     pub fn new(kind: Kind, set: Option<PathBuf>, home: &Path) -> Source {
         let folder = set.clone().unwrap_or_else(|| home.join(if kind == Kind::Claude { ".claude" } else { ".codex" }));
         Source { kind, set, folder, asking: None, asked: None, heard: None, failed: false, said: vec![], seen: vec![] }
+    }
+
+    /// The processes of the sessions that Claude Code has a note about here, however they were started; some may have ended.
+    pub fn noted(&self) -> Vec<i32> {
+        let notes = if self.kind == Kind::Claude { entries(self.folder.join("sessions")) } else { vec![] };
+        notes.iter().filter_map(|note| note.file_name()?.to_str()?.strip_suffix(".json")?.parse().ok()).collect()
     }
 
     /// Whether Claude Code keeps notes about background sessions here: one may wait for the user without a process.
@@ -121,7 +129,25 @@ impl Source {
         let heard = self.is_heard();
         let one = if self.kind == Kind::Claude { of_claude } else { of_codex };
         let known = self.said.iter().filter_map(one);
-        known.map(|told| if heard { told } else { Told { state: State::Unknown, ..told } }).collect()
+        let mut known: Vec<Told> = known.collect();
+        // What a thread that another one started asks, it asks in the window of the first one.
+        for child in self.said.iter().filter(|d| self.kind == Kind::Codex && is_some(&d["parentThreadId"])) {
+            let state = state_of_codex(child);
+            let above = |d: &&Value| self.said.iter().find(|up| up["id"] == d["parentThreadId"]);
+            let first = std::iter::successors(Some(child), above).take(16).last();
+            let root = known.iter_mut().find(|told| first.is_some_and(|d| str_of(d, "id") == told.id));
+            let Some(root) = root else { continue };
+            match (state, root.state) {
+                (_, State::Permission | State::Question) => {}
+                (State::Permission | State::Question | State::Unknown, _) => (root.state, root.child) = (state, true),
+                (State::Working, State::Idle) => root.state = State::Between, // it goes on once that one is done
+                _ => {}
+            }
+        }
+        if !heard {
+            known.iter_mut().for_each(|told| told.state = State::Unknown);
+        }
+        known
     }
 }
 
@@ -137,6 +163,7 @@ fn of_claude(d: &Value) -> Option<Told> {
         ("waiting", _) => match str_of(d, "waitingFor") {
             "permission prompt" | "sandbox request" | "worker request" => State::Permission,
             "input needed" => State::Question,
+            "dialog open" => State::Menu,
             _ => State::Blocked,
         },
         ("busy", _) => State::Working,
@@ -150,18 +177,29 @@ fn of_claude(d: &Value) -> Option<Told> {
     // `shop-5f`: made from the folder by Claude Code itself.
     let made = name.rsplit_once('-').is_some_and(|(_, end)| end.len() == 2 && end.bytes().all(|b| b.is_ascii_hexdigit()));
     let name = if made { "" } else { name }.to_owned();
-    (!id.is_empty()).then(|| Told { kind: Kind::Claude, id: id.into(), pid, cwd: cwd.into(), name, log: None, state })
+    (!id.is_empty()).then(|| Told { kind: Kind::Claude, id: id.into(), pid, cwd: cwd.into(), name, log: None, state, child: false })
 }
 
 /// A thread of Codex's server.
 fn of_codex(d: &Value) -> Option<Told> {
     let id = str_of(d, "id");
-    // One that keeps no log, one without a message yet, or one that another thread started.
-    if id.is_empty() || is_some(&d["ephemeral"]) || str_of(d, "preview").is_empty() || is_some(&d["parentThreadId"]) {
+    // One that keeps no log, one without a message yet, or one that another thread started. The message may be a picture.
+    let begun = !str_of(d, "preview").is_empty() || d["status"]["type"] == "active";
+    if id.is_empty() || is_some(&d["ephemeral"]) || !begun || is_some(&d["parentThreadId"]) {
         return None;
     }
+    if str_of(&d["status"], "type") == "notLoaded" {
+        return None;
+    }
+    let state = state_of_codex(d);
+    let log = Some(str_of(d, "path")).filter(|p| p.starts_with('/')).map(PathBuf::from);
+    let (cwd, name) = (str_of(d, "cwd").into(), str_of(d, "name").into());
+    Some(Told { kind: Kind::Codex, id: id.into(), pid: None, cwd, name, log, state, child: false })
+}
+
+fn state_of_codex(d: &Value) -> State {
     let waits = |flag: &str| list(&d["status"]["activeFlags"]).any(|f| f == flag);
-    let state = match str_of(&d["status"], "type") {
+    match str_of(&d["status"], "type") {
         "active" if waits("waitingOnApproval") => State::Permission,
         "active" if waits("waitingOnUserInput") => State::Question,
         // It waits for something this program does not know yet.
@@ -169,11 +207,8 @@ fn of_codex(d: &Value) -> Option<Told> {
         "active" => State::Working,
         "idle" => State::Idle,
         "systemError" => State::Failed,
-        "notLoaded" => return None,
         _ => State::Unknown,
-    };
-    let log = Some(str_of(d, "path")).filter(|p| p.starts_with('/')).map(PathBuf::from);
-    Some(Told { kind: Kind::Codex, id: id.into(), pid: None, cwd: str_of(d, "cwd").into(), name: str_of(d, "name").into(), log, state })
+    }
 }
 
 /// Ask Claude Code about its sessions; `folder` as the sessions have it in their environment.

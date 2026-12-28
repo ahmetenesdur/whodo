@@ -85,6 +85,7 @@ pub fn add(s: &mut Session, d: &Value) {
                 s.commands.clear();
                 s.touching.clear();
                 s.turn(false);
+                s.error.clear();
                 s.told(words);
             }
         }
@@ -104,7 +105,8 @@ pub fn add(s: &mut Session, d: &Value) {
                         const KNOWN: [&str; 4] = ["command", "description", "timeout", "run_in_background"];
                         let known = args.as_object().is_some_and(|args| args.keys().all(|key| KNOWN.contains(&key.as_str())));
                         let command = Some(str_of(args, "command")).filter(|command| known && !command.is_empty());
-                        s.commands.extend(command.map(|text| (call, Command { text: text.into(), at: s.when.clone() })));
+                        let command = command.map(|text| Command { text: text.into(), input: args.to_string(), at: s.when.clone() });
+                        s.commands.extend(command.map(|command| (call, command)));
                     }
                     "edit" | "write" => {
                         s.touching.insert(call, files_of(args));
@@ -118,6 +120,8 @@ pub fn add(s: &mut Session, d: &Value) {
             if used != 0 {
                 s.context = used;
             }
+            // It could not get an answer: a login that failed, a limit that is used up, a network that is gone.
+            s.error = if is_some(&d["isApiErrorMessage"]) { words_of(&msg["content"]) } else { String::new() };
             keep(&mut s.model, str_of(msg, "model"));
             keep(&mut s.note, words_of(&msg["content"]));
             s.turn(matches!(str_of(msg, "stop_reason"), "end_turn" | "stop_sequence"));

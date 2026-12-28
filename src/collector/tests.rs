@@ -231,7 +231,14 @@ fn claude_waiting_for_permission() {
     home.facts().permits = asks("Bash");
     let a = home.agent();
     // Its log cannot tell that from a command that runs, and Paseo's file does not say it.
-    let request = Request { id: "r".into(), tool: "Bash".into(), text: "rm -r x".into(), complete: false, checking: true };
+    let request = Request {
+        id: "r".into(),
+        tool: "Bash".into(),
+        text: "rm -r x".into(),
+        complete: false,
+        checking: true,
+        input: r#"{"command":"rm -r x"}"#.into(),
+    };
     assert_eq!((a.group, a.requests, a.usd), (Group::Needs, vec![request], Some(1234.5)));
     home.collector.guessed.get_mut("r").unwrap().1 -= 2.0;
     assert!(!home.agent().requests[0].complete); // it waited before whodo looked, so that has to hold for longer
@@ -278,7 +285,14 @@ impl Guess {
     }
 
     fn ask(&mut self, ids: &[&str]) -> Vec<bool> {
-        let ask = |id: &&str| Request { id: id.to_string(), tool: "Bash".into(), text: String::new(), complete: true, checking: false };
+        let ask = |id: &&str| Request {
+            id: id.to_string(),
+            tool: "Bash".into(),
+            text: String::new(),
+            complete: true,
+            checking: false,
+            input: String::new(),
+        };
         let mut asks: Vec<Request> = ids.iter().map(ask).collect();
         self.collector.told(&mut asks, "claude", Some(&mut self.log), self.subagents);
         asks.iter().map(|ask| ask.complete).collect()
@@ -304,7 +318,8 @@ fn a_command_is_never_shown_for_what_a_subagent_asks() {
     guess.folder.append("c.jsonl", &crate::logs::tests::line(&task));
     guess.ask(&["r"]);
     guess.log.0.update(&mut guess.log.1).unwrap();
-    let mut asks = [Request { id: "r".into(), tool: "Bash".into(), text: String::new(), complete: false, checking: false }];
+    let mut asks =
+        [Request { id: "r".into(), tool: "Bash".into(), text: String::new(), complete: false, checking: false, input: String::new() }];
     guess.collector.told(&mut asks, "claude", Some(&mut guess.log), false);
     assert_eq!((asks[0].text.as_str(), asks[0].complete), ("Bash", false));
 }
@@ -324,9 +339,9 @@ fn a_subagent_that_waits_for_long_still_counts() {
         &[claude("assistant", 5000, asks, json!({"stop_reason": "tool_use"}))],
     );
     home.facts().permits = json!([{"id": "r", "agentId": "p1", "name": "Bash", "description": "-"}]).to_string();
-    let mut seen = |silent: u64| {
+    let mut seen = |silent: u64, child: &Path| {
         let at = std::time::SystemTime::now() - Duration::from_secs(silent);
-        fs::File::options().write(true).open(&child).unwrap().set_modified(at).unwrap();
+        fs::File::options().write(true).open(child).unwrap().set_modified(at).unwrap();
         home.collector.absent = Absent::default(); // whodo was opened just now
         home.collector.questions_at = None;
         home.agent();
@@ -334,8 +349,13 @@ fn a_subagent_that_waits_for_long_still_counts() {
         let request = home.agent().requests.remove(0);
         (request.text, request.complete)
     };
-    assert_eq!(seen(5000), ("Bash".into(), false)); // it asked over an hour ago and waits
-    assert_eq!(seen(8000), ("npm test".into(), true)); // from before this process: it cannot ask any more
+    assert_eq!(seen(5000, &child), ("Bash".into(), false)); // it asked over an hour ago and waits
+    assert_eq!(seen(8000, &child), ("npm test".into(), true)); // from before this process: it cannot ask any more
+    // The agents of a workflow have a folder for each run.
+    let run = child.with_file_name("workflows/one/agent-2.jsonl");
+    fs::create_dir_all(run.parent().unwrap()).unwrap();
+    fs::rename(&child, &run).unwrap();
+    assert_eq!(seen(5000, &run), ("Bash".into(), false));
 }
 
 #[test]
@@ -714,6 +734,28 @@ fn claude_in_a_terminal() {
 }
 
 #[test]
+fn claude_in_an_app() {
+    const OWN: &str =
+        "/Users/me/Library/Application Support/Claude/claude-code/2.1.353/aa46/claude.app/Contents/MacOS/claude --args-from-env";
+    let ask = call("a", "AskUserQuestion", json!({"questions": [{"question": "Tea or coffee?"}]}));
+    let within = |args: &str, entry: &'static str, noted: bool| {
+        let mut home = only_claude(json!({"status": "waiting", "waitingFor": "input needed"}), std::slice::from_ref(&ask));
+        let above = (19, proc("/Applications/Claude.app/Contents/Helpers/disclaimer /Users/me/x/claude", 700.0));
+        home.facts().procs = vec![above, (20, Proc { ppid: 19, ..proc(args, 600.0) })];
+        home.facts().variables = vec![(20, "CLAUDE_CODE_ENTRYPOINT", entry.into())];
+        if noted {
+            home.folder.write(".claude/sessions/20.json", &[json!({"pid": 20})]);
+        }
+        home.look().agents.into_iter().map(|a| (a.group, a.question.clone(), a.app.clone(), a.process())).collect::<Vec<_>>()
+    };
+    let asks = |app: &str| vec![(Group::Needs, "Tea or coffee?".to_owned(), app.to_owned(), Some(20))];
+    assert_eq!(within(OWN, "claude-desktop", false), asks("Claude"));
+    // Whatever the program is called, Claude Code itself keeps a note about it.
+    assert_eq!(within("/Users/me/.local/share/claude/versions/2.1.353 --resume", "claude-vscode", true), asks("Claude"));
+    assert_eq!(within("/Users/me/.local/share/claude/versions/2.1.353 --resume", "cli", true), asks(""));
+}
+
+#[test]
 fn claude_is_listed_once() {
     let mut both = only_claude(json!({"status": "busy"}), &[]);
     both.paseo("p1", "claude", json!({"provider": "claude", "persistence": {"nativeHandle": CLAUDE}}));
@@ -728,6 +770,78 @@ fn claude_is_listed_once() {
     let mut gone = only_claude(json!({"status": "busy"}), &[]);
     gone.facts().variables = vec![(20, "PASEO_AGENT_ID", "p9".into())];
     assert!(gone.look().agents.is_empty());
+}
+
+#[test]
+fn omp_before_its_first_answer() {
+    // Its log comes with the answer; until then its history has what the user wrote.
+    let mut home = home(&[]);
+    fs::remove_file(home.folder.0.join(session_file())).unwrap();
+    home.facts().folders = vec![(10, "/w/shop")];
+    let history = rusqlite::Connection::open(home.folder.0.join(".omp/agent/history.db")).unwrap();
+    history.execute("create table history (id integer primary key, prompt text, created_at integer, session_id text)", []).unwrap();
+    let mut write = |prompt: &str, ago: i64| {
+        let row = (prompt, clock::now() as i64 - ago, ID);
+        history.execute("insert into history (prompt, created_at, session_id) values (?1, ?2, ?3)", row).unwrap();
+        home.look().agents.iter().map(|a| (a.task.clone(), a.project.clone(), a.doing.clone(), a.group)).collect::<Vec<_>>()
+    };
+    assert_eq!(write("/model", 20), []); // for omp itself
+    let thinks = [("Fix the cart".to_owned(), "Shop".to_owned(), "Thinking".to_owned(), Group::Working)];
+    assert_eq!(write("Fix the cart", 9), thinks);
+    assert_eq!(write("!ls", 5), thinks);
+}
+
+#[test]
+fn what_omp_asks_and_the_plan_it_shows() {
+    let call = |name: &str, input: Value| {
+        let calls = json!([{"type": "toolCall", "id": "a", "name": name, "arguments": input}]);
+        message("assistant", 9, json!({"stopReason": "toolUse", "content": calls}))
+    };
+    let begins = |name: &str| json!({"type": "custom", "customType": "tool_execution_start", "timestamp": at(9), "data": {"toolCallId": "a", "toolName": name}});
+    let html = "<form><p>Which <b>color</b> &amp; size?</p><fieldset><legend>Color</legend><label><input type=\"radio\"> Red</label></fieldset></form>";
+    for (args, question) in [
+        (json!({"i": "Asking", "html": html}), "Which color & size? Color"),
+        (json!({"i": "Asking", "html": "<form><label>Name <input type=\"text\"></label></form>"}), "Name"),
+        (json!({"questions": [{"question": "Which color?"}]}), "Which color?"),
+    ] {
+        let a = home(&[task(), call("ask", args), begins("ask")]).agent();
+        assert_eq!((a.group, a.doing.as_str(), a.question.as_str()), (Group::Needs, "Asking you a question", question));
+    }
+    let shown = message(
+        "toolResult",
+        9,
+        json!({"toolCallId": "a", "toolName": "bash", "content": [{"type": "text", "text": "Plan ready for review.\n"}]}),
+    );
+    let plan = [task(), call("bash", json!({"command": "propose \"shop\""})), begins("bash"), shown, said(9, "aborted", "")];
+    let mode = |mode: &str| json!({"type": "mode_change", "timestamp": at(8), "mode": mode});
+    let see = |more: &[Value]| home(&[&plan[..], more].concat()).agent().doing;
+    assert_eq!(see(&[mode("plan")]), "May be waiting for your answer");
+    assert!(see(&[mode("none")]).starts_with("Done"));
+    assert_eq!(see(&[mode("plan"), message("user", 5, json!({"content": "Shorter"}))]), "Thinking");
+}
+
+#[test]
+fn several_chats_of_omp_in_one_editor() {
+    let mut home = home(&[task(), said(9, "stop", "Done")]);
+    let first = home.folder.0.join(session_file()).to_str().unwrap().to_owned();
+    let second = home.folder.write(
+        &format!(".local/share/omp/sessions/-atlas/2026_{OTHER}.jsonl"),
+        &[json!({"type": "session", "cwd": "/w/atlas"}), message("user", 5, json!({"content": "Draw"}))],
+    );
+    fs::remove_dir_all(home.folder.0.join(".omp/agent/terminal-sessions")).unwrap();
+    let mut see = |args: &str| {
+        let mut facts = home.facts();
+        facts.procs = vec![(10, Proc { ppid: 9, ..proc(args, 600.0) }), (9, proc("/Applications/Zed.app/Contents/MacOS/zed", 700.0))];
+        facts.files = vec![(10, first.clone()), (10, second.to_str().unwrap().into())];
+        drop(facts);
+        home.collector.owners_at = None;
+        let mut all: Vec<_> = home.look().agents.into_iter().map(|a| (a.project, a.group, a.app, a.pid)).collect();
+        all.sort_by(|a, b| a.0.cmp(&b.0));
+        all
+    };
+    let zed = || "Zed".to_owned();
+    assert_eq!(see("omp acp"), [("Atlas".to_owned(), Group::Working, zed(), None), ("Shop".to_owned(), Group::Idle, zed(), None)]);
+    assert_eq!(see("omp"), [("Atlas".to_owned(), Group::Working, String::new(), Some(10))]); // the one it went to last
 }
 
 #[test]
@@ -847,14 +961,15 @@ fn codex_in_an_app() {
     assert_eq!((a.name.as_str(), a.untitled), ("Cart, faster", false));
 
     // Another chat of the same app, at work in another folder, and a subagent, which is no chat.
-    let log = |id: &str, cwd: &str, source: Value| {
+    let log = |id: &str, cwd: &str, source: Value, command: &str| {
         let path = format!("codex/sessions/2026/12/27/rollout-2026-12-27T11-33-09-{id}.jsonl");
         let first = json!({"timestamp": at(60), "type": "session_meta", "payload": {"id": id, "cwd": cwd, "source": source}});
         let asked = json!({"timestamp": at(60), "type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Draw the map"}]}});
-        (30, home.folder.write(&path, &[first, asked, turn.clone(), call("pnpm run tiles")]).to_str().unwrap().to_owned())
+        (30, home.folder.write(&path, &[first, asked, turn.clone(), call(command)]).to_str().unwrap().to_owned())
     };
-    let more = [log(OTHER, "/w/atlas", json!("vscode")), log(CHILD, "/w/atlas", json!({"subagent": "review"}))];
-    let same = log(THIRD, "/w/shop", json!("vscode"));
+    let more =
+        [log(OTHER, "/w/atlas", json!("vscode"), "pnpm run tiles"), log(CHILD, "/w/atlas", json!({"subagent": "review"}), "pnpm run lint")];
+    let same = log(THIRD, "/w/shop", json!("vscode"), "pnpm run tiles");
     home.facts().files.extend(more);
     let mut groups = |procs: &[(i32, &str, &'static str)]| {
         let mut facts = home.facts();
@@ -871,7 +986,9 @@ fn codex_in_an_app() {
     let both = |atlas, shop| vec![("Atlas".to_owned(), atlas), ("Shop".to_owned(), shop)];
     assert_eq!(groups(&[]), both(Group::Needs, Group::Needs));
     // Whose command runs: its folder tells.
-    assert_eq!(groups(&[(31, "node tiles.js", "/w/atlas/web")]), both(Group::Working, Group::Needs));
+    assert_eq!(groups(&[(31, "/bin/zsh -lc 'pnpm run tiles'", "/w/atlas/web")]), both(Group::Working, Group::Needs));
+    // Something runs there, for the chat or for its subagent.
+    assert_eq!(groups(&[(31, "node tiles.js", "/w/atlas/web")]), both(Group::Waiting, Group::Needs));
 
     // Two in one folder: only the words of the command tell, and without them nobody is sure.
     home.facts().files.truncate(1);
@@ -886,8 +1003,141 @@ fn codex_in_an_app() {
         let agents = home.look().agents;
         ["Cart, faster", "Other"].map(|name| agents.iter().find(|a| a.name == name).unwrap().group)
     };
-    assert_eq!(doing("/bin/zsh -lc 'pnpm run tiles'"), [Group::Waiting, Group::Working]);
+    assert_eq!(doing("/bin/zsh -lc 'pnpm run tiles'"), [Group::Needs, Group::Working]);
     assert_eq!(doing("node tiles.js"), [Group::Waiting, Group::Waiting]);
+}
+
+#[test]
+fn the_same_command_in_two_chats_of_an_app() {
+    let turn = json!({"timestamp": at(20), "type": "turn_context", "payload": {"approvals_reviewer": "user"}});
+    let input = r#"text(await tools.exec_command({cmd:"pnpm run build",sandbox_permissions:"require_escalated"}))"#;
+    let call = json!({"timestamp": at(9), "type": "response_item", "payload": {"type": "custom_tool_call", "name": "exec", "call_id": "c", "input": input}});
+    let mut home = codex("/x/bin/codex app-server", true, &[turn.clone(), call.clone()]);
+    // The server itself is no sign that a command runs, however young it is.
+    home.facts().procs[0].1.age = 9.0;
+    assert_eq!(home.agent().group, Group::Needs);
+    let mut groups = |second: &'static str, runs_in: &'static str| {
+        let first = json!({"timestamp": at(60), "type": "session_meta", "payload": {"id": OTHER, "cwd": second, "source": "vscode"}});
+        let words = json!({"type": "message", "role": "user", "content": [{"type": "input_text", "text": "<task>Draw</task>"}]});
+        let asked = json!({"timestamp": at(60), "type": "response_item", "payload": words});
+        let log =
+            home.folder.write(&format!("codex/sessions/2026/12/27/rollout-x-{OTHER}.jsonl"), &[first, asked, turn.clone(), call.clone()]);
+        let mut facts = home.facts();
+        facts.procs.truncate(1);
+        facts.files.truncate(1);
+        facts.files.push((30, log.to_str().unwrap().into()));
+        facts.procs.push((31, Proc { ppid: 30, ..proc("/bin/zsh -lc 'pnpm run build'", 8.0) }));
+        facts.procs.push((32, Proc { ppid: 31, ..proc("node build.js", 7.0) }));
+        facts.folders = vec![(31, runs_in), (32, runs_in)];
+        drop(facts);
+        home.collector.allowed.clear();
+        let agents = home.look().agents;
+        ["Fix the cart", "<task>Draw</task>"].map(|name| agents.iter().find(|a| a.task == name).unwrap().group)
+    };
+    assert_eq!(groups("/w/atlas", "/w/atlas"), [Group::Needs, Group::Working]);
+    assert_eq!(groups("/w/atlas", "/w/shop"), [Group::Working, Group::Needs]);
+    assert_eq!(groups("/w/shop", "/w/shop"), [Group::Waiting, Group::Waiting]); // one of them runs, and nobody knows which
+}
+
+#[test]
+fn what_a_subagent_of_codex_asks() {
+    const CHILD: &str = "01a2b3a6-fe7e-727d-8b76-732b8c883832";
+    let turn = json!({"timestamp": at(20), "type": "turn_context", "payload": {"approvals_reviewer": "user"}});
+    let input = r#"text(await tools.exec_command({cmd:"pnpm run tiles",sandbox_permissions:"require_escalated"}))"#;
+    let call = json!({"timestamp": at(9), "type": "response_item", "payload": {"type": "custom_tool_call", "name": "exec", "call_id": "c", "input": input}});
+    let over = json!({"timestamp": at(8), "type": "event_msg", "payload": {"type": "task_complete"}});
+    for args in ["codex --no-daemon", "/x/bin/codex app-server"] {
+        // The first one has told that it is done, while the one it started still works.
+        let mut home = codex(args, true, std::slice::from_ref(&over));
+        assert_eq!(home.agent().group, Group::Idle, "{args}");
+        let about = json!({"id": CHILD, "cwd": "/w/shop", "parent_thread_id": CODEX, "source": {"subagent": {}}});
+        let first = json!({"timestamp": at(60), "type": "session_meta", "payload": about});
+        let path = format!("codex/sessions/2026/12/27/rollout-2026-12-27T11-40-09-{CHILD}.jsonl");
+        let child = home.folder.write(&path, &[first.clone(), turn.clone(), call.clone()]);
+        home.facts().files.push((30, child.to_str().unwrap().into()));
+        let a = home.agent();
+        assert_eq!((a.group, a.doing.as_str(), a.question.as_str()), (Group::Needs, "Needs your permission", ""), "{args}");
+        home.facts().procs.push((31, Proc { ppid: 30, ..proc("/bin/zsh -lc 'pnpm run tiles'", 8.0) }));
+        let a = home.agent();
+        assert_eq!((a.group, a.doing.as_str()), (Group::Working, "Waiting for 1 subagent"), "{args}");
+        home.folder.write(&path, &[first, turn.clone(), call.clone(), over.clone()]);
+        assert_eq!(home.agent().group, Group::Idle, "{args}");
+    }
+    // Where a server tells, it tells about the subagent too.
+    let mut home = codex("codex", false, &[over]);
+    let mut child = home.facts().codex[0].clone();
+    home.facts().codex[0]["status"] = json!({"type": "idle"});
+    (child["id"], child["parentThreadId"], child["path"]) = (json!(CHILD), json!(CODEX), json!(null));
+    for (status, group) in [
+        (json!({"type": "active", "activeFlags": ["waitingOnApproval"]}), Group::Needs),
+        (json!({"type": "active", "activeFlags": []}), Group::Waiting),
+        (json!({"type": "idle"}), Group::Idle),
+    ] {
+        child["status"] = status;
+        home.facts().codex.truncate(1);
+        home.facts().codex.push(child.clone());
+        home.collector.sources.clear();
+        let agents = home.look().agents;
+        assert_eq!(agents.iter().map(|a| (a.group, a.question.as_str())).collect::<Vec<_>>(), [(group, "")]);
+    }
+}
+
+#[test]
+fn what_codex_asks_besides_commands() {
+    let turn = |policy: &str| json!({"timestamp": at(40), "type": "turn_context", "payload": {"approvals_reviewer": "user", "approval_policy": policy}});
+    let called = |ago, id: &str, more: Value| {
+        let mut call = json!({"type": "function_call", "call_id": id, "arguments": "{}"});
+        call.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        json!({"timestamp": at(ago), "type": "response_item", "payload": call})
+    };
+    let tool = |ago| called(ago, "m", json!({"name": "make_thing", "namespace": "mcp__shop"}));
+    let see = |log: &[Value]| {
+        let a = codex("codex --no-daemon", true, log).agent();
+        (a.group, a.doing)
+    };
+    let maybe = (Group::Waiting, "May be waiting for your answer".to_owned());
+    assert_eq!(see(&[turn("on-request"), tool(20)]), maybe);
+    assert_eq!(see(&[turn("on-request"), tool(6)]).0, Group::Working); // most take a moment
+    assert_eq!(see(&[turn("never"), tool(20)]).0, Group::Working);
+    let sure = (Group::Needs, "Needs your permission".to_owned());
+    assert_eq!(see(&[turn("on-request"), called(9, "p", json!({"name": "request_permissions"}))]), sure);
+
+    // One command runs, and another one waits.
+    let run = |id: &str, command: &str, asks: bool| {
+        let more = if asks { json!({"cmd": command, "sandbox_permissions": "require_escalated"}) } else { json!({"cmd": command}) };
+        called(9, id, json!({"name": "exec_command", "arguments": more.to_string()}))
+    };
+    let mut home = codex("codex --no-daemon", true, &[turn("on-request"), run("a", "git push", true), run("b", "pnpm run tiles", false)]);
+    home.facts().procs.push((33, Proc { ppid: 30, ..proc("/bin/zsh -lc 'pnpm run tiles'", 8.0) }));
+    assert_eq!(home.agent().group, Group::Needs);
+    home.facts().procs.push((34, Proc { ppid: 30, ..proc("/bin/zsh -lc 'git push'", 3.0) }));
+    assert_eq!(home.agent().group, Group::Working);
+}
+
+#[test]
+fn a_turn_that_ended_without_an_answer() {
+    let failed = json!({"timestamp": at(9), "type": "event_msg", "payload": {"type": "task_complete", "error": {"message": "You have hit your usage limit."}}});
+    let a = codex("codex --no-daemon", true, &[failed]).agent();
+    assert_eq!((a.group, a.doing.as_str(), a.note.as_str()), (Group::Needs, "Failed and stopped", "You have hit your usage limit."));
+    let words = json!([{"type": "text", "text": "Credit balance is too low"}]);
+    let failed = claude("assistant", 9, words, json!({"stop_reason": "stop_sequence"}));
+    let mut wrong = failed.clone();
+    wrong["isApiErrorMessage"] = json!(true);
+    for (log, group) in [
+        (vec![failed], Group::Idle),
+        (vec![wrong.clone()], Group::Needs),
+        (vec![wrong, claude("user", 8, json!("Again"), json!({}))], Group::Idle),
+    ] {
+        let log = [&[claude("user", 60, json!("Pay"), json!({}))][..], &log].concat();
+        assert_eq!(only_claude(json!({"status": "idle"}), &log).agent().group, group);
+    }
+    // A menu that the user opened is no question, unless a turn is going on.
+    let done = claude("assistant", 9, json!([{"type": "text", "text": "Done"}]), json!({"stop_reason": "end_turn"}));
+    let call = claude("assistant", 9, json!([{"type": "tool_use", "id": "a", "name": "Bash", "input": {"command": "ls"}}]), json!({}));
+    for (last, group) in [(done, Group::Idle), (call, Group::Needs)] {
+        let log = [claude("user", 60, json!("Pay"), json!({})), last];
+        assert_eq!(only_claude(json!({"status": "waiting", "waitingFor": "dialog open"}), &log).agent().group, group);
+    }
 }
 
 #[test]
@@ -895,7 +1145,14 @@ fn the_app_around_a_server() {
     for (args, found) in [
         ("/Applications/Some Chat.app/Contents/Resources/codex app-server", Some(Kind::Codex)),
         ("/Applications/ChatGPT.app/Contents/MacOS/codex app-server", Some(Kind::Codex)),
+        ("/Users/me/Library/Application Support/Claude/claude-code/2.1/claude.app/Contents/MacOS/claude", Some(Kind::Claude)),
+        ("/Applications/Claude.app/Contents/Helpers/disclaimer /Users/me/Library/Application Support/claude.app/x/claude", None),
         ("/bin/zsh -c /Applications/ChatGPT.app/Contents/MacOS/codex", None),
+        ("/Users/me/Library/Application Support/Zed/external_agents/registry/codex-acp/vendor/codex/codex app-server", Some(Kind::Codex)),
+        (
+            "/Users/me/Library/Application Support/Zed/node/bin/node /Users/me/Library/Application Support/Zed/x/bin/codex.js app-server",
+            Some(Kind::Codex),
+        ),
         ("/Applications/Some Chat.app/Contents/MacOS/Some Chat /w/codex", None),
     ] {
         assert_eq!(program(args), found, "{args}");
@@ -942,8 +1199,21 @@ fn servers_are_told_from_sessions() {
         ("node /usr/lib/node_modules/bin/codex.js app-server", true),
         ("codex exec review the app-server changes", false),
         ("codex", false),
+        ("codex --config 'developer_instructions=\"Be concise, please\"' app-server --listen stdio://", true),
+        ("codex remote-control --json", true),
     ] {
         assert_eq!(is_server(args), server, "{args}");
+    }
+    for (args, asked_for_itself) in [
+        ("codex app-server", true),
+        ("codex app-server --listen=stdio://", true),
+        ("codex app-server --listen unix:///tmp/work.sock", true),
+        ("codex app-server --listen ws://127.0.0.1:4500 --strict-config", true),
+        ("codex app-server --listen unix:// --log-dir /x", false),
+        ("codex app-server --listen=unix://", false),
+        ("codex mcp-server", false),
+    ] {
+        assert_eq!(serves_an_app(args), asked_for_itself, "{args}");
     }
 }
 

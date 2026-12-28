@@ -20,7 +20,7 @@
 See what each agent is doing, what has finished, what keeps your computer busy, and which one needs you.
 
 whodo finds [Claude Code](https://code.claude.com), [Codex](https://github.com/openai/codex) and [omp](https://omp.sh) in the terminals you
-already use, Codex in the ChatGPT app, and your agents in the [Paseo](https://paseo.sh) app. For macOS and Linux, also on your servers. No
+already use, in the Claude and ChatGPT apps, and your agents in the [Paseo](https://paseo.sh) app. For macOS and Linux, also on your servers. No
 hooks, no special launcher, no telemetry. Free and open source.
 
 ```sh
@@ -28,11 +28,11 @@ brew install ahmetenesdur/tap/whodo
 whodo --demo
 ```
 
-The demo shows made-up agents and touches none of yours; <kbd>q</kbd> quits. Then run `whodo` to see your own. No Homebrew? [Download it](#install).
+The demo shows made-up agents and touches none of yours; <kbd>q</kbd> quits. Make the window large to see it like in the pictures. Then run `whodo` to see your own. No Homebrew? [Download it](#install).
 
 ### Who needs you?
 
-In a large terminal there is a row of windows, one for each agent that fits. A window stays dark while its agent runs by itself. Dark is good news. When
+In a terminal of about 140 columns and 48 lines there is a row of windows, one for each agent that fits; a smaller one shows the list. A window stays dark while its agent runs by itself. Dark is good news. When
 nobody needs you, only two eyes look out, and if whodo is not sure about someone, it says so.
 
 <p>
@@ -141,7 +141,7 @@ if the app passes taps on; if not, the arrows turn the pages, <kbd>Tab</kbd> goe
 ### In Paseo and in Tern
 
 Do you already look at [Paseo](https://paseo.sh) or [Tern](https://stencil.so/tern) all day? whodo has a small plugin for each: a light goes on
-when an agent needs you, also one outside that app, and one press opens whodo right there. The plugins cannot allow, stop or message an agent
+when an agent needs you, and one press opens whodo right there. In Paseo the light is for all your agents, in Tern for those outside Tern. The plugins cannot allow, stop or message an agent
 themselves. Both need whodo 1.6.0 or later on that computer. Like every plugin in these apps, they run with your permissions.
 
 <p>
@@ -152,7 +152,7 @@ themselves. Both need whodo 1.6.0 or later on that computer. Like every plugin i
 </picture>
 </p>
 
-**Paseo**: a row in the sidebar, also on your phone, and a notification when you are away. It needs Paseo 0.22.4 or later with plugins turned on.
+**Paseo**: a row in the sidebar, also on your phone, and notifications. It needs Paseo 0.22.4 or later with plugins turned on.
 
 **The notifications are on from the start,** only for agents outside Paseo: they come when a request still waits for you after 30 seconds, and
 name the session and where it runs. In the plugin's settings you can leave the names out or turn them off.
@@ -170,7 +170,7 @@ tern plugin install github.com/ahmetenesdur/whodo/plugins/tern
 <details>
 <summary>How to use the plugins</summary>
 
-**In Paseo** press the row *whodo* in the sidebar. whodo opens in a place of its own; a second press, or <kbd>q</kbd>, takes you back. A press on
+**In Paseo** press the row *whodo* in the sidebar. whodo opens in a place of its own; <kbd>q</kbd> takes you back, and on a computer a second press does too. A press on
 a notification opens it too. Without the plugin you can open a terminal in Paseo and type `whodo`.
 [More about it](plugins/paseo/README.md), [its source](plugins/paseo)
 
@@ -195,17 +195,17 @@ https://github.com/user-attachments/assets/a3940753-d0c1-42a0-a3fe-77980f2d0dce
 | | See&nbsp;it | Answer it |
 |---|:---:|---|
 | Claude Code, Codex or omp in a terminal | ✓ | in that terminal; <kbd>p</kbd> tries to go there, on this computer |
-| Codex in the ChatGPT app | ✓ | in that app; <kbd>p</kbd> brings it to the front |
+| Claude Code in the Claude app, Codex in the ChatGPT app | ✓ | in that app; <kbd>p</kbd> brings it to the front |
 | Your agents in Paseo | ✓ | in whodo: message, stop, deny; allow shell commands of Claude Code and omp |
 
 <details>
 <summary>What whodo can allow, and what it cannot know for sure</summary>
 
 - **Who needs you** comes first in the list, with the command or the question if whodo knows it.
-- **Allowing** works once whodo knows the whole command. Other requests, including all of Codex, do not reach whodo in full. You can
+- **Allowing** works once whodo knows the whole command, and then nothing but the command you see is run. Other requests, including all of Codex, do not reach whodo in full. You can
   deny those, or decide in Paseo. This needs only the `paseo` command, not the plugin. Questions with several options are answered in Paseo or in the terminal.
-- **If whodo is not sure, it says so.** A Codex without its app server does not always tell whether it waits for you. Then it is listed
-  under *Waiting* with a `?`, and its light stays off.
+- **If whodo is not sure, it says so.** A Codex that runs by itself, as with `codex --no-daemon`, does not always tell whether it waits for you.
+  Then it is listed under *Waiting* with a `?`, and its light stays off.
 - **Costs and usage limits** come mainly from omp. Costs are estimates at API prices; subscriptions are billed differently.
   [More about it](docs/guide.md#what-whodo-knows)
 
@@ -235,7 +235,7 @@ If your shell cannot find `whodo`, add `export PATH="$HOME/.local/bin:$PATH"` to
 <details>
 <summary>Build it, update it, remove it</summary>
 
-With [Rust](https://rustup.rs) 1.89 or later: `cargo install --git https://github.com/ahmetenesdur/whodo`. A build from
+With [Rust](https://rustup.rs) 1.89 or later: `cargo install --locked --git https://github.com/ahmetenesdur/whodo`. A build from
 source supports only servers with the same system and processor type as yours; the downloads above support Macs and Linux servers with ARM64 and x86-64 processors.
 
 | Installed with | Update | Remove |
@@ -259,14 +259,14 @@ your servers.
 | <kbd>m</kbd> <kbd>x</kbd> | message it, stop it (in Paseo) |
 | <kbd>p</kbd> | go to its terminal, or open it in the Paseo app |
 | <kbd>o</kbd> | overview: what happened, today's cost and your usage limits |
-| <kbd>s</kbd> | sort by name, load or cost |
+| <kbd>s</kbd> | sort by project and name, by load or by cost |
 | <kbd>n</kbd> | turn notifications on or off; they are off by default |
-| <kbd>l</kbd> | English or Turkish |
+| <kbd>l</kbd> | switch to Turkish, and back to English |
 | <kbd>?</kbd> | the other keys, and what the words and marks mean |
 
 <kbd>p</kbd> tries to go to the agent's tab in tmux, Terminal, iTerm2, [Rex](https://superlogical.com/rex) and [Tern](https://stencil.so/tern). In Rex, turn on
 Remote Control in Settings › General for it. Where whodo cannot go there, it tells you the terminal or project it knows. macOS asks once
-whether whodo may control Terminal or iTerm2. [Window sizes and other terminals](docs/guide.md#windows-and-terminals)
+whether the app you run whodo in may control Terminal or iTerm2. [Window sizes and other terminals](docs/guide.md#windows-and-terminals)
 
 </details>
 
@@ -276,8 +276,8 @@ whether whodo may control Terminal or iTerm2. [Window sizes and other terminals]
   contacts your providers with the accounts you set up in omp.
 - **It acts only when you confirm.** To allow a long permission request, you have to scroll to its end first. If whodo cannot verify the
   full request, you can only deny it or decide in Paseo: an agent's own description of a command is never taken for the command.
-- **It keeps** only its settings and when you last pressed a key, nothing of what your agents do. The plugins also keep which finished agents you have
-  seen, by ID and time. From your servers, it gets what your agents do there over SSH.
+- **It keeps** only its settings and when you last looked at it, nothing of what your agents do. The plugin for Tern also keeps which finished agents
+  you have seen, by ID and time. From your servers, it gets what your agents do there over SSH.
 
 - **It shows private information:** tasks, replies and commands. What looks like a password is masked in lists, but no such filter is
   perfect, and a permission request that you open is shown as it is. Notifications name the session, not what it asks for. Check screenshots and the output of

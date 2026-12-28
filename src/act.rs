@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::fs::File;
 use std::io::{self, ErrorKind, Seek, Write};
 use std::os::unix::fs::OpenOptionsExt;
+use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::LazyLock;
 
@@ -160,12 +161,14 @@ fn find(pid: i32) -> Option<(bool, String)> {
             rows.insert(pid, (parent, tty.into(), command));
         }
     }
-    let (_, tty, command) = rows.get(&pid)?.clone();
-    // Part of an app itself: whatever terminal that was started from, its variables do not tell where this is.
-    if MAC
-        && tty.contains('?')
-        && let Some((path, app)) = app_of(&command)
-    {
+    // What ps calls the first terminal after a restart of a Mac is not its name.
+    let name_of = |pid: i32| rows.get(&pid).map(|row| crate::sys::terminal(pid).unwrap_or_else(|| row.1.clone()));
+    let tty = name_of(pid)?;
+    // Without a terminal it belongs to the app above it. That may have been started from a terminal and have its variables,
+    // which then do not tell where this is.
+    let above = std::iter::successors(Some(pid), |pid| rows.get(pid).map(|row| row.0)).take(64);
+    let mut above = above.map_while(|pid| rows.get(&pid).filter(|row| row.1.contains('?')));
+    if MAC && let Some((path, app)) = above.find_map(|(_, _, command)| app_of(command)) {
         return Some((run_for(10, Command::new("open").arg(path)).is_ok_and(|done| done.well), app.into()));
     }
     let mut place = if tty.contains('?') { tx("another program").into() } else { tf!("terminal %s", &tty) };
@@ -211,7 +214,7 @@ fn find(pid: i32) -> Option<(bool, String)> {
         }
     }
     for pid in inside.into_iter().filter(|_| MAC) {
-        let device = rows.get(&pid).map(|row| row.1.clone()).unwrap_or_default();
+        let device = name_of(pid).unwrap_or_default();
         let (mut above, mut left) = (pid, 64);
         while let Some((parent, _, command)) = rows.get(&above).filter(|_| left > 0) {
             if let Some((path, app)) = app_of(command) {
@@ -234,11 +237,15 @@ fn find(pid: i32) -> Option<(bool, String)> {
     Some((there, place))
 }
 
-/// The app a program belongs to: its folder and its name. Not a helper without windows.
+/// The app a program belongs to: its folder and its name. Not a helper without windows, and only one from where apps are
+/// installed: a process chooses the name it goes by, and must not have anything else opened.
 fn app_of(command: &str) -> Option<(&str, &str)> {
     let end = command.find(".app/")?;
-    let name = command[..end].rsplit('/').next()?;
-    (!command.contains("/Library/") && command.starts_with('/')).then_some((&command[..end + 4], name))
+    let (path, name) = (&command[..end + 4], command[..end].rsplit('/').next()?);
+    let own = HOME.join("Applications");
+    let installed =
+        [Path::new("/Applications"), Path::new("/System/Applications"), &own].iter().any(|folder| Path::new(path).starts_with(folder));
+    (installed && !command.contains("/Library/") && !path.contains("/../")).then_some((path, name))
 }
 
 #[cfg(test)]
@@ -249,7 +256,13 @@ mod tests {
     fn apps() {
         assert_eq!(app_of("/Applications/iTerm.app/Contents/MacOS/iTerm2"), Some(("/Applications/iTerm.app", "iTerm")));
         assert_eq!(app_of("/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal").unwrap().1, "Terminal");
-        assert_eq!(app_of("/Users/me/Library/Helper.app/Contents/MacOS/x"), None);
+        assert_eq!(app_of("/Applications/Claude.app/Contents/Library/Helper.app/Contents/MacOS/x"), None);
+        // Whatever a process calls itself, nothing is opened from where it may write.
+        for odd in
+            ["/tmp/x/ChatGPT.app/Contents/Resources/codex", "/Applications/../tmp/ChatGPT.app/codex", "/Applicationsx/ChatGPT.app/codex"]
+        {
+            assert_eq!(app_of(odd), None);
+        }
         assert_eq!(app_of("-zsh"), None);
     }
 

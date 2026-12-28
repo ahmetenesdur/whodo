@@ -1,84 +1,129 @@
-// A fake model: it answers Claude Code and Codex the same way every time, without an account or a network.
-// A prompt with RUN gets a command that needs a permission, one with ASK a question, one with SLOW an answer that takes
-// its time, anything else the words "All done.".
+// A fake model: it answers Claude Code, Codex and omp the same way every time, without an account or a network.
+// The latest word after PLEASE says what it does, see `run.py`; without one it says "All done.".
 import http from "node:http";
 
 const COMMAND = "touch made-by-the-agent";
-const last = (text, words) => words.map((word) => [text.lastIndexOf(word), word]).sort((a, b) => b[0] - a[0])[0];
-/** The latest thing the user or a tool said: which of the words above. */
-const wish = (texts) => {
-  const text = texts.join("\n");
-  const [at, word] = last(text, ["PLEASE RUN", "PLEASE ASK", "PLEASE SLOW", "tool_result", "_call_output"]);
-  return at >= 0 && word.startsWith("PLEASE") ? word.slice(7) : "";
-};
 let count = 0;
 
-function events(response, all) {
+/** What the user wishes, unless a tool has answered since. */
+const wish = (texts) => [...texts.join("\n").matchAll(/PLEASE ([A-Z0-9]+)|"tool_result"|_call_output"/g)].at(-1)?.[1] ?? "";
+
+const say = (response, all) => {
   response.writeHead(200, { "content-type": "text/event-stream" });
   for (const data of all) response.write(`event: ${data.type}\ndata: ${JSON.stringify(data)}\n\n`);
   response.end();
-}
+};
 
-function claude(asked, response) {
-  const id = `x${++count}`;
-  const tools = (asked.tools ?? []).map((tool) => tool.name);
-  const wants = tools.includes("Bash") ? wish((asked.messages ?? []).filter((m) => m.role === "user").map((m) => JSON.stringify(m))) : "";
-  const content =
-    wants === "RUN"
-      ? { type: "tool_use", id: `toolu_${id}`, name: "Bash", input: { command: COMMAND, description: "make a file" } }
-      : wants === "ASK"
-        ? {
-            type: "tool_use",
-            id: `toolu_${id}`,
-            name: "AskUserQuestion",
-            input: {
-              questions: [
-                { question: "Which color?", header: "Color", multiSelect: false, options: [{ label: "Red", description: "r" }, { label: "Blue", description: "b" }] },
-              ],
-            },
-          }
-        : { type: "text", text: "All done." };
-  const words = content.type === "text";
-  const stop_reason = words ? "end_turn" : "tool_use";
-  const message = { id: `msg_${id}`, type: "message", role: "assistant", model: asked.model, stop_sequence: null };
-  const answer = () => {
-    if (!asked.stream) {
-      response.writeHead(200, { "content-type": "application/json" });
-      return response.end(JSON.stringify({ ...message, content: [content], stop_reason, usage: { input_tokens: 10, output_tokens: 5 } }));
-    }
-    events(response, [
+const refuse = (response, status, body, headers = {}) => {
+  response.writeHead(status, { "content-type": "application/json", ...headers });
+  response.end(JSON.stringify(body));
+};
+
+/** The wishes that end without an answer, over the API of Anthropic. */
+const refused = (wants, response) => {
+  const error = (type, message) => ({ type: "error", error: { type, message } });
+  if (wants === "LIMIT")
+    refuse(response, 429, error("rate_limit_error", "You have reached your usage limit."), { "x-should-retry": "false", "retry-after": "7200" });
+  else if (wants === "CREDIT") refuse(response, 400, error("invalid_request_error", "Your credit balance is too low to access the Anthropic API."));
+  else return false;
+  return true;
+};
+
+function answer(asked, response, content, slow) {
+  const id = `msg_${++count}`;
+  const stop_reason = content[0].type === "tool_use" ? "tool_use" : "end_turn";
+  const message = { id, type: "message", role: "assistant", model: asked.model, stop_sequence: null };
+  const parts = content.map((part, n) => (part.type === "tool_use" ? { ...part, id: `toolu_${count}_${n}` } : part));
+  const done = () => {
+    if (!asked.stream) return refuse(response, 200, { ...message, content: parts, stop_reason, usage: { input_tokens: 10, output_tokens: 5 } });
+    say(response, [
       { type: "message_start", message: { ...message, content: [], stop_reason: null, usage: { input_tokens: 10, output_tokens: 1 } } },
-      { type: "content_block_start", index: 0, content_block: words ? { type: "text", text: "" } : { ...content, input: {} } },
-      {
-        type: "content_block_delta",
-        index: 0,
-        delta: words ? { type: "text_delta", text: content.text } : { type: "input_json_delta", partial_json: JSON.stringify(content.input) },
-      },
-      { type: "content_block_stop", index: 0 },
+      ...parts.flatMap((part, index) => {
+        const words = part.type === "text";
+        const delta = words ? { type: "text_delta", text: part.text } : { type: "input_json_delta", partial_json: JSON.stringify(part.input) };
+        return [
+          { type: "content_block_start", index, content_block: words ? { type: "text", text: "" } : { ...part, input: {} } },
+          { type: "content_block_delta", index, delta },
+          { type: "content_block_stop", index },
+        ];
+      }),
       { type: "message_delta", delta: { stop_reason, stop_sequence: null }, usage: { output_tokens: 5 } },
       { type: "message_stop" },
     ]);
   };
-  setTimeout(answer, wants === "SLOW" ? 15_000 : 0);
+  setTimeout(done, slow ? 20_000 : 0);
+}
+
+const use = (name, input) => ({ type: "tool_use", name, input });
+const DONE = [{ type: "text", text: "All done." }];
+const said = (asked) => (asked.messages ?? []).filter((m) => m.role === "user").map((m) => JSON.stringify(m));
+
+function claude(asked, response) {
+  const tools = (asked.tools ?? []).map((tool) => tool.name);
+  const mcp = tools.find((name) => name.startsWith("mcp__"));
+  const users = said(asked);
+  const wants = tools.includes("Bash") ? wish(users) : ""; // else it asks for a title
+  if (refused(wants, response)) return;
+  const bash = (command) => use("Bash", { command, description: "make a file" });
+  const options = [{ label: "Red", description: "r" }, { label: "Blue", description: "b" }];
+  const content = {
+    RUN: [bash(COMMAND)],
+    TWO: [bash("touch made-one"), bash("touch made-two")],
+    SUB: [use(tools.includes("Agent") ? "Agent" : "Task", { description: "helper", prompt: "PLEASE RUN", subagent_type: "general-purpose" })],
+    ASK: [use("AskUserQuestion", { questions: [{ question: "Which color?", header: "Color", multiSelect: false, options }] })],
+    MCP: [use(mcp ?? "none", {})],
+  }[wants];
+  answer(asked, response, content ?? DONE, wants === "SLOW");
+}
+
+function omp(asked, response) {
+  const users = said(asked);
+  const wants = wish(users);
+  if (refused(wants, response)) return;
+  const all = users.join("\n");
+  const plan = all.includes("PLEASE PLAN") && [
+    use("write", { i: "Writing the plan", path: "local://shop-plan.md", content: "# Shop\n\n1. Do it\n" }),
+    use("bash", { i: "Proposing the plan", command: 'propose "shop"' }),
+  ][(all.match(/"tool_result"/g) ?? []).length];
+  const color = '<label><input type="radio" name="color" value="red">Red</label>';
+  const content = {
+    RUN: [use("bash", { i: "Making a file", command: COMMAND })],
+    ASK: [use("ask", { i: "Asking", html: `<form><p>Which color?</p>${color}</form>` })],
+    CODE: [use("eval", { i: "Running code", language: "js", code: `await tool.bash({ i: "x", command: "${COMMAND}" })` })],
+  }[wants];
+  answer(asked, response, plan ? [plan] : (content ?? DONE), wants === "SLOW");
 }
 
 function codex(asked, response) {
   const id = `x${++count}`;
   const input = Array.isArray(asked.input) ? asked.input : [];
   const wants = wish(input.filter((item) => item.role === "user" || `${item.type}`.endsWith("_output")).map((item) => JSON.stringify(item)));
-  const args = { cmd: COMMAND, sandbox_permissions: "require_escalated", justification: "make a file" };
-  const item =
-    wants === "RUN"
-      ? { type: "function_call", id: `fc_${id}`, call_id: `call_${id}`, name: "exec_command", arguments: JSON.stringify(args) }
-      : { type: "message", id: `m_${id}`, role: "assistant", content: [{ type: "output_text", text: "All done." }] };
+  if (wants === "LIMIT") {
+    const error = { type: "usage_limit_reached", message: "The usage limit has been reached", plan_type: "plus", resets_at: 1798600000 };
+    return refuse(response, 429, { error });
+  }
+  const tools = (asked.tools ?? []).flatMap((tool) => (tool.tools ? tool.tools.map((one) => [one.name, tool.name]) : [[tool.name]]));
+  const call = (name, args) => {
+    const namespace = tools.find(([known]) => known === name)?.[1];
+    const key = `${id}_${Math.random().toString(36).slice(2)}`;
+    return { type: "function_call", id: `fc_${key}`, call_id: `call_${key}`, name, ...(namespace && { namespace }), arguments: JSON.stringify(args) };
+  };
+  const asks = { cmd: COMMAND, sandbox_permissions: "require_escalated", justification: "make a file" };
+  const items = {
+    RUN: () => [call("exec_command", asks)],
+    TWO: () => [call("exec_command", asks), call("exec_command", { cmd: "sleep 120", yield_time_ms: 100000 })],
+    SUB: () => [call("spawn_agent", { task_name: "helper", message: "PLEASE RUN", agent_type: "default" })],
+    MCP: () => [call("make_thing", {})],
+    ALLOW: () => [call("request_permissions", { reason: "write elsewhere", permissions: { network: { enabled: true } } })],
+  }[wants]?.() ?? [{ type: "message", id: `m_${id}`, role: "assistant", content: [{ type: "output_text", text: "All done." }] }];
   const usage = { input_tokens: 10, output_tokens: 5, total_tokens: 15, input_tokens_details: { cached_tokens: 0 }, output_tokens_details: { reasoning_tokens: 0 } };
-  const answer = () =>
-    events(response, [
+  const done = () =>
+    say(response, [
       { type: "response.created", response: { id: `resp_${id}` } },
-      { type: "response.output_item.done", output_index: 0, item },
+      ...items.map((item, output_index) => ({ type: "response.output_item.done", output_index, item })),
       { type: "response.completed", response: { id: `resp_${id}`, usage } },
     ]);
-  setTimeout(answer, wants === "SLOW" ? 15_000 : 0);
+  setTimeout(done, wants === "SLOW" ? 20_000 : 0);
 }
 
 http
@@ -90,10 +135,10 @@ http
       try {
         asked = JSON.parse(body);
       } catch {}
+      if (request.url.startsWith("/omp/")) return omp(asked, response);
       if (request.url.startsWith("/v1/messages") && !request.url.includes("count")) return claude(asked, response);
       if (request.url.includes("/responses")) return codex(asked, response);
-      response.writeHead(200, { "content-type": "application/json" });
-      response.end("{}");
+      refuse(response, 200, {});
     });
   })
   .listen(Number(process.argv[2]), "127.0.0.1");

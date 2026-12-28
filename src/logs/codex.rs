@@ -17,16 +17,23 @@ pub fn opening(s: &mut Session, line: &[u8]) -> Option<String> {
     if d["type"] == "session_meta" {
         s.cwd = str_of(p, "cwd").into();
         s.child = p["source"].is_object() || is_some(&p["parent_thread_id"]);
+        s.parent = str_of(p, "parent_thread_id").into();
     }
     let item = if p["type"] == "item_completed" { &p["item"] } else { p };
     (item["type"] == "UserMessage" || item["role"] == "user").then(|| words(item))
 }
 
 fn words(item: &Value) -> String {
+    static INSERTED: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^(?:<(?:[a-z]+_\w+|skill|image|permissions)\b|# AGENTS\.md)").unwrap());
     let texts = list(&item["content"]).map(|c| str_of(c, "text"));
-    let Some((raw, said)) = texts.map(|raw| (raw, plain(raw))).rfind(|(_, said)| !said.is_empty()) else { return String::new() };
+    let Some((raw, said)) = texts.map(|raw| (raw, plain(raw))).rfind(|(_, said)| !said.is_empty()) else {
+        // Only pictures.
+        let pictures = item["type"] == "UserMessage" && list(&item["content"]).next().is_some();
+        return if pictures { "[image]".into() } else { String::new() };
+    };
     // What Codex tells itself in the user's name.
-    if said.starts_with('<') || raw.starts_with("# AGENTS.md") { String::new() } else { said }
+    if INSERTED.is_match(raw.trim_start()) { String::new() } else { said }
 }
 
 pub fn add(s: &mut Session, d: &Value) {
@@ -45,13 +52,17 @@ pub fn add(s: &mut Session, d: &Value) {
             s.running.clear();
             s.touching.clear();
             s.escalated.clear();
+            s.gated.clear();
+            s.error.clear();
             s.asks_user = false; // until this turn says who is asked
             s.turn(false);
         }
         "task_complete" | "turn_aborted" => {
             s.running.clear();
             s.escalated.clear();
+            s.gated.clear();
             s.turn(true);
+            s.error = plain(str_of(&p["error"], "message"));
             keep(&mut s.note, plain(str_of(p, "last_agent_message")));
         }
         "token_count" => {
@@ -67,6 +78,7 @@ pub fn add(s: &mut Session, d: &Value) {
             s.running.shift_remove(&id);
             s.commands.shift_remove(&id);
             s.escalated.shift_remove(&id);
+            s.gated.shift_remove(&id);
             if !s.itemized && WELL.is_match(&text(&p["output"])) {
                 s.changed(&id); // later logs list the changes as items
             }
@@ -117,7 +129,7 @@ fn call(s: &mut Session, p: &Value) {
                     Some(words) => words.iter().map(|w| quoted(&text(w))).collect::<Vec<_>>().join(" "),
                     None => text(command),
                 };
-                s.commands.insert(id.clone(), Command { text: detail.clone(), at: s.when.clone() });
+                s.commands.insert(id.clone(), Command { text: detail.clone(), input: String::new(), at: s.when.clone() });
             }
         }
         "bash"
@@ -146,6 +158,12 @@ fn call(s: &mut Session, p: &Value) {
     static CALL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\btools\.\w+\s*\(").unwrap());
     if s.asks_user && ESCALATED.is_match(&whole) && CALL.find_iter(&whole).count() <= 1 {
         s.escalated.insert(id.clone());
+    }
+    if str_of(p, "namespace").starts_with("mcp__") || name == "request_permissions" {
+        s.gated.insert(id.clone());
+        if name == "request_permissions" && s.asks_user {
+            s.escalated.insert(id.clone());
+        }
     }
     let step = Session::step_of(s.when.clone(), tool, &detail);
     s.running.insert(id, step.clone());

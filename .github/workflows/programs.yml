@@ -1,6 +1,6 @@
-name: Claude Code and Codex
+name: Claude Code, Codex and omp
 
-# Whether whodo still understands the latest Claude Code and Codex. They run with a fake model, see tests/live.
+# Whether whodo still understands the latest Claude Code, Codex and omp. They run with a fake model, see tests/live.
 
 on:
   schedule:
@@ -26,6 +26,7 @@ jobs:
           node-version: 24
       - uses: Swatinem/rust-cache@v2
       - run: npm install -g @anthropic-ai/claude-code @openai/codex
+      - run: curl -fsSL https://omp.sh/install | sh -s -- --binary && echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - run: which tmux || brew install tmux || (sudo apt-get update && sudo apt-get install -y tmux)
       - run: cargo build --release --locked
       - run: python3 tests/live/run.py target/release/whodo

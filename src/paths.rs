@@ -29,11 +29,19 @@ impl Folders {
         }
     }
 
-    /// Those of omp: its own and one for every profile.
+    /// Those of omp: its own and one for every profile, also where `omp config init-xdg` or a variable puts them.
     pub fn omp(&self) -> Vec<PathBuf> {
         let mut found = vec![self.home.join(".omp/agent")];
         found.extend(entries(self.home.join(".omp/profiles")).into_iter().map(|p| p.join("agent")));
+        for (variable, default) in [("XDG_DATA_HOME", ".local/share"), ("XDG_STATE_HOME", ".local/state")] {
+            let base = env::var_os(variable).map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(|| self.home.join(default));
+            found.push(base.join("omp"));
+            found.extend(entries(base.join("omp/profiles")));
+        }
+        found.extend(env::var_os("PI_CODING_AGENT_DIR").map(PathBuf::from));
         found.retain(|p| p.is_dir());
+        found.sort();
+        found.dedup();
         found
     }
 }

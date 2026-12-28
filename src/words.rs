@@ -29,9 +29,10 @@ pub fn discreet(text: &str) -> Cow<'_, str> {
     pattern!(concat!(
         r#"(?i)((?:token|secret|passw(?:or)?d|api[_-]?key|access[_-]?key|authorization)["']?\s*[=:]\s*["']?(?:bearer\s+|basic\s+)?"#,
         r#"|--(?:token|password|secret|api-key)\s+|\bbearer\s+)[^\s"'$][^\s"']{5,}"#,
-        r"|\b(?:sk-|gh[pousr]_|github_pat_|glpat-|xox[abprs]-|npm_|AKIA)[\w-]{12,}"
+        r"|(\b\w+://[^\s/:@]*:)[^\s/@]+(@)|(\s(?:-u|--user)[ =]?[^\s:'\x22\d-][^\s:]*:)[^\s'\x22]+",
+        r"|\b(?:sk-|[sr]k_(?:live|test)_|gh[pousr]_|github_pat_|glpat-|xox[abprs]-|npm_|hf_|AKIA|AIza|eyJ)[\w.-]{12,}"
     ))
-    .replace_all(text, "${1}•••")
+    .replace_all(text, "${1}${2}${4}•••${3}")
 }
 
 /// `Shop · Fix the cart` in project `shop` -> (`Shop`, `Fix the cart`). A project may be told as a path; where it is, is
@@ -177,6 +178,12 @@ pub fn program(name: &str) -> String {
     }
 }
 
+/// The same with the app that an agent is a chat of. Without one it runs in a terminal, where it is answered too.
+pub fn program_of(a: &Agent) -> String {
+    let (program, app) = (program(&a.tool), if a.alone { a.app.as_str() } else { "Paseo" });
+    if program.is_empty() || app.is_empty() { program } else { crate::tf!("%s in %s", program, app) }
+}
+
 /// What a tool call does.
 pub fn action(tool: &str, detail: &str) -> String {
     match tool {
@@ -207,6 +214,8 @@ pub enum State {
     Question,
     /// It waits for the user, and does not say for what.
     Blocked,
+    /// A menu is open there, most likely by the user's own hand.
+    Menu,
     Idle,
     Failed,
     Unknown,
@@ -254,7 +263,7 @@ pub fn doing(f: &Facts) -> (Group, String, bool) {
         Some(State::Failed) => return told(Group::Needs, tx("Failed and stopped")),
         Some(State::Between) => return told(Group::Waiting, tx("Between two steps")),
         Some(State::Unknown) => return told(Group::Waiting, tx("State unknown")),
-        Some(State::Working | State::Idle) | None => {}
+        Some(State::Working | State::Idle | State::Menu) | None => {}
     }
     if f.attention == Some("permission") {
         return told(Group::Needs, tx("Needs your permission"));
@@ -482,6 +491,11 @@ pub fn news(view: &View) -> Vec<(Matter, String)> {
     out
 }
 
+/// Before the first agent.
+pub fn no_agents() -> &'static str {
+    tx("No agents yet. Start Claude Code, Codex or omp in any terminal, or an agent in Paseo. They show up here after their first message.")
+}
+
 /// The list for a pipe, one line per agent.
 pub fn plain(view: &View) -> String {
     let mut lines: Vec<String> =
@@ -497,6 +511,9 @@ pub fn plain(view: &View) -> String {
             let name = crate::text::steady(&a.name);
             lines.push(format!("{label:<13}  {:<10}  {name:<40}  {:<38}  {load:>4}  {memory:>7}  {cost}", a.project, a.doing));
         }
+    }
+    if view.now.agents.is_empty() {
+        lines.push(no_agents().into());
     }
     // Names must not steer the terminal.
     lines.iter().map(|line| visible(&line.replace('\n', " "))).collect::<Vec<_>>().join("\n")
@@ -584,6 +601,12 @@ mod tests {
             ("curl -H 'Authorization: Bearer abc123def456' x", "curl -H 'Authorization: Bearer •••' x"),
             ("API_KEY=abcdef123 run", "API_KEY=••• run"),
             ("gh auth ghp_abcdefghijklmnop123", "gh auth •••"),
+            ("psql postgres://admin:pa55@db/shop", "psql postgres://admin:•••@db/shop"),
+            ("curl -u me:pa55 https://x.dev", "curl -u me:••• https://x.dev"),
+            ("STRIPE=sk_live_abcdef1234567 npm start", "STRIPE=••• npm start"),
+            ("send eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.x", "send •••"),
+            ("open http://localhost:3000/a@b and git@github.com:me/x", "open http://localhost:3000/a@b and git@github.com:me/x"),
+            ("docker run -u 1000:1000 x", "docker run -u 1000:1000 x"),
             ("TOKEN=$TOKEN run", "TOKEN=$TOKEN run"),
             ("npm test tokenizer", "npm test tokenizer"),
         ] {

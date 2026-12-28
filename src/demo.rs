@@ -164,7 +164,14 @@ fn agents() -> Vec<Agent> {
     vec![
         Agent {
             question: push.into(),
-            requests: vec![Request { id: "demo".into(), tool: "bash".into(), text: push.into(), complete: true, checking: false }],
+            requests: vec![Request {
+                id: "demo".into(),
+                tool: "bash".into(),
+                text: push.into(),
+                complete: true,
+                checking: false,
+                input: String::new(),
+            }],
             ..agent(1, "Release notes for 2.4", "Shop", Group::Needs, tx("Needs your permission"), 95)
         }
         .cost(0.84)

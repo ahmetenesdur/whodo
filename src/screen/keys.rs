@@ -2,7 +2,7 @@
 
 use super::{Ask, Choice, Flow, Group, Hit, Key, Kind, Row, Screen, Task, whose};
 use crate::canvas::{Canvas, Color};
-use crate::lang::{lang, tx};
+use crate::lang::{Lang, lang, tx};
 use crate::state::SORTS;
 use crate::{clock, tf};
 
@@ -555,7 +555,10 @@ impl Screen {
                     self.answered.insert((whose(&ask.agent), request.id.clone()), false); // not asked again while Paseo still lists it
                     self.say(tx("Sending…"), true, 1.5);
                     let verb = if yes { "allow" } else { "deny" };
-                    let command = ["paseo", "permit", verb, &ask.agent.full, &request.id].map(str::to_owned).to_vec();
+                    let mut command = ["paseo", "permit", verb, &ask.agent.full, &request.id].map(str::to_owned).to_vec();
+                    if yes && !request.input.is_empty() {
+                        command.push(format!("--input={}", request.input));
+                    }
                     return self.tasks.push(Task::Act(Box::new(ask), command));
                 }
             }
@@ -592,6 +595,14 @@ impl Screen {
             },
         }
         self.ask = Some(ask);
+    }
+}
+
+impl Screen {
+    /// Tell which language it is now, and how to go back.
+    pub fn spoke(&mut self) {
+        let text = if lang() == Lang::Tr { "Türkçe. Press l for English." } else { "English. Türkçe için l tuşuna bas." };
+        self.say(text, true, 6.0);
     }
 }
 

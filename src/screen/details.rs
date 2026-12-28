@@ -103,7 +103,7 @@ impl Screen {
             };
             return [title].into_iter().chain(explained).collect();
         };
-        let program = crate::words::program(&a.tool);
+        let program = crate::words::program_of(a);
         let from = a.project.clone() + &a.at_machine() + &if program.is_empty() { program } else { format!(" · {program}") };
         let mut lines = if whole_line {
             vec![vec![bold(2, shorten(&a.name, room as usize), Color::Plain), place], vec![part(2, from, Color::Dim)]]

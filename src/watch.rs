@@ -305,9 +305,7 @@ fn line(view: &View, now: i64, waits: &mut HashMap<String, Wait>, variable: impl
         let paseo = (computer.off == Off::Broken).then(|| "Paseo".to_owned());
         line.unseen.extend(paseo.into_iter().chain(computer.mute.iter().cloned()).map(|what| what + &name));
     }
-    // The user closed it, or there is none: nothing is missing.
-    let fine = [tx("Paseo is not running"), tx("no Claude Code, Codex, omp or Paseo found")];
-    for m in view.machines.iter().filter(|m| !m.problem.is_empty() && !fine.contains(&m.problem.as_str())) {
+    for m in view.machines.iter().filter(|m| !m.problem.is_empty() && !m.is_empty()) {
         match m.name.as_str() {
             name if name != tx("here") => line.unseen.push(name.into()),
             _ if m.problem == tx("Paseo is not responding.") => line.unseen.push("Paseo".into()),
@@ -493,7 +491,14 @@ mod tests {
         a.steps = vec![(None, "SECRET tool".into(), "SECRET command".into())];
         a.jobs = vec![("SECRET job".into(), 40.0, 1.0, 60.0)];
         let with = |group, doing: &str| Agent { group, doing: doing.into(), ..a.clone() };
-        let asks = |tool: &str| Request { tool: tool.into(), text: "SECRET text".into(), id: "1".into(), complete: true, checking: false };
+        let asks = |tool: &str| Request {
+            tool: tool.into(),
+            text: "SECRET text".into(),
+            id: "1".into(),
+            complete: true,
+            checking: false,
+            input: String::new(),
+        };
         view.now.agents = vec![
             with(Group::Working, "Using a tool: SECRET tool (3 min)"),
             with(Group::Waiting, "SECRET queue (52 min)"),

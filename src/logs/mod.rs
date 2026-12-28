@@ -14,6 +14,7 @@ mod omp;
 mod session;
 
 pub use claude::tool as claude_tool;
+pub use omp::begun;
 pub use session::{Command, Kind, Session, plain};
 
 /// Bytes at the end of a session that tell what it is doing now: a few results with pictures in them must not hide the

@@ -150,7 +150,11 @@ impl Screen {
         // A short hint, like the tool and `1 / 2`, keeps its room.
         let kept = if wide(&hint) <= 16 { wide(&hint) + 1 } else { 0 };
         let room = (w - 6 - wide(title) - wide(&place) - kept).max(8) as usize;
-        let title = format!("{title}{}{place}", shorten(&ask.agent.name, room));
+        // Two agents may have the same name in two projects.
+        let project = format!(" · {}", ask.agent.project);
+        let fits = !ask.agent.project.is_empty() && wide(&ask.agent.name) + wide(&project) <= room as i32;
+        let project = if fits { project.as_str() } else { "" };
+        let title = format!("{title}{}{project}{place}", shorten(&ask.agent.name, room));
         c.parts(top + 1, &heading(&title, color, &hint, w.min(150)));
         for (i, line) in own.iter().enumerate() {
             c.put_bold(top + 2 + i as i32, 2, line, color);

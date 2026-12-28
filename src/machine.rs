@@ -162,6 +162,9 @@ impl Link {
             "-T",
             "-a",
             "-x",
+            // Nor is it for the tunnels that they set up for this host: they would take the ports.
+            "-o",
+            "ClearAllForwardings=yes",
             // It may use a connection that the user shares, but the user's own must not hang on this one.
             "-o",
             "ControlMaster=no",
@@ -547,6 +550,8 @@ pub fn add(ssh: &str, name: &str) -> i32 {
             "-a",
             "-x",
             "-o",
+            "ClearAllForwardings=yes",
+            "-o",
             "ControlMaster=no",
             "-o",
             "ConnectTimeout=10",
@@ -601,7 +606,7 @@ pub fn add(ssh: &str, name: &str) -> i32 {
         return 1;
     }
     println!("✓ {}", tf!("Added as '%s' to %s", &name, place));
-    println!("{}", tx("Open whodo to see it. If it is already open, restart it."));
+    println!("{}", tx("Open whodo to see it. One that is already open shows it in a moment."));
     0
 }
 

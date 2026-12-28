@@ -113,18 +113,49 @@ struct Alone {
     near: Vec<i32>,
     /// The app it is a chat in, if it is in no terminal.
     app: String,
-    /// The process that works for this chat and for others, and the folders of those that are at work.
-    among: Option<(i32, Vec<String>)>,
+    /// The process that works for this session and for others, and those at work in it, with this one.
+    among: Option<(i32, Vec<Work>)>,
+    /// The logs of its subagents that are at work, if nobody else tells what they do.
+    below: Vec<(String, PathBuf)>,
     log: Option<PathBuf>,
     /// What its program says; omp leaves it to the log.
     state: Option<State>,
+    /// A subagent is in this state.
+    child: bool,
 }
 
 impl Alone {
     /// A session that has its process to itself, and only its log to tell about it.
     fn with(kind: Kind, pid: i32, log: PathBuf) -> Alone {
         let (pid, log) = (Some(pid), Some(log));
-        Alone { kind, pid, server: None, all: true, near: vec![], app: String::new(), among: None, log, state: None }
+        Alone {
+            kind,
+            pid,
+            server: None,
+            all: true,
+            near: vec![],
+            app: String::new(),
+            among: None,
+            below: vec![],
+            log,
+            state: None,
+            child: false,
+        }
+    }
+}
+
+/// What tells whose a process is, if one program works for several sessions.
+#[derive(Clone, Debug, PartialEq)]
+struct Work {
+    id: String,
+    cwd: String,
+    commands: Vec<String>,
+}
+
+impl Work {
+    fn of(id: &str, s: &Session) -> Work {
+        let commands = s.running.values().filter(|(_, tool, _)| tool == "bash").map(|(.., text)| text.clone()).collect();
+        Work { id: id.into(), cwd: s.cwd.clone(), commands }
     }
 }
 
@@ -203,6 +234,8 @@ pub struct Collector {
     history: HashMap<String, (VecDeque<f64>, f64)>,
     owners: HashMap<String, i32>,
     held: HashMap<i32, PathBuf>,
+    /// Other chats of the same process.
+    chats: HashMap<i32, Vec<PathBuf>>,
     terminals: HashMap<i32, String>,
     known: HashSet<i32>,
     started: HashMap<i32, Started>,
@@ -212,7 +245,7 @@ pub struct Collector {
     /// Permission request -> what the log says it is about, since when.
     guessed: HashMap<String, (String, f64)>,
     /// Session of Codex -> its latest call that was seen to run.
-    allowed: HashMap<String, String>,
+    allowed: HashMap<String, HashSet<String>>,
     /// List of the names of Codex's sessions -> its size and when it was changed, session -> name.
     names: HashMap<PathBuf, ((u64, Option<SystemTime>), HashMap<String, String>)>,
     /// Log of a subagent -> its size and when it was changed last, whether its turn is open, and when it was needed last.
@@ -256,6 +289,7 @@ impl Collector {
             history: HashMap::new(),
             owners: HashMap::new(),
             held: HashMap::new(),
+            chats: HashMap::new(),
             terminals: HashMap::new(),
             known: HashSet::new(),
             started: HashMap::new(),
@@ -331,7 +365,10 @@ impl Collector {
             LazyLock::new(|| Regex::new(r"^(?:omp\b|(\S*/)?(claude|codex)(\s|$)|\S*node\S* \S*(claude|codex)\S*(\s|$))").unwrap());
         let agents: HashSet<i32> =
             procs.iter().filter(|(_, p)| !p.args.starts_with("omp __omp") && AGENT.is_match(&p.args)).map(|(pid, _)| *pid).collect();
-        if agents.is_subset(&self.known) && self.owners_at.is_some_and(|at| clock::mono() - at <= 30.0) {
+        // One that has just begun may have no file yet, and be over before the next look.
+        let young = |pid: &i32| procs[pid].age < 120.0 && procs[pid].args.starts_with("omp") && !self.held.contains_key(pid);
+        let patience = if agents.iter().any(young) { 3.0 } else { 30.0 };
+        if agents.is_subset(&self.known) && self.owners_at.is_some_and(|at| clock::mono() - at <= patience) {
             return;
         }
         let mut oldest: Vec<i32> = agents.iter().copied().collect();
@@ -346,13 +383,24 @@ impl Collector {
         }
         // omp and Codex keep a session's lock or log open.
         for (pid, path) in &files {
-            if ["/session-owners/", "/agent/sessions/", "/rollout-"].iter().any(|sign| path.contains(sign))
+            if ["/session-owners/", "/sessions/", "/rollout-"].iter().any(|sign| path.contains(sign))
                 && let Some(id) = UUID.find(path)
             {
                 self.owners.entry(id.as_str().into()).or_insert(*pid);
             }
         }
-        self.held = held_sessions(&self.folders, &files);
+        // Its sessions may be anywhere, but one that was given another home, as for a test, is none of this user's.
+        let home = &self.folders.home;
+        let ours = |pid: i32, path: &str| {
+            Path::new(path).starts_with(home) || self.world.variable(pid, "HOME").is_some_and(|other| Path::new(&other) == home)
+        };
+        let of_omp: Vec<_> = files.into_iter().filter(|(pid, path)| procs[pid].args.starts_with("omp") && ours(*pid, path)).collect();
+        let mut held = held_sessions(&self.folders, &of_omp);
+        self.held = held.iter_mut().map(|(pid, logs)| (*pid, logs.remove(0))).collect();
+        // One that serves an editor may have several chats at once; else what is open besides is what was left.
+        static SERVES: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^omp acp\b|^omp .*--mode[ =]acp\b").unwrap());
+        held.retain(|pid, logs| !logs.is_empty() && SERVES.is_match(&procs[pid].args));
+        self.chats = held;
         let omps = oldest.iter().filter(|pid| procs[*pid].args.starts_with("omp"));
         self.terminals = omps.filter_map(|pid| Some((*pid, self.world.terminal(*pid)?))).collect();
         self.known = agents;
@@ -486,8 +534,14 @@ impl Collector {
 
     fn session_at(&mut self, kind: Kind, path: PathBuf) -> Option<Log> {
         let (mut tail, mut session) = self.sessions.remove(&path).unwrap_or_else(|| (Tail::new(path), Session::new(kind)));
-        tail.update(&mut session).ok()?;
-        Some((tail, session))
+        match tail.update(&mut session) {
+            Ok(()) => Some((tail, session)),
+            Err(e) if kind == Kind::Omp && e.kind() == std::io::ErrorKind::NotFound => {
+                let (words, at) = first_words(&self.folders, &tail.path)?;
+                Some((tail, crate::logs::begun(&words, at)))
+            }
+            Err(_) => None,
+        }
     }
 
     fn keep(&mut self, (tail, session): Log) {
@@ -499,7 +553,8 @@ impl Collector {
         static INSIDE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"--extension \S*paseo").unwrap());
         let mut held = self.held.clone();
         held.extend(noted_sessions(&self.folders, &self.terminals, procs));
-        let mut held: Vec<(i32, PathBuf)> = held.into_iter().filter(|(pid, _)| procs.contains_key(pid)).collect();
+        let chats = self.chats.iter().flat_map(|(pid, logs)| logs.iter().map(|log| (*pid, log.clone())));
+        let mut held: Vec<(i32, PathBuf)> = held.into_iter().chain(chats).filter(|(pid, _)| procs.contains_key(pid)).collect();
         held.sort_by(|a, b| procs[&b.0].age.total_cmp(&procs[&a.0].age).then(a.0.cmp(&b.0)));
         let mut rows = vec![];
         for (pid, path) in held {
@@ -511,7 +566,18 @@ impl Collector {
             let Some(log) = self.session_at(Kind::Omp, path.clone()) else { continue };
             let s = &log.1;
             if !s.task.is_empty() {
-                rows.push(self.row_alone(id, s, "", "", Alone::with(Kind::Omp, pid, path)));
+                static WITHOUT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^omp acp\b|^omp .*--mode[ =](?:rpc|acp)\b").unwrap());
+                let several = self.chats.contains_key(&pid);
+                let mut about = Alone::with(Kind::Omp, pid, path);
+                if several {
+                    about = Alone { pid: None, near: vec![pid], all: false, ..about };
+                }
+                // Its window is that of an app or an editor. Those in Tern are gone to by their pane.
+                if WITHOUT.is_match(&procs[&pid].args) && self.world.variable(pid, "TERN_PANE").is_none() {
+                    about.app = app_around(pid, procs);
+                }
+                let folder = if s.cwd.is_empty() { self.world.folder(pid).unwrap_or_default() } else { String::new() };
+                rows.push(self.row_alone(id, s, "", &folder, about));
             }
             self.keep(log);
         }
@@ -536,7 +602,14 @@ impl Collector {
 
     /// Sessions of Claude Code and Codex that run without Paseo. `sessions`: ids that Paseo knows.
     fn direct(&mut self, procs: &Procs, sessions: &HashSet<String>) -> Vec<Row> {
-        let running: Vec<(i32, Kind)> = procs.iter().filter_map(|(pid, p)| Some((*pid, program(&p.args)?))).collect();
+        let mut running: Vec<(i32, Kind)> = procs.iter().filter_map(|(pid, p)| Some((*pid, program(&p.args)?))).collect();
+        // Apps bring a Claude Code of their own, wherever it lies and whatever it is called; its note tells.
+        let usual = Some(self.folders.claude.clone()).filter(|folder| *folder != self.folders.home.join(".claude"));
+        for source in [None, usual.clone()].map(|set| Source::new(Kind::Claude, set, &self.folders.home)) {
+            let noted = source.noted().into_iter().filter(|pid| procs.contains_key(pid) && !running.iter().any(|(known, _)| known == pid));
+            let noted: Vec<(i32, Kind)> = noted.map(|pid| (pid, Kind::Claude)).collect();
+            running.extend(noted);
+        }
         self.started.retain(|pid, _| running.iter().any(|(known, _)| known == pid));
         for (pid, kind) in &running {
             if self.started.contains_key(pid) || self.world.folder(*pid).is_none() {
@@ -553,7 +626,6 @@ impl Collector {
         let wanted: Vec<(Kind, Option<PathBuf>)> = own.iter().map(|(pid, kind)| (*kind, self.started[pid].set.clone())).collect();
         let runs = |source: &Source| wanted.iter().any(|(kind, set)| (*kind, set) == (source.kind, &source.set));
         self.sources.retain(|source| runs(source) || source.has_background());
-        let usual = Some(self.folders.claude.clone()).filter(|folder| *folder != self.folders.home.join(".claude"));
         for (kind, set) in wanted.iter().cloned().chain([(Kind::Claude, None), (Kind::Claude, usual)]) {
             if !self.sources.iter().any(|source| (source.kind, &source.set) == (kind, &set)) {
                 let source = Source::new(kind, set, &self.folders.home);
@@ -593,7 +665,7 @@ impl Collector {
             let log = path.contains("/rollout-") && path.ends_with(".jsonl");
             let Some(id) = UUID.find(&path).filter(|_| log || path.contains("/thread-writer-locks/")) else { continue };
             holder.insert(id.as_str().into(), pid);
-            // One that listens can be asked; one that serves a single app cannot, and keeps the logs of its open chats open.
+            // The usual server can be asked; any other cannot, and keeps the logs of its open chats open.
             if log && (!is_server(&procs[&pid].args) || serves_an_app(&procs[&pid].args)) {
                 alone.entry(pid).or_default().push(path.into());
             }
@@ -640,8 +712,12 @@ impl Collector {
             let s = log.as_ref().map_or(&none, |(_, s)| s);
             let wants = matches!(session.state, State::Permission | State::Question | State::Blocked | State::Failed);
             if wants || !s.task.is_empty() || !session.name.is_empty() {
-                let (app, among, state) = (String::new(), None, Some(session.state));
-                let about = Alone { kind: session.kind, pid, server, all, near, app, among, log: session.log, state };
+                // Only what an app or an editor starts is told so.
+                let entry = pid.filter(|_| session.kind == Kind::Claude).and_then(|pid| self.world.variable(pid, "CLAUDE_CODE_ENTRYPOINT"));
+                let app = pid.filter(|_| entry.is_some_and(|entry| entry != "cli")).map(|pid| app_around(pid, procs)).unwrap_or_default();
+                let (among, state) = (None, Some(session.state));
+                let (below, child) = (vec![], session.child);
+                let about = Alone { kind: session.kind, pid, server, all, near, app, among, below, log: session.log, state, child };
                 rows.push(self.row_alone(session.id, s, &session.name, &session.cwd, about));
             }
             log.into_iter().for_each(|log| self.keep(log));
@@ -650,7 +726,7 @@ impl Collector {
             paths.sort();
             // A chat in Tern has a server to itself, like a window in a terminal.
             let of_app = is_server(&procs[&pid].args) && !self.started[&pid].tern;
-            let mut chats: Vec<(String, Log)> = vec![];
+            let (mut chats, mut below): (Vec<(String, Log)>, Vec<(String, Log)>) = Default::default();
             for path in paths.into_iter().rev() {
                 let Some(id) = path.file_name().and_then(|name| UUID.find_iter(name.to_str()?).last()).map(|id| id.as_str().to_owned())
                 else {
@@ -659,7 +735,7 @@ impl Collector {
                 let known = sessions.contains(&id) || rows.iter().any(|row| row.id == id);
                 let log = if known { None } else { self.session_at(Kind::Codex, path) };
                 match log {
-                    Some(log) if log.1.child => self.keep(log), // a subagent's
+                    Some(log) if log.1.child => below.push((id, log)), // a subagent's
                     Some(log) => chats.push((id, log)),
                     None if of_app => continue,
                     None => break,
@@ -669,17 +745,27 @@ impl Collector {
                 }
             }
             let app = if of_app { app_around(pid, procs) } else { String::new() };
-            let at_work: Vec<(usize, String)> =
-                chats.iter().enumerate().filter(|(_, (_, log))| !log.1.turn_over).map(|(i, (_, log))| (i, log.1.cwd.clone())).collect();
+            let at_work: Vec<Work> =
+                chats.iter().chain(&below).filter(|(_, log)| !log.1.turn_over).map(|(id, log)| Work::of(id, &log.1)).collect();
+            // What a subagent asks, it asks in the window of the first one above it.
+            let above = |id: &str| below.iter().find(|(other, _)| other == id).map(|(_, log)| log.1.parent.clone());
+            let first = |id: &str| std::iter::successors(Some(id.to_owned()), |id| above(id)).take(16).last().unwrap_or_default();
+            let owners: Vec<(String, String, PathBuf)> =
+                below.iter().filter(|(_, log)| !log.1.turn_over).map(|(id, log)| (first(id), id.clone(), log.0.path.clone())).collect();
+            below.into_iter().for_each(|(_, log)| self.keep(log));
             let only = chats.len() == 1;
-            for (i, (id, log)) in chats.into_iter().enumerate() {
+            for (id, log) in chats {
                 if !log.1.task.is_empty() {
                     let path = log.0.path.clone();
                     let name = self.name_in(&path, &id);
                     let mut about = Alone::with(Kind::Codex, pid, path);
+                    about.among = (at_work.len() > 1 || !only).then(|| (pid, at_work.clone()));
+                    about.below = owners
+                        .iter()
+                        .filter(|(first, ..)| *first == id || only)
+                        .map(|(_, child, path)| (child.clone(), path.clone()))
+                        .collect();
                     if of_app {
-                        let others = at_work.iter().filter(|(other, _)| *other != i).map(|(_, cwd)| cwd.clone());
-                        about.among = (!only).then(|| (pid, others.collect()));
                         about = Alone { pid: None, server: only.then_some(pid), all: only, near: vec![pid], app: app.clone(), ..about };
                     }
                     rows.push(self.row_alone(id, &log.1, &name, "", about));
@@ -724,7 +810,7 @@ impl Collector {
         self.meta.retain(|_, (_, used)| now - *used <= 900.0);
         self.guessed.retain(|_, (_, since)| now - *since <= 86400.0);
         self.children.retain(|_, (.., used)| now - *used <= 900.0);
-        self.allowed.retain(|session, _| self.history.contains_key(session));
+        self.allowed.retain(|_, calls| self.sessions.values().any(|(_, s)| calls.iter().any(|call| s.running.contains_key(call))));
     }
 
     /// Keep `self.limits` fresh without waiting for it. omp answers from its own cache and asks the providers rarely.
@@ -781,12 +867,11 @@ impl Collector {
 
     /// Fill in the texts of an agent's requests. Only omp's requests for a shell command come with that command. What Paseo
     /// tells about any other may be the agent's own words for it, or only a file's name, so that must never pass for the
-    /// request itself. Two kinds are looked up: a command that omp cut short, and one of Claude Code, which Paseo names only
-    /// by its tool. The log has the command, but it may be allowed here only if it surely is the one asked for: the log,
-    /// read again after Paseo was asked, has to point to the same single command for a while, since a call that is not
-    /// written down yet must not be mistaken for one that already runs; and a call from before the request, while nothing
-    /// was asked, is not the one either. With a subagent at work it may be that one's request, which this log does not have.
-    /// omp even notes which call waits for a permission.
+    /// request itself. A command that omp cut short is looked up in its log, which even notes which call waits; it has to
+    /// point to the same single command for a while. Claude Code's requests Paseo names only by the tool, so the command is
+    /// taken from its log, if it surely is the one asked for: not from before the request, while nothing was asked, and not
+    /// with a subagent at work, whose request this log does not have. A hook may still have changed it on the way, so the
+    /// answer says what to run: the command that is shown.
     fn told(&mut self, asks: &mut [Request], provider: &str, log: Option<&mut Log>, subagents: bool) {
         let kind = log.as_ref().map(|(_, s)| s.kind);
         let (omp, claude) = (provider == "omp" || kind == Some(Kind::Omp), provider == "claude" || kind == Some(Kind::Claude));
@@ -818,9 +903,10 @@ impl Collector {
             let near = |at: f64| at > (absent - 2.0).max(0.0) && at < seen + 2.0;
             let later = |at: &Option<String>| at.as_deref().is_some_and(|at| near(clock::moment(at) as f64));
             let (text, sure) = if ask.text.is_empty() {
-                let (text, began, command) = unsaid(&ask.tool, session.filter(|_| !shared));
+                let (text, began, input) = unsaid(&ask.tool, session.filter(|_| !shared));
                 let fits = later(&began);
-                let sure = claude && only && command && fits;
+                let sure = claude && only && fits && !input.is_empty();
+                ask.input = if sure { input } else { String::new() };
                 match if fits { text } else { ask.tool.clone() } {
                     _ if is_question(&ask.tool) && !told.is_empty() => (told, false),
                     text if text != ask.tool || told.is_empty() => (text, sure),
@@ -860,7 +946,14 @@ impl Collector {
             }
             let text = str_of(p, "description"); // anything but words tells nothing
             let text = if text == "-" { "" } else { text };
-            let ask = Request { id: id.into(), tool: json::text(&p["name"]), text: text.into(), complete: false, checking: false };
+            let ask = Request {
+                id: id.into(),
+                tool: json::text(&p["name"]),
+                text: text.into(),
+                complete: false,
+                checking: false,
+                input: String::new(),
+            };
             self.questions.entry(agent.into()).or_default().push(ask);
         }
         let new = Listed { absent: self.absent.asked, seen: clock::now(), shared: false };
@@ -894,7 +987,7 @@ impl Collector {
         };
         alone.sort_by(|a, b| age(b).total_cmp(&age(a)).then_with(|| depth(a).cmp(&depth(b))).then_with(|| a.id.cmp(&b.id)));
         rows.extend(alone);
-        let omp = self.folders.home.join(".omp/agent").is_dir();
+        let omp = !self.folders.omp().is_empty();
         let others = self.folders.claude.is_dir() || self.folders.codex.is_dir();
         let off = self.paseo.off;
         match off {
@@ -975,8 +1068,8 @@ impl Collector {
             Some(a) => a.pid,
             None => self.owners.get(&row.id).or_else(|| self.owners.get(sid)).copied().filter(|pid| procs.contains_key(pid)),
         };
-        let roots = pid.into_iter().chain(row.alone.as_ref().and_then(|a| a.server));
-        let started: Vec<i32> = roots.flat_map(|pid| tree(pid, kids)).filter(|p| procs.contains_key(p)).collect();
+        let roots: Vec<i32> = pid.into_iter().chain(row.alone.as_ref().and_then(|a| a.server)).collect();
+        let started: Vec<i32> = roots.iter().flat_map(|pid| tree(*pid, kids)).filter(|p| procs.contains_key(p)).collect();
         let services: Vec<&(String, i32, String)> =
             round.units.iter().filter(|(_, pid, owner)| procs.contains_key(pid) && !sid.is_empty() && owner.contains(sid)).collect();
         let below = services.iter().flat_map(|(_, pid, _)| tree(*pid, kids)).filter(|p| procs.contains_key(p));
@@ -1002,7 +1095,13 @@ impl Collector {
         };
         let children = log.as_ref().map_or(vec![], |(tail, s)| {
             let base = tail.path.with_extension("");
-            child_logs(&if s.kind == Kind::Claude { base.join("subagents") } else { base })
+            if s.kind != Kind::Claude {
+                return child_logs(&base);
+            }
+            // The agents of a workflow have a folder for each run.
+            let base = base.join("subagents");
+            let runs = crate::paths::entries(base.join("workflows"));
+            child_logs(&base).into_iter().chain(runs.iter().flat_map(|run| child_logs(run))).collect()
         });
         let silent: Vec<(&PathBuf, f64)> = children.iter().filter_map(|path| Some((path, self.silent_child(path)?))).collect();
         let subs: Vec<String> = silent
@@ -1024,9 +1123,35 @@ impl Collector {
         };
         let quiet = clock::seconds_since(ended.as_deref());
 
+        // Whether it seems to wait for the user, and whether that is certain; also what its subagents ask.
+        let (mut held, mut by_child) = (None, false);
+        if let Some((a, s)) = row.alone.as_ref().filter(|a| a.kind == Kind::Codex && state.is_none()).zip(s) {
+            let among = a.among.as_ref();
+            held = self.held_up(&row.id, s, &roots, &started, among, procs, kids);
+            for (id, path) in &a.below {
+                let Some(log) = self.session_at(Kind::Codex, path.clone()) else { continue };
+                let child = self.held_up(id, &log.1, &roots, &started, among, procs, kids);
+                self.keep(log);
+                if child > held {
+                    (held, by_child) = (child, true);
+                }
+            }
+        }
+        let below = row.alone.as_ref().map_or(0, |a| a.below.len());
+        by_child |= row.alone.as_ref().is_some_and(|a| a.child);
+        // omp shows a plan and waits for what the user says to it.
+        let silent = held.is_some() || alone && s.is_some_and(|s| s.planned);
+        state = state.or(held.filter(|certain| *certain).map(|_| State::Permission));
+        // Its turn is over because the model could not answer: that is no "your turn" like any other.
+        let over = state.is_none() || matches!(state, Some(State::Idle | State::Menu));
+        if alone && over && s.is_some_and(|s| s.turn_over && !s.error.is_empty()) {
+            state = Some(State::Failed);
+        } else if state == Some(State::Menu) {
+            state = Some(if s.is_none_or(|s| s.turn_over || s.task.is_empty()) { State::Idle } else { State::Blocked });
+        }
         let mut status = row.status.as_str();
         let mut attention = is_some(&meta["requiresAttention"]).then(|| str_of(meta, "attentionReason"));
-        if state == Some(State::Idle) || alone && state.is_none() && subs.is_empty() && s.is_some_and(|s| s.turn_over) {
+        if state == Some(State::Idle) || alone && state.is_none() && !silent && subs.len() + below == 0 && s.is_some_and(|s| s.turn_over) {
             (attention, status) = (Some("reply"), "idle"); // its prompt is free again
         } else if alone && quiet > 30 && s.is_some_and(|s| !s.error.is_empty()) {
             status = "error"; // omp has given up trying again
@@ -1065,39 +1190,6 @@ impl Collector {
         let over = s.filter(|_| status == "idle").and_then(|s| s.ended.clone());
         let (quiet, ended) = if over.is_some() { (clock::seconds_since(over.as_deref()), over) } else { (quiet, ended) };
         let recent = &history[history.len().saturating_sub(3)..];
-        // In Codex's log a command that waits for a permission looks like one that runs, but then nothing was started for it.
-        let called =
-            s.filter(|s| state.is_none() && s.kind == Kind::Codex && alone && !s.turn_over && !s.never_asks && quiet >= 5).and_then(|s| {
-                let calls = s.running.iter().filter(|(_, (_, tool, _))| matches!(tool.as_str(), "bash" | "edit"));
-                // The latest: what an earlier one started does not belong to it.
-                calls
-                    .map(|(id, (at, ..))| (clock::seconds_since(at.as_deref()), id.clone(), s.escalated.contains(id)))
-                    .min_by_key(|(since, ..)| *since)
-            });
-        let runs = |p: &i32, since: i64| {
-            // Codex starts the host of its tools with the first call, whether it may run or not.
-            Some(*p) != pid && procs[p].age < since as f64 + 3.0 && !procs[p].args.contains("codex-code-mode-host")
-        };
-        let mut ran = called.as_ref().is_some_and(|(since, ..)| started.iter().any(|p| runs(p, *since)));
-        let mut unclear = false;
-        if let (Some((since, id, _)), Some((host, others)), Some(s)) = (&called, row.alone.as_ref().and_then(|a| a.among.as_ref()), s) {
-            // What runs in the folder of another chat is that one's; with both in one folder only its words can tell.
-            for p in tree(*host, kids).into_iter().filter(|p| p != host && procs.contains_key(p) && runs(p, *since)) {
-                let folder = self.world.folder(p).unwrap_or_default();
-                let inside = |cwd: &String| Path::new(&folder).starts_with(cwd);
-                let theirs = others.iter().any(inside) && !is_said(&procs[&p].args, &s.running[id].2);
-                ran |= !theirs;
-                unclear |= theirs && inside(&s.cwd);
-            }
-        }
-        if let Some((_, id, _)) = called.as_ref().filter(|_| ran) {
-            self.allowed.insert(row.id.clone(), id.clone()); // whatever it does next, this one no longer waits
-        }
-        let waits = called.filter(|_| !ran);
-        let silent = waits.is_some();
-        // One that asks before it runs, and does not run, waits for the user.
-        let sure = |id: &String| !unclear && self.allowed.get(&row.id) != Some(id);
-        let state = state.or(waits.filter(|(_, id, asks)| *asks && sure(id)).map(|_| State::Permission));
         let (group, text, stuck) = doing(&words::Facts {
             told: state,
             silent,
@@ -1108,8 +1200,8 @@ impl Collector {
             cpu: sum(recent.iter().copied()) / recent.len() as f64,
             quiet,
             queue: queued(&own, procs, kids),
-            subagents: subs.len(),
-            busy: started.iter().any(|p| Some(*p) != pid && !helper(&procs[p].args)),
+            subagents: subs.len() + below,
+            busy: started.iter().any(|p| !roots.contains(p) && !helper(&procs[p].args)),
         });
 
         let (mut usd, mut today, mut subs_usd) = (None, None, None);
@@ -1138,9 +1230,12 @@ impl Collector {
                 text: command.text.clone(),
                 complete: false,
                 checking: false,
+                input: String::new(),
             }));
-            let state = if silent { Some(State::Permission) } else { state };
-            asks.extend(s.filter(|_| !shared).and_then(|s| asked_for(state, s)));
+            // omp leaves it to its log what it asks.
+            let asking = || s.is_some_and(|s| s.running.values().any(|(_, tool, _)| tool == "ask")).then_some(State::Question);
+            let state = if silent { Some(State::Permission) } else { state.or_else(asking) };
+            asks.extend(s.filter(|_| !shared && !by_child).and_then(|s| asked_for(state, s)));
         } else {
             if group == Group::Needs && !round.asked {
                 self.ask_questions();
@@ -1207,7 +1302,7 @@ impl Collector {
             history,
             mem: sum(own.iter().map(|pid| procs[pid].mem)),
             tools: tools.iter().map(|t| t.to_string()).collect(),
-            services: services.iter().map(|(label, _, _)| label.clone()).collect(),
+            services: services.iter().map(|(label, _, _)| discreet(label).into_owned()).collect(),
             steps: s.map(|s| s.steps.iter().cloned().collect()).unwrap_or_default(),
             note: of(|s| if s.error.is_empty() { &s.note } else { &s.error }),
             quiet,
@@ -1223,6 +1318,86 @@ impl Collector {
         };
         log.into_iter().for_each(|log| self.keep(log));
         Some(agent)
+    }
+
+    /// In Codex's log a command that waits for a permission looks like one that runs, but then nothing was started for it.
+    /// Returns whether a session seems to wait for the user, and if so, whether that is certain.
+    #[allow(clippy::too_many_arguments)]
+    fn held_up(
+        &mut self,
+        id: &str,
+        s: &Session,
+        roots: &[i32],
+        started: &[i32],
+        among: Option<&(i32, Vec<Work>)>,
+        procs: &Procs,
+        kids: &HashMap<i32, Vec<i32>>,
+    ) -> Option<bool> {
+        if s.turn_over || s.never_asks || clock::seconds_since(s.when.as_deref()) < 5 {
+            return None;
+        }
+        let others: Vec<&Work> = among.into_iter().flat_map(|(_, all)| all).filter(|work| work.id != id).collect();
+        let host = among.map(|(host, _)| *host);
+        let near = host.map_or_else(|| started.to_vec(), |host| tree(host, kids));
+        // Codex starts the host of its tools with the first call, whether it may run or not.
+        let near: Vec<i32> = near
+            .into_iter()
+            .filter(|p| !roots.contains(p) && Some(*p) != host)
+            .filter(|p| procs.get(p).is_some_and(|p| !p.args.contains("codex-code-mode-host")))
+            .collect();
+        let mut found = None;
+        for (call, (at, tool, detail)) in &s.running {
+            let (since, asks) = (clock::seconds_since(at.as_deref()), s.escalated.contains(call));
+            if s.gated.contains(call) {
+                // No process tells about these. Most take less time, if they were allowed.
+                if asks || since >= 10 {
+                    found = found.max(Some(asks));
+                }
+                continue;
+            }
+            if !matches!(tool.as_str(), "bash" | "edit") {
+                continue;
+            }
+            let more: Vec<&String> =
+                s.running.iter().filter(|(other, (_, tool, _))| *other != call && tool == "bash").map(|(_, (.., text))| text).collect();
+            let known = self.allowed.get(id).is_some_and(|calls| calls.contains(call));
+            let (mut ran, mut unclear) = (false, known);
+            // Both times are cut to whole seconds. What began a moment before it, like a server for its tools, is not its.
+            for p in near.iter().filter(|p| procs[*p].age < since as f64 + 1.5) {
+                if others.is_empty() && more.is_empty() && !asks {
+                    ran = true;
+                    break;
+                }
+                // Its words tell whose it is, and if two run the same, the folder does. What a command starts has other words.
+                let above = std::iter::successors(Some(*p), |p| procs.get(p).map(|p| p.ppid)).take_while(|p| near.contains(p)).take(16);
+                let above: Vec<&str> = above.map(|p| procs[&p].args.as_str()).collect();
+                let said = |command: &String| above.iter().any(|args| is_said(args, command));
+                let folder = self.world.folder(*p).unwrap_or_default();
+                let inside = |cwd: &String| Path::new(&folder).starts_with(cwd);
+                let (here, there) = (inside(&s.cwd), others.iter().any(|work| inside(&work.cwd)));
+                let twin = more.iter().any(|command| said(command));
+                let (mine, theirs) = (said(detail), twin || others.iter().any(|work| work.commands.iter().any(said)));
+                match (mine, theirs) {
+                    (true, false) => ran = true,
+                    (false, true) => {}
+                    (false, false) if there && !here => {}
+                    // One that has to ask first has not run without a sign of it.
+                    (false, false) if asks => unclear = true,
+                    _ if twin || here && there || !mine && !more.is_empty() => unclear = true,
+                    (true, true) => (ran, unclear) = (ran || here, unclear || !here && !there),
+                    (false, false) => ran |= !there,
+                }
+            }
+            if ran {
+                // Whatever it does next, this one no longer waits.
+                let calls = self.allowed.entry(id.into()).or_default();
+                calls.retain(|call| s.running.contains_key(call));
+                calls.insert(call.clone());
+            } else {
+                found = found.max(Some(asks && !unclear));
+            }
+        }
+        found
     }
 
     /// Which programs run without telling about their sessions.
@@ -1286,36 +1461,48 @@ fn program(args: &str) -> Option<Kind> {
     static PROGRAM: LazyLock<Regex> = LazyLock::new(|| {
         let node = r"\S*node\S* \S*/(claude|codex)(?:\.js)?(?:\s|$)";
         // The name of an app may have spaces, but none before a slash: there the next word would begin.
-        let app = r"/(?:[^/]*[^/ ]/)*[^/]*\.app/(?:\S*/)?(codex)(?:\s|$)";
+        let app = r"/(?:[^/]*[^/ ]/)*[^/]*\.app/(?:\S*/)?(claude|codex)(?:\s|$)";
         Regex::new(&format!(r"^(?:(?:\S*/)?(claude|codex)(?:\s|$)|{node}|{app})")).unwrap()
     });
-    let found = PROGRAM.captures(args)?;
+    // Editors and other apps keep what they bring there, and nothing else tells that this is not the end of a word.
+    let args = args.replace("/Library/Application Support/", "/Library/Application-Support/");
+    let found = PROGRAM.captures(&args)?;
     let name = found.iter().skip(1).flatten().next()?.as_str();
     Some(if name == "claude" { Kind::Claude } else { Kind::Codex })
 }
 
-/// Codex without a window: a server for others. Its command comes first; the words of a prompt do not count.
-fn is_server(args: &str) -> bool {
+/// What a Codex without a window serves others as. Its command comes first; the words of a prompt do not count.
+fn served_as(args: &str) -> Option<&str> {
     let mut words = args.split_whitespace().skip_while(|word| base_name(word).trim_end_matches(".js") != "codex").skip(1);
     while let Some(word) = words.next() {
-        match word {
-            "-c" | "--config" | "-p" | "--profile" | "--enable" | "--disable" => drop(words.next()),
-            word if word.starts_with('-') => {}
-            word => return matches!(word, "app-server" | "mcp-server"),
+        let word = match word {
+            "-c" | "--config" | "-p" | "--profile" | "--enable" | "--disable" => words.next()?,
+            word if word.starts_with('-') => word,
+            word => return Some(word).filter(|word| matches!(*word, "app-server" | "mcp-server" | "remote-control")),
+        };
+        // A value in quotes may have spaces.
+        let quoted = |word: &str| word.matches('"').count() % 2 == 1;
+        if quoted(word) {
+            words.by_ref().find(|word| quoted(word));
         }
     }
-    false
+    None
 }
 
-/// A Codex that an app or an editor started for itself: it talks to nobody else.
+fn is_server(args: &str) -> bool {
+    served_as(args).is_some()
+}
+
+/// One that an app, an editor or the user started for itself: whodo can ask only the server at the usual place.
 fn serves_an_app(args: &str) -> bool {
-    is_server(args) && args.contains("app-server") && (!args.contains("--listen") || args.contains("--listen stdio"))
+    let usual = args.split("--listen").nth(1).is_some_and(|to| to[1.min(to.len())..].split(' ').next() == Some("unix://"));
+    served_as(args).is_some_and(|served| served != "mcp-server") && !usual
 }
 
-/// `ChatGPT` of a program inside /Applications/ChatGPT.app.
-fn bundle(args: &str) -> Option<&str> {
+/// `ChatGPT` of a program inside /Applications/ChatGPT.app, and whether that is an app to look at.
+fn bundle(args: &str) -> Option<(&str, bool)> {
     let path = &args[..args.find(".app/")?];
-    (path.starts_with('/') && !path.contains(" /")).then(|| base_name(path))
+    (path.starts_with('/') && !path.contains(" /")).then(|| (base_name(path), !path.contains("/Library/")))
 }
 
 /// The app that such a server is part of, or that started it.
@@ -1324,7 +1511,9 @@ fn app_around(pid: i32, procs: &Procs) -> String {
     let above: Vec<&str> = above.filter_map(|pid| procs.get(&pid)).map(|p| p.args.as_str()).collect();
     // Elsewhere than on a Mac only the program that started it has a name.
     let parent = || above.get(1).map(|args| base_name(args.split(' ').next().unwrap_or_default()));
-    let name = above.iter().find_map(|args| bundle(args)).or_else(parent).unwrap_or_default();
+    // What lies in a Library folder was brought by an app and has no window.
+    let bundles = || above.iter().filter_map(|args| bundle(args));
+    let name = bundles().find(|(_, own)| *own).or_else(|| bundles().next()).map(|(name, _)| name).or_else(parent).unwrap_or_default();
     let fine = !name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || " .-_".contains(c)) && discreet(name) == name;
     if fine { clip(name, 20).into() } else { tx("another program").into() }
 }
@@ -1333,7 +1522,8 @@ fn app_around(pid: i32, procs: &Procs) -> String {
 fn is_said(args: &str, command: &str) -> bool {
     let bare = |text: &str| text.chars().filter(|c| c.is_alphanumeric()).collect::<String>();
     let words: String = bare(command).chars().take(60).collect();
-    words.len() >= 8 && bare(args).contains(&words)
+    // A short one may be part of other words.
+    if words.len() >= 8 { bare(args).contains(&words) } else { !words.is_empty() && bare(args).ends_with(&words) }
 }
 
 /// The log of a session of Claude Code, below its folder.
@@ -1369,7 +1559,14 @@ fn asked_for(state: Option<State>, s: &Session) -> Option<Request> {
     let (Some((call, (_, tool, detail))), None) = (calls.next(), calls.next()) else { return None };
     // A subagent's request is not in this log.
     let text = if tool == "task" { "" } else { s.commands.get(call).map_or(detail.as_str(), |command| &command.text) };
-    (!text.is_empty()).then(|| Request { id: String::new(), tool: String::new(), text: text.into(), complete: false, checking: false })
+    (!text.is_empty()).then(|| Request {
+        id: String::new(),
+        tool: String::new(),
+        text: text.into(),
+        complete: false,
+        checking: false,
+        input: String::new(),
+    })
 }
 
 fn is_question(tool: &str) -> bool {
@@ -1377,20 +1574,17 @@ fn is_question(tool: &str) -> bool {
     ASK.is_match(tool)
 }
 
-/// The log of the omp session that each process is in now. After a change of session both may be open; the later counts.
-fn held_sessions(folders: &Folders, files: &[(i32, String)]) -> HashMap<i32, PathBuf> {
+/// The logs of omp's sessions that each process has open, at least one, the latest first.
+fn held_sessions(folders: &Folders, files: &[(i32, String)]) -> HashMap<i32, Vec<PathBuf>> {
     static HELD: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(&format!(r"^(.*/agent/sessions/[^/]+/[^/]*{0})(?:\.jsonl$|/)|/session-owners/({0})\.lock$", UUID.as_str())).unwrap()
+        Regex::new(&format!(r"^(.*/sessions/[^/]+/[^/]*{0})(?:\.jsonl$|/)|/session-owners/({0})\.lock$", UUID.as_str())).unwrap()
     });
-    let omp = folders.home.join(".omp");
     let own = RefCell::new(None);
     let mut logs: HashMap<i32, Vec<PathBuf>> = HashMap::new();
     for (pid, path) in files {
         let Some(found) = HELD.captures(path) else { continue };
         if let Some(log) = found.get(1) {
-            if Path::new(path).starts_with(&omp) {
-                logs.entry(*pid).or_default().push(format!("{}.jsonl", log.as_str()).into());
-            }
+            logs.entry(*pid).or_default().push(format!("{}.jsonl", log.as_str()).into());
         } else if let Some(id) = found.get(2) {
             // An idle omp may hold only this.
             let end = format!("{}.jsonl", id.as_str());
@@ -1403,9 +1597,14 @@ fn held_sessions(folders: &Folders, files: &[(i32, String)]) -> HashMap<i32, Pat
         }
     }
     let changed = |path: &PathBuf| fs::metadata(path).and_then(|m| m.modified()).ok();
-    let latest = |paths: Vec<PathBuf>| paths.into_iter().filter_map(|p| Some((changed(&p)?, p))).max().map(|(_, path)| path);
-    // Without a first message there is no file yet.
-    logs.into_iter().filter_map(|(pid, paths)| Some((pid, latest(paths)?))).collect()
+    let latest = |paths: Vec<PathBuf>| {
+        // Without a first message there is no file yet.
+        let mut paths: Vec<_> = paths.into_iter().filter_map(|p| Some((changed(&p)?, p))).collect();
+        paths.sort_by(|a, b| b.cmp(a));
+        paths.dedup();
+        paths.into_iter().map(|(_, path)| path).collect::<Vec<_>>()
+    };
+    logs.into_iter().map(|(pid, paths)| (pid, latest(paths))).filter(|(_, paths)| !paths.is_empty()).collect()
 }
 
 /// The same from omp's own notes: for every terminal it writes down the session that was opened there last.
@@ -1434,14 +1633,31 @@ fn noted_sessions(folders: &Folders, terminals: &HashMap<i32, String>, procs: &P
     terminals.iter().filter_map(latest).collect()
 }
 
+/// A database of omp's, only to read.
+fn database(path: &Path) -> rusqlite::Result<rusqlite::Connection> {
+    let how = rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    let db = rusqlite::Connection::open_with_flags(path, how)?;
+    db.busy_timeout(Duration::from_secs(3))?;
+    Ok(db)
+}
+
+/// What the user wrote in a session of omp that has no log yet, and when: that is in its history at once. Commands to omp
+/// itself and to the shell are no message.
+fn first_words(folders: &Folders, log: &Path) -> Option<(String, i64)> {
+    let id = UUID.find_iter(log.file_name()?.to_str()?).last()?;
+    let read = |history: &Path| -> rusqlite::Result<(String, i64)> {
+        let find = "select prompt, created_at from history where session_id = ?1 and substr(prompt, 1, 1) not in ('/', '!', '$') \
+                    order by created_at desc, id desc limit 1";
+        database(history)?.query_row(find, [id.as_str()], |row| Ok((row.get(0)?, row.get(1)?)))
+    };
+    let all = folders.omp().into_iter().map(|folder| folder.join("history.db")).filter(|history| history.is_file());
+    all.filter_map(|history| read(&history).ok()).max_by_key(|(_, at)| *at)
+}
+
 /// (name, process, session) of what omp runs in the background.
 fn services(db: &Path) -> Vec<(String, i32, String)> {
     let read = || -> rusqlite::Result<Vec<(String, i32, String)>> {
-        let db = rusqlite::Connection::open_with_flags(
-            db,
-            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
-        )?;
-        db.busy_timeout(Duration::from_secs(3))?;
+        let db = database(db)?;
         let mut all = db.prepare("select label, pid, owner from units where pid is not null and owner is not null")?;
         let rows = all.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
         Ok(rows.flatten().collect())
@@ -1484,17 +1700,19 @@ fn uncut<'a>(text: &str, commands: impl Iterator<Item = &'a String>) -> (String,
 }
 
 /// The text of a permission request that Paseo names only by its tool, if the log has a single call that may be meant; since
-/// when that runs; and whether the text can be all of it, as for a command. What an edit would write is not shown.
-fn unsaid(tool: &str, session: Option<&Session>) -> (String, Option<String>, bool) {
+/// when that runs; and the whole call, if the text tells what it does, as for a command. What an edit would write is not shown.
+fn unsaid(tool: &str, session: Option<&Session>) -> (String, Option<String>, String) {
     let running = || session.into_iter().flat_map(|s| &s.running);
     if running().any(|(_, (_, name, _))| name == "task") {
-        return (tool.into(), None, false);
+        return (tool.into(), None, String::new());
     }
     let mut calls = running().filter(|(_, (_, name, _))| name == claude_tool(tool));
-    let (Some((call, (began, _, detail))), None) = (calls.next(), calls.next()) else { return (tool.into(), None, false) };
+    let (Some((call, (began, _, detail))), None) = (calls.next(), calls.next()) else {
+        return (tool.into(), None, String::new());
+    };
     match session.and_then(|s| s.commands.get(call)).filter(|command| !command.text.is_empty()) {
-        Some(command) => (command.text.clone(), began.clone(), true),
-        None => (format!("{tool} {detail}"), began.clone(), false),
+        Some(command) => (command.text.clone(), began.clone(), command.input.clone()),
+        None => (format!("{tool} {detail}"), began.clone(), String::new()),
     }
 }
 

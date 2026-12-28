@@ -39,6 +39,8 @@ impl Kind {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Command {
     pub text: String,
+    /// All of the call, as JSON, where that can be sent back with an answer.
+    pub input: String,
     pub at: Option<String>,
 }
 
@@ -52,8 +54,9 @@ pub struct Session {
     pub note: String,
     pub title: String,
     pub cwd: String,
-    /// Codex: another session started this one.
+    /// Codex: another session started this one, and which.
     pub child: bool,
+    pub parent: String,
     pub model: String,
     pub thinking: String,
     /// When something was written last.
@@ -72,6 +75,8 @@ pub struct Session {
     pub approvals: IndexSet<String>,
     /// Codex: calls that do nothing but ask the user for one and then run. Its log does not tell when it was given.
     pub escalated: IndexSet<String>,
+    /// Codex: calls of other tools that the user may have to allow first.
+    pub gated: IndexSet<String>,
     /// (done, all, the one in work) of its to-do list.
     pub plan: Option<(i64, i64, String)>,
     /// File -> when it was changed; tool call -> the files it is about to change.
@@ -81,6 +86,8 @@ pub struct Session {
     pub usd: Option<f64>,
     pub limits: Vec<Provider>,
     pub limits_at: Option<String>,
+    /// omp: it shows a plan and waits for what the user says to it.
+    pub planned: bool,
     /// Why the model's last answer failed.
     pub error: String,
     /// Codex: this log lists what was done as items.

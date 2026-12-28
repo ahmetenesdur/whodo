@@ -102,6 +102,9 @@ fn print(json: bool) -> i32 {
 /// Set where whodo began anew by itself: the user did not open it just now.
 const AGAIN: &str = "WHODO_AGAIN";
 
+/// Set where whodo began anew because the user pressed the key for another language, maybe by mistake.
+const SPOKE: &str = "WHODO_SPOKE";
+
 /// The screen.
 fn show(mut world: impl World, kept: state::State) -> i32 {
     let failed = |why: &str| {
@@ -129,6 +132,9 @@ fn show(mut world: impl World, kept: state::State) -> i32 {
         Err(e) => return failed(&config::reason(&e)),
     };
     let mut screen = Screen::new(kept, std::env::var_os(AGAIN).is_none());
+    if std::env::var_os(SPOKE).is_some() {
+        screen.spoke();
+    }
     let end = app::run(&mut term, &mut screen, &mut world, events);
     drop(term);
     world.leave(screen.last());
@@ -138,8 +144,8 @@ fn show(mut world: impl World, kept: state::State) -> i32 {
             let mut me = Command::new(std::env::current_exe().unwrap_or_else(|_| "whodo".into()));
             me.args(std::env::args_os().skip(1));
             match flow {
-                Flow::Speak(lang) => me.env("WHODO_LANG", lang.code()).env_remove(AGAIN),
-                _ => me.env(AGAIN, "1"),
+                Flow::Speak(lang) => me.env("WHODO_LANG", lang.code()).env(SPOKE, "1").env_remove(AGAIN),
+                _ => me.env(AGAIN, "1").env_remove(SPOKE),
             };
             eprintln!("whodo: {}", me.exec());
             1

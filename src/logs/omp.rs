@@ -1,6 +1,9 @@
 //! Logs of omp.
 
+use std::sync::LazyLock;
+
 use memchr::memmem::find;
+use regex::Regex;
 use serde_json::Value;
 
 use super::session::{Command, Session, files_of, keep, plan_of, words_of};
@@ -18,6 +21,34 @@ pub fn opening(s: &mut Session, line: &[u8]) -> Option<String> {
     None
 }
 
+/// A session whose log does not exist yet: omp writes it with the model's first answer. `at`: when the user wrote this.
+pub fn begun(words: &str, at: i64) -> Session {
+    let mut s = Session::new(super::Kind::Omp);
+    s.when = Some(crate::clock::stamp_of(at));
+    s.told(super::plain(words));
+    s.turn(false);
+    s
+}
+
+/// What it asks, from a form in HTML or from questions as earlier versions had them.
+fn question(args: &Value) -> Option<String> {
+    let html = str_of(args, "html");
+    if html.is_empty() {
+        let asked: Vec<&str> = list(&args["questions"]).map(|q| str_of(q, "question")).chain([str_of(args, "question")]).collect();
+        return Some(asked.join(" ").trim().to_owned()).filter(|text| !text.is_empty());
+    }
+    // The words above the first thing to choose or fill in.
+    static FIELD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?is)<(?:label|input|select|textarea|booldeck)\b.*").unwrap());
+    static MARK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?s)<!--.*?-->|<[^>]*>").unwrap());
+    let words = |html: &str| {
+        let codes = [("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&#39;", "'"), ("&nbsp;", " "), ("&amp;", "&")];
+        let plain = MARK.replace_all(html, " ").into_owned();
+        joined(&codes.iter().fold(plain, |plain, (code, sign)| plain.replace(code, sign)))
+    };
+    let above = words(&FIELD.replace(html, ""));
+    Some(if above.is_empty() { words(html) } else { above }).filter(|text| !text.is_empty())
+}
+
 /// A title without the picture omp may put before it, which only special typefaces have.
 fn plain(title: &str) -> &str {
     title.trim_start_matches(|c| matches!(c, ' ' | '\u{e000}'..='\u{f8ff}' | '\u{f0000}'..))
@@ -28,6 +59,7 @@ fn about(s: &mut Session, d: &Value) {
         "title" | "title_change" => keep(&mut s.title, plain(str_of(d, "title"))),
         "session" => s.cwd = str_of(d, "cwd").into(),
         "model_change" => keep(&mut s.model, str_of(d, "model")),
+        "mode_change" => s.planned &= str_of(d, "mode") == "plan",
         "thinking_level_change" => s.thinking = str_of(d, "thinkingLevel").into(),
         _ => {}
     }
@@ -44,7 +76,9 @@ pub fn add(s: &mut Session, d: &Value) {
         "tool_execution_start" => {
             let args = &data["args"];
             let detail = ["i", "title", "command", "path"].iter().map(|key| &args[*key]).find(|v| is_some(v)).map(text).unwrap_or_default();
-            let step = Session::step_of(stamp(d, "timestamp").map(str::to_owned), str_of(data, "toolName"), &detail);
+            let tool = str_of(data, "toolName");
+            let detail = if tool == "ask" { question(args).unwrap_or_default() } else { detail };
+            let step = Session::step_of(stamp(d, "timestamp").map(str::to_owned), tool, &detail);
             s.step(step.clone());
             s.running.insert(call, step);
         }
@@ -72,20 +106,26 @@ pub fn add(s: &mut Session, d: &Value) {
             s.running.shift_remove(&call);
             s.commands.shift_remove(&call);
             s.approvals.shift_remove(&call);
+            s.planned = words_of(&msg["content"]).starts_with("Plan ready for review");
             s.turn(false);
         }
         "user" => {
             s.told(words_of(&msg["content"]));
             s.turn(false);
             s.error.clear();
+            s.planned = false;
         }
         "assistant" => {
             s.running.clear();
             s.approvals.clear();
             let calls = || list(&msg["content"]).filter(|c| c["type"] == "toolCall" && c["arguments"].is_object());
+            // What it asks is only here, not where the call begins.
+            let whole = |c: &Value| {
+                if c["name"] == "ask" { question(&c["arguments"]).unwrap_or_default() } else { text(&c["arguments"]["command"]) }
+            };
             s.commands = calls()
-                .filter(|c| is_some(&c["arguments"]["command"]))
-                .map(|c| (text(&c["id"]), Command { text: text(&c["arguments"]["command"]), at: s.when.clone() }))
+                .map(|c| (text(&c["id"]), Command { text: whole(c), input: String::new(), at: s.when.clone() }))
+                .filter(|(_, command)| !command.text.is_empty())
                 .collect();
             s.touching = calls()
                 .filter(|c| matches!(str_of(c, "name"), "edit" | "write" | "ast_edit"))
@@ -93,6 +133,7 @@ pub fn add(s: &mut Session, d: &Value) {
                 .collect();
             let why = str_of(msg, "stopReason");
             s.turn(matches!(why, "stop" | "aborted"));
+            s.planned &= why == "aborted"; // it stops itself to show the plan
             s.error.clear();
             if why == "error" {
                 let said = text(&msg["errorMessage"]);

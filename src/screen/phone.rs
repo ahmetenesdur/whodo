@@ -308,7 +308,7 @@ impl Screen {
         let since = if since.is_empty() { ago(a.quiet) } else { since.to_owned() };
         let title = if certain { tx("▲ NEEDS YOU") } else { tx("? MAY NEED YOU") };
         let count = if needs.len() > 1 { needs.len().to_string() } else { String::new() };
-        let kind = program(&a.tool);
+        let kind = crate::words::program_of(a);
         let from = a.project.clone() + &a.at_machine() + &if kind.is_empty() { kind } else { format!(" · {kind}") };
         let mut lines: Vec<Line> = vec![];
         if tall {

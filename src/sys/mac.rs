@@ -186,8 +186,16 @@ pub fn terminal(pid: i32) -> Option<String> {
         if libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, (&raw mut info).cast(), size) != size || info.e_tdev == u32::MAX {
             return None;
         }
-        let name = libc::devname(info.e_tdev as libc::dev_t, libc::S_IFCHR);
-        (!name.is_null()).then(|| CStr::from_ptr(name).to_string_lossy().into_owned()).filter(|name| name.starts_with("tty"))
+        let device = info.e_tdev as libc::dev_t;
+        let name = libc::devname(device, libc::S_IFCHR);
+        let name = (!name.is_null()).then(|| CStr::from_ptr(name).to_string_lossy().into_owned()).filter(|name| name.starts_with("tty"));
+        // macOS keeps a list of these names, and the first terminal after a restart is in it as `stdin`.
+        name.or_else(|| {
+            use std::os::unix::fs::MetadataExt;
+            let name = format!("ttys{:03}", libc::minor(device));
+            let about = std::fs::metadata(format!("/dev/{name}")).ok()?;
+            (about.rdev() as libc::dev_t == device).then_some(name)
+        })
     }
 }
 

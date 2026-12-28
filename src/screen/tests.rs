@@ -94,6 +94,7 @@ impl Desk {
             text: text.to_string(),
             complete: !text.contains("elided"),
             checking: false,
+            input: String::new(),
         };
         self.agents[1].requests = texts.iter().enumerate().map(request).collect();
         self.look();
@@ -381,7 +382,8 @@ fn a_machine_that_comes_back_brings_no_old_news() {
     // While it was away the request was answered there, and the agent asked for something else.
     let ask = |id: &str| {
         let mut a = far[0].clone();
-        a.requests = vec![Request { id: id.into(), tool: "bash".into(), text: "ls".into(), complete: true, checking: false }];
+        a.requests =
+            vec![Request { id: id.into(), tool: "bash".into(), text: "ls".into(), complete: true, checking: false, input: String::new() }];
         [a]
     };
     assert_eq!((told(&ask("one"), false), told(&[], true), told(&ask("one"), false)), (0, 0, 0));
@@ -1379,7 +1381,7 @@ fn an_unanswered_look_at_the_requests_ends_no_question() {
     let asks = |d: &mut Desk, id: &str| {
         (d.agents[1].group, d.agents[1].doing) = (Group::Needs, "Needs your permission".into());
         let (tool, text) = ("bash".into(), "git push".into());
-        d.agents[1].requests = vec![Request { id: id.into(), tool, text, complete: true, checking: false }];
+        d.agents[1].requests = vec![Request { id: id.into(), tool, text, complete: true, checking: false, input: String::new() }];
         d.look();
         std::mem::take(&mut d.screen.tasks).iter().filter(|task| matches!(task, Task::Notify(_))).count()
     };
@@ -1394,6 +1396,22 @@ fn an_unanswered_look_at_the_requests_ends_no_question() {
     assert!(d.screen.ask.is_some());
     assert_eq!(asks(&mut d, "one"), 0); // it is the same one
     assert!(asks(&mut d, "two") > 0); // answered elsewhere, and it asks again
+}
+
+#[test]
+fn what_is_allowed_is_what_was_shown() {
+    let mut d = Desk::new();
+    for (key, last) in [("y", r#" --input={"command":"git push"}"#), ("n", "")] {
+        d.asks(&["git push"]);
+        d.agents[1].requests[0].input = r#"{"command":"git push"}"#.into();
+        d.look();
+        d.screen.answered.clear();
+        d.letters("a");
+        d.later();
+        d.letters(key);
+        let verb = if key == "y" { "allow" } else { "deny" };
+        assert_eq!(d.sent(), [format!("paseo permit {verb} full-b req-1{last}")]);
+    }
 }
 
 #[test]

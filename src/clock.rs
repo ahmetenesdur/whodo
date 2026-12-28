@@ -1,7 +1,7 @@
 //! Time: now, civil dates and the times that logs carry.
 
 use std::sync::{LazyLock, OnceLock};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use regex::Regex;
 
@@ -10,10 +10,19 @@ pub fn now() -> f64 {
     SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or(Duration::ZERO).as_secs_f64()
 }
 
-/// Seconds since this program started. They never jump, whatever happens to the computer's clock.
+/// Seconds since this program started, whatever happens to the computer's clock. `Instant` stands still while the computer
+/// sleeps, and what was known before a night would pass for fresh.
 pub fn mono() -> f64 {
-    static START: OnceLock<Instant> = OnceLock::new();
-    START.get_or_init(Instant::now).elapsed().as_secs_f64()
+    static START: OnceLock<f64> = OnceLock::new();
+    #[cfg(target_os = "linux")]
+    const CLOCK: libc::clockid_t = libc::CLOCK_BOOTTIME;
+    #[cfg(not(target_os = "linux"))]
+    const CLOCK: libc::clockid_t = libc::CLOCK_MONOTONIC;
+    let mut t = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+    // SAFETY: fills in the struct it gets.
+    unsafe { libc::clock_gettime(CLOCK, &mut t) };
+    let now = t.tv_sec as f64 + t.tv_nsec as f64 / 1e9;
+    now - START.get_or_init(|| now)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

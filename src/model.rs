@@ -1,5 +1,6 @@
 //! What one look at a computer finds. `--json` prints it, and machines send it to each other.
 
+use crate::lang::tx;
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
@@ -30,6 +31,9 @@ pub struct Request {
     /// It is about to be, if nothing speaks against it for a few seconds.
     #[serde(default)]
     pub checking: bool,
+    /// What Paseo is told to run when it is allowed, as JSON, so that nothing else can run than what `text` shows.
+    #[serde(default)]
+    pub input: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -188,6 +192,13 @@ pub struct MachineLook {
     pub name: String,
     pub problem: String,
     pub look: Option<Arc<Snapshot>>,
+}
+
+impl MachineLook {
+    /// Whether it answers, and there is nothing: no agent, and Paseo is closed or not there at all.
+    pub fn is_empty(&self) -> bool {
+        [tx("Paseo is not running"), tx("no Claude Code, Codex, omp or Paseo found")].contains(&self.problem.as_str())
+    }
 }
 
 /// What the screen draws: this computer, or, with `machines`, the agents of all of them.

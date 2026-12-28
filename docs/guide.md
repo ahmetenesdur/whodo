@@ -25,10 +25,15 @@ the [Program Status Protocol](https://www.superlogical.com/rex/docs/build/progra
 - **Codex in the ChatGPT app** has a server of its own that nobody else can ask, so whodo reads the logs of the chats that are open there.
   With several chats in one folder it may not be able to tell whose command runs; then it says so. Apps and editors that start Codex the
   same way should show up too, but only the ChatGPT app has been tried.
-- **Allowing and denying** need only the `paseo` command, not the plugin. [What can be allowed](../README.md#what-works-with-what)
+- **Claude Code in the Claude app** is told by Claude Code itself, like one in a terminal.
+- **A light also goes on** when an agent stopped because a usage limit is reached, credit is missing or a login failed, and for what a subagent asks.
+  A plan that omp shows you, and a tool that a Codex without a server may have to ask for, appear with a `?`: their logs do not tell for sure.
+- **Allowing and denying** need only the `paseo` command, not the plugin. When you allow a command of Claude Code, whodo tells Paseo to run exactly
+  what you saw: a hook may have changed it on the way, and that change is then left out. [What can be allowed](../README.md#what-works-with-what)
 - **Questions** with several options are answered in the Paseo app or in the terminal.
 - **Costs** are known for omp, and for other agents if Paseo or their log tells them; the total of the day counts omp only. They are
   estimates at API prices; subscriptions are billed differently.
+- **omp** keeps its sessions in `~/.omp`, or where `omp config init-xdg` or `PI_CODING_AGENT_DIR` puts them; whodo looks there too.
 - **Usage limits** come from omp, for the accounts you set up in it. Without omp, whodo shows what Codex wrote down last.
 
 ![An agent in Paseo asks to run git push origin release/2.4. After y the row of windows is dark: nobody needs you](permission.png)
