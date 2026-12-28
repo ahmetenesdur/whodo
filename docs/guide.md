@@ -61,8 +61,9 @@ whodo cannot find agents inside containers yet.
 
 - **At the top** is the agent that needs you, with what it asks for, and one large button if whodo can go to its terminal or answer it. It says *Allow or deny*
   only for agents in Paseo.
-- **Tap** a group to open it, an agent for its details, or the bar at the bottom. This needs an app that passes taps
-  on; the keys always work, and `,` opens More.
+- **Tap** a group to open it, an agent for its details, or the bar at the bottom. This needs an app that passes taps on.
+- **Without taps,** as in Paseo's app on a phone, `←` and `→` turn the pages, `Tab` goes to the next button and `Enter` presses it. An amber mark stands in
+  front of that button. `↑` and `↓` choose an agent or scroll, `Esc` goes back. In Paseo whodo then leaves out what would open on the computer.
 - **Any window of 32 to 75 columns** and at least 12 lines gets this view, also a narrow pane on your computer.
 - **A long request** has to be scrolled to its end before you can allow it, and the place you tap to read on is never the button that
   allows.
@@ -76,9 +77,9 @@ whodo --json | jq -r '.agents[] | select(.group == "needs") | .name'
 ```
 
 For a plugin or a status bar of your own, `whodo --watch` prints a line of JSON when something changes on your machines: who needs
-you, what the others are doing in a few fixed words, who has finished, and how busy each computer is. While somebody needs you it prints one every
+you, what the others are doing in a few fixed words, who has finished and which of them since you last looked at whodo (`fresh`), and how busy each computer is. While somebody needs you it prints one every
 few seconds, otherwise at least one a minute. The lines have titles, projects, and the names of busy programs, but no commands, questions or
 replies. It ends when whoever started it closes the pipe to its input.
 
 `whodo --init-config` writes a commented example, or only shows it if you have a configuration file already. Use it to name the jobs of your own
-projects. Run `whodo --help` for all other options.
+projects. A whodo that is open notices when the file changes, and begins anew. Run `whodo --help` for all other options.

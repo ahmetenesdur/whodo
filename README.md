@@ -125,8 +125,9 @@ runs it only while you are connected. It cannot find agents inside containers ye
 
 ### And when you are away from your desk?
 
-Connect to your computer with a terminal app, such as Rex or any app for SSH, and run `whodo`. A narrow window has its own view. You can
-tap if the app passes taps on; the keys always work. *Allow or deny* is there only for agents in Paseo.
+Connect to your computer with a terminal app, such as Rex, Paseo or any app for SSH, and run `whodo`. A narrow window has its own view. Tap
+if the app passes taps on; if not, the arrows turn the pages, <kbd>Tab</kbd> goes to the next button and <kbd>Enter</kbd> presses it.
+*Allow or deny* is there only for agents in Paseo.
 [Sizes, long requests and notifications](docs/guide.md#phone)
 
 <p>
@@ -139,9 +140,9 @@ tap if the app passes taps on; the keys always work. *Allow or deny* is there on
 
 ### In Paseo and in Tern
 
-Do you already look at [Paseo](https://paseo.sh) or [Tern](https://stencil.so/tern) all day? whodo has a plugin for each. They only show:
-they cannot allow, stop or message an agent. Both need whodo 1.5.0 or later on that computer. Like every plugin in these apps, they run with
-your permissions.
+Do you already look at [Paseo](https://paseo.sh) or [Tern](https://stencil.so/tern) all day? whodo has a small plugin for each: a light goes on
+when an agent needs you, also one outside that app, and one press opens whodo right there. The plugins cannot allow, stop or message an agent
+themselves. Both need whodo 1.6.0 or later on that computer. Like every plugin in these apps, they run with your permissions.
 
 <p>
 <picture>
@@ -151,11 +152,10 @@ your permissions.
 </picture>
 </p>
 
-**Paseo**, also on your phone. It needs Paseo 0.22.4 or later with plugins turned on.
+**Paseo**: a row in the sidebar, also on your phone, and a notification when you are away. It needs Paseo 0.22.4 or later with plugins turned on.
 
-**Its notifications are on from the start,** only for agents outside Paseo: they come when a request still waits for you after 30 seconds, and
-name the session and where it runs. Everybody who has access to this Paseo may see them. In the plugin's settings you can leave the names out or
-turn them off.
+**The notifications are on from the start,** only for agents outside Paseo: they come when a request still waits for you after 30 seconds, and
+name the session and where it runs. In the plugin's settings you can leave the names out or turn them off.
 
 ```sh
 paseo plugin add git:ahmetenesdur/whodo:plugins/paseo
@@ -170,11 +170,12 @@ tern plugin install github.com/ahmetenesdur/whodo/plugins/tern
 <details>
 <summary>How to use the plugins</summary>
 
-**In Paseo** one screen has all your agents, those in Paseo and those in terminals and on your servers.
-Who has finished is listed under *Finished*; open one or press *Mark as seen* to clear it. An agent in Paseo opens with a tap, if your app is
-connected to the Paseo it runs in. [More about it](plugins/paseo/README.md), [its source](plugins/paseo)
+**In Paseo** press the row *whodo* in the sidebar. whodo opens in a place of its own; a second press, or <kbd>q</kbd>, takes you back. A press on
+a notification opens it too. Without the plugin you can open a terminal in Paseo and type `whodo`.
+[More about it](plugins/paseo/README.md), [its source](plugins/paseo)
 
-**In Tern** press ⇧⌘P (on Linux Ctrl+Shift+F1) after the installation, type `whodo` and choose **Add whodo to the widget bar**.
+**In Tern** press ⇧⌘P (on Linux Ctrl+Shift+F1) after the installation, type `whodo` and choose **Add whodo to the widget bar**. A click on the
+cat opens whodo.
 [More about it](plugins/tern/README.md), [its source](plugins/tern)
 
 </details>
