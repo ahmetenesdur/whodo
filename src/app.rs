@@ -27,7 +27,7 @@ pub enum Event {
     NotOpened(String),
     /// The demo opens nothing.
     OnlyDemo,
-    /// The configuration was changed, and has no mistake in it.
+    /// The configuration was changed.
     Configured,
     /// Asked to end by a signal.
     Signal(i32),
@@ -94,7 +94,6 @@ impl World for Computers {
         self.links = machines.iter().map(|m| (m.name.clone(), m.link.clone())).collect();
         let mut collector = Collector::default();
         self.look_again = collector.look_again.clone();
-        let with = config::changed();
         let (wake, woken) = mpsc::channel();
         (self.wake, self.to) = (Some(wake), Some(to.clone()));
         let latest = Latest::default();
@@ -106,7 +105,7 @@ impl World for Computers {
                 if !show(&latest, &to, found) {
                     return;
                 }
-                if config::changed() != with && config::read().is_ok() {
+                if config::is_changed() {
                     let _ = to.send(Event::Configured);
                 }
                 if well && collector.costed < 2 {
@@ -208,13 +207,18 @@ pub enum End {
 pub fn run(term: &mut Term, screen: &mut Screen, world: &mut impl World, (to, from): Events) -> io::Result<End> {
     listen(to.clone());
     world.start(to);
-    world.carry_out(Task::Looked, screen.last());
     let mut waiting: VecDeque<Event> = VecDeque::new();
     // The configuration is another one; and how many orders are on their way.
     let (mut anew, mut acting) = (false, 0);
     loop {
         if anew && acting == 0 && waiting.is_empty() && screen.is_idle() {
-            return Ok(End::Flow(Flow::Again));
+            if config::read().is_ok() {
+                return Ok(End::Flow(Flow::Again));
+            }
+            anew = false; // with a mistake in it whodo goes on as it is
+        }
+        if let Some(last) = screen.unsaved() {
+            world.carry_out(Task::Looked, last);
         }
         let (h, w) = Term::size();
         let mut canvas = Canvas::new(h, w);
@@ -245,7 +249,7 @@ pub fn run(term: &mut Term, screen: &mut Screen, world: &mut impl World, (to, fr
                 } else if key == Key::Enter && screen.is_typing() {
                     // More right behind it: a line break inside a text that a terminal pastes letter by letter.
                     if let Ok(next) = from.recv_timeout(Duration::from_millis(20)) {
-                        if matches!(next, Event::Input(Input::Key(Key::Char(_) | Key::Enter), _)) {
+                        if matches!(next, Event::Input(Input::Key(Key::Char(_) | Key::Enter | Key::Next), _)) {
                             key = Key::Paste("\n".into());
                         }
                         waiting.push_back(next);

@@ -39,6 +39,7 @@ impl Screen {
         self.phone = w < super::PHONE;
         let key = match key {
             Key::Resize => {
+                self.finger = None;
                 self.show = true; // what is chosen has to stay in sight
                 return Flow::GoOn;
             }
@@ -53,10 +54,17 @@ impl Screen {
             Key::Right | Key::Next | Key::Previous if !self.phone => return Flow::GoOn,
             Key::Next | Key::Previous => key,
             key => match (self.finger.take(), self.beside(&key)) {
-                (Some(finger), _) if key == Key::Enter => match self.hit(finger) {
-                    Some(key) => key,
-                    None => return Flow::GoOn,
-                },
+                (Some((finger, since)), _) if key == Key::Enter => {
+                    // In the same breath as Tab it is a part of a paste, and no answer.
+                    if self.ask.as_ref().is_some_and(|ask| ask.sure) && self.pressed.unwrap_or_else(clock::mono) - since < 0.2 {
+                        self.finger = Some((finger, since));
+                        return Flow::GoOn;
+                    }
+                    match self.hit(finger) {
+                        Some(key) => key,
+                        None => return Flow::GoOn,
+                    }
+                }
                 (_, Some(page)) => self.hit(page).unwrap_or(Key::Opened),
                 _ if key == Key::Right => return Flow::GoOn,
                 _ => key,
@@ -75,7 +83,7 @@ impl Screen {
             self.said_until = 0.0;
         }
         if matches!(key, Key::Next | Key::Previous) {
-            self.point(key == Key::Next);
+            self.point(key == Key::Next, at);
             return Flow::GoOn;
         }
         if self.ask.is_some() {
@@ -101,11 +109,6 @@ impl Screen {
     fn look_up(&mut self) {
         self.away = self.absent();
         self.kept.last = clock::now();
-        // Another window, or a plugin, may want to know it before whodo is closed.
-        if self.kept.last - self.noted > 20.0 {
-            self.noted = self.kept.last;
-            self.tasks.push(Task::Looked);
-        }
     }
 
     /// The page of a phone that an arrow leads to: the three of them stand beside each other.
@@ -123,7 +126,7 @@ impl Screen {
     }
 
     /// Go to the next thing that a finger could press and no arrow reaches, or to the one before; behind the last one to none.
-    fn point(&mut self, on: bool) {
+    fn point(&mut self, on: bool, when: f64) {
         let mut places: Vec<&Hit> = vec![];
         for (.., hit) in &self.zones {
             let reached = match hit {
@@ -137,19 +140,19 @@ impl Screen {
                 places.push(hit);
             }
         }
-        let at = self.finger.as_ref().and_then(|finger| places.iter().position(|hit| *hit == finger));
+        let at = self.finger.as_ref().and_then(|(finger, _)| places.iter().position(|hit| *hit == finger));
         let next = match at {
             None if on => Some(0),
             None => places.len().checked_sub(1),
             Some(at) if on => Some(at + 1),
             Some(at) => at.checked_sub(1),
         };
-        self.finger = next.and_then(|at| places.get(at)).map(|hit| (*hit).clone());
+        self.finger = next.and_then(|at| places.get(at)).map(|hit| ((*hit).clone(), when));
     }
 
     /// Show where Tab went to, as long as it is there.
     pub(super) fn point_out(&mut self, c: &mut Canvas) {
-        let Some(finger) = self.finger.take() else { return };
+        let Some((finger, since)) = self.finger.take() else { return };
         let lines: Vec<(i32, i32)> = self.zones.iter().filter(|(.., hit)| *hit == finger).map(|(y, from, ..)| (*y, *from)).collect();
         // In front of a button that begins where it can be hit.
         let free = lines.iter().all(|(y, from)| c.grid.row(*y).get(*from as usize).is_some_and(|cell| cell.sign[0] == ' '));
@@ -157,7 +160,7 @@ impl Screen {
             c.put_bold(*y, (from - i32::from(!free)).max(0), "▌", Color::Lamp);
         }
         if !lines.is_empty() {
-            self.finger = Some(finger);
+            self.finger = Some((finger, since));
         }
     }
 
@@ -171,7 +174,8 @@ impl Screen {
                 }
                 self.close();
             }
-            (_, Some((step, line))) if open && (!line || self.help || self.summary.is_some()) => {
+            // On a phone the arrows read on in the details, for nothing else might.
+            (_, Some((step, line))) if open && (!line || self.help || self.summary.is_some() || self.phone) => {
                 let page = (h - if self.phone { 4 } else { 3 }).max(1);
                 self.scroll += if step.abs() == 10 { step.clamp(-page, page) } else { step };
                 self.scroll = self.scroll.clamp(0, 1_000_000);
@@ -416,13 +420,18 @@ impl Screen {
         self.rows(view).into_iter().find(|row| Some(row.id()) == self.selected.as_deref()).map(tell)
     }
 
+    /// On a phone that passes on no taps. Whoever holds it is not at the computer, where p would open something.
+    pub(super) fn is_held(&self) -> bool {
+        self.phone && self.keys_only
+    }
+
     /// Begin a message, a stop or a permission.
     fn prepare(&mut self, kind: Kind) {
         let Some(agent) = self.with_selected(|row| row.agent().cloned()).flatten() else {
             return self.say(tx("Select an agent first"), false, 1.5);
         };
         if agent.alone {
-            let text = if super::near(&agent) && Self::has_place(&agent) {
+            let text = if super::near(&agent) && Self::has_place(&agent) && !self.is_held() {
                 tx("Reply in its own terminal. Press p to go there")
             } else {
                 tx("Reply in its own terminal")
@@ -446,7 +455,7 @@ impl Screen {
                 let more = Self::asks_more(&agent);
                 return self.say(
                     match more {
-                        true if super::near(&agent) => tx("It has a question. Press p to answer it in Paseo"),
+                        true if super::near(&agent) && !self.is_held() => tx("It has a question. Press p to answer it in Paseo"),
                         true => tx("It has a question. Answer it in the Paseo app"),
                         false => tx("It is not asking for permission"),
                     },
@@ -514,7 +523,7 @@ impl Screen {
                 Kind::Permit => tx("No decision made. The agent is still waiting"),
                 Kind::Stop => tx("Canceled. The agent was not stopped"),
             };
-            if ask.kind == Kind::Message {
+            if ask.kind == Kind::Message && !ask.text.trim().is_empty() {
                 self.drafts.insert(whose(&ask.agent), ask.text);
             }
             return self.say(text, true, 1.5);

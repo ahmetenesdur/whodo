@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Read;
 use std::os::unix::process::CommandExt;
 use std::process::Command;
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 use serde::Serialize;
 
@@ -381,8 +381,8 @@ impl Last {
     }
 }
 
-/// Run until nobody listens. `with`: when the configuration this runs with was changed last.
-pub fn serve(with: Option<SystemTime>) -> ! {
+/// Run until nobody listens.
+pub fn serve() -> ! {
     find_programs(); // before the first thread
     // Who started this may be gone without a word; the end of its pipe tells. Another input means nothing.
     if sys::is_pipe(0) {
@@ -401,7 +401,7 @@ pub fn serve(with: Option<SystemTime>) -> ! {
         if !sys::is_read(1) {
             std::process::exit(0);
         }
-        if config::changed() != with {
+        if config::is_changed() {
             // Other machines, perhaps: begin again as the same process, so that nobody notices.
             let failed = Command::new(std::env::current_exe().unwrap_or_else(|_| "whodo".into())).arg("--watch").exec();
             eprintln!("whodo: {failed}");

@@ -58,9 +58,22 @@ pub fn rule_for<'a>(rules: &'a [Rule], args: &str) -> Option<&'a Rule> {
     rules.iter().find(|rule| rule.signs.iter().any(|sign| args.contains(sign.as_str())))
 }
 
-/// When the user's file was changed last.
-pub fn changed() -> Option<SystemTime> {
+/// When the user's file was changed last, and when it had been when this program read it.
+fn changed() -> Option<SystemTime> {
     FILE.metadata().and_then(|about| about.modified()).ok()
+}
+static KNOWN: OnceLock<Option<SystemTime>> = OnceLock::new();
+
+/// Whether the file is another one since this program goes by it.
+pub fn is_changed() -> bool {
+    KNOWN.get().is_some_and(|known| *known != changed())
+}
+
+/// Go by the user's file from now on.
+pub fn load(frugal: bool) -> Result<(), String> {
+    KNOWN.get_or_init(changed); // before it is read: a change meanwhile is one
+    set(Rules { frugal, ..read()? });
+    Ok(())
 }
 
 /// The rules in the user's file; a missing one is fine.

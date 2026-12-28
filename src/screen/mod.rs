@@ -31,6 +31,8 @@ const SPLIT: i32 = 140;
 const TALL: i32 = 36;
 /// Seconds without a key after which the user counts as away.
 const AWAY: f64 = 600.0;
+/// Seconds between two times that the user's last look is written down.
+const NOTE: f64 = 20.0;
 /// Seconds between two looks.
 pub const EVERY: f64 = 3.0;
 
@@ -322,8 +324,8 @@ pub struct Screen {
     choice: Option<usize>,
     show: bool,
     phone: bool,
-    /// Where Tab went to: what Enter presses there, as a finger would.
-    finger: Option<Hit>,
+    /// Where Tab went to, and since when: what Enter presses there, as a finger would.
+    finger: Option<(Hit, f64)>,
     /// The terminal is one that passes on no taps, as far as is known.
     keys_only: bool,
     /// The overview that the open details were reached from, and how far it was scrolled.
@@ -376,7 +378,8 @@ pub struct Screen {
 }
 
 impl Screen {
-    pub fn new(kept: State) -> Screen {
+    /// `opened`: by the user, who looks at it now.
+    pub fn new(kept: State, opened: bool) -> Screen {
         let now = clock::now();
         Screen {
             view: None,
@@ -401,7 +404,7 @@ impl Screen {
             scroll: 0,
             query: String::new(),
             typing: false,
-            noted: now,
+            noted: kept.last,
             said: String::new(),
             said_until: 0.0,
             said_well: true,
@@ -423,13 +426,23 @@ impl Screen {
             met: HashSet::new(),
             looks: 0,
             tasks: vec![],
-            kept: State { last: now, ..kept },
+            kept: State { last: if opened { now } else { kept.last }, ..kept },
         }
     }
 
     /// When a key was pressed last, or the user turned to this window.
     pub fn last(&self) -> f64 {
         self.kept.last
+    }
+
+    /// When the user looked last, if it is time to write that down: another window, or a plugin, may want to know it before
+    /// whodo is closed.
+    pub fn unsaved(&mut self) -> Option<f64> {
+        let last = self.kept.last;
+        (last > self.noted && clock::now() - self.noted > NOTE).then(|| {
+            self.noted = last;
+            last
+        })
     }
 
     /// Whether nothing would be lost if whodo began anew.
@@ -502,6 +515,7 @@ impl Screen {
                 if **now != *shown {
                     *shown = (*now).clone();
                     (ask.top, ask.read, ask.at) = (0, false, clock::mono());
+                    self.finger = None; // it stood at the answer to another one
                 }
             }
             None => {
@@ -509,6 +523,7 @@ impl Screen {
                 let agent = view.now.agents.iter().find(|a| whose(a) == whose(&ask.agent));
                 let asks = agent.is_some_and(|a| a.group == Group::Needs);
                 ask.missing = ask.missing.saturating_add(1);
+                self.finger = None;
                 if !agent.is_some_and(|a| a.lost || Self::may_need(a)) && (!asks || ask.missing > 2) {
                     self.ask = None;
                     self.say(tx("It no longer asks for this. Nothing was sent"), true, 6.0);
@@ -632,7 +647,8 @@ impl Screen {
         let now = clock::mono();
         let said = Some(self.said_until - now).filter(|left| *left > 0.0);
         let stale = Some(self.at + 20.0 - now).filter(|left| *left > 0.0);
-        said.into_iter().chain(stale).fold(f64::INFINITY, f64::min).max(0.01)
+        let unsaved = (self.kept.last > self.noted).then(|| self.noted + NOTE - clock::now());
+        said.into_iter().chain(stale).chain(unsaved).fold(f64::INFINITY, f64::min).max(0.01)
     }
 
     /// The title of the terminal's tab, with whodo's cat: whether someone waits for the user.
@@ -801,7 +817,7 @@ impl Screen {
         }
         self.phone = w < PHONE;
         if !self.phone {
-            (self.folder, self.menu) = (None, false);
+            (self.folder, self.menu, self.finger) = (None, false, None);
         } else if self.ask.is_some() {
             return self.phone_ask(c);
         }

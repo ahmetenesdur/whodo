@@ -21,8 +21,7 @@ fn main() {
         }
         ["--watch"] => {
             lang::set(Lang::En);
-            let with = config::changed();
-            configured_for(true, || watch::serve(with))
+            configured_for(true, || watch::serve())
         }
         ["--add-machine", ssh] => configured(|| machine::add(ssh, "")),
         ["--add-machine", ssh, name] => configured(|| machine::add(ssh, name)),
@@ -59,11 +58,8 @@ fn configured(run: impl FnOnce() -> i32) -> i32 {
 }
 
 fn configured_for(frugal: bool, run: impl FnOnce() -> i32) -> i32 {
-    match config::read() {
-        Ok(rules) => {
-            config::set(config::Rules { frugal, ..rules });
-            run()
-        }
+    match config::load(frugal) {
+        Ok(()) => run(),
         Err(why) => {
             eprintln!("whodo: {}\n{why}", tf!("Problem in %s", config::FILE.display().to_string()));
             2
@@ -103,6 +99,9 @@ fn print(json: bool) -> i32 {
     0
 }
 
+/// Set where whodo began anew by itself: the user did not open it just now.
+const AGAIN: &str = "WHODO_AGAIN";
+
 /// The screen.
 fn show(mut world: impl World, kept: state::State) -> i32 {
     let failed = |why: &str| {
@@ -129,7 +128,7 @@ fn show(mut world: impl World, kept: state::State) -> i32 {
         Ok(term) => term,
         Err(e) => return failed(&config::reason(&e)),
     };
-    let mut screen = Screen::new(kept);
+    let mut screen = Screen::new(kept, std::env::var_os(AGAIN).is_none());
     let end = app::run(&mut term, &mut screen, &mut world, events);
     drop(term);
     world.leave(screen.last());
@@ -138,9 +137,10 @@ fn show(mut world: impl World, kept: state::State) -> i32 {
             // Every text was chosen at the start, and so were the machines: the program starts itself again.
             let mut me = Command::new(std::env::current_exe().unwrap_or_else(|_| "whodo".into()));
             me.args(std::env::args_os().skip(1));
-            if let Flow::Speak(lang) = flow {
-                me.env("WHODO_LANG", lang.code());
-            }
+            match flow {
+                Flow::Speak(lang) => me.env("WHODO_LANG", lang.code()).env_remove(AGAIN),
+                _ => me.env(AGAIN, "1"),
+            };
             eprintln!("whodo: {}", me.exec());
             1
         }

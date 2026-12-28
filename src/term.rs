@@ -322,7 +322,9 @@ fn light_background() -> Option<bool> {
         quiet.c_lflag &= !(libc::ICANON | libc::ECHO);
         // Reading waits for a fifth of a second at most. macOS cannot `poll` this file.
         (quiet.c_cc[libc::VMIN], quiet.c_cc[libc::VTIME]) = (0, 2);
-        libc::tcsetattr(fd, libc::TCSANOW, &quiet);
+        if libc::tcsetattr(fd, libc::TCSANOW, &quiet) != 0 {
+            return None; // it would be waited for in vain
+        }
         // Every terminal answers the second question, so its answer ends the wait even if the first is ignored. Over a slow
         // line it takes a while, and one that comes later would be taken for keys.
         if tty.write_all(b"\x1b]11;?\x1b\\\x1b[c").is_ok() {

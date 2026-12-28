@@ -512,8 +512,7 @@ impl Screen {
 
     /// What a tap on an agent's one button does, and its words.
     fn main_action(&self, a: &Agent) -> Option<(Key, String)> {
-        // Who holds a phone that passes on no taps is not at the computer, where p would open something.
-        let (key, text) = self.agent_keys(Some(a)).into_iter().find(|(key, _)| *key == "a" || *key == "p" && !self.keys_only)?;
+        let (key, text) = self.agent_keys(Some(a)).into_iter().find(|(key, _)| *key == "a" || *key == "p" && !self.is_held())?;
         let text = if key == "a" { tx("Allow or deny").to_owned() } else { capital(&text) };
         Some((Key::Char(first_of(key)), text))
     }
@@ -676,7 +675,7 @@ impl Screen {
                     bar.others.push(message);
                 }
             }
-            if bar.main.is_none() && !self.keys_only {
+            if bar.main.is_none() && !self.is_held() {
                 bar.main = Self::visit_key(Some(a)).map(|(_, text)| (Key::Char('p'), capital(&text)));
             }
         }

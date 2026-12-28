@@ -27,7 +27,8 @@ impl Desk {
     /// Two agents at work and an idle one; the second is selected.
     fn new() -> Desk {
         crate::lang::set(Lang::En);
-        let screen = Screen::new(State { idle: true, last: clock::now(), ..State::default() });
+        let mut screen = Screen::new(State { idle: true, last: clock::now(), ..State::default() }, true);
+        screen.keys_only = false; // wherever the tests run
         let agents = vec![agent("a", "working"), agent("b", "working"), agent("c", "idle")];
         let mut desk = Desk { screen, agents, size: FULL };
         desk.look();
@@ -68,6 +69,7 @@ impl Desk {
     /// As if the question had been there for a while.
     fn later(&mut self) {
         self.screen.ask.as_mut().unwrap().at -= 1.0;
+        self.screen.finger = self.screen.finger.take().map(|(hit, since)| (hit, since - 1.0));
     }
 
     /// As if a failure had been in sight for a while.
@@ -735,13 +737,16 @@ fn a_phone_without_taps() {
     let screen = d.draw();
     assert_eq!(screen.lines().filter(|line| line.starts_with(" ▌")).count(), 3, "{screen}"); // in front of it, not inside
     d.keys([Key::Previous]);
-    d.keys([Key::Next, Key::Next, Key::Next, Key::Next, Key::Previous, Key::Enter]); // Allow, Deny, Later, none, Later
+    d.keys([Key::Next, Key::Next, Key::Next, Key::Next, Key::Previous]); // Allow, Deny, Later, none, Later
+    d.later();
+    d.keys([Key::Enter]);
     assert!(d.sent().is_empty() && d.screen.ask.is_none());
-    d.keys([Key::Next, Key::Enter, Key::Next]);
-    d.keys([Key::Enter]); // right behind the question: no answer
+    d.keys([Key::Next, Key::Enter]);
+    d.later();
+    d.keys([Key::Next, Key::Enter]); // as fast as only a paste is: no answer
     assert!(d.sent().is_empty() && d.screen.ask.is_some());
     d.later();
-    d.keys([Key::Next, Key::Enter]);
+    d.keys([Key::Enter]);
     assert_eq!(d.sent(), ["paseo permit allow full-b req-1"]);
     // The pages stand beside each other.
     let mut d = phone((26, 46), "git push");
@@ -765,10 +770,45 @@ fn a_phone_without_taps() {
     d.keys([Key::Down, Key::Enter, Key::Next, Key::Enter]);
     assert!(d.screen.ask.as_ref().is_some_and(|ask| ask.kind == Kind::Message));
     d.letters("hi");
-    d.keys([Key::Next, Key::Enter]);
+    d.keys([Key::Next, Key::Enter, Key::Next]);
     d.later();
-    d.keys([Key::Next, Key::Enter]);
+    d.keys([Key::Enter]);
     assert!(d.sent()[0].ends_with("--prompt=hi full-w0"), "{}", d.draw());
+    // Its details are read with the arrows; the other agents are a page away.
+    d.size = (12, 32);
+    d.draw();
+    let whose = d.screen.selected.clone();
+    d.keys([Key::Down, Key::Down]);
+    assert!(d.screen.detail.is_some() && d.screen.selected == whose && d.screen.scroll == 2, "{}", d.draw());
+}
+
+/// Tab chose the answer to what was on the screen then.
+#[test]
+fn a_chosen_answer_is_for_one_request() {
+    let chosen = || {
+        let mut d = phone((26, 46), "git push");
+        d.keys([Key::Next, Key::Enter, Key::Next]);
+        d.later();
+        assert!(d.screen.finger.is_some());
+        d
+    };
+    let mut d = chosen();
+    d.agents[1].requests[0].text = "rm -rf build".into();
+    d.look();
+    d.later();
+    d.keys([Key::Enter]);
+    assert!(d.sent().is_empty() && d.shows("rm -rf build"));
+    let mut d = chosen();
+    d.size = FULL; // the same question, in a window where Tab chooses nothing
+    d.draw();
+    d.later();
+    d.keys([Key::Enter]);
+    assert!(d.sent().is_empty() && d.screen.ask.is_some());
+    let mut d = chosen();
+    d.keys([Key::Resize]);
+    d.later();
+    d.keys([Key::Enter]);
+    assert!(d.sent().is_empty() && d.screen.ask.is_some());
 }
 
 /// Whoever holds such a phone is not at the computer, where a terminal would come to the front.
@@ -819,10 +859,29 @@ fn whoever_turns_to_the_window_looks() {
     (d.screen.kept.last, d.screen.noted) = (long_ago, long_ago);
     d.screen.say("Done", true, 9.0);
     d.keys([Key::Look]);
-    assert!(matches!(d.screen.tasks[..], [Task::Looked]) && clock::now() - d.screen.last() < 5.0);
+    let last = d.screen.last();
+    assert!(clock::now() - last < 5.0 && d.screen.unsaved() == Some(last));
     assert!(d.screen.absent() == Some(long_ago) && d.shows("Done")); // what happened meanwhile is still told
     d.keys([Key::Look]);
-    assert_eq!(d.screen.tasks.len(), 1); // not again right away
+    assert!(d.screen.unsaved().is_none() && d.screen.next_change() <= NOTE); // not again right away, but without another key
+    d.screen.noted -= 2.0 * NOTE;
+    assert!(d.screen.unsaved().is_some());
+    // whodo that began anew by itself was not looked at.
+    let kept = State { last: long_ago, ..State::default() };
+    let mut screen = Screen::new(kept, false);
+    assert!(screen.last() == long_ago && screen.unsaved().is_none());
+}
+
+#[test]
+fn nothing_written_is_nothing_to_lose() {
+    let mut d = Desk::new();
+    d.letters("m");
+    assert!(!d.screen.is_idle());
+    d.keys([Key::Esc]);
+    assert!(d.screen.is_idle());
+    d.letters("mhi");
+    d.keys([Key::Esc]);
+    assert!(!d.screen.is_idle());
 }
 
 #[test]
