@@ -37,6 +37,7 @@ pub fn add(s: &mut Session, d: &Value) {
     if d["type"] == "turn_context" {
         keep(&mut s.model, str_of(p, "model"));
         s.asks_user = str_of(p, "approvals_reviewer") == "user";
+        s.never_asks = str_of(p, "approval_policy") == "never";
         return;
     }
     match str_of(p, "type") {

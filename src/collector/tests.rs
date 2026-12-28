@@ -21,6 +21,8 @@ struct Facts {
     codex: Vec<Value>,
     files: Vec<(i32, String)>,
     variables: Vec<(i32, &'static str, String)>,
+    /// Where processes work, if not in the shop.
+    folders: Vec<(i32, &'static str)>,
 }
 
 #[derive(Clone, Default)]
@@ -39,8 +41,8 @@ impl World for Fake {
     fn variable(&self, pid: i32, name: &str) -> Option<String> {
         self.0.lock().unwrap().variables.iter().find(|(p, n, _)| (*p, *n) == (pid, name)).map(|(_, _, v)| v.clone())
     }
-    fn folder(&self, _: i32) -> Option<String> {
-        Some("/w/shop".into())
+    fn folder(&self, pid: i32) -> Option<String> {
+        Some(self.0.lock().unwrap().folders.iter().find(|(p, _)| *p == pid).map_or("/w/shop", |(_, folder)| folder).into())
     }
     fn claude(&self, _: Option<PathBuf>) -> direct::Question {
         let said = self.0.lock().unwrap().claude.clone();
@@ -782,7 +784,7 @@ fn codex_in_a_terminal() {
         chat.look().agents.len()
     };
     assert_eq!((in_tern("/x/bin/codex app-server"), in_tern("/x/bin/codex app-server --listen unix://")), (1, 0));
-    assert_eq!(codex("/x/bin/codex app-server", true, &[exec(9)]).look().agents.len(), 0);
+    assert_eq!(codex("/x/bin/codex mcp-server", true, &[exec(9)]).look().agents.len(), 0); // another agent's tool
 
     // Without a server only the log tells, and a call that started nothing may wait for the user.
     let mut own = codex("codex --no-daemon", true, &[exec(9)]);
@@ -819,6 +821,95 @@ fn codex_in_a_terminal() {
     let mut both = asks("user");
     both.facts().procs.push((34, Proc { ppid: 30, ..proc("/bin/zsh -c pnpm dev", 300.0) }));
     assert_eq!(both.agent().group, Group::Needs);
+}
+
+#[test]
+fn codex_in_an_app() {
+    const APP: &str = "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex -c a=b app-server --analytics-default-enabled";
+    let turn = json!({"timestamp": at(20), "type": "turn_context", "payload": {"approvals_reviewer": "user"}});
+    let call = |cmd: &str| {
+        let input = format!(r#"text(await tools.exec_command({{cmd:"{cmd}",sandbox_permissions:"require_escalated"}}))"#);
+        json!({"timestamp": at(9), "type": "response_item", "payload": {"type": "custom_tool_call", "name": "exec", "call_id": "c", "input": input}})
+    };
+    const CHILD: &str = "01a2b3a6-fe7e-727d-8b76-732b8c883832";
+    const THIRD: &str = "01a2b3a6-fe7e-727d-8b76-732b8c883833";
+    let mut home = codex(APP, true, &[turn.clone(), call("git push origin")]);
+    let a = home.agent();
+    assert_eq!((a.group, a.question.as_str(), a.app.as_str(), a.process()), (Group::Needs, "git push origin", "ChatGPT", Some(30)));
+    assert!(a.untitled && a.found && a.pid.is_none());
+    // Where nothing needs a permission, a call without a process is just work.
+    let free = json!({"timestamp": at(20), "type": "turn_context", "payload": {"approvals_reviewer": "user", "approval_policy": "never"}});
+    assert_eq!(codex(APP, true, &[free, call("git push origin")]).agent().group, Group::Working);
+    // The name it has in the app, the latest of them.
+    let named = |id: &str, name: &str| json!({"id": id, "thread_name": name});
+    home.folder.write("codex/session_index.jsonl", &[named(CODEX, "Old"), named(THIRD, "Other"), named(CODEX, "Cart, faster")]);
+    let a = home.agent();
+    assert_eq!((a.name.as_str(), a.untitled), ("Cart, faster", false));
+
+    // Another chat of the same app, at work in another folder, and a subagent, which is no chat.
+    let log = |id: &str, cwd: &str, source: Value| {
+        let path = format!("codex/sessions/2026/12/27/rollout-2026-12-27T11-33-09-{id}.jsonl");
+        let first = json!({"timestamp": at(60), "type": "session_meta", "payload": {"id": id, "cwd": cwd, "source": source}});
+        let asked = json!({"timestamp": at(60), "type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Draw the map"}]}});
+        (30, home.folder.write(&path, &[first, asked, turn.clone(), call("pnpm run tiles")]).to_str().unwrap().to_owned())
+    };
+    let more = [log(OTHER, "/w/atlas", json!("vscode")), log(CHILD, "/w/atlas", json!({"subagent": "review"}))];
+    let same = log(THIRD, "/w/shop", json!("vscode"));
+    home.facts().files.extend(more);
+    let mut groups = |procs: &[(i32, &str, &'static str)]| {
+        let mut facts = home.facts();
+        facts.procs.truncate(1);
+        facts.procs.extend(procs.iter().map(|(pid, args, _)| (*pid, Proc { ppid: 30, ..proc(args, 8.0) })));
+        facts.folders = procs.iter().map(|(pid, _, folder)| (*pid, *folder)).collect();
+        drop(facts);
+        home.collector.allowed.clear();
+        let mut agents = home.look().agents;
+        agents.sort_by(|a, b| a.project.cmp(&b.project));
+        assert!(agents.iter().all(|a| !a.found && a.app == "ChatGPT"));
+        agents.iter().map(|a| (a.project.clone(), a.group)).collect::<Vec<_>>()
+    };
+    let both = |atlas, shop| vec![("Atlas".to_owned(), atlas), ("Shop".to_owned(), shop)];
+    assert_eq!(groups(&[]), both(Group::Needs, Group::Needs));
+    // Whose command runs: its folder tells.
+    assert_eq!(groups(&[(31, "node tiles.js", "/w/atlas/web")]), both(Group::Working, Group::Needs));
+
+    // Two in one folder: only the words of the command tell, and without them nobody is sure.
+    home.facts().files.truncate(1);
+    home.facts().files.push(same);
+    let mut doing = |args: &str| {
+        let mut facts = home.facts();
+        facts.procs.truncate(1);
+        facts.procs.push((31, Proc { ppid: 30, ..proc(args, 8.0) }));
+        facts.folders.clear();
+        drop(facts);
+        home.collector.allowed.clear();
+        let agents = home.look().agents;
+        ["Cart, faster", "Other"].map(|name| agents.iter().find(|a| a.name == name).unwrap().group)
+    };
+    assert_eq!(doing("/bin/zsh -lc 'pnpm run tiles'"), [Group::Waiting, Group::Working]);
+    assert_eq!(doing("node tiles.js"), [Group::Waiting, Group::Waiting]);
+}
+
+#[test]
+fn the_app_around_a_server() {
+    for (args, found) in [
+        ("/Applications/Some Chat.app/Contents/Resources/codex app-server", Some(Kind::Codex)),
+        ("/Applications/ChatGPT.app/Contents/MacOS/codex app-server", Some(Kind::Codex)),
+        ("/bin/zsh -c /Applications/ChatGPT.app/Contents/MacOS/codex", None),
+        ("/Applications/Some Chat.app/Contents/MacOS/Some Chat /w/codex", None),
+    ] {
+        assert_eq!(program(args), found, "{args}");
+    }
+    let name = |all: &[(i32, i32, &str)]| {
+        let procs: Procs = all.iter().map(|(pid, ppid, args)| (*pid, Proc { ppid: *ppid, ..proc(args, 1.0) })).collect();
+        app_around(all[0].0, &procs)
+    };
+    let code = "/Applications/Visual Studio Code.app/Contents/Frameworks/Code Helper (Plugin).app/Contents/MacOS/Code Helper (Plugin) --type=utility";
+    assert_eq!(name(&[(5, 4, "/Users/me/.vscode/extensions/openai/bin/codex app-server"), (4, 1, code)]), "Visual Studio Code");
+    assert_eq!(name(&[(5, 4, "/x/codex app-server"), (4, 3, "/usr/share/zed/zed --foo /a/b.app/c"), (3, 1, "/sbin/init")]), "zed");
+    crate::lang::set(crate::lang::Lang::En);
+    assert_eq!(name(&[(5, 1, "/x/codex app-server")]), "another program");
+    assert_eq!(name(&[(5, 4, "/x/codex app-server"), (4, 1, "/x/$(odd)")]), "another program");
 }
 
 #[test]

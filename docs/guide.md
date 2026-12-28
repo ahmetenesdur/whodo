@@ -22,6 +22,9 @@ the [Program Status Protocol](https://www.superlogical.com/rex/docs/build/progra
 - **Claude Code and Codex** tell whodo themselves what they are doing. Codex does so through its app server. If it runs without one,
   whodo reads its log. When the log does not tell whether Codex waits for you, it appears under *Waiting* with a `?` and its light
   stays off. Several sessions of Codex can share one app server; then whodo cannot tell which of them causes its load.
+- **Codex in the ChatGPT app** has a server of its own that nobody else can ask, so whodo reads the logs of the chats that are open there.
+  With several chats in one folder it may not be able to tell whose command runs; then it says so. Apps and editors that start Codex the
+  same way should show up too, but only the ChatGPT app has been tried.
 - **Allowing and denying** need only the `paseo` command, not the plugin. [What can be allowed](../README.md#what-works-with-what)
 - **Questions** with several options are answered in the Paseo app or in the terminal.
 - **Costs** are known for omp, and for other agents if Paseo or their log tells them; the total of the day counts omp only. They are

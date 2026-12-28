@@ -101,6 +101,7 @@ fn agent(number: i32, name: &str, project: &str, group: Group, doing: impl Into<
         plan: None,
         priced: true,
         near: vec![],
+        app: String::new(),
         jobs: vec![],
         task: String::new(),
         asked: String::new(),

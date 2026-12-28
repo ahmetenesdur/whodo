@@ -43,9 +43,12 @@ pub struct Agent {
     #[serde(default)]
     pub tool: String,
     pub pid: Option<i32>,
-    /// Without `pid`: the processes on this computer that may be it.
+    /// Without `pid`: the processes on this computer that may be it, or the one of its app.
     #[serde(skip)]
     pub near: Vec<i32>,
+    /// The app it is a chat in, if it is in no terminal.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub app: String,
     pub name: String,
     /// Its name is, or may be, only the beginning of what the user wrote.
     #[serde(default)]
@@ -214,6 +217,11 @@ impl Agent {
     /// the user wrote first.
     pub fn title(&self) -> &str {
         if self.untitled { &self.project } else { &self.name }
+    }
+
+    /// The process on this computer that leads to where it is answered.
+    pub fn process(&self) -> Option<i32> {
+        self.pid.or_else(|| self.near.first().copied().filter(|_| !self.app.is_empty()))
     }
 }
 

@@ -59,7 +59,14 @@ impl Colors {
             Colors::Few => {
                 return [";34", ";34;44", ";33", ";30;43", ";33;44", ";36", ";30;46"][color as usize - Color::Window as usize].into();
             }
-            Colors::None => return if matches!(color, Color::Cat | Color::Eyes | Color::Button) { ";7" } else { "" }.into(),
+            Colors::None => {
+                return match color {
+                    Color::Cat | Color::Button => ";7",
+                    Color::Window | Color::Edge => ";2",
+                    _ => "",
+                }
+                .into();
+            }
         };
         let window = if light { ("2;52;80;143", "5;60") } else { ("2;27;40;82", "5;236") };
         let edge = if light { ("2;120;144;200", "5;103") } else { ("2;52;80;143", "5;60") };
@@ -327,7 +334,9 @@ fn changes(old: Option<&Grid>, new: &Grid, colors: Colors) -> String {
                 out += &colors.codes(cell.style);
                 style = Some(cell.style);
             }
-            out.extend(cell.sign.into_iter().filter(|c| *c != '\0'));
+            // Without colors a full block is as bright as a light; a dark window must not look like one.
+            let dark = colors == Colors::None && cell.style.color == Color::Window;
+            out.extend(cell.sign.into_iter().filter(|c| *c != '\0').map(|c| if dark && c == '█' { '░' } else { c }));
             // After signs on whose width terminals may disagree the cursor is put anew; whodo's own lines and graphs are fine.
             let own = cell.style.color != Color::Plain && matches!(cell.sign[0], '\u{2500}'..='\u{28ff}');
             at = (cell.sign[1] == '\0' && (cell.sign[0].is_ascii() || own)).then_some(end);
@@ -538,6 +547,17 @@ mod tests {
             old = Some(grid);
         }
         assert_eq!(changes(Some(&grids[0]), &grids[0], Colors::None), "");
+    }
+
+    #[test]
+    fn without_colors_a_dark_window_is_no_light() {
+        let mut c = Canvas::new(1, 4);
+        c.put(0, 0, "█", Color::Window);
+        c.put(0, 1, "▄", Color::Eyes);
+        c.put(0, 2, " ", Color::Cat);
+        let drawn = changes(None, &c.grid, Colors::None);
+        assert!(drawn.ends_with("\x1b[0;2m░\x1b[0m▄\x1b[0;7m "), "{drawn:?}");
+        assert!(changes(None, &c.grid, Colors::Few).contains('█'));
     }
 
     #[test]

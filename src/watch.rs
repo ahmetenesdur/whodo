@@ -155,6 +155,9 @@ fn place(a: &Agent, variable: &impl Fn(i32, &str) -> Option<String>) -> String {
     if !a.alone {
         return "Paseo".into();
     }
+    if !a.app.is_empty() {
+        return a.app.clone();
+    }
     let pids = a.pid.as_ref().map_or(&a.near[..], std::slice::from_ref);
     let mut places = pids.iter().filter(|_| machine(a).is_empty()).map(|pid| terminal(&|name| variable(*pid, name)));
     // Whichever it is of several, where all of them are is where it is.

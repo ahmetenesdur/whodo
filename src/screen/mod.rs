@@ -964,13 +964,13 @@ impl Screen {
 
     /// Whether there is something that `p` can bring to the front.
     fn has_place(a: &Agent) -> bool {
-        !a.alone || a.pid.is_some() && a.machine.as_deref().is_none_or(|name| name == tx("here"))
+        !a.alone || a.process().is_some() && a.machine.as_deref().is_none_or(|name| name == tx("here"))
     }
 
     /// The hint for p, unless `agent_keys` has it already.
     fn visit_key(a: Option<&Agent>) -> Option<(&'static str, String)> {
         let a = a.filter(|a| !Self::asks_more(a) && Self::has_place(a))?;
-        near(a).then(|| ("p", if a.alone { tx("go to its terminal") } else { tx("open in Paseo") }.into()))
+        near(a).then(|| ("p", if a.alone { go_there(a) } else { tx("open in Paseo").into() }))
     }
 
     /// Hints for what can be done with an agent right now.
@@ -980,10 +980,10 @@ impl Screen {
         let more = Self::asks_more(a);
         let mut keys = vec![];
         if a.alone {
-            // Nobody but its own terminal can talk to it.
+            // Nobody but its own terminal or app can talk to it.
             if more && near(a) && Self::has_place(a) {
                 let failed = a.question.is_empty() && a.doing == tx("Failed and stopped");
-                keys.push(("p", if failed { tx("go to its terminal") } else { tx("answer in its terminal") }.into()));
+                keys.push(("p", if failed { go_there(a) } else { answer_there(a, tx("answer in its terminal")) }));
             }
             return keys;
         }
@@ -1056,6 +1056,16 @@ fn near(a: &Agent) -> bool {
         (!set("SSH_CONNECTION") && !set("SSH_TTY"), set("TMUX") || set("REX_BLOCK"))
     });
     PLACE.0 || a.alone && PLACE.1
+}
+
+/// Where one without Paseo is.
+fn go_there(a: &Agent) -> String {
+    if a.app.is_empty() { tx("go to its terminal").into() } else { tf!("go to %s", &a.app) }
+}
+
+/// The same for one that waits; `terminal`: the words for one in a terminal.
+fn answer_there(a: &Agent, terminal: &str) -> String {
+    if a.app.is_empty() { terminal.into() } else { tf!("answer in %s", &a.app) }
 }
 
 fn too_small(h: i32, w: i32) -> bool {

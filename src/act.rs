@@ -160,7 +160,14 @@ fn find(pid: i32) -> Option<(bool, String)> {
             rows.insert(pid, (parent, tty.into(), command));
         }
     }
-    let tty = rows.get(&pid)?.1.clone();
+    let (_, tty, command) = rows.get(&pid)?.clone();
+    // Part of an app itself: whatever terminal that was started from, its variables do not tell where this is.
+    if MAC
+        && tty.contains('?')
+        && let Some((path, app)) = app_of(&command)
+    {
+        return Some((run_for(10, Command::new("open").arg(path)).is_ok_and(|done| done.well), app.into()));
+    }
     let mut place = if tty.contains('?') { tx("another program").into() } else { tf!("terminal %s", &tty) };
     let (mut inside, mut there) = (vec![pid], false);
     if which("tmux").is_some() {

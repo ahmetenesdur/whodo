@@ -1258,6 +1258,17 @@ fn p_is_offered_only_where_it_leads_somewhere() {
     d.agents[1].pid = None;
     d.look();
     assert!(!d.shows("p answer"));
+    // A chat in an app is answered there.
+    (d.agents[1].app, d.agents[1].near) = ("ChatGPT".into(), vec![7]);
+    d.look();
+    assert!(d.shows("p answer in ChatGPT"));
+    d.screen.tasks.clear();
+    d.letters("p");
+    assert!(matches!(d.screen.tasks[..], [Task::GoTo(7)]));
+    d.letters("m");
+    assert!(d.shows("Reply in ChatGPT. Press p to go there"));
+    d.agents[1].app.clear();
+    d.look();
     d.letters("p");
     assert!(d.shows("Its terminal is not known"));
     (d.agents[1].pid, d.agents[1].machine) = (Some(5), Some("studio".into()));

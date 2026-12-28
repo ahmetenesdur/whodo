@@ -20,8 +20,8 @@
 See what each agent is doing, what has finished, what keeps your computer busy, and which one needs you.
 
 whodo finds [Claude Code](https://code.claude.com), [Codex](https://github.com/openai/codex) and [omp](https://omp.sh) in the terminals you
-already use, and your agents in the [Paseo](https://paseo.sh) app. For macOS and Linux, also on your servers. No hooks, no special launcher,
-no telemetry. Free and open source.
+already use, Codex in the ChatGPT app, and your agents in the [Paseo](https://paseo.sh) app. For macOS and Linux, also on your servers. No
+hooks, no special launcher, no telemetry. Free and open source.
 
 ```sh
 brew install ahmetenesdur/tap/whodo
@@ -195,6 +195,7 @@ https://github.com/user-attachments/assets/a3940753-d0c1-42a0-a3fe-77980f2d0dce
 | | See&nbsp;it | Answer it |
 |---|:---:|---|
 | Claude Code, Codex or omp in a terminal | ✓ | in that terminal; <kbd>p</kbd> tries to go there, on this computer |
+| Codex in the ChatGPT app | ✓ | in that app; <kbd>p</kbd> brings it to the front |
 | Your agents in Paseo | ✓ | in whodo: message, stop, deny; allow shell commands of Claude Code and omp |
 
 <details>
@@ -324,7 +325,7 @@ that already run; only agents in Paseo you can also message, stop, or answer fro
 <details>
 <summary>Does it work with Gemini, OpenCode or Cursor?</summary>
 
-Only if they run in Paseo. Codex inside the ChatGPT app is not shown yet. There is no version for Windows.
+Only if they run in Paseo. There is no version for Windows.
 
 </details>
 

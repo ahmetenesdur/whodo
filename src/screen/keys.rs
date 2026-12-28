@@ -439,10 +439,12 @@ impl Screen {
             return self.say(tx("Select an agent first"), false, 1.5);
         };
         if agent.alone {
-            let text = if super::near(&agent) && Self::has_place(&agent) && !self.is_held() {
-                tx("Reply in its own terminal. Press p to go there")
-            } else {
-                tx("Reply in its own terminal")
+            let there = super::near(&agent) && Self::has_place(&agent) && !self.is_held();
+            let text = match (agent.app.as_str(), there) {
+                ("", true) => tx("Reply in its own terminal. Press p to go there").into(),
+                ("", false) => tx("Reply in its own terminal").into(),
+                (app, true) => tf!("Reply in %s. Press p to go there", app),
+                (app, false) => tf!("Reply in %s", app),
             };
             return self.say(text, true, 4.0);
         }
@@ -495,13 +497,16 @@ impl Screen {
         });
     }
 
-    /// Open the selected agent in the Paseo app, or bring its terminal to the front.
+    /// Open the selected agent in the Paseo app, or bring its terminal or app to the front.
     fn visit(&mut self) {
         let Some(a) = self.with_selected(|row| row.agent().cloned()).flatten() else {
             return self.say(tx("Select an agent first"), false, 1.5);
         };
         if a.alone {
-            match (&a.machine, a.pid) {
+            match (&a.machine, a.process()) {
+                (Some(machine), _) if machine != tx("here") && !a.app.is_empty() => {
+                    self.say(tf!("It runs in %s", &format!("{}, {machine}", a.app)), false, 4.0)
+                }
                 (Some(machine), _) if machine != tx("here") => self.say(tf!("It runs in a terminal on %s", machine), false, 4.0),
                 (_, Some(pid)) => self.tasks.push(Task::GoTo(pid)),
                 _ => self.say(tf!("Its terminal is not known. The agent works in: %s", &a.project), false, 5.0),

@@ -109,11 +109,23 @@ struct Alone {
     server: Option<i32>,
     /// Whether these are all processes that work for it.
     all: bool,
-    /// Without `pid`: the processes that may be it.
+    /// Without `pid`: the processes that may be it, or the one of its app.
     near: Vec<i32>,
+    /// The app it is a chat in, if it is in no terminal.
+    app: String,
+    /// The process that works for this chat and for others, and the folders of those that are at work.
+    among: Option<(i32, Vec<String>)>,
     log: Option<PathBuf>,
     /// What its program says; omp leaves it to the log.
     state: Option<State>,
+}
+
+impl Alone {
+    /// A session that has its process to itself, and only its log to tell about it.
+    fn with(kind: Kind, pid: i32, log: PathBuf) -> Alone {
+        let (pid, log) = (Some(pid), Some(log));
+        Alone { kind, pid, server: None, all: true, near: vec![], app: String::new(), among: None, log, state: None }
+    }
 }
 
 /// What a process of Claude Code or Codex was started with.
@@ -201,6 +213,8 @@ pub struct Collector {
     guessed: HashMap<String, (String, f64)>,
     /// Session of Codex -> its latest call that was seen to run.
     allowed: HashMap<String, String>,
+    /// List of the names of Codex's sessions -> its size and when it was changed, session -> name.
+    names: HashMap<PathBuf, ((u64, Option<SystemTime>), HashMap<String, String>)>,
     /// Log of a subagent -> its size and when it was changed last, whether its turn is open, and when it was needed last.
     children: HashMap<PathBuf, (u64, SystemTime, bool, f64)>,
     questions: HashMap<String, Vec<Request>>,
@@ -249,6 +263,7 @@ impl Collector {
             owners_at: None,
             guessed: HashMap::new(),
             allowed: HashMap::new(),
+            names: HashMap::new(),
             children: HashMap::new(),
             questions: HashMap::new(),
             questions_at: None,
@@ -496,8 +511,7 @@ impl Collector {
             let Some(log) = self.session_at(Kind::Omp, path.clone()) else { continue };
             let s = &log.1;
             if !s.task.is_empty() {
-                let about = Alone { kind: Kind::Omp, pid: Some(pid), server: None, all: true, near: vec![], log: Some(path), state: None };
-                rows.push(self.row_alone(id, s, "", "", about));
+                rows.push(self.row_alone(id, s, "", "", Alone::with(Kind::Omp, pid, path)));
             }
             self.keep(log);
         }
@@ -579,9 +593,8 @@ impl Collector {
             let log = path.contains("/rollout-") && path.ends_with(".jsonl");
             let Some(id) = UUID.find(&path).filter(|_| log || path.contains("/thread-writer-locks/")) else { continue };
             holder.insert(id.as_str().into(), pid);
-            let args = &procs[&pid].args;
-            // A chat in Tern has a server to itself; one that listens is for all.
-            if log && (!is_server(args) || self.started[&pid].tern && !args.contains("--listen")) {
+            // One that listens can be asked; one that serves a single app cannot, and keeps the logs of its open chats open.
+            if log && (!is_server(&procs[&pid].args) || serves_an_app(&procs[&pid].args)) {
                 alone.entry(pid).or_default().push(path.into());
             }
         }
@@ -627,34 +640,68 @@ impl Collector {
             let s = log.as_ref().map_or(&none, |(_, s)| s);
             let wants = matches!(session.state, State::Permission | State::Question | State::Blocked | State::Failed);
             if wants || !s.task.is_empty() || !session.name.is_empty() {
-                let about = Alone { kind: session.kind, pid, server, all, near, log: session.log, state: Some(session.state) };
+                let (app, among, state) = (String::new(), None, Some(session.state));
+                let about = Alone { kind: session.kind, pid, server, all, near, app, among, log: session.log, state };
                 rows.push(self.row_alone(session.id, s, &session.name, &session.cwd, about));
             }
             log.into_iter().for_each(|log| self.keep(log));
         }
         for (pid, mut paths) in alone {
             paths.sort();
-            // The latest that is not a subagent's.
+            // A chat in Tern has a server to itself, like a window in a terminal.
+            let of_app = is_server(&procs[&pid].args) && !self.started[&pid].tern;
+            let mut chats: Vec<(String, Log)> = vec![];
             for path in paths.into_iter().rev() {
                 let Some(id) = path.file_name().and_then(|name| UUID.find_iter(name.to_str()?).last()).map(|id| id.as_str().to_owned())
                 else {
                     continue;
                 };
                 let known = sessions.contains(&id) || rows.iter().any(|row| row.id == id);
-                let Some(log) = self.session_at(Kind::Codex, path.clone()).filter(|_| !known) else { break };
-                let (child, begun) = (log.1.child, !log.1.task.is_empty());
-                if !child && begun {
-                    let about =
-                        Alone { kind: Kind::Codex, pid: Some(pid), server: None, all: true, near: vec![], log: Some(path), state: None };
-                    rows.push(self.row_alone(id, &log.1, "", "", about));
+                let log = if known { None } else { self.session_at(Kind::Codex, path) };
+                match log {
+                    Some(log) if log.1.child => self.keep(log), // a subagent's
+                    Some(log) => chats.push((id, log)),
+                    None if of_app => continue,
+                    None => break,
+                }
+                if !of_app && !chats.is_empty() {
+                    break; // the latest is the one that is shown there
+                }
+            }
+            let app = if of_app { app_around(pid, procs) } else { String::new() };
+            let at_work: Vec<(usize, String)> =
+                chats.iter().enumerate().filter(|(_, (_, log))| !log.1.turn_over).map(|(i, (_, log))| (i, log.1.cwd.clone())).collect();
+            let only = chats.len() == 1;
+            for (i, (id, log)) in chats.into_iter().enumerate() {
+                if !log.1.task.is_empty() {
+                    let path = log.0.path.clone();
+                    let name = self.name_in(&path, &id);
+                    let mut about = Alone::with(Kind::Codex, pid, path);
+                    if of_app {
+                        let others = at_work.iter().filter(|(other, _)| *other != i).map(|(_, cwd)| cwd.clone());
+                        about.among = (!only).then(|| (pid, others.collect()));
+                        about = Alone { pid: None, server: only.then_some(pid), all: only, near: vec![pid], app: app.clone(), ..about };
+                    }
+                    rows.push(self.row_alone(id, &log.1, &name, "", about));
                 }
                 self.keep(log);
-                if !child {
-                    break;
-                }
             }
         }
         rows
+    }
+
+    /// The name that a session of Codex was given: its folder has a list of them, the latest last.
+    fn name_in(&mut self, log: &Path, id: &str) -> String {
+        // sessions/2026/12/28/rollout-….jsonl
+        let Some(path) = log.ancestors().nth(5).map(|folder| folder.join("session_index.jsonl")) else { return String::new() };
+        let Some(seen) = path.metadata().ok().map(|about| (about.len(), about.modified().ok())) else { return String::new() };
+        if self.names.get(&path).is_none_or(|(known, _)| *known != seen) {
+            let text = fs::read(&path).unwrap_or_default();
+            let lines = text.split(|b| *b == b'\n').filter_map(json::parse);
+            let names = lines.map(|d| (str_of(&d, "id").to_owned(), str_of(&d, "thread_name").to_owned())).collect();
+            self.names.insert(path.clone(), (seen, names));
+        }
+        self.names[&path].1.get(id).cloned().unwrap_or_default()
     }
 
     /// The latest loads of an agent or another program, with this one.
@@ -918,7 +965,8 @@ impl Collector {
     /// One agent, or None if another agent started it: then it is one of that one's jobs.
     fn agent(&mut self, row: &Row, meta: &Value, procs: &Procs, kids: &HashMap<i32, Vec<i32>>, round: &mut Round) -> Option<Agent> {
         let alone = row.alone.is_some();
-        if row.alone.as_ref().and_then(|a| a.pid).is_some_and(|pid| round.taken.contains(&pid)) {
+        let of_app = |a: &Alone| a.near.first().copied().filter(|_| !a.app.is_empty());
+        if row.alone.as_ref().and_then(|a| a.pid.or_else(|| of_app(a))).is_some_and(|pid| round.taken.contains(&pid)) {
             return None;
         }
         let mut state = row.alone.as_ref().and_then(|a| a.state);
@@ -1018,25 +1066,38 @@ impl Collector {
         let (quiet, ended) = if over.is_some() { (clock::seconds_since(over.as_deref()), over) } else { (quiet, ended) };
         let recent = &history[history.len().saturating_sub(3)..];
         // In Codex's log a command that waits for a permission looks like one that runs, but then nothing was started for it.
-        let called = s.filter(|s| state.is_none() && s.kind == Kind::Codex && alone && !s.turn_over && quiet >= 5).and_then(|s| {
-            let calls = s.running.iter().filter(|(_, (_, tool, _))| matches!(tool.as_str(), "bash" | "edit"));
-            // The latest: what an earlier one started does not belong to it.
-            calls
-                .map(|(id, (at, ..))| (clock::seconds_since(at.as_deref()), id.clone(), s.escalated.contains(id)))
-                .min_by_key(|(since, ..)| *since)
-        });
+        let called =
+            s.filter(|s| state.is_none() && s.kind == Kind::Codex && alone && !s.turn_over && !s.never_asks && quiet >= 5).and_then(|s| {
+                let calls = s.running.iter().filter(|(_, (_, tool, _))| matches!(tool.as_str(), "bash" | "edit"));
+                // The latest: what an earlier one started does not belong to it.
+                calls
+                    .map(|(id, (at, ..))| (clock::seconds_since(at.as_deref()), id.clone(), s.escalated.contains(id)))
+                    .min_by_key(|(since, ..)| *since)
+            });
         let runs = |p: &i32, since: i64| {
             // Codex starts the host of its tools with the first call, whether it may run or not.
             Some(*p) != pid && procs[p].age < since as f64 + 3.0 && !procs[p].args.contains("codex-code-mode-host")
         };
-        let ran = called.as_ref().is_some_and(|(since, ..)| started.iter().any(|p| runs(p, *since)));
+        let mut ran = called.as_ref().is_some_and(|(since, ..)| started.iter().any(|p| runs(p, *since)));
+        let mut unclear = false;
+        if let (Some((since, id, _)), Some((host, others)), Some(s)) = (&called, row.alone.as_ref().and_then(|a| a.among.as_ref()), s) {
+            // What runs in the folder of another chat is that one's; with both in one folder only its words can tell.
+            for p in tree(*host, kids).into_iter().filter(|p| p != host && procs.contains_key(p) && runs(p, *since)) {
+                let folder = self.world.folder(p).unwrap_or_default();
+                let inside = |cwd: &String| Path::new(&folder).starts_with(cwd);
+                let theirs = others.iter().any(inside) && !is_said(&procs[&p].args, &s.running[id].2);
+                ran |= !theirs;
+                unclear |= theirs && inside(&s.cwd);
+            }
+        }
         if let Some((_, id, _)) = called.as_ref().filter(|_| ran) {
             self.allowed.insert(row.id.clone(), id.clone()); // whatever it does next, this one no longer waits
         }
         let waits = called.filter(|_| !ran);
         let silent = waits.is_some();
         // One that asks before it runs, and does not run, waits for the user.
-        let state = state.or(waits.filter(|(_, id, asks)| *asks && self.allowed.get(&row.id) != Some(id)).map(|_| State::Permission));
+        let sure = |id: &String| !unclear && self.allowed.get(&row.id) != Some(id);
+        let state = state.or(waits.filter(|(_, id, asks)| *asks && sure(id)).map(|_| State::Permission));
         let (group, text, stuck) = doing(&words::Facts {
             told: state,
             silent,
@@ -1122,6 +1183,7 @@ impl Collector {
             alone,
             pid,
             near: row.alone.as_ref().map(|a| a.near.clone()).unwrap_or_default(),
+            app: row.alone.as_ref().map(|a| a.app.clone()).unwrap_or_default(),
             name,
             untitled,
             project,
@@ -1221,10 +1283,14 @@ struct Round {
 
 /// Whether a process is Claude Code or Codex.
 fn program(args: &str) -> Option<Kind> {
-    static PROGRAM: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"^(?:(?:\S*/)?(claude|codex)(?:\s|$)|\S*node\S* \S*/(claude|codex)(?:\.js)?(?:\s|$))").unwrap());
+    static PROGRAM: LazyLock<Regex> = LazyLock::new(|| {
+        let node = r"\S*node\S* \S*/(claude|codex)(?:\.js)?(?:\s|$)";
+        // The name of an app may have spaces, but none before a slash: there the next word would begin.
+        let app = r"/(?:[^/]*[^/ ]/)*[^/]*\.app/(?:\S*/)?(codex)(?:\s|$)";
+        Regex::new(&format!(r"^(?:(?:\S*/)?(claude|codex)(?:\s|$)|{node}|{app})")).unwrap()
+    });
     let found = PROGRAM.captures(args)?;
-    let name = found.get(1).or(found.get(2))?.as_str();
+    let name = found.iter().skip(1).flatten().next()?.as_str();
     Some(if name == "claude" { Kind::Claude } else { Kind::Codex })
 }
 
@@ -1239,6 +1305,35 @@ fn is_server(args: &str) -> bool {
         }
     }
     false
+}
+
+/// A Codex that an app or an editor started for itself: it talks to nobody else.
+fn serves_an_app(args: &str) -> bool {
+    is_server(args) && args.contains("app-server") && (!args.contains("--listen") || args.contains("--listen stdio"))
+}
+
+/// `ChatGPT` of a program inside /Applications/ChatGPT.app.
+fn bundle(args: &str) -> Option<&str> {
+    let path = &args[..args.find(".app/")?];
+    (path.starts_with('/') && !path.contains(" /")).then(|| base_name(path))
+}
+
+/// The app that such a server is part of, or that started it.
+fn app_around(pid: i32, procs: &Procs) -> String {
+    let above = std::iter::successors(Some(pid), |pid| procs.get(pid).map(|p| p.ppid).filter(|parent| *parent > 1)).take(16);
+    let above: Vec<&str> = above.filter_map(|pid| procs.get(&pid)).map(|p| p.args.as_str()).collect();
+    // Elsewhere than on a Mac only the program that started it has a name.
+    let parent = || above.get(1).map(|args| base_name(args.split(' ').next().unwrap_or_default()));
+    let name = above.iter().find_map(|args| bundle(args)).or_else(parent).unwrap_or_default();
+    let fine = !name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || " .-_".contains(c)) && discreet(name) == name;
+    if fine { clip(name, 20).into() } else { tx("another program").into() }
+}
+
+/// Whether a process was started with a command, whatever a shell made of its quotes.
+fn is_said(args: &str, command: &str) -> bool {
+    let bare = |text: &str| text.chars().filter(|c| c.is_alphanumeric()).collect::<String>();
+    let words: String = bare(command).chars().take(60).collect();
+    words.len() >= 8 && bare(args).contains(&words)
 }
 
 /// The log of a session of Claude Code, below its folder.

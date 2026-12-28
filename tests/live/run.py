@@ -18,6 +18,33 @@ def run(*args, **more):
     return subprocess.run(args, check=True, text=True, stdout=subprocess.PIPE, **more).stdout
 
 
+class App:
+    """An app with a Codex of its own, like ChatGPT: they talk over its input and output, and nobody else can ask it."""
+
+    def __init__(self, env):
+        self.codex = subprocess.Popen(["codex", "app-server"], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+        self.calls = 0
+        self.call("initialize", clientInfo={"name": "whodo-live", "title": "whodo", "version": "1"})
+        self.send(method="initialized")
+
+    def send(self, **message):
+        self.codex.stdin.write(json.dumps(message) + "\n")
+        self.codex.stdin.flush()
+
+    def call(self, method, **params):
+        self.calls += 1
+        self.send(id=self.calls, method=method, params=params)
+        for line in self.codex.stdout:
+            said = json.loads(line)
+            if said.get("id") == self.calls and "method" not in said:
+                return said["result"]
+
+    def chat(self, folder, text):
+        folder.mkdir(exist_ok=True)
+        thread = self.call("thread/start", cwd=str(folder))["thread"]["id"]
+        self.call("turn/start", threadId=thread, input=[{"type": "text", "text": text}])
+
+
 class Lab:
     def __init__(self, whodo, ssh):
         self.whodo, self.ssh = str(pathlib.Path(whodo).resolve()), ssh
@@ -148,6 +175,20 @@ def main():
             well = ("needs", "Needs your permission", command) in found
         lab.failed += not well
         print("ok   " if well else "WRONG", "codex without a server:", found if well else f"{found}\n{lab.screen('own')}")
+        run(*TMUX, "kill-session", "-t", "=own")
+
+        # Two chats in an app.
+        app = App(lab.env)
+        app.chat(lab.home / "first", "PLEASE RUN")
+        app.chat(lab.home / "second", "Hello")
+        expected = {("First", "needs", command), ("Second", "idle", "")}
+        end = time.time() + 30
+        while time.time() < end and found != expected:
+            time.sleep(1)
+            found = {(a["project"], a["group"], a["question"]) for a in lab.look() if a["project"] in ("First", "Second")}
+        app.codex.terminate()
+        lab.failed += found != expected
+        print("ok   " if found == expected else "WRONG", "codex in an app:", found)
     finally:
         lab.close()
     sys.exit(1 if lab.failed else 0)

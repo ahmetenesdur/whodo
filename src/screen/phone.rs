@@ -354,7 +354,10 @@ impl Screen {
                 lines.extend(button(2, w - 4, &text, Look::Filled).map(|parts| line(Some(hit.clone()), parts)));
             }
             None if a.lost => lines.push(line(None, vec![part(2, tx("No connection to its machine"), Color::Wait)])),
-            None if a.alone => lines.push(line(None, vec![part(2, tx("Answer in its terminal"), Color::Dim)])),
+            None if a.alone => {
+                let text = capital(&super::answer_there(a, tx("Answer in its terminal")));
+                lines.push(line(None, vec![part(2, text, Color::Dim)]));
+            }
             None => lines.push(line(None, vec![part(2, tx("Answer in Paseo"), Color::Dim)])),
         }
         lines.push(Line::default());

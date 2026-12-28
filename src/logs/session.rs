@@ -87,6 +87,8 @@ pub struct Session {
     pub(super) itemized: bool,
     /// Codex: this turn is known to ask the user for permissions, not a model.
     pub(super) asks_user: bool,
+    /// Codex: this turn runs everything without a permission.
+    pub never_asks: bool,
     tail: Option<u64>,
 }
 
