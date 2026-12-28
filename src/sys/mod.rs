@@ -104,10 +104,13 @@ pub fn children_time() -> f64 {
     seconds(used.ru_utime) + seconds(used.ru_stime)
 }
 
-/// A command line with every way to start omp written as `omp`; Linux often runs it as `bun /usr/local/bin/omp`.
+/// A command line with every way to start omp written as `omp`. Linux often runs it as `bun /usr/local/bin/omp`, and Tern
+/// brings one of its own, on the Mac in a folder with a space in its name.
 pub fn plain_args(args: &str) -> String {
     static OMP: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"^(?:\S*/)?(?:bun(?:\.exe)? )?(?:(?:\S*/)?omp|\S*/pi-coding-agent/dist/cli\.js)(?P<rest> |$)").unwrap()
+        let folder = r"(?:\S*/Library/Application Support/)?(?:\S*/)?";
+        let omp = r"(?:\S*/)?omp(?:/versions/[^/\s]+)?|\S*/pi-coding-agent/dist/cli\.js";
+        Regex::new(&format!(r"^{folder}(?:bun(?:\.exe)? )?(?:{omp})(?P<rest> |$)")).unwrap()
     });
     OMP.replace(args, "omp$rest").into_owned()
 }
@@ -123,6 +126,11 @@ mod tests {
             ("/opt/homebrew/bin/omp", "omp"),
             ("bun /usr/local/bin/omp -p", "omp -p"),
             ("/a/bun.exe /b/@oh-my-pi/pi-coding-agent/dist/cli.js __omp_worker_daemon", "omp __omp_worker_daemon"),
+            ("/Users/me/Library/Application Support/Tern/omp/bin/omp --restore /a b.jsonl", "omp --restore /a b.jsonl"),
+            ("/Users/me/Library/Application Support/Tern/omp/versions/19.8.15 __omp_worker_daemon", "omp __omp_worker_daemon"),
+            ("/home/me/.local/share/tern/omp/versions/19.8.15", "omp"),
+            ("/Users/me/Library/Application Support/Other/run omp", "/Users/me/Library/Application Support/Other/run omp"),
+            ("vim /Users/me/Library/Application Support/Tern/omp", "vim /Users/me/Library/Application Support/Tern/omp"),
             ("bun /home/me/omp.ts", "bun /home/me/omp.ts"),
             ("cat /usr/local/bin/omp", "cat /usr/local/bin/omp"),
         ] {
