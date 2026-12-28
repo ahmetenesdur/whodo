@@ -1,0 +1,16 @@
+name: An idea
+description: Something whodo should show or do, or another agent it should know
+labels: [enhancement]
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: What do you want to see or do?
+      description: Tell what happened when you missed it. That helps more than a finished design.
+    validations:
+      required: true
+  - type: input
+    id: agents
+    attributes:
+      label: Which agents do you use, and where do they run?
+      placeholder: Claude Code in tmux on a server, Codex in iTerm2

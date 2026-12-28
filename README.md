@@ -1,53 +1,54 @@
-<picture>
-  <source media="(prefers-color-scheme: light)" srcset="docs/hero-light.png">
-  <img src="docs/hero-dark.png" alt="When one of your AI agents needs you, its light comes on. A black cat sits beside whodo, in a wide window: on the left all agents, the one that needs you first; on the right what it asks for, its latest reply, its task, its steps and its cost; below, a row of dark windows and a lit one with a cat in it.">
-</picture>
-
 # whodo
 
 **See which of your AI coding agents needs you.**
 
-For Claude Code, Codex, [omp](https://omp.sh) and your agents in [Paseo](https://paseo.sh), on this computer and on your servers.
+[![Tests](https://github.com/ahmetenesdur/whodo/actions/workflows/test.yml/badge.svg)](https://github.com/ahmetenesdur/whodo/actions/workflows/test.yml)
+[![Latest release](https://img.shields.io/github/v/release/ahmetenesdur/whodo?label=release)](https://github.com/ahmetenesdur/whodo/releases/latest)
+
+You have several agents open, and one of them has stopped to ask you something. whodo shows which one and what it wants, on this
+computer and on your servers. It finds [Claude Code](https://code.claude.com), [Codex](https://github.com/openai/codex) and
+[omp](https://omp.sh) in the terminals you already use, and the agents you run in the [Paseo](https://paseo.sh) app.
+
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/hero-light.png">
+  <img src="docs/hero-dark.png" alt="whodo with made-up agents: Release notes for 2.4 needs permission for git push origin release/2.4 and stands above the agents that are working. Below, a row of dark windows and a lit one with a cat in it.">
+</picture>
 
 ```sh
 brew install ahmetenesdur/tap/whodo
-whodo --demo    # made-up agents
-whodo           # yours
+whodo --demo
 ```
 
-- **Who needs you comes first,** with the command or the question.
-- **A light goes on.** Under the list stands a street of small windows, one for each agent, as many as fit. The one that needs
-  you is lit, with a cat in it. When nobody does, two eyes look out of the dark. This takes [a large terminal](#keys).
-- **Nothing to set up.** It finds the sessions in all your terminals.
-- **Answer agents in Paseo right there.** For the others, `p` takes you to their terminal on this computer.
-- **Also:** who may be stuck, what has finished and which agents change the same file. With omp, also what it costs and how much
-  of your plans is used.
+The demo shows made-up agents and touches none of yours; `q` quits. Then run `whodo` to see your own. It is free, for macOS and Linux,
+and has no telemetry: [what it reads](#privacy-and-safety). No Homebrew? [Download it](#install).
 
-## Answer agents in Paseo without leaving
-
-Press `a` to read the whole command, then `y` to allow it. For Claude Code, Codex or omp in a terminal, press `p` to go to that terminal
-and answer there.
-
-![The screen with a question at the bottom: allow git push origin release/2.4? Yes, no, or decide later](docs/permission.png)
-
-The agent goes on, and its light goes out.
-
-![Nobody needs you: every window is dark, and two eyes look out of one](docs/allowed.png)
+- **Agents waiting for you come first,** with the command or the question.
+- **A light goes on.** Under the list is a row of small windows, one for each agent. The one that needs you is lit, with a cat in it.
+  When nobody does, two eyes look out of the dark. For this the terminal has to be large: 142 columns and 48 lines for the demo.
+- **No hooks, no special launcher.** You start your agents as always.
+- **It takes you there.** `p` goes to the agent's terminal on this computer. Agents in Paseo you can answer right in whodo.
+- **Also:** who may be stuck, what has finished, which agents change the same file, and how busy they keep your computer. With omp, also
+  what today cost and your usage limits.
 
 ## What works with what
 
 | | See it | Answer it |
 |---|:---:|:---:|
-| Claude Code, Codex or omp in a terminal | ✓ | `p` goes there, on this computer |
-| Your agents in Paseo | ✓ | allow, deny, message, stop |
+| Claude Code, Codex or omp in a terminal | ✓ | in that terminal; `p` goes there, on this computer |
+| Your agents in Paseo | ✓ | in whodo: message, stop, deny; allow shell commands of Claude Code and omp |
 
-- **Claude Code and Codex** tell whodo themselves what they are doing. Codex does it through its app server, which it may run without;
-  then whodo reads its log, and where that is not clear, the agent stands under *Waiting* with a `?` and its light stays off.
-- **Allowing** works for shell commands of omp and Claude Code, once whodo knows the whole command. Paseo tells whodo about other
-  requests, like every one of Codex, only in the agent's own words or not in full, so you can deny those or decide in Paseo.
+![An agent in Paseo asks to run git push origin release/2.4. After y the row of windows is dark: nobody needs you](docs/permission.png)
+
+This needs only the `paseo` command, not [the plugin](#in-paseo).
+
+- **Claude Code and Codex** tell whodo themselves what they are doing. Codex does so through its app server. If it runs without one,
+  whodo reads its log. When the log does not tell whether Codex waits for you, it appears under *Waiting* with a `?` and its light
+  stays off.
+- **Allowing** works once whodo knows the whole command. Other requests, including all of Codex, do not reach whodo in full. You can
+  deny those, or decide in Paseo.
 - **Questions** with several options are answered in the Paseo app or in the terminal.
-- **Costs** are known for omp, and for other agents if Paseo or their log tells them. They are estimates at API prices; subscriptions
-  are billed differently.
+- **Costs** are known for omp, and for other agents if Paseo or their log tells them; the total of the day counts omp only. They are
+  estimates at API prices; subscriptions are billed differently.
 - **Usage limits** come from omp, for the accounts you set up in it. Without omp, whodo shows what Codex wrote down last.
 
 ## Install
@@ -55,9 +56,13 @@ The agent goes on, and its light goes out.
 With [Homebrew](https://brew.sh) as above, or download it into a folder on your `PATH`:
 
 ```sh
-mkdir -p ~/.local/bin
-curl -fsSL "https://github.com/ahmetenesdur/whodo/releases/latest/download/whodo-$(uname -s)-$(uname -m).tar.gz" | tar -xz -C ~/.local/bin whodo
+file="whodo-$(uname -s)-$(uname -m).tar.gz"
+curl -fsSLO "https://github.com/ahmetenesdur/whodo/releases/latest/download/$file"
+mkdir -p ~/.local/bin && tar -xzf "$file" -C ~/.local/bin whodo
 ```
+
+GitHub builds the downloads and signs where they come from. With the [GitHub CLI](https://cli.github.com) you can check that before you
+unpack one: `gh attestation verify "$file" -R ahmetenesdur/whodo`.
 
 If your shell cannot find `whodo`, add `export PATH="$HOME/.local/bin:$PATH"` to `~/.zshrc` or `~/.bashrc`.
 
@@ -76,7 +81,7 @@ source supports only servers with the same system and processor type as yours; t
 | `curl` | run the commands again | `rm ~/.local/bin/whodo` |
 | `cargo` | run the command again | `cargo uninstall whodo` |
 
-Removing it leaves your settings in `~/.config/whodo` and `~/.local/state/whodo`, and a small file or two in `~/.cache/whodo` on
+Removing it leaves your settings in `~/.config/whodo` and `~/.local/state/whodo`, and the helper in `~/.cache/whodo` on
 your servers.
 
 </details>
@@ -88,20 +93,22 @@ your servers.
 | `↑` `↓` `Enter` | select an agent, open its details |
 | `a` | allow or deny what it asks for (in Paseo) |
 | `m` `x` | message it, stop it (in Paseo) |
-| `p` | go to its terminal, or open it in the Paseo app |
+| `p` | go to its terminal on this computer, or open it in the Paseo app |
 | `o` | overview: what happened, today's cost and your usage limits |
 | `n` | turn notifications on or off; they are off by default |
+| `l` | English or Turkish |
 | `?` | the other keys, and what the words and marks mean |
 
-With at least 140 columns and 20 lines, the details of the selected agent stand beside the list. With nine free lines below the list as
-well, the street of windows appears; for `whodo --demo` that takes 142 columns and 48 lines.
+With at least 140 columns and 20 lines, the details of the selected agent are beside the list. The row of windows also needs nine free
+lines below the list. The smallest window is 32 columns by 12 lines.
 
 `p` finds the tab in tmux, Terminal, iTerm2, [Rex](https://superlogical.com/rex) and [Tern](https://stencil.so/tern). In Rex, turn on
 Remote Control in Settings › General for it. On a Mac it brings other terminal apps to the front; where it cannot, it tells you which
-terminal the agent is in. macOS asks once whether whodo may control Terminal or iTerm2. Over SSH, `p` works inside tmux and Rex.
+terminal the agent is in. macOS asks once whether whodo may control Terminal or iTerm2. If you run whodo itself over SSH, `p` works
+inside tmux and Rex.
 
-In Rex and Tern, the terminal itself tells you when an agent needs you: whodo reports it with the
-[Program Status Protocol](https://www.superlogical.com/rex/docs/build/program-status), which any terminal may support.
+In Rex and Tern, whodo's own tab is marked when any agent on its list needs you, also one in Paseo or on a server. whodo reports it with
+the [Program Status Protocol](https://www.superlogical.com/rex/docs/build/program-status), which any terminal may support.
 
 ## Your servers
 
@@ -114,7 +121,7 @@ whodo --add-machine me@server.example.com
 - **Use the name or address you type after `ssh`.** Ports and other options belong in `~/.ssh/config`. It has to work without a
   password; if it does not yet, `ssh-copy-id` copies your public key there. If your key has a passphrase, add it to your ssh-agent
   with `ssh-add`.
-- **Nothing to install there** besides your agents. whodo copies a small helper (2 MB to send, 3 to 4 MB there) to `~/.cache/whodo`
+- **You install nothing there** besides your agents. whodo copies a small helper (2 MB to send, 3 to 4 MB there) to `~/.cache/whodo`
   on the server and runs it only while you are connected.
 - **Every confirmation names the machine,** and your answer goes only there.
 - **To remove a machine,** delete its section from `~/.config/whodo/config.ini`.
@@ -134,7 +141,7 @@ Connect to your computer with a terminal app, such as Rex or any app for SSH, an
 - **Made for a finger.** Tap a group to open it, an agent for its details, or the bar at the bottom. This needs an app that passes taps
   on; the keys always work, and `,` opens More.
 - **Any window of 32 to 75 columns** and at least 12 lines gets this view, also a narrow pane on your computer.
-- **Nothing is allowed by accident.** A long request has to be read to its end, and the place you tap to read on is never the button that
+- **First read, then allow.** A long request has to be scrolled to its end, and the place you tap to read on is never the button that
   allows.
 - **Notifications** appear on the computer that whodo runs on. A Linux computer without a desktop rings the terminal's bell
   instead. For your phone there is [the plugin for Paseo](#in-paseo).
@@ -154,41 +161,49 @@ tern plugin install github.com/ahmetenesdur/whodo/plugins/tern
 ```
 
 Then press ⇧⌘P (on Linux Ctrl+Shift+F1), type `whodo` and choose **Add whodo to the widget bar**. The cat stays dark until
-someone needs you, and a click opens whodo. The plugin only shows; it cannot answer an agent. [More about it](plugins/tern/README.md)
+someone needs you, and a click opens whodo. The plugin runs `whodo --watch` and shows what it prints; it has no way to answer an agent.
+Like every plugin of Tern it runs with your permissions: [its source](plugins/tern), [more about it](plugins/tern/README.md).
 
 ## In Paseo
 
-[Paseo](https://paseo.sh) already tells you about its own agents. The plugin adds those in your terminals and on your servers, and
-tells you through Paseo's notifications, also on your phone.
+[Paseo](https://paseo.sh) already tells you about its own agents. The plugin adds those in your terminals and on your servers. Paseo
+then sends the notifications, to your phone too.
 
 <img src="plugins/paseo/assets/screen.png" alt="Paseo with a lit cat and the number 2 in its sidebar, and a list: Release notes for 2.4, Claude Code asks for permission, Terminal, 4 min; Nightly import, Codex asks for permission, a terminal on studio, 12 min.">
 
-Turn on plugins in Paseo, in the settings of the computer whodo runs on. Then:
+It needs Paseo 0.22.4 or later. Turn on plugins in the settings of the computer whodo runs on. Then:
 
 ```sh
 paseo plugin add git:ahmetenesdur/whodo:plugins/paseo
 ```
 
-You answer in the agent's own terminal; the plugin only shows. [More about it](plugins/paseo/README.md)
+**Notifications of the plugin are on from the start.** They come when an agent has waited for 30 seconds and name the session and where it
+runs. Everybody who has access to this Paseo gets them. In the plugin's settings you can leave the names out or turn them off.
+
+You answer in the agent's own terminal; the plugin only shows. Like every plugin of Paseo it runs with your permissions:
+[its source](plugins/paseo), [more about it](plugins/paseo/README.md).
 
 ## While you were away
 
-Press `o` for what happened since you last looked, or in the last hour, and, with omp, what today cost and how much of your plans is used.
+Press `o` for what happened since you last looked, or in the last hour, and, with omp, what today cost and your usage limits.
 
 ![The overview: who needs you, who may be stuck, the cost of each hour, the limits of each account, and what has finished](docs/overview.png)
 
 ## Privacy and safety
 
-- **No telemetry, no server.** whodo connects only to machines you add. To check your usage limits it runs `omp usage`, which
+- **No telemetry, no server of ours.** whodo connects only to machines you add. To check your usage limits it runs `omp usage`, which
   contacts your providers with the accounts you set up in omp.
 - **It acts only when you confirm.** To allow a long permission request, you have to scroll to its end first. If whodo cannot verify the
   full request, you can only deny it or decide in Paseo: an agent's own description of a command is never taken for the command.
 - **It asks** `claude agents --json --all`, the `paseo` command, and the server that Codex runs on your computer for the state of their
   sessions. It joins none of them and starts no server.
 - **It reads** the session logs of omp, Claude Code and Codex, the files omp and Paseo keep about running agents, and the system's list
-  of processes, with their folders, open files and a few environment variables that tell which agent each one belongs to.
+  of processes, with their commands, folders, open files and a few environment variables that tell which agent each one belongs to.
+- **It keeps** only its settings and when you last pressed a key, nothing of what your agents do. From your servers, it gets what
+  your agents do there over SSH.
 - **It shows private information:** tasks, replies and commands. What looks like a password is masked in lists, but no such filter is
-  perfect, and a permission request that you open is shown as it is. Notifications name the session, not what it asks for. Check screenshots and `--json` output before you share them.
+  perfect, and a permission request that you open is shown as it is. Notifications name the session, not what it asks for. Check screenshots and the output of
+  `--json` and `--watch` before you share them.
 
 Found a security issue? See [SECURITY.md](SECURITY.md), which also tells how to verify a download.
 
@@ -207,6 +222,13 @@ projects. Run `whodo --help` for all other options.
 
 ## Questions
 
+**How is it different from `claude agents`?** That is a list of Claude Code's own sessions, and whodo asks it for them. whodo puts Codex, omp and
+Paseo's agents beside them, from your servers as well. If you only use Claude Code on one computer, it may be all you need.
+
+**Rex, Tern or Paseo already tells me.** About the agents inside them. whodo is for when not all of yours are in one place.
+
+**Does it work with Gemini, OpenCode or Cursor?** Only if they run in Paseo. There is no version for Windows.
+
 **An agent is missing.** Older idle agents are hidden until you press `i`. A session of
 Claude Code has to appear in `claude agents --json --all`, an agent of Paseo in `paseo ls`.
 
@@ -216,6 +238,9 @@ waits for its turn, give it a name in the [configuration](#scripts-and-settings)
 **Something looks wrong after an update of an agent.** whodo also reads files that these programs keep for themselves, and their format can
 change. A [weekly check](.github/workflows/programs.yml) runs it with the latest Claude Code and Codex, but
 [tell me](https://github.com/ahmetenesdur/whodo/issues) if you see it first.
+
+**Is it ready?** It is new: the first release was in December 2026, and there were many since. Use the latest one. Earlier ones had
+mistakes in how they showed permission requests; [the release notes](https://github.com/ahmetenesdur/whodo/releases) name them.
 
 ## Development
 

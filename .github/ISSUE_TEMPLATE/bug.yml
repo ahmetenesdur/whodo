@@ -5,8 +5,9 @@ body:
   - type: markdown
     attributes:
       value: |
-        Please do not paste session logs or the output of `whodo --json`: they can contain private commands and messages.
+        Please do not paste session logs or the output of `whodo --json` or `--watch`: they can contain private commands and messages.
         Check screenshots for private information before you attach them.
+        A security issue? Please [report it privately](https://github.com/ahmetenesdur/whodo/security/advisories/new) instead.
   - type: textarea
     id: what
     attributes:

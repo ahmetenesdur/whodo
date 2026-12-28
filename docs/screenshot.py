@@ -20,13 +20,13 @@ LIGHT = ("#ffffff", "#24292f", DARK[2])
 SHOTS = {  # file: (size, theme, keys, options)
     "dark": (WIDE, DARK, (), ()),
     "light": (WIDE, LIGHT, (), ()),
-    "permission": (WIDE, DARK, ("a",), ()),
-    "allowed": (WIDE, DARK, ("a", "y"), ()),
     "overview": ((142, 35), DARK, ("o",), ()),
     "machines": (WIDE, DARK, (), ("--machines",)),
     "phone-needs": (PHONE, DARK, (), ()),
     "phone-quiet": (PHONE, DARK, ("a", "y"), ()),
 }
+# The question and what follows the answer, only the lines that change: keys, first line, number of lines
+PARTS, PART_COLUMNS = ((("a",), 43, 5), (("a", "y"), 39, 9)), 82
 DOTS = ((1, 0, 0), (2, 0, 1), (4, 0, 2), (64, 0, 3), (8, 1, 0), (16, 1, 1), (32, 1, 2), (128, 1, 3))
 
 
@@ -90,10 +90,11 @@ def drawn(c, x, y, color):
     return None
 
 
-def frame(text, theme):
-    """The shapes and words of one screen."""
+def frame(text, theme, first=0, count=None, columns=None):
+    """The shapes and words of one screen, or of a part of it."""
     out = []
-    for row, line in enumerate(cells(text, theme)):
+    for row, line in enumerate(list(cells(text, theme))[first:None if count is None else first + count]):
+        line = line[:columns]
         y, i = TOP + row * H, 0
         while i < len(line):
             c, color, under, bold = line[i]
@@ -140,6 +141,17 @@ def window(text, columns, lines, theme):
     return "\n".join(out + [frame(text, theme), "</svg>"]), width, height
 
 
+def answered():
+    """An agent asks, and below it what whodo shows once it is allowed."""
+    width, y, out = PART_COLUMNS * W + 2 * PAD - 8, 0, []
+    for keys, first, count in PARTS:
+        height = count * H + 40
+        out.append('<rect x=".5" y="%.1f" width="%d" height="%d" rx="12" fill="%s" stroke="#fff" stroke-opacity=".16"/><g transform="translate(-4 %d)">%s</g>' % (
+            y + .5, width - 1, height - 1, DARK[0], y + 20 - TOP, frame(play(*WIDE, DARK, keys), DARK, first, count, PART_COLUMNS)))
+        y += height + 14
+    return "\n".join([opened(width, y - 14)] + out + ["</svg>"]), width, y - 14
+
+
 def picture(name, drawing, width, height):
     """Twice as sharp as it is shown, with nothing behind the round corners."""
     with tempfile.TemporaryDirectory() as folder:
@@ -173,6 +185,8 @@ def main():
         if not sys.argv[1:] or name in sys.argv[1:]:
             draw = bare if name.startswith("phone-") else window
             picture(name, *draw(play(columns, lines, theme, keys, options), columns, lines, theme))
+    if not sys.argv[1:] or "permission" in sys.argv[1:]:
+        picture("permission", *answered())
 
 
 if __name__ == "__main__":

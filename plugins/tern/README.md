@@ -7,15 +7,15 @@ tmux, or on another machine. Tern itself already tells you about the agents in i
 
 ## Install
 
-You need [whodo](https://github.com/ahmetenesdur/whodo) 1.4 or later, on macOS or Linux:
+You need [whodo](https://github.com/ahmetenesdur/whodo) 1.4.3 or later, on macOS or Linux:
 
 ```sh
 brew install ahmetenesdur/tap/whodo
 tern plugin install github.com/ahmetenesdur/whodo/plugins/tern
 ```
 
-Then open the list of commands (⇧⌘P, on Linux Ctrl+Shift+F1), type `whodo` and choose **Add whodo to the widget bar**. ⌘J shows the bar
-if it is hidden.
+Then open the list of commands (⇧⌘P, on Linux Ctrl+Shift+F1), type `whodo` and choose **Add whodo to the widget bar**. ⌘J (on Linux
+Ctrl+Alt+Shift+J) shows the bar if it is hidden.
 
 ## What it shows
 
@@ -31,7 +31,7 @@ A click opens whodo in a tab, or goes to the one that is open.
 
 ## What it does
 
-It runs `whodo --watch`, which looks every 5 to 15 seconds and uses about 2 % of one processor core on an M-series Mac. It cannot
+It runs `whodo --watch`, which looks every 5 to 15 seconds; on the author's M-series Mac that takes about 2 % of one processor core. It cannot
 allow, stop or message an agent, and it sends no notices of its own. The titles of your sessions are shown in every Tern window
 attached to this computer, also on your other devices; commands, questions and replies are not, and a session without a title goes by its project.
 
