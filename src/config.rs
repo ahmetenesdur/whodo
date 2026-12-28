@@ -59,7 +59,7 @@ pub fn rule_for<'a>(rules: &'a [Rule], args: &str) -> Option<&'a Rule> {
 }
 
 /// When the user's file was changed last, and when it had been when this program read it.
-fn changed() -> Option<SystemTime> {
+pub fn changed() -> Option<SystemTime> {
     FILE.metadata().and_then(|about| about.modified()).ok()
 }
 static KNOWN: OnceLock<Option<SystemTime>> = OnceLock::new();

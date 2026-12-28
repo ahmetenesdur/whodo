@@ -512,7 +512,8 @@ fn a_finished_agent_stays_so_whatever_is_written_afterwards() {
     let title = json!({"type": "title_change", "title": "A better title", "timestamp": at(5)});
     let a = home(&[task(), said(240, "stop", "Done."), title]).agent();
     assert_eq!((a.group, a.name.as_str()), (Group::Idle, "A better title"));
-    assert!((a.quiet - 240).abs() <= 1 && a.ended.is_some_and(|ended| (at(240)[..19]).cmp(&ended[..19]).is_eq()), "{}", a.quiet);
+    let ended = a.ended.as_deref().map(|ended| clock::moment(ended) - clock::moment(&at(240)));
+    assert!((a.quiet - 240).abs() <= 1 && ended.is_some_and(|off| off.abs() <= 1), "{} {ended:?}", a.quiet);
 }
 
 #[test]

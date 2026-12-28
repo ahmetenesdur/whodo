@@ -98,6 +98,7 @@ impl World for Computers {
         (self.wake, self.to) = (Some(wake), Some(to.clone()));
         let latest = Latest::default();
         std::thread::spawn(move || {
+            let mut told = None;
             loop {
                 while woken.try_recv().is_ok() {}
                 let found = look(&mut collector, &mut machines);
@@ -105,7 +106,10 @@ impl World for Computers {
                 if !show(&latest, &to, found) {
                     return;
                 }
-                if config::is_changed() {
+                // Once for each change: one with a mistake in it stays until the user corrects it.
+                let changed = config::is_changed().then(config::changed);
+                if changed != told {
+                    told = changed;
                     let _ = to.send(Event::Configured);
                 }
                 if well && collector.costed < 2 {
@@ -212,10 +216,10 @@ pub fn run(term: &mut Term, screen: &mut Screen, world: &mut impl World, (to, fr
     let (mut anew, mut acting) = (false, 0);
     loop {
         if anew && acting == 0 && waiting.is_empty() && screen.is_idle() {
-            if config::read().is_ok() {
+            if config::is_changed() && config::read().is_ok() {
                 return Ok(End::Flow(Flow::Again));
             }
-            anew = false; // with a mistake in it whodo goes on as it is
+            anew = false; // with a mistake in it, or as it was before, whodo goes on
         }
         if let Some(last) = screen.unsaved() {
             world.carry_out(Task::Looked, last);
@@ -228,6 +232,7 @@ pub fn run(term: &mut Term, screen: &mut Screen, world: &mut impl World, (to, fr
         if clock::mono() - began > 0.3 {
             screen.stalled();
         }
+        screen.shown();
         term.set_touch(w < PHONE || h < 18)?; // a phone, upright or on its side
         term.set_title(&screen.title(world.name()))?;
         term.set_status(screen.calls())?;
@@ -251,11 +256,11 @@ pub fn run(term: &mut Term, screen: &mut Screen, world: &mut impl World, (to, fr
                 }
                 if key == Key::Resize {
                     term.forget();
-                } else if key == Key::Enter && screen.is_typing() {
-                    // More right behind it: a line break inside a text that a terminal pastes letter by letter.
+                } else if matches!(key, Key::Enter | Key::Next) && screen.is_typing() {
+                    // More right behind it: a line break or a tab inside a text that a terminal pastes letter by letter.
                     if let Ok(next) = from.recv_timeout(Duration::from_millis(20)) {
                         if matches!(next, Event::Input(Input::Key(Key::Char(_) | Key::Enter | Key::Next), _)) {
-                            key = Key::Paste("\n".into());
+                            key = Key::Paste(" ".into());
                         }
                         waiting.push_back(next);
                     }

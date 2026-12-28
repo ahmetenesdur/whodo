@@ -52,6 +52,7 @@ impl Desk {
     fn draw(&mut self) -> String {
         let mut c = Canvas::new(self.size.0, self.size.1);
         self.screen.draw(&mut c);
+        self.screen.shown();
         (0..self.size.0).map(|y| c.grid.text(y).trim_end().to_owned() + "\n").collect()
     }
 
@@ -69,7 +70,7 @@ impl Desk {
     /// As if the question had been there for a while.
     fn later(&mut self) {
         self.screen.ask.as_mut().unwrap().at -= 1.0;
-        self.screen.finger = self.screen.finger.take().map(|(hit, since)| (hit, since - 1.0));
+        self.screen.finger = self.screen.finger.take().map(|(hit, since)| (hit, since.map(|at| at - 1.0)));
     }
 
     /// As if a failure had been in sight for a while.
@@ -745,6 +746,7 @@ fn a_phone_without_taps() {
     d.later();
     d.keys([Key::Next, Key::Enter]); // as fast as only a paste is: no answer
     assert!(d.sent().is_empty() && d.screen.ask.is_some());
+    d.keys([Key::Next]);
     d.later();
     d.keys([Key::Enter]);
     assert_eq!(d.sent(), ["paseo permit allow full-b req-1"]);
@@ -811,6 +813,47 @@ fn a_chosen_answer_is_for_one_request() {
     assert!(d.sent().is_empty() && d.screen.ask.is_some());
 }
 
+#[test]
+fn an_answer_that_nobody_saw_chosen_is_none() {
+    // Tab, and Enter held down: the first one comes too early, and the others are the same one.
+    let mut d = phone((26, 46), "git push");
+    d.keys([Key::Next, Key::Enter]);
+    d.later();
+    d.keys([Key::Next, Key::Enter]);
+    d.later();
+    d.keys([Key::Enter]);
+    assert!(d.sent().is_empty() && d.screen.ask.is_some());
+    // The terminal takes its time to show what Tab chose: Enter was pressed before that.
+    d.screen.press(Key::Next, d.size.0, d.size.1);
+    d.screen.pressed = Some(clock::mono() + 1.0);
+    d.keys([Key::Enter]);
+    assert!(d.sent().is_empty() && d.screen.ask.is_some());
+    d.keys([Key::Next]);
+    d.later();
+    d.keys([Key::Enter]);
+    assert_eq!(d.sent().len(), 1);
+}
+
+#[test]
+fn a_request_that_is_missing_takes_no_answer() {
+    let mut d = Desk::new();
+    d.agents[1].group = Group::Needs;
+    d.asks(&["git push"]);
+    d.letters("a");
+    let listed = std::mem::take(&mut d.agents[1].requests);
+    d.look();
+    d.later();
+    d.letters("yn");
+    assert!(d.sent().is_empty() && d.screen.ask.is_some());
+    d.agents[1].requests = listed;
+    d.look();
+    d.letters("y"); // meant for the time without it
+    assert!(d.sent().is_empty() && d.screen.ask.is_some());
+    d.later();
+    d.letters("y");
+    assert_eq!(d.sent(), ["paseo permit allow full-b req-1"]);
+}
+
 /// Whoever holds such a phone is not at the computer, where a terminal would come to the front.
 #[test]
 fn a_phone_without_taps_opens_nothing_at_home() {
@@ -864,12 +907,20 @@ fn whoever_turns_to_the_window_looks() {
     assert!(d.screen.absent() == Some(long_ago) && d.shows("Done")); // what happened meanwhile is still told
     d.keys([Key::Look]);
     assert!(d.screen.unsaved().is_none() && d.screen.next_change() <= NOTE); // not again right away, but without another key
-    d.screen.noted -= 2.0 * NOTE;
+    d.screen.written = d.screen.written.map(|at| at - 2.0 * NOTE);
     assert!(d.screen.unsaved().is_some());
-    // whodo that began anew by itself was not looked at.
-    let kept = State { last: long_ago, ..State::default() };
-    let mut screen = Screen::new(kept, false);
-    assert!(screen.last() == long_ago && screen.unsaved().is_none());
+    d.keys([Key::Look]);
+    assert!(d.screen.unsaved().is_none()); // the time counts from the writing, not from the look that was written
+}
+
+#[test]
+fn only_the_user_opens_whodo() {
+    let begins = |last: f64, opened: bool| Screen::new(State { last, ..State::default() }, opened);
+    let lately = clock::now() - 5.0;
+    assert!(begins(lately, true).unsaved().is_some_and(|last| last > lately)); // even right after the last time
+    let mut again = begins(lately, false); // it began anew by itself
+    assert!(again.last() == lately && again.unsaved().is_none());
+    assert_eq!(begins(0.0, false).absent(), None); // the last look could not be written down
 }
 
 #[test]

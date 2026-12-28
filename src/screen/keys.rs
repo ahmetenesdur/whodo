@@ -55,9 +55,10 @@ impl Screen {
             Key::Next | Key::Previous => key,
             key => match (self.finger.take(), self.beside(&key)) {
                 (Some((finger, since)), _) if key == Key::Enter => {
-                    // In the same breath as Tab it is a part of a paste, and no answer.
-                    if self.ask.as_ref().is_some_and(|ask| ask.sure) && self.pressed.unwrap_or_else(clock::mono) - since < 0.2 {
-                        self.finger = Some((finger, since));
+                    // Before anyone saw what Tab chose, it is a part of a paste and no answer. Tab has to choose again: the
+                    // next Enter may be the same one, held down.
+                    let pressed = self.pressed.unwrap_or_else(clock::mono);
+                    if self.ask.as_ref().is_some_and(|ask| ask.sure) && since.is_none_or(|since| pressed - since < 0.2) {
                         return Flow::GoOn;
                     }
                     match self.hit(finger) {
@@ -83,7 +84,7 @@ impl Screen {
             self.said_until = 0.0;
         }
         if matches!(key, Key::Next | Key::Previous) {
-            self.point(key == Key::Next, at);
+            self.point(key == Key::Next);
             return Flow::GoOn;
         }
         if self.ask.is_some() {
@@ -126,7 +127,7 @@ impl Screen {
     }
 
     /// Go to the next thing that a finger could press and no arrow reaches, or to the one before; behind the last one to none.
-    fn point(&mut self, on: bool, when: f64) {
+    fn point(&mut self, on: bool) {
         let mut places: Vec<&Hit> = vec![];
         for (.., hit) in &self.zones {
             let reached = match hit {
@@ -147,7 +148,14 @@ impl Screen {
             Some(at) if on => Some(at + 1),
             Some(at) => at.checked_sub(1),
         };
-        self.finger = next.and_then(|at| places.get(at)).map(|hit| ((*hit).clone(), when));
+        self.finger = next.and_then(|at| places.get(at)).map(|hit| ((*hit).clone(), None));
+    }
+
+    /// What was drawn is on the terminal now.
+    pub fn shown(&mut self) {
+        if let Some((_, since @ None)) = &mut self.finger {
+            *since = Some(clock::mono());
+        }
     }
 
     /// Show where Tab went to, as long as it is there.
@@ -534,6 +542,7 @@ impl Screen {
                     let page = ask.room.max(1); // a page at most, so that no part is jumped over
                     ask.top = if key == Key::Home { 0 } else { ask.top + step.clamp(-page, page) };
                 } else if settled
+                    && ask.missing == 0
                     && (no || yes && ask.read)
                     && let Some(request) = ask.request.clone()
                 {
