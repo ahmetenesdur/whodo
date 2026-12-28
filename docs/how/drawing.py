@@ -1,9 +1,11 @@
 """From screens to pictures. The program itself is drawn by docs/screenshot.py of the repository; this adds what goes around it."""
+import atexit
 import base64
 import hashlib
 import importlib.util
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -14,7 +16,8 @@ from PIL import Image
 HERE = os.path.dirname(os.path.abspath(__file__))
 ART = os.path.join(HERE, "art")
 FONTS = os.path.join(ART, "fonts")
-WORK = os.path.join(tempfile.gettempdir(), "whodo-how")  # what has been drawn once is not drawn again
+WORK = tempfile.mkdtemp(prefix="whodo-how-")  # what has been drawn once is not drawn again
+atexit.register(shutil.rmtree, WORK, ignore_errors=True)
 CHROME = os.environ.get("CHROME", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
 
 AMBER = "#FFC45A"
@@ -66,15 +69,13 @@ def picture(drawing, width, height, scale):
     if sys.platform != "darwin":  # macOS draws letters a little stronger than Linux; this brings them close together
         drawing = re.sub(r'(<text [^>]*?)fill="(#[0-9a-fA-F]{6})"', r'\1fill="\2" stroke="\2" stroke-width=".28"', drawing)
     page = "<!doctype html><meta charset=utf-8><style>html,body{margin:0;background:transparent}svg{display:block}</style>" + drawing
-    os.makedirs(WORK, exist_ok=True)
     file = os.path.join(WORK, hashlib.sha256(repr((page, width, height, scale)).encode()).hexdigest()[:24] + ".png")
     if not os.path.exists(file):
         with tempfile.TemporaryDirectory() as folder:
             source, shot = os.path.join(folder, "page.html"), os.path.join(folder, "shot.png")
             with open(source, "w", encoding="utf-8") as f:
                 f.write(page)
-            root = ["--no-sandbox"] if hasattr(os, "geteuid") and os.geteuid() == 0 else []
-            subprocess.run([CHROME, "--headless", *root, "--no-first-run", "--disable-background-networking", "--disable-component-update", "--disable-sync", "--user-data-dir=" + folder + "/profile", "--hide-scrollbars", "--force-color-profile=srgb",
+            subprocess.run([CHROME, "--headless", "--no-first-run", "--disable-background-networking", "--disable-component-update", "--disable-sync", "--user-data-dir=" + folder + "/profile", "--hide-scrollbars", "--force-color-profile=srgb",
                             "--force-device-scale-factor=%g" % scale, "--default-background-color=00000000", "--virtual-time-budget=3000",
                             "--window-size=%d,%d" % (max(width, 700), height + 200), "--screenshot=" + shot, "file://" + source],
                            check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

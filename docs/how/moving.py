@@ -30,7 +30,7 @@ NARROW = {
     "size": (44, 37),           # the view of a phone
     "seconds": 11.6,
     "keys": [(3.0, "a"), (5.0, "y"), (8.2, "o")],  # allow or deny; allow: the light goes out; the overview
-    "words": [(0, "Who is waiting for me?"), (5.5, "Nobody."), (8.2, "What is finished?")],
+    "words": [(0, "Who is doing what?"), (3.0, "Who is waiting for me?"), (5.5, "Nobody."), (8.2, "What is finished?")],
     "caps": False,
     "width": 328, "strip": 78, "scale": 3,
     "letters": 22, "left": 14, "under": 18,

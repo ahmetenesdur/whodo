@@ -3,12 +3,13 @@
 
     cargo build --release && python3 docs/screenshot.py [name …]        writes docs/*.png
 
-Needs tmux, Google Chrome (or CHROME=path) and the typeface JetBrains Mono: FONT=docs/how/art/fonts has it.
+Needs tmux, Google Chrome (or CHROME=path) and the typeface JetBrains Mono: it is in docs/how/art/fonts, or FONT=folder.
 """
 import base64, html, os, re, subprocess, sys, tempfile, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CHROME = os.environ.get("CHROME", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
+FONT = os.environ.get("FONT", os.path.join(HERE, "how", "art", "fonts"))
 WIDE = (142, 48)  # everything whodo has to show: the list, and the selected agent beside it
 W, H, TOP, PAD, SIZE = 9, 21, 58, 26, 15
 DARK = ("#0d1017", "#e8eaed", ["#1b1d23", "#ee8379", "#69c06a", "#d7a647", "#6d9bf1", "#b98ae0", "#6cc3cc", "#e8eaed"])
@@ -111,7 +112,7 @@ def frame(text, theme, first=0, count=None, columns=None):
 def opened(width, height):
     """The beginning of a drawing, with its typeface."""
     faces = "".join("@font-face{font-family:M;font-weight:%d;src:url(data:font/woff2;base64,%s)}" % (weight, base64.b64encode(
-        open(os.path.join(os.environ["FONT"], "JetBrainsMono-%s.woff2" % name), "rb").read()).decode()) for weight, name in ((400, "Regular"), (700, "Bold")))
+        open(os.path.join(FONT, "JetBrainsMono-%s.woff2" % name), "rb").read()).decode()) for weight, name in ((400, "Regular"), (700, "Bold")))
     return ('<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d" font-family="M" font-size="%d" style="font-variant-ligatures:none">'
             '<style>%s</style>' % (width, height, SIZE, faces))
 

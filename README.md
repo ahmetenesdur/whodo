@@ -13,7 +13,7 @@
   <source media="(prefers-reduced-motion: reduce)" srcset="docs/readme/whodo-still.webp">
   <source media="(max-width: 600px)" srcset="docs/readme/whodo-narrow.webp">
   <source media="(prefers-color-scheme: light)" srcset="docs/readme/whodo-light.webp">
-  <img src="docs/readme/whodo-dark.webp" width="838" alt="The whole whodo screen in use, with a black cat on its window. At the top: 1 needs you, 1 may be stuck, 6 working, 2 waiting, 4 idle; CPU 44%, memory 52%, today $71.10. The list tells what each agent is doing, with its load and memory. Beside it stand the latest reply, the task and the latest steps of the selected agent. Release notes for 2.4 needs you: it asks for git push origin release/2.4, and its window in the row below is lit. The arrow keys move through the agents, o shows what is finished, s sorts by load. Then a and y allow the request, the light goes out, and the last line says: All dark. Nobody needs you.">
+  <img src="docs/readme/whodo-dark.webp" width="838" alt="whodo in use, with a black cat on its window. Release notes for 2.4 needs you: it asks for git push origin release/2.4, and its window is lit. Six agents are working, two are waiting, and three have finished since you last looked. Then the request is allowed, the light goes out, and the last line says: All dark. Nobody needs you.">
 </picture>
 </p>
 
@@ -32,18 +32,19 @@ The demo shows made-up agents and touches none of yours; <kbd>q</kbd> quits. The
 
 ### Who needs you?
 
-In a large terminal every agent has a window. It stays dark while the agent runs by itself. Dark is good news.
+In a large terminal there is a row of windows, one for each agent. A window stays dark while its agent runs by itself. Dark is good news. When
+nobody needs you, only two eyes look out, and if whodo is not sure about someone, it says so.
 
 <p>
 <picture>
   <source media="(max-width: 600px)" srcset="docs/readme/nobody-narrow.webp">
   <source media="(prefers-color-scheme: light)" srcset="docs/readme/nobody-light.webp">
-  <img src="docs/readme/nobody-dark.webp" width="838" alt="A row of twelve windows, all dark. In one of them two eyes. Below: All dark. Nobody needs you.">
+  <img src="docs/readme/nobody-dark.webp" width="838" alt="A row of dark windows. In one of them two eyes. Below: All dark. Nobody needs you.">
 </picture>
 </p>
 
-A light means that an agent needs you. Answer it, and its window is dark again. Agents in Paseo you can answer right here. Agents in a
-terminal you answer in that terminal: there whodo only watches.
+A light means that an agent needs you. Answer it, and its window is dark again. In a terminal whodo only watches, and you answer there. Agents in
+Paseo you can also answer from whodo: [what you can allow](#what-works-with-what).
 
 <p>
 <picture>
@@ -55,7 +56,8 @@ terminal you answer in that terminal: there whodo only watches.
 
 ### What is finished?
 
-Press <kbd>o</kbd> after a break. You see who has finished since you last looked, and what each one said at the end.
+Press <kbd>o</kbd> after a break. You see which agents have finished since you last looked, and what they said at the end.
+[More about the overview](docs/guide.md#the-overview)
 
 <p>
 <picture>
@@ -67,13 +69,13 @@ Press <kbd>o</kbd> after a break. You see who has finished since you last looked
 
 ### What keeps your computer busy?
 
-Press <kbd>s</kbd> to sort by load. An agent's load includes the tests and builds it started. Below the agents you see what else is running.
+Press <kbd>s</kbd> to change the order, here by load. An agent's load includes the tests and builds it started. Below the agents you see what else is running.
 
 <p>
 <picture>
   <source media="(max-width: 600px)" srcset="docs/readme/busy-narrow.webp">
   <source media="(prefers-color-scheme: light)" srcset="docs/readme/busy-light.webp">
-  <img src="docs/readme/busy-dark.webp" width="838" alt="The list sorted by load, with what each agent is doing, a small chart, its load and its memory. Working 6: Offline checkout, running tests, 10%, 1.2 GB; Payment webhooks, checking code, 3%; Onboarding in Spanish, waiting for 2 subagents, 2%; Search results page, editing files, 1%; Photo upload retries, thinking, 1%; Map tile cache, reading code and logs, 0%. Waiting 2: Crash on rotation, 2%; Invoice PDF export, turn ended, no jobs running for 25 minutes. Idle 4. Other load: macOS file indexing (Spotlight) 11%, Xcode 6%, kernel and small jobs 7%.">
+  <img src="docs/readme/busy-dark.webp" width="838" alt="The agents sorted by load, each with what it is doing. Offline checkout, running tests, leads the six that are working with 10%. Other load: macOS file indexing (Spotlight) 11%, Xcode 6%, kernel and small jobs 7%.">
 </picture>
 </p>
 
@@ -91,13 +93,14 @@ An agent that may be stuck, or two that changed the same file.
 
 ### What did today cost?
 
-By the hour, and how much of your limits is used. The numbers come mainly from omp; costs are estimates at API prices.
+<kbd>o</kbd> also shows what your omp sessions cost today, hour by hour, and how much of your usage limits is used. Costs are estimates at API
+prices; a subscription is billed differently.
 
 <p>
 <picture>
   <source media="(max-width: 600px)" srcset="docs/readme/cost-narrow.webp">
   <source media="(prefers-color-scheme: light)" srcset="docs/readme/cost-light.webp">
-  <img src="docs/readme/cost-dark.webp" width="838" alt="Cost today $71.10, as bars by the hour: most of it between 9 and 17 o'clock, the highest bar at 14. Limits used, and time until the reset. Claude, two accounts: 62% of 5 hours and 81% of 7 days; 18% and 35%. Codex: 12% and 24%.">
+  <img src="docs/readme/cost-dark.webp" width="838" alt="Cost today $71.10. Limits used, and time until the reset. Claude, two accounts: 62% of 5 hours and 81% of 7 days; 18% and 35%. Codex: 12% and 24%.">
 </picture>
 </p>
 
@@ -116,7 +119,7 @@ runs it only while you are connected. It cannot find agents inside containers ye
 <picture>
   <source media="(max-width: 600px)" srcset="docs/readme/servers-narrow.webp">
   <source media="(prefers-color-scheme: light)" srcset="docs/readme/servers-light.webp">
-  <img src="docs/readme/servers-dark.webp" width="838" alt="At the top a line for each computer: here, CPU 34%, memory 52%, today $34.13; studio, 58%, 39%, $27.02; frankfurt, 9%, 63%, $9.95; old-laptop, not reachable, trying again. Below, all agents in one list with the computer each one runs on: Release notes for 2.4 here, Map tile cache and Onboarding in Spanish on studio, Payment webhooks on frankfurt, and the others here.">
+  <img src="docs/readme/servers-dark.webp" width="838" alt="A line for each computer: here, CPU 34%, memory 52%; studio, 58% and 39%; frankfurt, 9% and 63%; old-laptop, not reachable, trying again.">
 </picture>
 </p>
 
@@ -130,45 +133,48 @@ tap if the app passes taps on; the keys always work. *Allow or deny* is there on
 <picture>
   <source media="(max-width: 600px)" srcset="docs/readme/phones-narrow.webp">
   <source media="(prefers-color-scheme: light)" srcset="docs/readme/phones-light.webp">
-  <img src="docs/readme/phones-dark.webp" width="838" alt="whodo on two phones. On the left a lit window with a cat: Release notes for 2.4 needs your permission. It asks for git push origin release/2.4, with one large button, Allow or deny, and the other agents below. On the right a dark window with two eyes: All dark. Nobody needs you. 8 working, 1 waiting. A black cat sleeps on top of this phone.">
+  <img src="docs/readme/phones-dark.webp" width="838" alt="whodo on a phone. Nobody needs you: a dark window with two eyes, eight agents working, one waiting. A black cat sleeps on top of the phone.">
 </picture>
 </p>
 
 ### In Paseo and in Tern
 
 Do you already look at [Paseo](https://paseo.sh) or [Tern](https://stencil.so/tern) all day? whodo has a plugin for each. They only show:
-they cannot allow, stop or message an agent.
+they cannot allow, stop or message an agent. Both need whodo 1.5.0 or later on that computer. Like every plugin in these apps, they run with
+your permissions.
 
 <p>
 <picture>
   <source media="(max-width: 600px)" srcset="docs/readme/plugins-narrow.webp">
   <source media="(prefers-color-scheme: light)" srcset="docs/readme/plugins-light.webp">
-  <img src="docs/readme/plugins-dark.webp" width="838" alt="On the left whodo in Paseo: 1 agent needs you, 4 at work, 2 finished. Release notes for 2.4 asks for permission; Tax rules for 2027 and Faster start screen are finished; Offline checkout, Search results page, Map tile cache and Nightly import are at work. On the right whodo in Tern: a panel with the agents outside Tern, and below it a cat in the widget bar that says 1 needs you.">
+  <img src="docs/readme/plugins-dark.webp" width="838" alt="whodo in Paseo: 1 agent needs you, 4 at work, 2 finished, each agent with what it is doing. whodo in Tern: a card with the agents outside Tern, and a cat in the widget bar that says 1 needs you.">
 </picture>
 </p>
 
-The Paseo plugin sends notifications from the start, for agents outside Paseo; you can turn them off in its settings.
+**Paseo**, also on your phone. It needs Paseo 0.22.4 or later with plugins turned on.
 
 ```sh
 paseo plugin add git:ahmetenesdur/whodo:plugins/paseo
+```
+
+**Its notifications are on from the start,** only for agents outside Paseo: they come when a request still waits for you after 30 seconds, and
+name the session and where it runs. Everybody who has access to this Paseo may see them. In the plugin's settings you can leave the names out or
+turn them off.
+
+**Tern**: a cat in the widget bar. Rest the pointer on it to see what your agents outside Tern are doing, without leaving the tab you work in.
+
+```sh
 tern plugin install github.com/ahmetenesdur/whodo/plugins/tern
 ```
 
 <details>
-<summary>What the plugins need, and more about the notifications</summary>
+<summary>How to use the plugins</summary>
 
-Both plugins need whodo 1.5.0 or later on that computer. Like every plugin in these apps, they run with your permissions.
-
-**[Paseo](https://paseo.sh), also on your phone:** one screen with all your agents, those in Paseo and those in terminals and on your servers.
+**In Paseo** one screen has all your agents, those in Paseo and those in terminals and on your servers.
 Who has finished is listed under *Finished*; open one or press *Mark as seen* to clear it. An agent in Paseo opens with a tap, if your app is
-connected to the Paseo it runs in.
+connected to the Paseo it runs in. [More about it](plugins/paseo/README.md), [its source](plugins/paseo)
 
-It needs Paseo 0.22.4 or later with plugins turned on. **Its notifications are on from the start,** only for agents outside Paseo: they come when a
-request still waits for you after 30 seconds, and name the session and where it runs. Everybody who has access to this Paseo may see them.
-In the plugin's settings you can leave the names out or turn them off. [More about it](plugins/paseo/README.md), [its source](plugins/paseo)
-
-**[Tern](https://stencil.so/tern):** a cat in the widget bar. Rest the pointer on it to see what your agents outside Tern are doing, without leaving the
-tab you work in. After the installation press ⇧⌘P (on Linux Ctrl+Shift+F1), type `whodo` and choose **Add whodo to the widget bar**.
+**In Tern** press ⇧⌘P (on Linux Ctrl+Shift+F1) after the installation, type `whodo` and choose **Add whodo to the widget bar**.
 [More about it](plugins/tern/README.md), [its source](plugins/tern)
 
 </details>
@@ -240,7 +246,7 @@ your servers.
 </details>
 
 <details>
-<summary>All keys</summary>
+<summary>Keys</summary>
 
 | Key | |
 |---|---|
@@ -269,17 +275,18 @@ whether whodo may control Terminal or iTerm2. [Window sizes and other terminals]
 - **It keeps** only its settings and when you last pressed a key, nothing of what your agents do. The plugins also keep which finished agents you have
   seen, by ID and time. From your servers, it gets what your agents do there over SSH.
 
+- **It shows private information:** tasks, replies and commands. What looks like a password is masked in lists, but no such filter is
+  perfect, and a permission request that you open is shown as it is. Notifications name the session, not what it asks for. Check screenshots and the output of
+  `--json` and `--watch` before you share them.
+
 <details>
-<summary>What it asks, what it reads, and the private things it shows</summary>
+<summary>What it asks and what it reads</summary>
 
 - **It asks** `claude agents --json --all`, the `paseo` command, and the server that Codex runs on your computer for the state of their
   sessions. It joins none of them and starts no server.
 - **It reads** the session logs of omp, Claude Code and Codex, the files omp and Paseo keep about running agents, and the system's list
   of processes, with their commands, folders, open files and environment, where it looks for
   a few variables that tell which agent each one belongs to.
-- **It shows private information:** tasks, replies and commands. What looks like a password is masked in lists, but no such filter is
-  perfect, and a permission request that you open is shown as it is. Notifications name the session, not what it asks for. Check screenshots and the output of
-  `--json` and `--watch` before you share them.
 
 </details>
 

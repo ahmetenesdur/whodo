@@ -6,11 +6,11 @@ the program shows with your own `docs/screenshot.py`. So after a change of the p
 ```sh
 cargo build --release
 pip3 install pillow numpy
-python3 docs/how/make.py                 # everything, into docs/readme: about five minutes
-python3 docs/how/make.py moving          # only the moving picture at the top, with its stills
-python3 docs/how/make.py finished cost   # only these parts
-python3 docs/how/make.py --only light    # only one version of everything
+python3 docs/how/make.py
 ```
+
+This makes everything and takes about five minutes. For less, name what you want: `docs/how/make.py moving` is the moving picture at the top with its
+stills, `docs/how/make.py finished cost` only these parts, and `--only light` one version of them.
 
 It needs tmux, Google Chrome (or `CHROME=path`) and Python 3.9 or later. Put this folder anywhere inside the repository, or name the repository with
 `--repo path`. It runs with a home folder of its own, so your settings stay as they are. At the end it says so if a file is too large:
@@ -39,8 +39,8 @@ The plan stands at the top of `moving.py`. Change it there: keys, seconds, words
 
 | Second | Key | What happens | The words above |
 |---|---|---|---|
-| 0 | | the view of a phone, with a light | Who is waiting for me? |
-| 3.0 | `a` | what it asks for, with large buttons | |
+| 0 | | the view of a phone, with a light | Who is doing what? |
+| 3.0 | `a` | what it asks for, with large buttons | Who is waiting for me? |
 | 5.0 | `y` | allowed: the light goes out | from 5.5: Nobody. |
 | 8.2 | `o` | the overview | What is finished? |
 | 11.6 | | from the beginning | |

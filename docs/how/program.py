@@ -1,5 +1,6 @@
 """The real whodo with its made-up agents: start it, press keys, keep what it shows."""
 import os
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -29,9 +30,9 @@ class Program:
 
     def __enter__(self):
         self.home = tempfile.mkdtemp(prefix="whodo-how-")  # the key s saves the order: never in your own settings
-        inside = ("sleep 1; exec env -u NO_COLOR HOME='{0}' XDG_CONFIG_HOME='{0}/config' XDG_STATE_HOME='{0}/state' "
-                  "TERM=xterm-256color COLORTERM=truecolor WHODO_LANG=en TZ={1} '{2}' --demo {3}").format(
-                      self.home, zone(CLOCK), self.binary, " ".join(self.options))
+        inside = "sleep 1; exec " + shlex.join([
+            "env", "-u", "NO_COLOR", "HOME=" + self.home, "XDG_CONFIG_HOME=" + self.home + "/config", "XDG_STATE_HOME=" + self.home + "/state",
+            "TERM=xterm-256color", "COLORTERM=truecolor", "WHODO_LANG=en", "TZ=" + zone(CLOCK), self.binary, "--demo", *self.options])
         self.run("new-session", "-d", "-x", str(self.size[0]), "-y", str(self.size[1]), inside)
         self.run("set", "-g", "window-style", "bg=%s,fg=%s" % self.theme[:2])  # whodo asks the terminal for its colors
         time.sleep(3.6)
@@ -74,5 +75,5 @@ def sitting(binary, size, theme, keys, seconds):
     exact = []
     for second, screen in seen:
         moment = [at for at, _ in keys if 0 <= second - at < .15]
-        exact.append((0. if second < .1 else moment[0] if moment else round(second, 2), screen))
+        exact.append((0. if not exact else moment[0] if moment else round(second, 2), screen))
     return exact

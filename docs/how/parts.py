@@ -2,6 +2,7 @@
 
 Lines are found by the words in them, so that small changes of the program do no harm. If a word is missing, the script stops and says so.
 """
+import io
 import json
 import os
 import re
@@ -179,10 +180,9 @@ class Parts:
 
         def shown(piece, x, y, width, round_):
             height = width * piece.height / piece.width
-            file = os.path.join(drawing.WORK, "piece-%s-%dx%d.png" % (mode, piece.width, piece.height))
-            os.makedirs(drawing.WORK, exist_ok=True)
-            piece.save(file)
-            data = drawing.base64.b64encode(open(file, "rb").read()).decode()
+            file = io.BytesIO()
+            piece.save(file, "PNG")
+            data = drawing.base64.b64encode(file.getvalue()).decode()
             return ('<div style="position:absolute;left:%.2fpx;top:%.2fpx;width:%.2fpx;height:%.2fpx;border-radius:%dpx;overflow:hidden;box-shadow:0 0 0 1px %s">'
                     '<img src="data:image/png;base64,%s" style="width:100%%;height:100%%;display:block"></div>' % (x, y, width, height, round_, rim, data)), height
 
