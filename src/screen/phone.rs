@@ -308,8 +308,9 @@ impl Screen {
         let since = if since.is_empty() { ago(a.quiet) } else { since.to_owned() };
         let title = if certain { tx("▲ NEEDS YOU") } else { tx("? MAY NEED YOU") };
         let count = if needs.len() > 1 { needs.len().to_string() } else { String::new() };
-        let kind = crate::words::program_of(a);
-        let from = a.project.clone() + &a.at_machine() + &if kind.is_empty() { kind } else { format!(" · {kind}") };
+        let place = a.project.clone() + &a.at_machine();
+        let from = [crate::words::program_of(a), program(&a.tool)]
+            .map(|kind| if kind.is_empty() { place.clone() } else { format!("{place} · {kind}") });
         let mut lines: Vec<Line> = vec![];
         if tall {
             let x = 4 + street::WIDTH;
@@ -317,7 +318,7 @@ impl Screen {
             let mut side = vec![vec![bold(x, title, color), part(x + 1 + wide(title), count, Color::Dim)]];
             side.extend(crate::text::wrap(&a.name, room as usize, Some(2)).into_iter().map(|text| vec![bold(x, text, Color::Plain)]));
             // Which program it is comes last, whole or not at all.
-            let from = if wide(&from) > room { a.project.clone() + &a.at_machine() } else { from };
+            let from = from.into_iter().find(|from| wide(from) <= room).unwrap_or(place);
             side.push(vec![part(x, clip(&from, room as usize), Color::Dim)]);
             side.push(vec![part(x, clip(doing, room as usize), color)]);
             side.push(vec![part(x, since, Color::Dim)]);
