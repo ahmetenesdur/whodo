@@ -13,7 +13,7 @@
   <source media="(prefers-reduced-motion: reduce)" srcset="docs/readme/whodo-still.webp">
   <source media="(max-width: 600px)" srcset="docs/readme/whodo-narrow.webp">
   <source media="(prefers-color-scheme: light)" srcset="docs/readme/whodo-light.webp">
-  <img src="docs/readme/whodo-dark.webp" width="838" alt="whodo in use, with a black cat on its window. Release notes for 2.4 needs you: it asks for git push origin release/2.4, and its window is lit. Six agents are working, two are waiting, and three have finished since you last looked. Then the request is allowed, the light goes out, and the last line says: All dark. Nobody needs you.">
+  <img src="docs/readme/whodo-dark.webp" width="838" alt="whodo in use, with a black cat on its window. Release notes for 2.4 needs you: it asks for git push origin release/2.4, and its window is lit. Six agents are working, two are waiting, and three have finished since you last looked.">
 </picture>
 </p>
 
@@ -32,7 +32,7 @@ The demo shows made-up agents and touches none of yours; <kbd>q</kbd> quits. The
 
 ### Who needs you?
 
-In a large terminal there is a row of windows, one for each agent. A window stays dark while its agent runs by itself. Dark is good news. When
+In a large terminal there is a row of windows, one for each agent that fits. A window stays dark while its agent runs by itself. Dark is good news. When
 nobody needs you, only two eyes look out, and if whodo is not sure about someone, it says so.
 
 <p>
@@ -43,7 +43,7 @@ nobody needs you, only two eyes look out, and if whodo is not sure about someone
 </picture>
 </p>
 
-A light means that an agent needs you. Answer it, and its window is dark again. In a terminal whodo only watches, and you answer there. Agents in
+A light means that an agent needs you. When it no longer does, its window is dark again. In a terminal whodo only watches, and you answer there. Agents in
 Paseo you can also answer from whodo: [what you can allow](#what-works-with-what).
 
 <p>
@@ -93,14 +93,14 @@ An agent that may be stuck, or two that changed the same file.
 
 ### What did today cost?
 
-<kbd>o</kbd> also shows what your omp sessions cost today, hour by hour, and how much of your usage limits is used. Costs are estimates at API
+<kbd>o</kbd> also shows what your omp sessions cost today, on a wide screen hour by hour, and how much of your usage limits is used. Costs are estimates at API
 prices; a subscription is billed differently.
 
 <p>
 <picture>
   <source media="(max-width: 600px)" srcset="docs/readme/cost-narrow.webp">
   <source media="(prefers-color-scheme: light)" srcset="docs/readme/cost-light.webp">
-  <img src="docs/readme/cost-dark.webp" width="838" alt="Cost today $71.10. Limits used, and time until the reset. Claude, two accounts: 62% of 5 hours and 81% of 7 days; 18% and 35%. Codex: 12% and 24%.">
+  <img src="docs/readme/cost-dark.webp" width="838" alt="Cost today $71.10. Five-hour and seven-day limits used: Claude 62% and 81% on one account, 18% and 35% on another; Codex 12% and 24%.">
 </picture>
 </p>
 
@@ -153,13 +153,13 @@ your permissions.
 
 **Paseo**, also on your phone. It needs Paseo 0.22.4 or later with plugins turned on.
 
-```sh
-paseo plugin add git:ahmetenesdur/whodo:plugins/paseo
-```
-
 **Its notifications are on from the start,** only for agents outside Paseo: they come when a request still waits for you after 30 seconds, and
 name the session and where it runs. Everybody who has access to this Paseo may see them. In the plugin's settings you can leave the names out or
 turn them off.
+
+```sh
+paseo plugin add git:ahmetenesdur/whodo:plugins/paseo
+```
 
 **Tern**: a cat in the widget bar. Rest the pointer on it to see what your agents outside Tern are doing, without leaving the tab you work in.
 
