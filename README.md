@@ -10,7 +10,7 @@ already use, and your agents in the [Paseo](https://paseo.sh) app. For macOS and
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/hero-light.png">
-  <img src="docs/hero-dark.png" alt="Who's doing what? whodo with made-up agents: three have finished, one needs you, six are working, each with what it is doing. Below them is a row of small windows; one is lit, with a cat in it.">
+  <img src="docs/hero-dark.png" alt="Run many agents. Don't lose the thread. A black cat sits beside a knot of twelve threads; from there they run straight, each to its agent in whodo's list. Three have finished since you last looked. Release notes for 2.4 needs you, six agents are working and two are waiting, each with what it is doing and its load.">
 </picture>
 
 ```sh
