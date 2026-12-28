@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { type Agent, type Line, asks, toolName, where } from "../shared/look.ts";
+import { type Agent, type Line, asks, toolName, where } from "./line.ts";
 
 /** An agent waits for the user, from when it begins to ask until it is answered. */
 interface Wait {

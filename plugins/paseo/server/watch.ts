@@ -1,7 +1,6 @@
 import { type ChildProcess, spawn } from "node:child_process";
-import { homedir } from "node:os";
-import { delimiter, join } from "node:path";
-import { type Look, line } from "../shared/look.ts";
+import { type Look, line } from "./line.ts";
+import { searched } from "./programs.ts";
 
 /**
  * Seconds between two looks at whether whodo still speaks, how many of them it may be silent, and the most it can say at once.
@@ -11,20 +10,12 @@ const PULSE = 30;
 const SILENCE = 5;
 const MOST = 1_000_000;
 
-const seconds = () => Math.floor(Date.now() / 1000);
-
-/** Where programs are installed; a daemon may have been started without the user's PATH. */
-const PLACES = [
-  join(homedir(), ".local/bin"),
-  "/opt/homebrew/bin",
-  "/usr/local/bin",
-  "/home/linuxbrew/.linuxbrew/bin",
-  join(homedir(), ".cargo/bin"),
-];
+/** Seconds until whodo is looked for again where it is missing or too old: the user may be installing it right now. */
+const SOON = 15;
 
 /** Runs `whodo --watch` once for everybody, and again if it ends. It ends by itself when this process does. */
 export class Watch {
-  look: Look = { state: "starting", why: "", line: null, now: seconds() };
+  look: Look = { state: "starting", why: "", line: null };
   private child: ChildProcess | null = null;
   private again: NodeJS.Timeout | undefined;
   private pulse: NodeJS.Timeout | undefined;
@@ -53,7 +44,7 @@ export class Watch {
 
   private start(): void {
     clearTimeout(this.again);
-    const env = { ...process.env, PATH: [process.env.PATH, ...PLACES].filter(Boolean).join(delimiter) };
+    const env = { ...process.env, PATH: searched() };
     const child = spawn("whodo", ["--watch"], { env, stdio: ["pipe", "pipe", "pipe"] });
     this.child = child;
     let [rest, said] = ["", ""];
@@ -84,8 +75,9 @@ export class Watch {
       this.child = null;
       this.show(state, why);
       this.failures += 1;
-      // Soon at first, then ever more rarely: it may be installed or updated meanwhile.
-      this.again = setTimeout(() => this.start(), Math.min(600, 5 * 2 ** Math.min(this.failures, 7)) * 1000);
+      // Soon at first, then ever more rarely.
+      const pause = state === "ended" ? Math.min(600, 5 * 2 ** Math.min(this.failures, 7)) : SOON;
+      this.again = setTimeout(() => this.start(), pause * 1000);
     };
     child.on("error", (error: NodeJS.ErrnoException) => end(error.code === "ENOENT" ? "missing" : "ended", error.message));
     child.on("close", () =>
@@ -114,7 +106,7 @@ export class Watch {
   }
 
   private show(state: Look["state"], why: string, seen: Look["line"] = null): void {
-    this.look = { state, why, line: seen, now: seconds() };
+    this.look = { state, why, line: seen };
     this.tell(this.look);
   }
 }

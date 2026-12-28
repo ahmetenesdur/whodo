@@ -1,7 +1,7 @@
 import { type PluginSurfaceProps, useSettings } from "@getpaseo/plugin/client";
 import { SettingsCard, SettingsSection, SettingsSelect, SettingsSwitch } from "@getpaseo/plugin/client/ui";
 import { Text } from "react-native";
-import { WAITS, settings } from "../shared/look.ts";
+import { WAITS, settings } from "../shared/light.ts";
 
 const WORDS: Record<(typeof WAITS)[number], string> = {
   "0": "At once",

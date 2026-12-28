@@ -4,8 +4,10 @@ import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { type Alert, Alerts, sent } from "./server/alerts.ts";
+import { type Look, isFollowed, isOutside, lightOf } from "./server/line.ts";
+import { command } from "./server/start.ts";
 import { Watch } from "./server/watch.ts";
-import { type Look, isFollowed, isOutside, looks, settings } from "./shared/look.ts";
+import { type Light, lights, settings, start } from "./shared/light.ts";
 
 const clock = () => Date.now() / 1000;
 const now = () => performance.now() / 1000;
@@ -21,21 +23,21 @@ async function tellsOfTerminals(): Promise<boolean> {
 }
 
 export default function contribute(server: PluginServerContext) {
-  const listeners = new Set<(look: Look) => void>();
+  const listeners = new Set<(light: Light) => void>();
   const alerts = new Alerts();
   const chosen = server.registerSettings(settings);
   // Silent until it is known that the user wants to be told.
   let wants = { alerts: false, wait: 30, titles: false };
   let terminals = false;
   let watch: Watch | undefined;
-  let seen: Look = { state: "starting", why: "", line: null, now: clock() };
+  let seen: Look = { state: "starting", why: "", line: null };
   let over = false;
 
   const send = async (alert: Alert) => {
     const { title, body, key } = alert;
     let well = false;
     try {
-      const { status } = await server.notifications.send({ title, body, key, open: { type: "screen", screenId: "main" } });
+      const { status } = await server.notifications.send({ title, body, key }); // a tap on it opens whodo
       well = status !== "rate_limited";
     } catch (error) {
       console.error("not told:", error);
@@ -52,12 +54,11 @@ export default function contribute(server: PluginServerContext) {
     const { line } = look;
     if (line) alerts.see({ needs: line.needs.filter(isOutside), unseen: line.unseen }, clock(), now(), wants.wait);
     else alerts.lose();
+    if (look.state === "ended" && look.why !== seen.why) console.error("whodo ended:", look.why);
     check();
-    // whodo repeats itself; the screens need to hear a thing once, and the time now and then: a phone's clock may be set.
-    const coarse = (one: Look) => ({ ...one, now: Math.floor(one.now / 300) });
-    const news = !isDeepStrictEqual(coarse(look), coarse(seen));
+    const [before, light] = [lightOf(seen), lightOf(look)];
     seen = look;
-    if (news) for (const listener of listeners) listener(look);
+    if (!isDeepStrictEqual(light, before)) for (const listener of listeners) listener(light);
   };
 
   let saved = false;
@@ -83,14 +84,18 @@ export default function contribute(server: PluginServerContext) {
     terminals = await tellsOfTerminals();
   }, 30_000);
 
-  server.handle(looks, (_, { push }) => {
-    const listener = (look: Look) => {
-      push(look).catch(() => listeners.delete(listener)); // it has gone
+  server.handle(lights, (_, { push }) => {
+    const listener = (light: Light) => {
+      push(light).catch(() => listeners.delete(listener)); // it has gone
     };
     listeners.add(listener);
     watch?.retry(); // someone looks, perhaps right after installing whodo
-    listener({ ...seen, now: clock() });
+    listener(lightOf(seen));
     return () => void listeners.delete(listener);
+  });
+  server.handle(start, async (_, { paseo }) => {
+    const [{ self }, terminal] = await Promise.all([paseo.hosts.list(), command(seen.state)]);
+    return { host: self.serverId, ...terminal };
   });
 
   return () => {

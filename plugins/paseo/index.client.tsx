@@ -1,19 +1,14 @@
 import type { PluginClientContext } from "@getpaseo/plugin/client";
 import cat from "./client/cat.svg";
-import { Main } from "./client/main.tsx";
-import { Row } from "./client/row.tsx";
+import { open } from "./client/place.ts";
+import { rowOf } from "./client/row.tsx";
 import { Settings } from "./client/settings.tsx";
 
 export default function contribute(client: PluginClientContext) {
-  client.addScreen({ id: "main", title: "whodo", Component: Main });
-  client.addSidebarHeaderItem({ id: "main", title: "whodo", Component: Row });
+  client.addSidebarHeaderItem({ id: "main", title: "whodo", Component: rowOf(client) });
   client.addSettingsScreen({ id: "alerts", title: "Notifications", icon: { svg: cat }, Component: Settings });
-  client.addCommandCenterItem({
-    id: "open",
-    title: "Show what my agents do",
-    icon: { svg: cat },
-    context: "global",
-    onSelect: ({ openScreen }) => openScreen({ screenId: "main" }),
-  });
+  client.addAction({ id: "open", title: "Open whodo", icon: { svg: cat }, context: "global", run: () => open(client) });
+  client.addCommandCenterItem({ id: "open", action: "open", keywords: ["agents", "who needs me"] });
+  client.onNotificationOpen(() => open(client));
   return () => {};
 }

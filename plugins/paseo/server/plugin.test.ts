@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, mock, test } from "node:test";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import contribute from "../index.server.ts";
-import type { Look } from "../shared/look.ts";
+import { type Light, lights } from "../shared/light.ts";
 
 /** The plugin with a `whodo` that prints what a test wants it to, and then keeps quiet. */
 let folder = "";
@@ -33,7 +33,7 @@ async function start(...lines: object[]) {
   await chmod(join(folder, "whodo"), 0o755);
   await writeFile(join(folder, "lines"), lines.map((one) => `${JSON.stringify(one)}\n`).join(""));
   const told: string[] = [];
-  const looks: Look[] = [];
+  const seen: Light[] = [];
   const waiting = new Set<() => void>();
   const wake = () => waiting.forEach((check) => check());
   const server = {
@@ -48,8 +48,8 @@ async function start(...lines: object[]) {
         return { status: "sent" };
       },
     },
-    handle: (_: unknown, handler: (input: object, to: { push: (look: Look) => Promise<void> }) => void) =>
-      handler({}, { push: async (look) => void (looks.push(look), wake()) }),
+    handle: (what: unknown, handler: (input: object, to: { push: (light: Light) => Promise<void> }) => void) =>
+      what === lights && handler({}, { push: async (light) => void (seen.push(light), wake()) }),
   };
   stop = contribute(server as unknown as PluginServerContext) as () => void;
   const until = (done: () => boolean) =>
@@ -66,7 +66,7 @@ async function start(...lines: object[]) {
     await writeFile(join(folder, "next"), `${JSON.stringify(one)}\n`);
     await rename(join(folder, "next"), join(folder, "more"));
   };
-  return { told, looks, until, say };
+  return { told, seen, until, say };
 }
 
 const agent = (id: string, since: number, more: object = {}) => ({
@@ -84,53 +84,52 @@ const agent = (id: string, since: number, more: object = {}) => ({
 const now = Math.floor(Date.now() / 1000);
 const quiet = { v: 1, needs: [], maybe: [], working: { Paseo: 2 }, unseen: [] };
 
-test("everybody is on the screen, and only those outside Paseo are told about", { timeout: 5000 }, async () => {
+test("everybody is counted, and only those outside Paseo are told about", { timeout: 5000 }, async () => {
   const needs = [agent("own", now + 5, { place: "Paseo" }), agent("far", now + 5, { machine: "Paseo" })];
-  const { told, looks, until } = await start(quiet, { ...quiet, needs, rest: [], unseen: ["Paseo"] });
-  await until(() => told.length > 0 && looks.at(-1)?.line?.needs.length === 2);
+  const { told, seen, until } = await start(quiet, { ...quiet, needs, rest: [], unseen: ["Paseo"] });
+  await until(() => told.length > 0 && seen.at(-1)?.needs === 2);
   assert.deepEqual(told, ["far · Terminal on Paseo"]);
-  // Paseo, or a server of that name: whichever it is, it is told.
-  assert.deepEqual(looks.at(-1)?.line?.unseen, ["Paseo"]);
+  assert.equal(seen.at(-1)?.blind, true);
 });
 
-test("the screens hear a thing once, and the time now and then", { timeout: 5000 }, async () => {
-  mock.timers.enable({ apis: ["Date"], now: 1e12 });
-  const same = { ...quiet, rest: [] };
-  const { looks, until, say } = await start(same, same, { ...same, older: 1 });
-  await until(() => looks.at(-1)?.line?.older === 1);
+test("the row hears only what changes it, and no names", { timeout: 5000 }, async () => {
+  const same = { ...quiet, rest: [{ state: "working", name: "Secret plan", cpu: 3 }] };
+  const more = { ...quiet, rest: [{ state: "working", name: "Secret plan", cpu: 70 }] };
+  const last = { ...quiet, rest: [{ state: "done", name: "Secret plan", fresh: true }] };
+  const { seen, until } = await start(same, more, same, last);
+  await until(() => seen.at(-1)?.finished === 1);
   assert.deepEqual(
-    looks.map(({ line }) => line?.older),
-    [undefined, 0, 1],
+    seen.map(({ state, windows, finished }) => [state, windows.length, finished]),
+    [
+      ["starting", 0, 0],
+      ["seen", 1, 0],
+      ["seen", 0, 1],
+    ],
   );
-  mock.timers.tick(300_000);
-  await say({ ...same, older: 1 });
-  await until(() => looks.length === 4);
-  assert.equal(looks[3].now - looks[2].now, 300);
+  assert.ok(!JSON.stringify(seen).includes("Secret"));
 });
 
-test("whodo before 1.5 is understood, and may keep quiet", { timeout: 5000 }, async () => {
+test("whodo before 1.5 may keep quiet", { timeout: 5000 }, async () => {
   mock.timers.enable({ apis: ["setInterval"] });
-  const { looks, until } = await start({ ...quiet, needs: [agent("a", now)] });
-  await until(() => looks.at(-1)?.state === "seen");
-  const line = looks.at(-1)?.line;
-  assert.deepEqual([line?.rest, line?.needs[0].state, line?.working], [undefined, "needs", { Paseo: 2 }]);
+  const { seen, until } = await start({ ...quiet, needs: [agent("a", now)] });
+  await until(() => seen.at(-1)?.state === "seen");
   mock.timers.tick(600_000);
   await new Promise((resolve) => setTimeout(resolve, 50));
-  assert.equal(looks.at(-1)?.state, "seen");
+  assert.deepEqual([seen.at(-1)?.state, seen.at(-1)?.needs], ["seen", 1]);
 });
 
 test("a whodo that hangs does not look alive", { timeout: 5000 }, async () => {
   mock.timers.enable({ apis: ["setInterval"] });
-  const { looks, until, say } = await start({ ...quiet, rest: [] });
-  await until(() => looks.at(-1)?.state === "seen");
+  const { seen, until, say } = await start({ ...quiet, rest: [] });
+  await until(() => seen.at(-1)?.state === "seen");
   mock.timers.tick(29_000);
-  await say({ ...quiet, rest: [], older: 1 });
-  await until(() => looks.at(-1)?.line?.older === 1);
+  await say({ ...quiet, rest: [{ state: "stuck" }] });
+  await until(() => seen.at(-1)?.stuck === 1);
   // The next line may take a minute, the longest pause between two looks and a slow look.
   mock.timers.tick(110_000);
   await new Promise((resolve) => setTimeout(resolve, 50));
-  assert.equal(looks.at(-1)?.state, "seen");
+  assert.equal(seen.at(-1)?.state, "seen");
   mock.timers.tick(60_000);
-  await until(() => looks.at(-1)?.state === "ended");
-  assert.deepEqual([looks.at(-1)?.line, looks.at(-1)?.why], [null, "It says nothing."]);
+  await until(() => seen.at(-1)?.state === "ended");
+  assert.deepEqual([seen.at(-1)?.blind, seen.at(-1)?.stuck], [true, 0]);
 });

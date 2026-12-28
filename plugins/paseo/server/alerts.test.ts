@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { type Agent, isFollowed } from "../shared/look.ts";
+import { type Agent, isFollowed } from "./line.ts";
 import { Alerts, sent } from "./alerts.ts";
 
 const need = (id: string, since: number, more: Partial<Agent> = {}): Agent => ({
@@ -12,15 +12,7 @@ const need = (id: string, since: number, more: Partial<Agent> = {}): Agent => ({
   machine: "",
   kind: "permission",
   since,
-  finish: 0,
   dated: true,
-  state: "needs",
-  doing: "Needs your permission",
-  steps: 0,
-  steps_done: 0,
-  cpu: 0,
-  agent: "",
-  server: "",
   ...more,
 });
 
