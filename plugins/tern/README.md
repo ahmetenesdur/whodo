@@ -12,7 +12,7 @@ tmux, and on your servers.
 
 ## Install
 
-You need [whodo](https://github.com/ahmetenesdur/whodo) 1.5 or later, on macOS or Linux:
+You need [whodo](https://github.com/ahmetenesdur/whodo) 1.6 or later, on macOS or Linux:
 
 ```sh
 brew install ahmetenesdur/tap/whodo
@@ -22,7 +22,7 @@ tern plugin install github.com/ahmetenesdur/whodo/plugins/tern
 Then open the list of commands (⇧⌘P, on Linux Ctrl+Shift+F1), type `whodo` and choose **Add whodo to the widget bar**. ⌘J (on Linux
 Ctrl+Alt+Shift+J) shows the bar if it is hidden.
 
-With whodo 1.4.3 the plugin shows only who needs you and how many are working.
+With whodo 1.5 it cannot know what you have seen in whodo itself: then an agent that finished stays on the card until you press **Seen**.
 
 ## What it shows
 
@@ -32,7 +32,7 @@ Next to the cat is the first of these that is true:
 |---|---|
 | **2 need you** | they ask for permission, have a question or stopped with an error; only this is amber |
 | 1 may need you | it may be stuck, or whodo cannot be sure, as with a Codex that runs without its app server |
-| 2 finished | and you have not marked them as seen |
+| 2 finished | since you last looked at whodo, in Tern or anywhere else |
 | 3 working | |
 | only the cat | no agent is working outside Tern |
 
@@ -43,7 +43,7 @@ Rest the pointer on the cat to see the card:
 
 - up to 14 small windows, one for each agent, with a cat in the light where somebody needs you
 - who needs you, for what, where and since when; **Open** goes to the agent if it is in Paseo
-- who finished in the last day (after installing, only in the last hour); **Seen** clears them
+- who finished since you last looked at whodo; **Seen** clears them here
 - what the others are doing
 - what keeps this computer busy, once it is at least half busy: up to three programs, or agents with the jobs they started, that use 10 % or
   more, also those in Tern
@@ -58,8 +58,8 @@ To see agents on your servers, add them to whodo: `whodo --add-machine me@server
 What it knows about agents comes from `whodo --watch`. It also reads the titles of Tern's panes, to find an open whodo, and its own settings. whodo looks every 5 to 15 seconds; on the author's M-series Mac that takes about 3 % of
 one processor core.
 
-It cannot allow, stop or message an agent, and it sends no notices of its own. It stores which finished agents you have seen, by their
-ids and times, and forgets old ones the next time you mark some.
+It cannot allow, stop or message an agent, and it sends no notices of its own. It stores which finished agents you marked as seen, by their
+ids and times, and forgets them after 30 days.
 
 The titles of your sessions, what each agent does in a few plain words ("Running tests") and the names of busy programs are shown in
 every Tern window attached to this computer, also on your other devices. Commands, questions and replies are not, and a session

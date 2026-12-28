@@ -17,6 +17,8 @@ type Agent = {
 	cpu: number?,
 	agent: string?,
 	server: string?,
+	-- Finished since the user looked at whodo last; a whodo before 1.6 does not tell.
+	fresh: boolean?,
 }
 type Computer = { name: string, cpu: number, others: { { any } } }
 type Line = {
@@ -40,14 +42,14 @@ local KINDS = { permission = "asks for permission", question = "asks a question"
 local AGENTS, WINDOWS = 5, 14
 -- Percent: from when on it is worth telling that the computer is busy, and with what.
 local BUSY, HEAVY = 50, 10
--- Seconds: who finished before that is left to whodo.
+-- Seconds. With a whodo before 1.6, who finished before a day is left to it.
 local DAY = 86400
 
 local now: Line? = nil
 -- What the widget shows. It is made when something changes, so that `render` only hands it out.
 local view: WidgetView
--- What the user knows of: all that finished before `from`, an hour before the first start, and by the id of the agent which
--- finish of it was seen. No time could tell that: a server may be away for a while and come back with an earlier one.
+-- What the user marked as seen here: by the id of the agent, which finish of it. No time could tell that: a server may be away
+-- for a while and come back with an earlier one. `from`: an hour before the first start, for a whodo before 1.6.
 local seen: { from: number, done: { [string]: { finish: number?, since: number } } } = tern.kv.get("seen") or { from = os.time() - 3600, done = {} }
 tern.kv.set("seen", seen)
 -- Who the last cards told as finished, by the id of the row with "Seen": when the click arrives, there may be more.
@@ -113,13 +115,14 @@ local function outside(all: { Agent }): { Agent }
 	return found
 end
 
--- Whose finish the user has not seen, the latest first.
+-- Whose finish the user has not seen, here or in whodo, the latest first.
 local function finished(line: Line): { Agent }
 	local done: { Agent } = {}
 	local from = math.max(seen.from, os.time() - DAY)
 	for _, one in outside(line.rest or {}) do
 		local known = seen.done[one.id]
-		if one.state == "done" and one.since > from and (known == nil or known.finish ~= one.finish) then
+		local isNew = if one.fresh ~= nil then one.fresh else one.since > from
+		if one.state == "done" and isNew and (known == nil or known.finish ~= one.finish) then
 			table.insert(done, one)
 		end
 	end
@@ -384,8 +387,8 @@ tern.timer(30000, tick)
 
 local function saw(done: { Agent })
 	for id, known in seen.done do
-		-- Such an old one is not shown in any case. Its time may move by some seconds, so not at once.
-		if known.since < os.time() - 2 * DAY then
+		-- Nobody misses such an old one: a look at whodo clears it for good.
+		if known.since < os.time() - 30 * DAY then
 			seen.done[id] = nil
 		end
 	end
