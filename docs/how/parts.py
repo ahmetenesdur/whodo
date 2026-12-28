@@ -187,7 +187,7 @@ class Parts:
                     '<img src="data:image/png;base64,%s" style="width:100%%;height:100%%;display:block"></div>' % (x, y, width, height, round_, rim, data)), height
 
         if mode == "narrow":
-            paseo = drawing.Image.open(os.path.join(self.repository, "plugins", "paseo", "assets", "phone.png")).convert("RGB").crop((0, 126, 780, 1428))
+            paseo = drawing.Image.open(os.path.join(self.repository, "docs", "paseo-phone.png")).convert("RGB").crop((0, 60, 1170, 2262))
             width, wide = PHONE, PHONE - 28
             first, high = shown(paseo, 14, 48, wide, 14)
             second, more = shown(panel, 14, 48 + high + 62, wide, 12)
@@ -196,7 +196,7 @@ class Parts:
             inner = '<div style="position:absolute;inset:0;border-radius:16px;background:%s"></div>' % COLORS["dark"]["page"]
             inner += title(14, 14, "in Paseo") + title(14, 48 + high + 28, "in Tern") + first + second + third
         else:
-            paseo = drawing.Image.open(os.path.join(self.repository, "plugins", "paseo", "assets", "screen.png")).convert("RGB").crop((806, 84, 2032, 1366))
+            paseo = drawing.Image.open(os.path.join(self.repository, "docs", "paseo-%s.png" % look)).convert("RGB")
             width, k = PAGE, (PAGE - 30) / ((paseo.width + panel.width) / 2)
             right = PAGE - panel.width / 2 * k - 1
             first, high = shown(paseo, 1, 40, paseo.width / 2 * k - 1, 14)

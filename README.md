@@ -148,7 +148,7 @@ themselves. Both need whodo 1.6.0 or later on that computer. Like every plugin i
 <picture>
   <source media="(max-width: 600px)" srcset="docs/readme/plugins-narrow.webp">
   <source media="(prefers-color-scheme: light)" srcset="docs/readme/plugins-light.webp">
-  <img src="docs/readme/plugins-dark.webp" width="838" alt="whodo in Paseo: 1 agent needs you, 4 at work, 2 finished, each agent with what it is doing. whodo in Tern: a card with the agents outside Tern, and a cat in the widget bar that says 1 needs you.">
+  <img src="docs/readme/plugins-dark.webp" width="838" alt="whodo in Paseo: a row in the sidebar says 1 needs you, and beside it whodo is open, with a cat in a lit window and the agent that needs you. whodo in Tern: a card with the agents outside Tern, and a cat in the widget bar that says 1 needs you.">
 </picture>
 </p>
 

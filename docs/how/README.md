@@ -64,7 +64,7 @@ lead back to the one that needs you.
 | `busy` | 104 × 46 | `s` | from WORKING to the end of OTHER LOAD |
 | `servers` | 104 × 46, `--machines` | | from the top to the end of WORKING |
 | `phones` | 44 × 36 | none; `a` `y` | the whole screen, twice |
-| `plugins` | | | cut out of `plugins/paseo/assets/screen.png`, `phone.png` and `docs/tern-dark.png`, `tern-light.png` |
+| `plugins` | | | cut out of `docs/paseo-dark.png`, `paseo-light.png`, `paseo-phone.png` and `docs/tern-dark.png`, `tern-light.png` |
 
 - **dark, light:** nothing is behind the words, so that they stand on the page itself. The widths are chosen so that the letters are 14 to 17 px on the page.
 - **narrow:** the same parts from the program's own narrow view (44 columns), on a dark ground of their own. One version is enough for light and dark pages.
