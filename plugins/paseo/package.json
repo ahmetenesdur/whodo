@@ -3,7 +3,7 @@
   "private": true,
   "version": "1.5.0",
   "type": "module",
-  "description": "Who's doing what? All your AI coding agents on one screen, also on your phone: what they do, what is finished, who needs you and what loads the computer.",
+  "description": "A light goes on when Claude Code or Codex in a terminal needs you.",
   "license": "MIT",
   "repository": {
     "type": "git",

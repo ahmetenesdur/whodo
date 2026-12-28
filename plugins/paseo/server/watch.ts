@@ -1,6 +1,6 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { type Look, line } from "./line.ts";
-import { searched } from "./programs.ts";
+import { identity, searched } from "./programs.ts";
 
 /**
  * Seconds between two looks at whether whodo still speaks, how many of them it may be silent, and the most it can say at once.
@@ -44,6 +44,7 @@ export class Watch {
 
   private start(): void {
     clearTimeout(this.again);
+    const known = identity("whodo");
     const env = { ...process.env, PATH: searched() };
     const child = spawn("whodo", ["--watch"], { env, stdio: ["pipe", "pipe", "pipe"] });
     this.child = child;
@@ -56,8 +57,13 @@ export class Watch {
     };
     // Counted, so that a computer that slept does not take its sleep for silence.
     let silent = 0;
-    this.pulse = setInterval(() => {
-      if (this.speaks && ++silent >= SILENCE) give("It says nothing.");
+    let isUpdated = false;
+    this.pulse = setInterval(async () => {
+      if (this.speaks && ++silent >= SILENCE) return give("It says nothing.");
+      const found = await identity("whodo");
+      if (!found || found === (await known) || this.child !== child) return;
+      isUpdated = true; // the new one takes over
+      child.kill();
     }, PULSE * 1000);
     child.stdout.setEncoding("utf8").on("data", (text: string) => {
       const lines = (rest + text).split("\n");
@@ -76,13 +82,14 @@ export class Watch {
       this.show(state, why);
       this.failures += 1;
       // Soon at first, then ever more rarely.
-      const pause = state === "ended" ? Math.min(600, 5 * 2 ** Math.min(this.failures, 7)) : SOON;
+      const pause = isUpdated ? 0 : state === "ended" ? Math.min(600, 5 * 2 ** Math.min(this.failures, 7)) : SOON;
       this.again = setTimeout(() => this.start(), pause * 1000);
     };
     child.on("error", (error: NodeJS.ErrnoException) => end(error.code === "ENOENT" ? "missing" : "ended", error.message));
-    child.on("close", () =>
-      end(said.includes("unknown arguments") ? "old" : "ended", said.trim().split("\n").slice(0, 3).join("\n")),
-    );
+    child.on("close", () => {
+      if (isUpdated) return end("starting", "");
+      end(said.includes("unknown arguments") ? "old" : "ended", said.trim().split("\n").slice(0, 3).join("\n"));
+    });
   }
 
   /** Whether another line has to come soon. whodo before 1.5 may be silent for as long as nothing changes. */

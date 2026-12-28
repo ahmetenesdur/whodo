@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { type Look, line, lightOf } from "../server/line.ts";
-import { about, sign } from "./words.ts";
+import { about, linked, sign } from "./words.ts";
 
 const agent = { name: "a", project: "Shop", tool: "claude", place: "Paseo", machine: "", kind: "", since: 0 };
 const [work, stuck] = [{ state: "working" }, { state: "stuck" }];
@@ -66,4 +66,11 @@ test("without whodo the row does not look like peace", () => {
       ["cannot see everyone", "dark"],
     ],
   );
+});
+
+test("the way back leads only to pages that a link opens", () => {
+  const pages = ["/h/srv_1/workspace/wks_2", "/h/srv_1/agent/a", "/sessions", "/new", "/settings", "/settings/hosts/srv_1/daemon"];
+  assert.deepEqual(pages.map(linked), [...pages.slice(0, 5), "/settings"]);
+  for (const page of [undefined, "/", "/h/srv_1", "/h/srv_1/settings", "/h/srv_1/plugin/board/surface/main", "/h/s/workspace/w/x"])
+    assert.equal(linked(page), undefined, page);
 });

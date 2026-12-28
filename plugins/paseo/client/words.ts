@@ -15,8 +15,14 @@ export function about(light: Light | null): string {
 }
 
 /** The window: lit where somebody needs the user, and with the eyes of the cat only where it is sure that nobody does. */
-export function sign(light: Light | null): "lit" | "eyes" | "dark" {
+export function sign(light: Light | null | undefined): "lit" | "eyes" | "dark" {
   if (light && light.needs > 0) return "lit";
   const isCalm = light?.state === "seen" && light.maybe + light.stuck === 0 && !light.blind;
   return isCalm ? "eyes" : "dark";
+}
+
+/** The page, if Paseo follows a link to it; of the settings the first one. The page of a plugin is none of them. */
+export function linked(page = ""): string | undefined {
+  if (page.startsWith("/settings")) return "/settings";
+  return /^\/(h\/[^/]+\/(workspace|agent)\/[^/]+|sessions|schedules|open-project|new)$/.test(page) ? page : undefined;
 }

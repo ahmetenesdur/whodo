@@ -1,7 +1,7 @@
 {
   "id": "whodo",
   "name": "whodo",
-  "description": "Who's doing what? All your AI coding agents on one screen, also on your phone: what they do, what is finished, who needs you and what loads the computer.",
+  "description": "A light goes on when Claude Code or Codex in a terminal needs you.",
   "icon": "assets/icon.png",
   "media": ["assets/phone.png", "assets/screen.png"],
   "requirements": { "paseo": ">=0.22.4" }

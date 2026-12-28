@@ -20,8 +20,8 @@ export type Light = z.infer<typeof light>;
 
 export const NOTHING: Omit<Light, "state"> = { needs: 0, maybe: 0, stuck: 0, finished: 0, blind: false, windows: [] };
 
-/** The light, now and whenever it changes. Only for the owner. */
-export const lights = defineSubscription({ name: "whodo.lights", input: z.object({}), event: light });
+/** The light, now and whenever it changes. Only for the owner. With another `round` a row listens anew. */
+export const lights = defineSubscription({ name: "whodo.lights", input: z.object({ round: z.number() }), event: light });
 
 /** What whodo's terminal has to run on this host. Only for the owner: whodo shows what everybody does. */
 export const start = defineRpc({

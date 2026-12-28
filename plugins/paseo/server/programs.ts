@@ -1,4 +1,4 @@
-import { access, constants } from "node:fs/promises";
+import { access, constants, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { delimiter, join } from "node:path";
 
@@ -13,15 +13,23 @@ const PLACES = [
 
 export const searched = () => [process.env.PATH, ...PLACES].filter(Boolean).join(delimiter);
 
+/** Which file a program is, and since when: another one after an update, and nothing while it is not there. */
+export async function identity(name: string): Promise<string | null> {
+  const path = await find(name);
+  const file = path && (await stat(path).catch(() => null));
+  return file ? `${file.ino} ${file.mtimeMs}` : null;
+}
+
 /** The path of a program, or null if it is not installed. */
 export async function find(name: string): Promise<string | null> {
   for (const folder of searched().split(delimiter)) {
     const path = join(folder, name);
-    const is = await access(path, constants.X_OK).then(
-      () => true,
-      () => false,
-    );
-    if (is) return path;
+    try {
+      await access(path, constants.X_OK);
+      if ((await stat(path)).isFile()) return path;
+    } catch {
+      // It is not there.
+    }
   }
   return null;
 }

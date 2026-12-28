@@ -386,9 +386,14 @@ end
 tern.timer(30000, tick)
 
 local function saw(done: { Agent })
+	local news: { [string]: boolean? } = {}
+	local line = now
+	for _, one in if line ~= nil and line.rest ~= nil then line.rest else {} do
+		news[one.id] = one.fresh
+	end
 	for id, known in seen.done do
-		-- Nobody misses such an old one: a look at whodo clears it for good.
-		if known.since < os.time() - 30 * DAY then
+		-- Such an old one is forgotten, unless whodo still counts it as news.
+		if known.since < os.time() - 30 * DAY and not news[id] then
 			seen.done[id] = nil
 		end
 	end

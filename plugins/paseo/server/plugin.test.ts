@@ -118,6 +118,20 @@ test("whodo before 1.5 may keep quiet", { timeout: 5000 }, async () => {
   assert.deepEqual([seen.at(-1)?.state, seen.at(-1)?.needs], ["seen", 1]);
 });
 
+test("an updated whodo takes over", { timeout: 5000 }, async () => {
+  mock.timers.enable({ apis: ["setInterval"] });
+  const { seen, until } = await start({ ...quiet, rest: [] });
+  await until(() => seen.at(-1)?.state === "seen");
+  mock.timers.tick(30_000);
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.equal(seen.length, 2); // it is still the same one
+  const line = JSON.stringify({ ...quiet, rest: [{ state: "done", fresh: true }] });
+  await writeFile(join(folder, "newer"), `#!/bin/sh\necho '${line}'\nexec sleep 60\n`, { mode: 0o755 });
+  await rename(join(folder, "newer"), join(folder, "whodo"));
+  mock.timers.tick(30_000);
+  await until(() => seen.at(-1)?.finished === 1);
+});
+
 test("a whodo that hangs does not look alive", { timeout: 5000 }, async () => {
   mock.timers.enable({ apis: ["setInterval"] });
   const { seen, until, say } = await start({ ...quiet, rest: [] });
