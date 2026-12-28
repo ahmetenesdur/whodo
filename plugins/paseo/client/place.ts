@@ -12,8 +12,8 @@ import { linked } from "./words.ts";
 const MARK = "whodo.place";
 const isPlace = (one: { metadata?: Readonly<Record<string, unknown>> }) => one.metadata?.[MARK] === true;
 
-/** The name of whodo's terminal. The user may have opened others beside it. */
-const NAME = "whodo";
+/** The name of whodo's terminal, until whodo gives it a title. The user may have opened others beside it, also from a profile named whodo. */
+const NAME = "whodo (plugin)";
 
 /** What a terminal sends when the user turns to it. */
 const LOOK = "\x1b[I";
@@ -46,8 +46,10 @@ export function placeOf(client: PluginClientContext) {
   /** Back to where the user was, or else to the workspace where something happened last. */
   async function leave(host: string): Promise<void> {
     if (before) return go(before);
+    const page = browser.location?.pathname;
     const sort = [{ key: "activity_at", direction: "desc" }] as const;
     const [latest] = (await workspaces.list({ sort: [...sort], page: { limit: 1 } })).entries;
+    if (browser.location?.pathname !== page) return; // the user has gone elsewhere meanwhile
     return go(latest ? `/h/${host}/workspace/${latest.id}` : "/new");
   }
 

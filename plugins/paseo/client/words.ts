@@ -21,8 +21,11 @@ export function sign(light: Light | null | undefined): "lit" | "eyes" | "dark" {
   return isCalm ? "eyes" : "dark";
 }
 
-/** The page, if Paseo follows a link to it; of the settings the first one. The page of a plugin is none of them. */
+const LINKED = /^\/(h\/[^/]+\/(workspace|agent)\/[^/]+|sessions|schedules|open-project|new)$/;
+const SETTINGS = /^\/settings\/(general|hosts|appearance|sidebar|chat|shortcuts|notifications|about)$/;
+
+/** The page, if Paseo follows a link to it; of the settings else the first one. The page of a plugin is none of them. */
 export function linked(page = ""): string | undefined {
-  if (page.startsWith("/settings")) return "/settings";
-  return /^\/(h\/[^/]+\/(workspace|agent)\/[^/]+|sessions|schedules|open-project|new)$/.test(page) ? page : undefined;
+  if (LINKED.test(page) || SETTINGS.test(page)) return page;
+  return page.startsWith("/settings") ? "/settings" : undefined;
 }

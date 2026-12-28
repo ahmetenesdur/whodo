@@ -69,8 +69,9 @@ test("without whodo the row does not look like peace", () => {
 });
 
 test("the way back leads only to pages that a link opens", () => {
-  const pages = ["/h/srv_1/workspace/wks_2", "/h/srv_1/agent/a", "/sessions", "/new", "/settings", "/settings/hosts/srv_1/daemon"];
-  assert.deepEqual(pages.map(linked), [...pages.slice(0, 5), "/settings"]);
+  const pages = ["/h/srv_1/workspace/wks_2", "/h/srv_1/agent/a", "/sessions", "/new", "/settings/appearance", "/settings"];
+  assert.deepEqual(pages.map(linked), pages);
+  assert.equal(linked("/settings/hosts/srv_1/daemon"), "/settings");
   for (const page of [undefined, "/", "/h/srv_1", "/h/srv_1/settings", "/h/srv_1/plugin/board/surface/main", "/h/s/workspace/w/x"])
     assert.equal(linked(page), undefined, page);
 });

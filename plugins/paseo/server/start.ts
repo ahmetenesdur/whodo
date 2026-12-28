@@ -15,7 +15,7 @@ const [MAJOR, MINOR] = [1, 6];
  * Runs whodo, after what is offered first: that is done when the user presses Enter there, and not for any other answer. If
  * whodo cannot run, what it said stays.
  */
-const SCRIPT = `export PATH="$PATH:$1"
+const SCRIPT = `export PATH="$1:$PATH"
 printf '\\033]2;whodo\\007'
 while [ -n "$4" ]; do
   printf '\\033[1m%s\\033[0m\\n\\033[2m%s\\033[0m\\n\\n$ %s' "$2" "$3" "$4"
@@ -32,14 +32,16 @@ const quoted = (path: string) => `'${path.replaceAll("'", "'\\''")}'`;
 async function offer(old: string | null): Promise<string[]> {
   // Homebrew updates only what it has installed.
   const isBrews = old ? (await realpath(old)).includes("/Cellar/") : (await find("brew")) !== null;
-  const folder = old ? dirname(old) : join(homedir(), ".local/bin");
+  const folder = quoted(old ? dirname(old) : join(homedir(), ".local/bin"));
   const archive = `${LATEST}/whodo-${type()}-${machine()}.tar.gz`;
+  // Half a download must not take the place of the whodo that is there.
+  const beside = folder.replace(/'$/, "/.whodo-new'");
   return [
     old ? "whodo on this computer is too old for this plugin." : "whodo is not on this computer yet.",
     `Press Enter to ${old ? "update" : "install"} it and open it, or close this tab.`,
     isBrews
       ? `brew ${old ? "upgrade" : "install"} ahmetenesdur/tap/whodo`
-      : `mkdir -p ${quoted(folder)} && curl -fsSL ${archive} | tar -xzf - -C ${quoted(folder)} whodo`,
+      : `mkdir -p ${beside} && curl -fsSL ${archive} | tar -xzf - -C ${beside} whodo && mv ${beside}/whodo ${folder} && rmdir ${beside}`,
   ];
 }
 

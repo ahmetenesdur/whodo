@@ -1,6 +1,6 @@
 import { access, constants, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { delimiter, join } from "node:path";
+import { delimiter, join, resolve } from "node:path";
 
 /** Where programs are installed; a daemon may have been started without the user's PATH. */
 const PLACES = [
@@ -23,7 +23,7 @@ export async function identity(name: string): Promise<string | null> {
 /** The path of a program, or null if it is not installed. */
 export async function find(name: string): Promise<string | null> {
   for (const folder of searched().split(delimiter)) {
-    const path = join(folder, name);
+    const path = resolve(folder, name); // the terminal starts in another folder
     try {
       await access(path, constants.X_OK);
       if ((await stat(path)).isFile()) return path;

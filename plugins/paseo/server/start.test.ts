@@ -69,7 +69,17 @@ test("an update replaces the whodo that is used", async () => {
   await rm(join(folder, "whodo"));
   await writeFile(join(folder, "whodo"), "#!/bin/sh\necho whodo 1.5.0\n", { mode: 0o755 }); // not from Homebrew
   const { args } = await command("seen");
-  assert.ok(args.at(-1)?.endsWith(` | tar -xzf - -C '${folder}' whodo`), args.at(-1));
+  assert.ok(args.at(-1)?.endsWith(` && mv '${folder}/.whodo-new'/whodo '${folder}' && rmdir '${folder}/.whodo-new'`), args.at(-1));
+  // The download breaks off: the old one stays, and so does the question.
+  await writeFile(join(folder, "curl"), "#!/bin/sh\nprintf half\n", { mode: 0o755 });
+  const shown = await terminal("seen", "\n");
+  assert.ok(shown.split("Press Enter").length === 3, shown);
+  assert.match(await readFile(join(folder, "whodo"), "utf8"), /1\.5\.0/);
+  // It arrives.
+  const made = `mkdir "${folder}/made" && printf '#!/bin/sh\\necho new' > "${folder}/made/whodo" && chmod 755 "${folder}/made/whodo"`;
+  await writeFile(join(folder, "curl"), `#!/bin/sh\n${made} && tar -czf - -C "${folder}/made" whodo\n`, { mode: 0o755 });
+  assert.ok((await terminal("seen", "\n")).endsWith("new\n"));
+  await assert.rejects(readFile(join(folder, ".whodo-new/whodo")));
 });
 
 test("a folder is no program", async () => {
@@ -88,7 +98,7 @@ test("what failed can be tried again, and whodo opens only after it went well", 
 
 test("without Homebrew it is a download", async () => {
   await Promise.all([rm(join(folder, "brew")), rm(join(folder, "whodo"))]);
-  const { args } = await command("missing");
+  const { args } = await command("old");
   // Another folder of this computer may have it.
   if (!args.at(-1)?.startsWith("brew")) assert.match(args.at(-1) ?? "", /latest\/download\/whodo-\w+-\w+\.tar\.gz/);
 });
