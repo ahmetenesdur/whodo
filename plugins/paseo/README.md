@@ -28,7 +28,7 @@ What it shows, reads and sends is in the [overview](OVERVIEW.md).
 
 ## Update and remove
 
-Update: `brew upgrade whodo`, then `paseo plugin update whodo`. With an older whodo the plugin shows only who needs you and how many are at
+Update: `brew upgrade whodo`, then `paseo plugin update whodo`. With whodo 1.4 the plugin shows only who needs you and how many are at
 work.
 
 Remove, with its settings: `paseo plugin remove whodo`

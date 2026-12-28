@@ -497,6 +497,17 @@ fn passwords_stay_out_of_names_of_projects() {
 }
 
 #[test]
+fn a_project_is_not_named_by_its_path() {
+    let mut home = home(&[]);
+    home.facts().procs.clear();
+    home.paseo("a", "omp", json!({}));
+    if let Some(Ok(rows)) = &mut home.facts().listing {
+        rows[0]["labels"] = json!({"project": "/Users/dev/ClientA/"});
+    }
+    assert_eq!(home.agent().project, "ClientA");
+}
+
+#[test]
 fn a_finished_agent_stays_so_whatever_is_written_afterwards() {
     let title = json!({"type": "title_change", "title": "A better title", "timestamp": at(5)});
     let a = home(&[task(), said(240, "stop", "Done."), title]).agent();

@@ -45,16 +45,17 @@ Rest the pointer on the cat to see the card:
 - who needs you, for what, where and since when; **Open** goes to the agent if it is in Paseo
 - who finished in the last day (after installing, only in the last hour); **Seen** clears them
 - what the others are doing
-- what keeps this computer busy, once it is at least half busy: programs, or agents with the jobs they started, also those in Tern
+- what keeps this computer busy, once it is at least half busy: up to three programs, or agents with the jobs they started, that use 10 % or
+  more, also those in Tern
 
-It names five agents at most and counts the rest. A click on the cat opens whodo in a tab, or goes to the one that is open. That clears
+Of the others it names five agents at most and counts the rest. A click on the cat opens whodo in a tab, or goes to the one that is open. That clears
 the finished ones too.
 
 To see agents on your servers, add them to whodo: `whodo --add-machine me@server`.
 
 ## What it reads and what it costs
 
-It runs `whodo --watch` and reads nothing else. whodo looks every 5 to 15 seconds; on the author's M-series Mac that takes about 3 % of
+What it knows about agents comes from `whodo --watch`. It also reads the titles of Tern's panes, to find an open whodo, and its own settings. whodo looks every 5 to 15 seconds; on the author's M-series Mac that takes about 3 % of
 one processor core.
 
 It cannot allow, stop or message an agent, and it sends no notices of its own. It stores which finished agents you have seen, by their

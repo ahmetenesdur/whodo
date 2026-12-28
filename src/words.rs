@@ -374,7 +374,7 @@ pub fn about(name: &str) -> &'static str {
         (tx("omp (other sessions)"), tx("omp sessions opened in a terminal, outside Paseo.")),
     ];
     let known = known.into_iter().find(|(known, _)| *known == name).map(|(_, text)| text);
-    known.or_else(|| rules().load.iter().find(|rule| rule.name == name).map(|rule| rule.about.as_str())).unwrap_or("")
+    known.or_else(|| rules().load.iter().find(|rule| discreet(&rule.name) == name).map(|rule| rule.about.as_str())).unwrap_or("")
 }
 
 /// `Waiting for its turn (52 min)` -> (`Waiting for its turn`, `52 min`).

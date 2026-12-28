@@ -1,8 +1,9 @@
 See what your AI coding agents are doing, what has finished and who needs you: Claude Code, Codex, omp and Paseo.
 
 A session in a terminal appears after its first message; for Claude Code, claude has to be on your PATH. Paseo agents
-appear when Paseo is running and its paseo command is on your PATH. Sessions in a terminal whodo only watches. Agents in
-Paseo you can also message, stop or answer from it, and it asks you to confirm first.
+appear when Paseo is running and its paseo command is on your PATH. whodo only watches sessions in ordinary
+terminals. For agents in Paseo you can also send messages, stop work or answer permission requests; whodo asks you to
+confirm first.
 
 whodo                               open the screen (q quits, ? shows help); when piped, print a plain list of the
                                     agents on this computer

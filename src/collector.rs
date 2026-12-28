@@ -1093,7 +1093,9 @@ impl Collector {
             self.told(&mut asks, row.provider.split('/').next().unwrap_or(""), log.as_mut(), shared);
         }
         let s = log.as_ref().map(|(_, s)| s);
-        let label = if row.label.is_empty() { base_name(row.cwd.trim_end_matches('/')) } else { &row.label };
+        let label: &str = if row.label.is_empty() { &row.cwd } else { &row.label };
+        // A label may be a path too, and whose folder it is in is nobody's business.
+        let label = if label.starts_with(['/', '~']) { base_name(label.trim_end_matches('/')) } else { label };
         let (project, name) = words::title(&row.name, label);
         // It may be the first words of a message, which the task has without the marks of Markdown.
         let bare = |text: &str| crate::logs::plain(text).chars().filter(|c| c.is_alphanumeric()).collect::<String>();

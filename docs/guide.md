@@ -9,9 +9,9 @@ The [README](../README.md) tells what whodo is for and how to install it. This i
 With at least 140 columns and 20 lines, the details of the selected agent are beside the list. The row of small windows also needs nine
 free lines below the list: 142 columns and 48 lines are enough for the demo. It has a window for each agent, as many as fit. The one
 that needs you is lit, with a cat in it. When nobody needs you all are dark, and you see only the cat's eyes, if whodo is sure about everybody. The smallest window
-is 32 columns by 12 lines.
+is 32 columns by 12 lines, or 76 columns by 10.
 
-`p` finds the tab in tmux, Terminal, iTerm2, [Rex](https://superlogical.com/rex) and [Tern](https://stencil.so/tern). On a Mac it brings other
+`p` tries to go to the tab in tmux, Terminal, iTerm2, [Rex](https://superlogical.com/rex) and [Tern](https://stencil.so/tern). On a Mac it brings other
 terminal apps to the front. If you run whodo itself over SSH, `p` works inside tmux and Rex.
 
 In Rex and Tern, whodo's own tab is marked when any agent on its list needs you, also one in Paseo or on a server. whodo reports it with
@@ -51,7 +51,7 @@ whodo --add-machine me@server.example.com
   with `ssh-add`.
 - **The server needs your agents, but not whodo.** whodo copies a small helper (2 MB to send, 3 to 4 MB there) to `~/.cache/whodo`
   on the server and runs it only while you are connected. The helper sends what your agents there do over SSH, with their tasks,
-  replies and requests. The names you gave to jobs in your configuration go to the server.
+  replies and requests. The names and descriptions you gave to jobs in your configuration, and how they are recognized, go to the server.
 - **Your answer** goes only to the machine that the confirmation names.
 - **To remove a machine,** delete its section from `~/.config/whodo/config.ini`.
 
@@ -59,7 +59,8 @@ whodo cannot find agents inside containers yet.
 
 ## Phone
 
-- **At the top** is the agent that needs you, with what it asks for and one large button. It says *Allow or deny* only for agents in Paseo.
+- **At the top** is the agent that needs you, with what it asks for, and one large button if whodo can go to its terminal or answer it. It says *Allow or deny*
+  only for agents in Paseo.
 - **Tap** a group to open it, an agent for its details, or the bar at the bottom. This needs an app that passes taps
   on; the keys always work, and `,` opens More.
 - **Any window of 32 to 75 columns** and at least 12 lines gets this view, also a narrow pane on your computer.

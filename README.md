@@ -36,7 +36,7 @@ whodo is free and open source. It calls no AI model, so looking costs no tokens.
 
 | | See it | Answer it |
 |---|:---:|:---:|
-| Claude Code, Codex or omp in a terminal | ✓ | in that terminal; `p` goes there, on this computer |
+| Claude Code, Codex or omp in a terminal | ✓ | in that terminal; `p` tries to go there, on this computer |
 | Your agents in Paseo | ✓ | in whodo: message, stop, deny; allow shell commands of Claude Code and omp |
 
 - **Allowing** works once whodo knows the whole command. Other requests, including all of Codex, do not reach whodo in full. You can
@@ -69,7 +69,7 @@ on your `PATH`; for Paseo's agents, Paseo has to run and `paseo` has to be on yo
 <summary>Build it, update it, remove it</summary>
 
 With [Rust](https://rustup.rs) 1.89 or later: `cargo install --git https://github.com/ahmetenesdur/whodo`. A build from
-source supports only servers with the same system and processor type as yours; the downloads above support all of them.
+source supports only servers with the same system and processor type as yours; the downloads above support Macs and Linux servers with ARM64 and x86-64 processors.
 
 | Installed with | Update | Remove |
 |---|---|---|
@@ -95,8 +95,8 @@ your servers.
 | `l` | English or Turkish |
 | `?` | the other keys, and what the words and marks mean |
 
-`p` finds the tab in tmux, Terminal, iTerm2, [Rex](https://superlogical.com/rex) and [Tern](https://stencil.so/tern). In Rex, turn on
-Remote Control in Settings › General for it. Where whodo cannot go there, it tells you which terminal the agent is in. macOS asks once
+`p` tries to go to the agent's tab in tmux, Terminal, iTerm2, [Rex](https://superlogical.com/rex) and [Tern](https://stencil.so/tern). In Rex, turn on
+Remote Control in Settings › General for it. Where whodo cannot go there, it tells you the terminal or project it knows. macOS asks once
 whether whodo may control Terminal or iTerm2. [Window sizes and other terminals](docs/guide.md#windows-and-terminals)
 
 ## Your servers
@@ -122,11 +122,11 @@ You can tap if the app passes taps on; the keys always work. *Allow or deny* is 
 
 ## In Paseo and Tern
 
-The same answer where you already are. Both plugins need whodo on that computer and only show: they cannot allow, stop or message an agent.
-Like every plugin in these apps, they run with the rights of your user.
+Do you already look at Paseo or Tern all day? Both plugins need whodo 1.5.0 or later on that computer. They only show: they cannot allow, stop or
+message an agent. Like every plugin in these apps, they run with your permissions.
 
 **[Paseo](https://paseo.sh), also on your phone:** one screen with all your agents, those in Paseo and those in terminals and on your servers.
-Who has finished stays under *Finished* until you have seen it. An agent in Paseo opens with a tap.
+Who has finished is listed until you mark it as seen. An agent in Paseo opens with a tap, if your app is connected to the Paseo it runs in.
 
 <img src="plugins/paseo/assets/screen.png" alt="whodo in Paseo: 1 agent needs you, 4 at work, 2 finished. Below, each agent with what it is doing: Offline checkout, running tests, 3 of 5 steps, 14% CPU; Nightly import, waiting for its background job, on studio.">
 

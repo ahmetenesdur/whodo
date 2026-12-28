@@ -171,7 +171,8 @@ fn terminal(of: &dyn Fn(&str) -> Option<String>) -> String {
         Some("iTerm.app") => "iTerm2".into(),
         Some("vscode") => "VS Code".into(),
         Some("ghostty") => "Ghostty".into(),
-        Some(name) => clip(name, 20).into(),
+        Some(name) if name.chars().all(|c| c.is_alphanumeric() || " .-_".contains(c)) => clip(name, 20).into(),
+        Some(_) => "a terminal".into(), // no name of a program
         None => "a terminal".into(),
     }
 }
@@ -222,7 +223,7 @@ fn computers(view: &View, named: &[config::Rule]) -> Vec<Computer> {
     let of = |name: &str, look: &Snapshot| {
         let mut others: Vec<(String, i64)> = vec![];
         for other in look.others.iter().filter(|other| other.cpu >= 2.0) {
-            let name = if named.iter().any(|rule| rule.name == other.name) { "Other programs" } else { &other.name };
+            let name = if named.iter().any(|rule| words::discreet(&rule.name) == other.name) { "Other programs" } else { &other.name };
             match others.iter_mut().find(|(known, _)| known == name) {
                 Some((_, cpu)) => *cpu += other.cpu.round() as i64,
                 None => others.push((name.into(), other.cpu.round() as i64)),
@@ -482,8 +483,10 @@ mod tests {
         let mut all = said(&view);
         let doings: Vec<&str> = all.needs.iter().chain(&all.maybe).chain(&all.rest).map(|one| one.doing.as_str()).collect();
         assert_eq!(doings, ["Waiting for you", "May be waiting for your answer", "Working", "Waiting", "Waiting", "Waiting", "Finished"]);
-        let rule = config::Rule { signs: vec![], name: "SECRET load".into(), about: "SECRET why".into() };
-        all.computers = computers(&view, &[rule]);
+        let rule = |name: &str| config::Rule { signs: vec![], name: name.into(), about: "SECRET why".into() };
+        // The collector masks what looks like a password, in the names of loads too.
+        view.now.others[1].name = "SECRET token=•••".into();
+        all.computers = computers(&view, &[rule("SECRET load"), rule("SECRET token=private123")]);
         assert_eq!(all.computers[0].others[0].0, "Other programs");
         let text = serde_json::to_string(&all).unwrap();
         assert!(!text.contains("SECRET"), "{text}");
@@ -610,6 +613,9 @@ mod tests {
         assert_eq!(place(&b, &tern), "Tern");
         let kitty = |name: &str| (name == "TERM_PROGRAM").then(|| "kitty".to_owned());
         assert_eq!(terminal(&kitty), "kitty");
+        assert_eq!(terminal(&|name| (name == "TERM_PROGRAM").then(|| "token=private123".into())), "a terminal");
+        assert_eq!(terminal(&|name| (name == "TERM_PROGRAM").then(|| "/Users/me/term".into())), "a terminal");
+        assert_eq!(terminal(&|name| (name == "TERM_PROGRAM").then(|| "WezTerm".into())), "WezTerm");
         let paseo = |name: &str| kitty(name).or(["PASEO_TERMINAL_ID", "REX_BLOCK"].contains(&name).then(String::new));
         assert_eq!(terminal(&paseo), "a Paseo terminal");
         assert_eq!(place(&b, &|pid, name| tern(pid, name).filter(|_| pid == 7)), "a terminal");
