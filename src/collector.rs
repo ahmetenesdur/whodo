@@ -1002,7 +1002,7 @@ impl Collector {
         let others = self.folders.claude.is_dir() || self.folders.codex.is_dir();
         let off = self.paseo.off;
         match off {
-            Off::Closed if rows.is_empty() && !others => return Err(Trouble::Closed),
+            Off::Closed if rows.is_empty() && !others && self.mute(&procs).is_empty() => return Err(Trouble::Closed),
             Off::Broken if rows.is_empty() => return Err(Trouble::Broken),
             Off::Missing if rows.is_empty() && !omp && !others && self.mute(&procs).is_empty() => return Err(Trouble::Missing),
             _ => {}

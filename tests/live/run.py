@@ -134,7 +134,7 @@ args = {json.dumps(tool["args"])}
         self.env = {name: os.environ[name] for name in kept if name in os.environ}
         self.env |= {"HOME": str(self.home), "TERM": "xterm-256color", "ANTHROPIC_BASE_URL": f"http://127.0.0.1:{PORT}", "ANTHROPIC_API_KEY": key,
                      "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "DISABLE_AUTOUPDATER": "1", "ENABLE_TOOL_SEARCH": "false", "WHODO_LANG": "en"}
-        self.failed, self.apps = 0, []
+        self.failed, self.apps, self.more = 0, [], {}
 
     def open(self, name, *command):
         env = [f"{key}={value}" for key, value in self.env.items() if not (name.startswith("omp") and key.startswith("ANTHROPIC"))]
@@ -177,7 +177,7 @@ args = {json.dumps(tool["args"])}
                 far.kill()
                 far.wait()
         else:
-            said = subprocess.run([self.whodo, "--json"], env=self.env, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            said = subprocess.run([self.whodo, "--json"], env=self.env | self.more, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             agents = json.loads(said.stdout)["agents"] if said.returncode == 0 else []
         found = {}
         for a in agents:
@@ -240,6 +240,8 @@ args = {json.dumps(tool["args"])}
 
     def try_all(self, where):
         names = [name for name, (there, _) in self.rows.items() if there == where]
+        # Who has only the app has no `claude` to ask.
+        self.more = {"PATH": "/usr/bin:/bin"} if where == "claude in an app" else {}
         self.start(where, names)
         self.expect({name: self.rows[name][1][1] for name in names}, "", 75)
         answered = [name for name in names if len(self.rows[name][1]) > 2]

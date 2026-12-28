@@ -22,8 +22,6 @@ tern plugin install github.com/ahmetenesdur/whodo/plugins/tern
 Then open the list of commands (⇧⌘P, on Linux Ctrl+Shift+F1), type `whodo` and choose **Add whodo to the widget bar**. ⌘J (on Linux
 Ctrl+Alt+Shift+J) shows the bar if it is hidden.
 
-With whodo 1.5 it cannot know what you have seen in whodo itself: then an agent that finished stays on the card until you press **Seen**.
-
 ## What it shows
 
 Next to the cat is the first of these that is true:
@@ -59,7 +57,7 @@ What it knows about agents comes from `whodo --watch`. It also reads the titles 
 one processor core.
 
 It cannot allow, stop or message an agent, and it sends no notices of its own. It stores which finished agents you marked as seen, by their
-ids and times, and forgets them after 30 days.
+ids and times, and forgets those older than 30 days the next time you do.
 
 The titles of your sessions, what each agent does in a few plain words ("Running tests") and the names of busy programs are shown in
 every Tern window attached to this computer, also on your other devices. Commands, questions and replies are not, and a session

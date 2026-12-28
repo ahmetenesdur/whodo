@@ -219,6 +219,9 @@ fn state_of_codex(d: &Value) -> State {
 
 /// Ask Claude Code about its sessions; `folder` as the sessions have it in their environment.
 pub fn ask_claude(folder: Option<PathBuf>) -> Option<Vec<Value>> {
+    if run::which("claude").is_none() {
+        return Some(noted_claude(&folder.unwrap_or_else(|| crate::paths::HOME.join(".claude"))));
+    }
     let ask = |args: &[&str]| {
         let mut command = Command::new("claude");
         command.args(args).env_remove("CLAUDECODE");
@@ -231,6 +234,15 @@ pub fn ask_claude(folder: Option<PathBuf>) -> Option<Vec<Value>> {
     };
     // Those without a process are only told with --all, which came later.
     ask(&["agents", "--json", "--all"]).or_else(|| ask(&["agents", "--json"]))
+}
+
+/// The same from the notes of the sessions themselves. The Claude app brings a Claude Code of its own, without the command.
+fn noted_claude(folder: &Path) -> Vec<Value> {
+    let notes = entries(folder.join("sessions")).into_iter().filter(|note| note.extension().is_some_and(|end| end == "json"));
+    let notes = notes.filter_map(|note| json::parse(&std::fs::read(note).ok()?));
+    // SAFETY: signal 0 only asks whether the process is there.
+    let runs = |note: &Value| note["pid"].as_i64().is_some_and(|pid| pid > 0 && unsafe { libc::kill(pid as i32, 0) } == 0);
+    notes.filter(runs).collect()
 }
 
 /// The socket of Codex's server, if there is one.
@@ -450,6 +462,21 @@ impl Server {
 mod tests {
     use super::*;
     use std::os::unix::net::UnixListener;
+
+    #[test]
+    fn claude_without_its_command() {
+        let folder = crate::logs::tests::Folder::new();
+        let note = |pid: u32, more: Value| {
+            let mut note = json!({"pid": pid, "sessionId": format!("s{pid}"), "cwd": "/w/shop", "entrypoint": "claude-desktop"});
+            note.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            folder.write(&format!("sessions/{pid}.json"), &[note]);
+        };
+        note(std::process::id(), json!({"status": "waiting", "waitingFor": "input needed"}));
+        note(i32::MAX as u32, json!({"status": "busy"})); // it has ended
+        folder.write("sessions/1.key", &[json!({"pid": 1})]);
+        let told: Vec<_> = noted_claude(&folder.0).iter().filter_map(of_claude).map(|told| (told.id, told.state)).collect();
+        assert_eq!(told, [(format!("s{}", std::process::id()), State::Question)]);
+    }
 
     #[test]
     fn what_claude_says() {

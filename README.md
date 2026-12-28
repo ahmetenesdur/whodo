@@ -202,7 +202,8 @@ https://github.com/user-attachments/assets/a3940753-d0c1-42a0-a3fe-77980f2d0dce
 <summary>What whodo can allow, and what it cannot know for sure</summary>
 
 - **Who needs you** comes first in the list, with the command or the question if whodo knows it.
-- **Allowing** works once whodo knows the whole command, and then nothing but the command you see is run. Other requests, including all of Codex, do not reach whodo in full. You can
+- **Allowing** works once whodo knows the whole command, and then exactly the command you see is run. If a hook of Claude Code
+  changed it, that change is left out; decide in Paseo if you rely on such a hook. Other requests, including all of Codex, do not reach whodo in full. You can
   deny those, or decide in Paseo. This needs only the `paseo` command, not the plugin. Questions with several options are answered in Paseo or in the terminal.
 - **If whodo is not sure, it says so.** A Codex that runs by itself, as with `codex --no-daemon`, does not always tell whether it waits for you.
   Then it is listed under *Waiting* with a `?`, and its light stays off.
@@ -288,8 +289,8 @@ whether the app you run whodo in may control Terminal or iTerm2. [Window sizes a
 
 - **It asks** `claude agents --json --all`, the `paseo` command, and the server that Codex runs on your computer for the state of their
   sessions. It joins none of them and starts no server.
-- **It reads** the session logs of omp, Claude Code and Codex, the files omp and Paseo keep about running agents, and the system's list
-  of processes, with their commands, folders, open files and environment, where it looks for
+- **It reads** the session logs of omp, Claude Code and Codex, the notes that these programs and Paseo keep about their sessions, omp's
+  history of your prompts for a session that has no log yet, and the system's list of processes, with their commands, folders, open files and environment, where it looks for
   a few variables that tell which agent each one belongs to.
 
 </details>
@@ -332,7 +333,7 @@ Only if they run in Paseo. There is no version for Windows.
 <details>
 <summary>An agent is missing, or something looks wrong.</summary>
 
-**An agent is missing.** Older idle agents are hidden until you press <kbd>i</kbd>. A session of
+**An agent is missing.** Most idle agents are hidden until you press <kbd>i</kbd>; the latest results stay. A session of
 Claude Code has to appear in `claude agents --json --all`, an agent of Paseo in `paseo ls`.
 
 **It says "may be stuck," but the agent is waiting for something real.** whodo saw no running job. If your project has a command that

@@ -99,10 +99,10 @@ pub fn add(s: &mut Session, d: &Value) {
                 s.step(step.clone());
                 s.running.insert(call.clone(), step);
                 match tool {
-                    // Only one that is known in full: with anything else in it, like a sandbox turned off, the command alone
+                    // Only one that is known in full: with anything else in it, like a sandbox turned off or no end, the command alone
                     // would not tell what is asked for.
                     "bash" => {
-                        const KNOWN: [&str; 4] = ["command", "description", "timeout", "run_in_background"];
+                        const KNOWN: [&str; 3] = ["command", "description", "timeout"];
                         let known = args.as_object().is_some_and(|args| args.keys().all(|key| KNOWN.contains(&key.as_str())));
                         let command = Some(str_of(args, "command")).filter(|command| known && !command.is_empty());
                         let command = command.map(|text| Command { text: text.into(), input: args.to_string(), at: s.when.clone() });
