@@ -11,7 +11,7 @@ computer and on your servers. It finds [Claude Code](https://code.claude.com), [
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/hero-light.png">
-  <img src="docs/hero-dark.png" alt="whodo with made-up agents: Release notes for 2.4 needs permission for git push origin release/2.4 and stands above the agents that are working. Below, a row of dark windows and a lit one with a cat in it.">
+  <img src="docs/hero-dark.png" alt="When one of your AI agents needs you, its light comes on. Two parts of the screen, with made-up agents: Release notes for 2.4 needs you for git push origin release/2.4 and is above six agents that are working; below, a lit window with a cat in it beside dark ones.">
 </picture>
 
 ```sh
@@ -136,7 +136,7 @@ Connect to your computer with a terminal app, such as Rex or any app for SSH, an
   <img src="docs/phone-dark.png" alt="Two phones on a street at night. On the left an agent needs you: a lit window with a cat, what it asks for and one large button, and its light falls on the ground beside a black cat. On the right all is dark, nobody needs you.">
 </picture>
 
-- **One thing at a time.** Whoever needs you, what they ask for, and one large button.
+- **One thing at a time.** Whoever needs you, what they ask for, and one large button. It says *Allow or deny* only for agents in Paseo.
 - **Made for a finger.** Tap a group to open it, an agent for its details, or the bar at the bottom. This needs an app that passes taps
   on; the keys always work, and `,` opens More.
 - **Any window of 32 to 75 columns** and at least 12 lines gets this view, also a narrow pane on your computer.
