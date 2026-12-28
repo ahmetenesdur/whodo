@@ -3,7 +3,7 @@
 **A light goes on when an agent needs you, also one outside Paseo.** One press opens [whodo](https://github.com/ahmetenesdur/whodo), and
 you see who it is and what for: Claude Code, Codex and omp in Paseo, in any terminal and on your servers.
 
-![Paseo with whodo open in it. The row in the sidebar has a lit window with a cat and says 1 needs you](assets/2.png)
+![Paseo with whodo open in it. The row in the sidebar has a lit window with a cat and says 1 needs you](assets/2.webp)
 
 ## Install
 

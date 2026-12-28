@@ -3,6 +3,6 @@
   "name": "whodo",
   "description": "A light goes on when Claude Code or Codex in a terminal needs you.",
   "icon": "assets/icon.png",
-  "media": ["assets/phone.png", "assets/screen.png"],
+  "media": ["assets/1.png", "assets/2.webp", "assets/3.webp", "assets/4.webp"],
   "requirements": { "paseo": ">=0.22.4" }
 }
