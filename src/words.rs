@@ -34,13 +34,17 @@ pub fn discreet(text: &str) -> Cow<'_, str> {
     .replace_all(text, "${1}•••")
 }
 
-/// `Shop · Fix the cart` in project `shop` -> (`Shop`, `Fix the cart`).
+/// `Shop · Fix the cart` in project `shop` -> (`Shop`, `Fix the cart`). A project may be told as a path; where it is, is
+/// nobody's business.
 pub fn title(name: &str, project: &str) -> (String, String) {
-    let project = pattern!("^project-|-app$").replace_all(project, "");
+    let last = |path: &str| path.trim_end_matches(['/', '\\']).rsplit(['/', '\\']).next().unwrap_or_default().to_owned();
+    let project = last(project);
+    let project = pattern!("^project-|-app$").replace_all(&project, "");
     if let Some((head, rest)) = name.split_once(" · ")
-        && fold(head) == fold(&project)
+        && let head = pattern!("^project-|-app$").replace_all(&last(head), "").into_owned()
+        && fold(&head) == fold(&project)
     {
-        return (head.into(), rest.into());
+        return (head, rest.into());
     }
     let mut letters = project.chars();
     let project = letters.next().map(|c| c.to_uppercase().chain(letters).collect()).unwrap_or_default();
@@ -624,6 +628,18 @@ mod tests {
         assert_eq!(tool_name("node --test a.js"), Some("Tests"));
         assert_eq!(title("Shop · Fix the cart", "project-shop"), ("Shop".into(), "Fix the cart".into()));
         assert_eq!(title(&"x".repeat(60), "shop-app"), ("Shop".into(), "Untitled session".into()));
+        for path in [
+            "/Users/dev/ClientA",
+            "/Users/dev/ClientA/",
+            "~/private/ClientA",
+            "dev/ClientA",
+            r"C:\Users\dev\ClientA",
+            r"\\box\dev\ClientA",
+            "me@box:~/private/ClientA",
+        ] {
+            assert_eq!(title("Fix it", path), ("ClientA".into(), "Fix it".into()));
+            assert_eq!(title(&format!("{path} · Fix it"), path), ("ClientA".into(), "Fix it".into()));
+        }
         assert_eq!(split_time("Waiting (52 min)"), ("Waiting", "52 min"));
         let name = |args: &str| other_name(&Proc { args: args.into(), ..Proc::default() }, &Procs::new());
         assert_eq!((name("/Applications/A b.app/x").as_str(), name("nginx: worker").as_str()), ("A b (app)", "nginx"));

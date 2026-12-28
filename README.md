@@ -126,7 +126,7 @@ Do you already look at Paseo or Tern all day? Both plugins need whodo 1.5.0 or l
 message an agent. Like every plugin in these apps, they run with your permissions.
 
 **[Paseo](https://paseo.sh), also on your phone:** one screen with all your agents, those in Paseo and those in terminals and on your servers.
-Who has finished is listed until you mark it as seen. An agent in Paseo opens with a tap, if your app is connected to the Paseo it runs in.
+Who has finished is listed under *Finished*; open one or press *Mark as seen* to clear it. An agent in Paseo opens with a tap, if your app is connected to the Paseo it runs in.
 
 <img src="plugins/paseo/assets/screen.png" alt="whodo in Paseo: 1 agent needs you, 4 at work, 2 finished. Below, each agent with what it is doing: Offline checkout, running tests, 3 of 5 steps, 14% CPU; Nightly import, waiting for its background job, on studio.">
 

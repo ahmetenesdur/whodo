@@ -171,9 +171,10 @@ fn terminal(of: &dyn Fn(&str) -> Option<String>) -> String {
         Some("iTerm.app") => "iTerm2".into(),
         Some("vscode") => "VS Code".into(),
         Some("ghostty") => "Ghostty".into(),
-        Some(name) if name.chars().all(|c| c.is_alphanumeric() || " .-_".contains(c)) => clip(name, 20).into(),
-        Some(_) => "a terminal".into(), // no name of a program
-        None => "a terminal".into(),
+        Some(name) if name.chars().all(|c| c.is_alphanumeric() || " .-_".contains(c)) && words::discreet(name) == name => {
+            clip(name, 20).into()
+        }
+        _ => "a terminal".into(), // none, or no name of a program
     }
 }
 
@@ -613,8 +614,9 @@ mod tests {
         assert_eq!(place(&b, &tern), "Tern");
         let kitty = |name: &str| (name == "TERM_PROGRAM").then(|| "kitty".to_owned());
         assert_eq!(terminal(&kitty), "kitty");
-        assert_eq!(terminal(&|name| (name == "TERM_PROGRAM").then(|| "token=private123".into())), "a terminal");
-        assert_eq!(terminal(&|name| (name == "TERM_PROGRAM").then(|| "/Users/me/term".into())), "a terminal");
+        for odd in ["token=private123", "/Users/me/term", "Bearer private123", "--password example1", "sk-abcdefghijkl"] {
+            assert_eq!(terminal(&|name| (name == "TERM_PROGRAM").then(|| odd.into())), "a terminal", "{odd}");
+        }
         assert_eq!(terminal(&|name| (name == "TERM_PROGRAM").then(|| "WezTerm".into())), "WezTerm");
         let paseo = |name: &str| kitty(name).or(["PASEO_TERMINAL_ID", "REX_BLOCK"].contains(&name).then(String::new));
         assert_eq!(terminal(&paseo), "a Paseo terminal");

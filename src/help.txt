@@ -27,6 +27,6 @@ options belong in ~/.ssh/config. To remove a machine, delete its section from co
 
 Language: English or Turkish. It follows the system's language until you press l to switch; WHODO_LANG=en|tr overrides
 both. NO_COLOR=1 turns colors off. whodo respects PASEO_HOME, CLAUDE_CONFIG_DIR and CODEX_HOME. The window needs at
-least 32 columns and 12 rows.
+least 32 columns and 12 rows, or 76 columns and 10 rows.
 
 Problems and ideas: https://github.com/ahmetenesdur/whodo/issues

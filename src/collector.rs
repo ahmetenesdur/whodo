@@ -1093,10 +1093,7 @@ impl Collector {
             self.told(&mut asks, row.provider.split('/').next().unwrap_or(""), log.as_mut(), shared);
         }
         let s = log.as_ref().map(|(_, s)| s);
-        let label: &str = if row.label.is_empty() { &row.cwd } else { &row.label };
-        // A label may be a path too, and whose folder it is in is nobody's business.
-        let label = if label.starts_with(['/', '~']) { base_name(label.trim_end_matches('/')) } else { label };
-        let (project, name) = words::title(&row.name, label);
+        let (project, name) = words::title(&row.name, if row.label.is_empty() { &row.cwd } else { &row.label });
         // It may be the first words of a message, which the task has without the marks of Markdown.
         let bare = |text: &str| crate::logs::plain(text).chars().filter(|c| c.is_alphanumeric()).collect::<String>();
         let untitled = name == tx("Untitled session") || s.is_none_or(|s| s.task.is_empty() || bare(&s.task).contains(&bare(&name)));
