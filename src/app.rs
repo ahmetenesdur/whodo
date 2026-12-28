@@ -9,7 +9,7 @@ use std::time::Duration;
 use crate::act::Outcome;
 use crate::canvas::Canvas;
 use crate::collector::Collector;
-use crate::config::rules;
+use crate::config::{self, rules};
 use crate::lang::tx;
 use crate::machine::{Link, Machine, merged};
 use crate::model::{MachineLook, Trouble, View};
@@ -27,6 +27,8 @@ pub enum Event {
     NotOpened(String),
     /// The demo opens nothing.
     OnlyDemo,
+    /// The configuration was changed, and has no mistake in it.
+    Configured,
     /// Asked to end by a signal.
     Signal(i32),
     /// Continued after it was stopped from outside.
@@ -92,6 +94,7 @@ impl World for Computers {
         self.links = machines.iter().map(|m| (m.name.clone(), m.link.clone())).collect();
         let mut collector = Collector::default();
         self.look_again = collector.look_again.clone();
+        let with = config::changed();
         let (wake, woken) = mpsc::channel();
         (self.wake, self.to) = (Some(wake), Some(to.clone()));
         let latest = Latest::default();
@@ -102,6 +105,9 @@ impl World for Computers {
                 let well = found.is_ok();
                 if !show(&latest, &to, found) {
                     return;
+                }
+                if config::changed() != with && config::read().is_ok() {
+                    let _ = to.send(Event::Configured);
                 }
                 if well && collector.costed < 2 {
                     collector.costed += 1;
@@ -142,6 +148,7 @@ impl World for Computers {
                 }
                 self.links.values().for_each(Link::retry);
             }
+            Task::Looked => state::save(last, |_| {}),
             Task::Save(choice) => state::save(last, |kept| match choice {
                 Choice::Sort(sort) => kept.sort = sort,
                 Choice::Idle(idle) => kept.idle = idle,
@@ -201,8 +208,14 @@ pub enum End {
 pub fn run(term: &mut Term, screen: &mut Screen, world: &mut impl World, (to, from): Events) -> io::Result<End> {
     listen(to.clone());
     world.start(to);
+    world.carry_out(Task::Looked, screen.last());
     let mut waiting: VecDeque<Event> = VecDeque::new();
+    // The configuration is another one; and how many orders are on their way.
+    let (mut anew, mut acting) = (false, 0);
     loop {
+        if anew && acting == 0 && waiting.is_empty() && screen.is_idle() {
+            return Ok(End::Flow(Flow::Again));
+        }
         let (h, w) = Term::size();
         let mut canvas = Canvas::new(h, w);
         screen.draw(&mut canvas);
@@ -251,7 +264,11 @@ pub fn run(term: &mut Term, screen: &mut Screen, world: &mut impl World, (to, fr
                     screen.looked(found);
                 }
             }
-            Event::Acted(ask, outcome) => screen.acted(*ask, outcome),
+            Event::Acted(ask, outcome) => {
+                acting -= 1;
+                screen.acted(*ask, outcome);
+            }
+            Event::Configured => anew = true,
             Event::Went(there, place) => screen.went(there, &place),
             Event::NotOpened(text) => screen.not_opened(&text),
             Event::OnlyDemo => screen.say(tx("This is only the demo, so nothing was opened"), false, 4.0),
@@ -259,6 +276,7 @@ pub fn run(term: &mut Term, screen: &mut Screen, world: &mut impl World, (to, fr
             Event::Continued => term.renew()?,
         }
         for task in std::mem::take(&mut screen.tasks) {
+            acting += i32::from(matches!(task, Task::Act(..)));
             world.carry_out(task, screen.last());
         }
     }

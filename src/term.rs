@@ -51,7 +51,7 @@ impl Colors {
 
     /// The colors of the windows and of buttons, whodo's own: as they are where the terminal can show them, else the nearest.
     fn painted(self, color: Color) -> String {
-        static EXACT: LazyLock<bool> = LazyLock::new(|| matches!(env::var("COLORTERM").as_deref(), Ok("truecolor" | "24bit")));
+        static EXACT: LazyLock<bool> = LazyLock::new(|| shows_all(|name| env::var(name).unwrap_or_default()));
         const LAMP: (&str, &str) = ("2;255;196;90", "5;221");
         const CAT: (&str, &str) = ("2;13;19;48", "5;233");
         let light = match self {
@@ -109,6 +109,15 @@ impl Colors {
     }
 }
 
+/// Whether the terminal shows every color, not only 256. COLORTERM says so, but gets lost over SSH, and the terminals of Paseo
+/// do not set it: they only call themselves kitty.
+fn shows_all(of: impl Fn(&str) -> String) -> bool {
+    let term = of("TERM");
+    ["truecolor", "24bit"].contains(&of("COLORTERM").as_str())
+        || of("TERM_PROGRAM") == "kitty"
+        || ["kitty", "ghostty", "alacritty", "wezterm", "foot", "contour", "direct"].iter().any(|name| term.contains(name))
+}
+
 fn base64(bytes: &[u8]) -> String {
     const SIGNS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::new();
@@ -130,8 +139,8 @@ pub struct Term {
     status: String,
 }
 
-const ENTER: &str = "\x1b[22;0t\x1b[?1049h\x1b[?25l\x1b[?7l\x1b[?2004h\x1b[2J";
-const LEAVE: &str = "\x1b]7501;state=clear\x07\x1b[?1006l\x1b[?1000l\x1b[?2004l\x1b[?7h\x1b[0m\x1b[?25h\x1b[?1049l\x1b[23;0t";
+const ENTER: &str = "\x1b[22;0t\x1b[?1049h\x1b[?25l\x1b[?7l\x1b[?2004h\x1b[?1004h\x1b[2J";
+const LEAVE: &str = "\x1b]7501;state=clear\x07\x1b[?1006l\x1b[?1000l\x1b[?1004l\x1b[?2004l\x1b[?7h\x1b[0m\x1b[?25h\x1b[?1049l\x1b[23;0t";
 
 fn write(text: &str) -> io::Result<()> {
     let mut out = io::stdout().lock();
@@ -311,22 +320,17 @@ fn light_background() -> Option<bool> {
         }
         let mut quiet = before;
         quiet.c_lflag &= !(libc::ICANON | libc::ECHO);
+        // Reading waits for a fifth of a second at most. macOS cannot `poll` this file.
+        (quiet.c_cc[libc::VMIN], quiet.c_cc[libc::VTIME]) = (0, 2);
         libc::tcsetattr(fd, libc::TCSANOW, &quiet);
         // Every terminal answers the second question, so its answer ends the wait even if the first is ignored. Over a slow
         // line it takes a while, and one that comes later would be taken for keys.
         if tty.write_all(b"\x1b]11;?\x1b\\\x1b[c").is_ok() {
             let end = Instant::now() + Duration::from_secs(2);
-            while !answered(&reply) {
-                let left = end.saturating_duration_since(Instant::now()).as_millis() as libc::c_int;
-                let mut ready = libc::pollfd { fd, events: libc::POLLIN, revents: 0 };
+            while !answered(&reply) && Instant::now() < end {
                 let mut buffer = [0; 256];
-                if left == 0 || libc::poll(&mut ready, 1, left) <= 0 {
-                    break;
-                }
-                match tty.read(&mut buffer) {
-                    Ok(n) if n > 0 => reply.extend_from_slice(&buffer[..n]),
-                    _ => break,
-                }
+                let Ok(n) = tty.read(&mut buffer) else { break };
+                reply.extend_from_slice(&buffer[..n]);
             }
         }
         // What was typed after the answer is for whodo.
@@ -374,6 +378,7 @@ pub fn read() -> io::Result<Input> {
 fn input_of(event: Event) -> Option<Input> {
     let key = match event {
         Event::Resize(..) => Key::Resize,
+        Event::FocusGained => Key::Look,
         Event::Paste(text) => Key::Paste(text),
         Event::Mouse(mouse) => match mouse.kind {
             MouseEventKind::Down(MouseButton::Left) => Key::Tap(mouse.column as i32, mouse.row as i32),
@@ -399,6 +404,9 @@ fn input_of(event: Event) -> Option<Input> {
                 KeyCode::Up => Key::Up,
                 KeyCode::Down => Key::Down,
                 KeyCode::Left => Key::Left,
+                KeyCode::Right => Key::Right,
+                KeyCode::Tab => Key::Next,
+                KeyCode::BackTab => Key::Previous,
                 KeyCode::PageUp => Key::PageUp,
                 KeyCode::PageDown => Key::PageDown,
                 KeyCode::Home => Key::Home,
@@ -486,6 +494,14 @@ mod tests {
         }
         assert!(answered(b"\x1b]11;rgb:0/0/0\x07\x1b[?62;22c"));
         assert!(!answered(b"\x1b[?62;2") && !answered(b"abc"));
+    }
+
+    #[test]
+    fn who_shows_every_color() {
+        let shows = |set: &[(&str, &str)]| shows_all(|name| set.iter().find(|(key, _)| *key == name).map_or("", |(_, value)| value).into());
+        assert!(shows(&[("COLORTERM", "truecolor")]) && shows(&[("TERM", "xterm-ghostty")]));
+        assert!(shows(&[("TERM", "xterm-256color"), ("TERM_PROGRAM", "kitty")])); // a terminal of Paseo
+        assert!(!shows(&[("TERM", "xterm-256color"), ("TERM_PROGRAM", "Apple_Terminal")]) && !shows(&[]));
     }
 
     #[test]

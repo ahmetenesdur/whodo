@@ -512,7 +512,8 @@ impl Screen {
 
     /// What a tap on an agent's one button does, and its words.
     fn main_action(&self, a: &Agent) -> Option<(Key, String)> {
-        let (key, text) = self.agent_keys(Some(a)).into_iter().find(|(key, _)| matches!(*key, "a" | "p"))?;
+        // Who holds a phone that passes on no taps is not at the computer, where p would open something.
+        let (key, text) = self.agent_keys(Some(a)).into_iter().find(|(key, _)| *key == "a" || *key == "p" && !self.keys_only)?;
         let text = if key == "a" { tx("Allow or deny").to_owned() } else { capital(&text) };
         Some((Key::Char(first_of(key)), text))
     }
@@ -569,6 +570,9 @@ impl Screen {
             if i == 1 && news && active != 1 {
                 c.put_bold(y + 1, at + wide(text) + 1, "!", Color::Wait);
             }
+        }
+        if self.keys_only {
+            c.put(y + 2, 2, &centered(tx("← → page   Tab, Enter press a button"), w - 4), Color::Dim);
         }
         Self::follows(c, y, left);
     }
@@ -672,7 +676,7 @@ impl Screen {
                     bar.others.push(message);
                 }
             }
-            if bar.main.is_none() {
+            if bar.main.is_none() && !self.keys_only {
                 bar.main = Self::visit_key(Some(a)).map(|(_, text)| (Key::Char('p'), capital(&text)));
             }
         }
@@ -799,8 +803,7 @@ impl Screen {
                     // The whole text is the target, far from the button that allows.
                     let hit = Hit::Key(if after > 0 { Key::PageDown } else { Key::Home });
                     self.zones.extend((y..end + 1).map(|line| (line, 0, w, hit.clone())));
-                    let text =
-                        if after > 0 { tf!("↓ Tap here to read on, %d more", after) } else { tx("↑ Back to its beginning").into() };
+                    let text = self.read_on(after);
                     let look = if ask.read { Color::Dim } else { Color::Button };
                     c.put_bold(end, 2, &centered(&text, w - 4), look);
                 }
@@ -846,8 +849,7 @@ impl Screen {
                 if ask.sure && hidden > 0 {
                     let hit = Hit::Key(if after > 0 { Key::PageDown } else { Key::Home });
                     self.zones.extend((y..end + 1).map(|line| (line, 0, w, hit.clone())));
-                    let text =
-                        if after > 0 { tf!("↓ Tap here to read on, %d more", after) } else { tx("↑ Back to its beginning").into() };
+                    let text = self.read_on(after);
                     c.put(end, 2, &centered(&text, w - 4), Color::Dim);
                 } else {
                     c.put(end, 2, &clip(ask.arrives(), (w - 4) as usize), Color::Dim);
@@ -870,6 +872,15 @@ impl Screen {
             }
         }
         self.ask = Some(ask);
+    }
+
+    /// What stands below a text that goes on, or below its end.
+    fn read_on(&self, after: i32) -> String {
+        match after {
+            ..=0 => tx("↑ Back to its beginning").into(),
+            _ if self.keys_only => tf!("↓ Read on, %d more", after),
+            _ => tf!("↓ Tap here to read on, %d more", after),
+        }
     }
 
     /// Before the first look has ended, or when there is nothing to look at.

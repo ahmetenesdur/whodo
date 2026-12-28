@@ -720,6 +720,111 @@ fn a_phone_opens_and_closes_its_pages() {
     assert_eq!(d.screen.press(Key::Char('q'), 26, 46), Flow::Quit);
 }
 
+/// Some terminals on a phone pass on no taps, but have a bar with these keys.
+#[test]
+fn a_phone_without_taps() {
+    let mut d = phone((26, 46), "git push");
+    d.keys([Key::Next]);
+    assert!(d.draw().lines().filter(|line| line.starts_with('▌')).count() == 3); // the button is three lines high
+    d.keys([Key::Enter]);
+    assert!(d.screen.ask.is_some());
+    d.later();
+    d.keys([Key::Enter]); // nothing is chosen yet
+    assert!(d.sent().is_empty() && d.screen.ask.is_some());
+    d.keys([Key::Next]);
+    let screen = d.draw();
+    assert_eq!(screen.lines().filter(|line| line.starts_with(" ▌")).count(), 3, "{screen}"); // in front of it, not inside
+    d.keys([Key::Previous]);
+    d.keys([Key::Next, Key::Next, Key::Next, Key::Next, Key::Previous, Key::Enter]); // Allow, Deny, Later, none, Later
+    assert!(d.sent().is_empty() && d.screen.ask.is_none());
+    d.keys([Key::Next, Key::Enter, Key::Next]);
+    d.keys([Key::Enter]); // right behind the question: no answer
+    assert!(d.sent().is_empty() && d.screen.ask.is_some());
+    d.later();
+    d.keys([Key::Next, Key::Enter]);
+    assert_eq!(d.sent(), ["paseo permit allow full-b req-1"]);
+    // The pages stand beside each other.
+    let mut d = phone((26, 46), "git push");
+    d.keys([Key::Left]);
+    assert!(d.shows("NEEDS YOU"));
+    d.keys([Key::Right]);
+    assert!(d.shows("OVERVIEW"));
+    d.keys([Key::Next, Key::Enter]); // the first agent there
+    assert!(d.screen.detail.is_some() && d.shows("Agent b"));
+    d.keys([Key::Esc]);
+    assert!(d.shows("OVERVIEW"));
+    d.keys([Key::Right]);
+    assert!(d.screen.menu);
+    d.keys([Key::Right, Key::Left]);
+    assert!(d.shows("OVERVIEW"));
+    d.keys([Key::Left]);
+    assert!(d.shows("NEEDS YOU") && d.screen.summary.is_none());
+    // A group opens, and an agent's buttons are reached.
+    d.keys([Key::Next, Key::Next, Key::Enter]);
+    assert!(d.shows("‹ MY AGENTS") && d.shows("Agent w4"));
+    d.keys([Key::Down, Key::Enter, Key::Next, Key::Enter]);
+    assert!(d.screen.ask.as_ref().is_some_and(|ask| ask.kind == Kind::Message));
+    d.letters("hi");
+    d.keys([Key::Next, Key::Enter]);
+    d.later();
+    d.keys([Key::Next, Key::Enter]);
+    assert!(d.sent()[0].ends_with("--prompt=hi full-w0"), "{}", d.draw());
+}
+
+/// Whoever holds such a phone is not at the computer, where a terminal would come to the front.
+#[test]
+fn a_phone_without_taps_opens_nothing_at_home() {
+    let mut d = phone((26, 46), "git push");
+    (d.agents[1].alone, d.agents[1].pid) = (true, Some(5));
+    d.asks(&[]);
+    let button = "▄".repeat(20);
+    assert!(d.shows("Answer in its terminal") && d.shows(&button));
+    d.screen.keys_only = true;
+    let screen = d.draw();
+    assert!(screen.contains("Answer in its terminal") && !screen.contains(&button) && screen.contains("Tab, Enter"), "{screen}");
+    d.keys([Key::Down, Key::Up, Key::Enter]);
+    assert!(d.screen.detail.is_some() && !d.shows("terminal"), "{}", d.draw());
+    d.keys([Key::Esc]);
+    d.tap("WORKING"); // it does pass them on
+    d.keys([Key::Esc]);
+    assert!(d.shows(&button) && !d.shows("Tab, Enter"));
+}
+
+#[test]
+fn dark_windows_are_there_at_once() {
+    let mut d = Desk::new();
+    (d.screen.view, d.size) = (None, (50, 160));
+    let screen = d.draw();
+    assert!(screen.contains("Loading your agents") && screen.contains("█████") && !screen.contains("All dark"), "{screen}");
+}
+
+#[test]
+fn what_tab_chose_goes_with_its_page() {
+    let mut d = phone((26, 46), "git push");
+    d.keys([Key::Next]);
+    (d.agents[1].group, d.agents[1].question) = (Group::Working, String::new());
+    d.asks(&[]); // answered elsewhere: there is no button any more
+    d.keys([Key::Enter]);
+    assert!(d.screen.ask.is_none() && d.sent().is_empty());
+    d.size = FULL;
+    d.draw();
+    d.keys([Key::Next, Key::Right]); // a wide window has letters for everything
+    assert!(d.screen.finger.is_none() && d.screen.summary.is_none());
+}
+
+#[test]
+fn whoever_turns_to_the_window_looks() {
+    let mut d = Desk::new();
+    let long_ago = clock::now() - 3000.0;
+    (d.screen.kept.last, d.screen.noted) = (long_ago, long_ago);
+    d.screen.say("Done", true, 9.0);
+    d.keys([Key::Look]);
+    assert!(matches!(d.screen.tasks[..], [Task::Looked]) && clock::now() - d.screen.last() < 5.0);
+    assert!(d.screen.absent() == Some(long_ago) && d.shows("Done")); // what happened meanwhile is still told
+    d.keys([Key::Look]);
+    assert_eq!(d.screen.tasks.len(), 1); // not again right away
+}
+
 #[test]
 fn what_a_finger_hits_is_large_enough() {
     let mut d = phone((26, 46), "git push");

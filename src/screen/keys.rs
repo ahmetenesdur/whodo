@@ -1,6 +1,7 @@
 //! What the keys do. Nothing here sends anything: a confirmed action becomes a `Task`.
 
 use super::{Ask, Choice, Flow, Group, Hit, Key, Kind, Row, Screen, Task, whose};
+use crate::canvas::{Canvas, Color};
 use crate::lang::{lang, tx};
 use crate::state::SORTS;
 use crate::{clock, tf};
@@ -41,16 +42,29 @@ impl Screen {
                 self.show = true; // what is chosen has to stay in sight
                 return Flow::GoOn;
             }
+            Key::Look => {
+                self.look_up();
+                return Flow::GoOn;
+            }
             Key::Tap(..) | Key::Wheel(_) => match self.tap(&key) {
                 Some(key) => key,
                 None => return Flow::GoOn,
             },
-            key => key,
+            Key::Right | Key::Next | Key::Previous if !self.phone => return Flow::GoOn,
+            Key::Next | Key::Previous => key,
+            key => match (self.finger.take(), self.beside(&key)) {
+                (Some(finger), _) if key == Key::Enter => match self.hit(finger) {
+                    Some(key) => key,
+                    None => return Flow::GoOn,
+                },
+                (_, Some(page)) => self.hit(page).unwrap_or(Key::Opened),
+                _ if key == Key::Right => return Flow::GoOn,
+                _ => key,
+            },
         };
         let at = self.pressed.take().unwrap_or_else(clock::mono);
         self.welcome = false;
-        self.away = self.absent();
-        self.kept.last = clock::now();
+        self.look_up();
         // A key that was on its way when the failure came was not for it.
         if let Some(since) = self.seen {
             if at - since > 0.5 {
@@ -59,6 +73,10 @@ impl Screen {
             }
         } else if self.phone {
             self.said_until = 0.0;
+        }
+        if matches!(key, Key::Next | Key::Previous) {
+            self.point(key == Key::Next);
+            return Flow::GoOn;
         }
         if self.ask.is_some() {
             self.answer(key, at);
@@ -77,6 +95,70 @@ impl Screen {
         }
         self.follow();
         Flow::GoOn
+    }
+
+    /// The user is here now.
+    fn look_up(&mut self) {
+        self.away = self.absent();
+        self.kept.last = clock::now();
+        // Another window, or a plugin, may want to know it before whodo is closed.
+        if self.kept.last - self.noted > 20.0 {
+            self.noted = self.kept.last;
+            self.tasks.push(Task::Looked);
+        }
+    }
+
+    /// The page of a phone that an arrow leads to: the three of them stand beside each other.
+    fn beside(&self, key: &Key) -> Option<Hit> {
+        let deeper = self.ask.is_some() || self.typing || self.help || self.detail.is_some() || self.folder.is_some();
+        if !self.phone || deeper || self.view.is_none() {
+            return None;
+        }
+        let here = if self.menu { 2 } else { usize::from(self.summary.is_some()) };
+        match key {
+            Key::Right if here < 2 => Some(Hit::Tab(here + 1)),
+            Key::Left if here > 0 => Some(Hit::Tab(here - 1)),
+            _ => None,
+        }
+    }
+
+    /// Go to the next thing that a finger could press and no arrow reaches, or to the one before; behind the last one to none.
+    fn point(&mut self, on: bool) {
+        let mut places: Vec<&Hit> = vec![];
+        for (.., hit) in &self.zones {
+            let reached = match hit {
+                Hit::Tab(_) | Hit::Choice(_) => true,
+                Hit::Row(_) => self.summary.is_none(),
+                // To read on, to take news away, and what is on the page beside.
+                Hit::Key(key) => matches!(key, Key::PageDown | Key::Home | Key::Opened | Key::Char('o')),
+                Hit::On(..) | Hit::Folder(_) => false,
+            };
+            if !reached && !places.contains(&hit) {
+                places.push(hit);
+            }
+        }
+        let at = self.finger.as_ref().and_then(|finger| places.iter().position(|hit| *hit == finger));
+        let next = match at {
+            None if on => Some(0),
+            None => places.len().checked_sub(1),
+            Some(at) if on => Some(at + 1),
+            Some(at) => at.checked_sub(1),
+        };
+        self.finger = next.and_then(|at| places.get(at)).map(|hit| (*hit).clone());
+    }
+
+    /// Show where Tab went to, as long as it is there.
+    pub(super) fn point_out(&mut self, c: &mut Canvas) {
+        let Some(finger) = self.finger.take() else { return };
+        let lines: Vec<(i32, i32)> = self.zones.iter().filter(|(.., hit)| *hit == finger).map(|(y, from, ..)| (*y, *from)).collect();
+        // In front of a button that begins where it can be hit.
+        let free = lines.iter().all(|(y, from)| c.grid.row(*y).get(*from as usize).is_some_and(|cell| cell.sign[0] == ' '));
+        for (y, from) in &lines {
+            c.put_bold(*y, (from - i32::from(!free)).max(0), "▌", Color::Lamp);
+        }
+        if !lines.is_empty() {
+            self.finger = Some(finger);
+        }
     }
 
     fn command(&mut self, key: Key, h: i32) -> Flow {
@@ -232,6 +314,7 @@ impl Screen {
 
     /// The key that a tap or a turn of the wheel stands for.
     fn tap(&mut self, key: &Key) -> Option<Key> {
+        self.finger = None;
         let (x, y) = match key {
             Key::Wheel(turn) if (self.detail.is_some() || self.summary.is_some() || self.help) && self.ask.is_none() => {
                 self.scroll = (self.scroll + 3 * turn).clamp(0, 1_000_000);
@@ -246,6 +329,7 @@ impl Screen {
             Key::Tap(x, y) => (*x, *y),
             _ => return None,
         };
+        self.keys_only = false;
         let at = |zones: &[super::Zone]| {
             zones.iter().find(|(line, from, to, _)| *line == y && (*from..*to).contains(&x)).map(|(.., hit)| hit.clone())
         };
@@ -254,6 +338,11 @@ impl Screen {
         if self.before.as_ref().is_some_and(|(before, when)| clock::mono() - when < 0.5 && at(before).as_ref() != Some(&hit)) {
             return None;
         }
+        self.hit(hit)
+    }
+
+    /// The key that such a place stands for.
+    fn hit(&mut self, hit: Hit) -> Option<Key> {
         match hit {
             Hit::Key(key) => {
                 self.typing &= matches!(key, Key::Enter | Key::Esc | Key::Opened); // a tap is no letter

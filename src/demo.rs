@@ -61,7 +61,7 @@ impl World for Demo {
             Task::Open(..) | Task::GoTo(_) => {
                 let _ = to.send(Event::OnlyDemo);
             }
-            Task::Notify(_) | Task::Refresh | Task::Save(_) => {}
+            Task::Notify(_) | Task::Refresh | Task::Save(_) | Task::Looked => {}
         }
     }
 

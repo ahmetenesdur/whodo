@@ -72,6 +72,10 @@ pub enum Key {
     Up,
     Down,
     Left,
+    Right,
+    /// Tab, and with Shift.
+    Next,
+    Previous,
     PageUp,
     PageDown,
     Home,
@@ -84,6 +88,8 @@ pub enum Key {
     Wheel(i32),
     Paste(String),
     Resize,
+    /// The user turned to this window.
+    Look,
     /// A tap that is dealt with already.
     Opened,
 }
@@ -185,6 +191,8 @@ pub enum Task {
     Refresh,
     /// Write down these choices.
     Save(Choice),
+    /// Write down that the user looked at whodo now.
+    Looked,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -201,6 +209,8 @@ pub enum Flow {
     Quit,
     /// Start again in another language.
     Speak(Lang),
+    /// Start again, for the configuration was changed.
+    Again,
 }
 
 /// A row that can be selected.
@@ -312,6 +322,10 @@ pub struct Screen {
     choice: Option<usize>,
     show: bool,
     phone: bool,
+    /// Where Tab went to: what Enter presses there, as a finger would.
+    finger: Option<Hit>,
+    /// The terminal is one that passes on no taps, as far as is known.
+    keys_only: bool,
     /// The overview that the open details were reached from, and how far it was scrolled.
     from: Option<(f64, i32)>,
     help: bool,
@@ -321,6 +335,8 @@ pub struct Screen {
     query: String,
     typing: bool,
     kept: State,
+    /// When it was written down last that the user looked.
+    noted: f64,
     /// What the last key did, shown for a moment.
     said: String,
     said_until: f64,
@@ -376,12 +392,16 @@ impl Screen {
             choice: None,
             show: false,
             phone: false,
+            finger: None,
+            // Paseo's app on a phone keeps the taps to itself.
+            keys_only: std::env::var_os("PASEO_TERMINAL_ID").is_some(),
             from: None,
             help: false,
             summary: None,
             scroll: 0,
             query: String::new(),
             typing: false,
+            noted: now,
             said: String::new(),
             said_until: 0.0,
             said_well: true,
@@ -407,9 +427,14 @@ impl Screen {
         }
     }
 
-    /// When a key was pressed last.
+    /// When a key was pressed last, or the user turned to this window.
     pub fn last(&self) -> f64 {
         self.kept.last
+    }
+
+    /// Whether nothing would be lost if whodo began anew.
+    pub fn is_idle(&self) -> bool {
+        self.ask.is_none() && !self.typing && self.drafts.is_empty() && self.failures.is_empty() && self.tasks.is_empty()
     }
 
     // ---- news from outside
@@ -757,6 +782,7 @@ impl Screen {
     pub fn draw(&mut self, c: &mut Canvas) {
         let before = std::mem::take(&mut self.zones);
         self.paint(c);
+        self.point_out(c);
         if std::mem::take(&mut self.moving) && !before.is_empty() && before != self.zones {
             self.before = Some((before, clock::mono()));
         }
@@ -836,6 +862,9 @@ impl Screen {
         }
         for (i, line) in wrapped(2, &text, 6, w).iter().enumerate() {
             c.put(2 + i as i32, 2, line, color);
+        }
+        if self.error.is_none() && w >= SPLIT && c.grid.h >= TALL {
+            street::street(c, c.grid.h - 2 - street::HEIGHT, w, &[], false); // still dark, where they will be
         }
         let again = self.error.map(|_| ("r", tx("try again").into()));
         self.footer(c, again.into_iter().chain([("q", tx("quit").into())]).collect());

@@ -19,7 +19,7 @@ use crate::lang::tx;
 use crate::model::{Agent, Group, Off, Snapshot, View};
 use crate::screen::Screen;
 use crate::text::clip;
-use crate::{clock, config, sys, words};
+use crate::{clock, config, state, sys, words};
 
 #[derive(Debug, Default, PartialEq, Serialize)]
 struct Line {
@@ -66,6 +66,9 @@ struct One {
     state: &'static str,
     /// One of `DOINGS`, or for how many subagents it waits.
     doing: String,
+    /// It finished since the user looked at whodo last, in whatever window; where whodo itself was never opened, since this
+    /// began to watch.
+    fresh: bool,
     /// How many steps its own plan has, and how many of them it calls done: 0 without a plan.
     steps: i64,
     steps_done: i64,
@@ -211,6 +214,7 @@ fn one(a: &Agent, state: &'static str, since: i64, variable: &impl Fn(i32, &str)
         dated: true,
         state,
         doing: doing(a),
+        fresh: false,
         steps,
         steps_done,
         cpu: a.cpu.round() as i64,
@@ -320,6 +324,14 @@ impl Line {
         self.needs.iter().chain(&self.maybe).chain(&self.rest)
     }
 
+    /// With who finished since the user looked at whodo last.
+    fn since(mut self, looked: i64) -> Line {
+        for one in &mut self.rest {
+            one.fresh = one.state == "done" && one.since > looked;
+        }
+        self
+    }
+
     /// Whether a load is clearly another one now.
     fn is_moved(&self, now: &Line) -> bool {
         let known: HashMap<&str, i64> = self.all().map(|one| (one.id.as_str(), one.cpu)).collect();
@@ -369,11 +381,6 @@ impl Last {
     }
 }
 
-/// When the configuration was changed last.
-pub fn configured() -> Option<SystemTime> {
-    config::FILE.metadata().and_then(|about| about.modified()).ok()
-}
-
 /// Run until nobody listens. `with`: when the configuration this runs with was changed last.
 pub fn serve(with: Option<SystemTime>) -> ! {
     find_programs(); // before the first thread
@@ -389,11 +396,12 @@ pub fn serve(with: Option<SystemTime>) -> ! {
     let mut collector = Collector::default();
     collector.frugal = true;
     let (mut last, mut waits, mut looks) = (Last::default(), HashMap::new(), 0);
+    let began = clock::now();
     loop {
         if !sys::is_read(1) {
             std::process::exit(0);
         }
-        if configured() != with {
+        if config::changed() != with {
             // Other machines, perhaps: begin again as the same process, so that nobody notices.
             let failed = Command::new(std::env::current_exe().unwrap_or_else(|_| "whodo".into())).arg("--watch").exec();
             eprintln!("whodo: {failed}");
@@ -406,7 +414,8 @@ pub fn serve(with: Option<SystemTime>) -> ! {
             view.now.off = if why == crate::model::Trouble::Broken { Off::Broken } else { Off::No };
             view
         });
-        let line = line(&view, clock::now() as i64, &mut waits, sys::variable);
+        let looked = Some(state::load().last).filter(|last| *last > 0.0).unwrap_or(began);
+        let line = line(&view, clock::now() as i64, &mut waits, sys::variable).since(looked as i64);
         // The first look may come before the programs have answered.
         looks += 1;
         if looks > 1
@@ -430,6 +439,17 @@ mod tests {
 
     fn said(view: &View) -> Line {
         line(view, clock::now() as i64, &mut HashMap::new(), nowhere)
+    }
+
+    #[test]
+    fn what_finished_is_news_until_the_user_looks() {
+        let view = demo::view(false, &HashMap::new());
+        let fresh = |minutes: i64| {
+            let all = said(&view).since(clock::now() as i64 - 60 * minutes);
+            all.rest.into_iter().filter(|one| one.fresh).map(|one| one.name).collect::<Vec<_>>()
+        };
+        assert_eq!(fresh(1), [""; 0]);
+        assert_eq!(fresh(20), ["Tax rules for 2027", "Dark mode contrast"]);
     }
 
     #[test]

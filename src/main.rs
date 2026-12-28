@@ -21,7 +21,7 @@ fn main() {
         }
         ["--watch"] => {
             lang::set(Lang::En);
-            let with = watch::configured();
+            let with = config::changed();
             configured_for(true, || watch::serve(with))
         }
         ["--add-machine", ssh] => configured(|| machine::add(ssh, "")),
@@ -134,11 +134,14 @@ fn show(mut world: impl World, kept: state::State) -> i32 {
     drop(term);
     world.leave(screen.last());
     match end {
-        Ok(End::Flow(Flow::Speak(lang))) => {
-            // Every text was chosen at the start, so the program starts itself again in the other language.
-            let me = std::env::current_exe().unwrap_or_else(|_| "whodo".into());
-            let failed = Command::new(me).args(std::env::args_os().skip(1)).env("WHODO_LANG", lang.code()).exec();
-            eprintln!("whodo: {failed}");
+        Ok(End::Flow(flow @ (Flow::Speak(_) | Flow::Again))) => {
+            // Every text was chosen at the start, and so were the machines: the program starts itself again.
+            let mut me = Command::new(std::env::current_exe().unwrap_or_else(|_| "whodo".into()));
+            me.args(std::env::args_os().skip(1));
+            if let Flow::Speak(lang) = flow {
+                me.env("WHODO_LANG", lang.code());
+            }
+            eprintln!("whodo: {}", me.exec());
             1
         }
         Ok(End::Flow(_)) => 0,

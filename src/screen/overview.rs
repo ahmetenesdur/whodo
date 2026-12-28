@@ -273,6 +273,8 @@ fn help() -> Vec<(&'static str, &'static str)> {
         ("↑ ↓", tx("Select a row (PgUp / PgDn to go faster)")),
         ("Enter", tx("Open or close the selected row's details")),
         ("Esc", tx("Go back or clear the search")),
+        ("← →", tx("In a narrow window: the page beside")),
+        ("Tab", tx("In a narrow window: the next button. Enter presses it.")),
         ("/", tx("Search by name, project, machine, activity or tool")),
         ("s", tx("Sort by project and name, by load or by cost")),
         (tx("i"), tx("Show all idle agents, or hide older ones")),

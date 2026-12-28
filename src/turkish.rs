@@ -4,6 +4,9 @@
 pub const TURKISH: &[(&str, &str)] = &[
     ("The windows below the list: one for each agent, and a light where one needs you", "Listenin altındaki pencereler: her agent'ın bir penceresi var, seni bekleyenin ışığı yanar"),
     ("SEND THIS?", "GÖNDERİLSİN Mİ?"),
+    ("← → page   Tab, Enter press a button", "← → sayfa   Tab, Enter düğmeye basar"),
+    ("In a narrow window: the page beside", "Dar pencerede: yandaki sayfa"),
+    ("In a narrow window: the next button. Enter presses it.", "Dar pencerede: sıradaki düğme. Enter ona basar."),
     ("Nothing matches “%s”.", "“%s” için sonuç yok."),
     ("Could not answer %s. If it is still asking, try again", "Yanıt iletilemedi: %s. Hâlâ izin istiyorsa yeniden dene"),
     ("Could not stop %s. It may still be running", "Durdurulamadı: %s. Hâlâ çalışıyor olabilir"),
@@ -56,6 +59,7 @@ pub const TURKISH: &[(&str, &str)] = &[
     ("on %s", "makine: %s"),
     ("↑ Back to its beginning", "↑ Başa dön"),
     ("↓ Tap here to read on, %d more", "↓ Devamı için dokun, %d satır"),
+    ("↓ Read on, %d more", "↓ Devamını oku, %d satır"),
     ("All dark, but have a look at %s.", "Işıklar sönük, ama %s agent'ına bir bak."),
     ("All dark. Nobody needs you.", "Işıklar sönük. Seni bekleyen yok."),
     ("%s needs you.", "%s seni bekliyor."),

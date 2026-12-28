@@ -4,6 +4,7 @@ use std::fs;
 use std::io::{ErrorKind, Write};
 use std::path::PathBuf;
 use std::sync::{LazyLock, OnceLock};
+use std::time::SystemTime;
 
 use serde::{Deserialize, Serialize};
 
@@ -55,6 +56,11 @@ pub fn set(rules: Rules) {
 /// The first rule that matches a command line.
 pub fn rule_for<'a>(rules: &'a [Rule], args: &str) -> Option<&'a Rule> {
     rules.iter().find(|rule| rule.signs.iter().any(|sign| args.contains(sign.as_str())))
+}
+
+/// When the user's file was changed last.
+pub fn changed() -> Option<SystemTime> {
+    FILE.metadata().and_then(|about| about.modified()).ok()
 }
 
 /// The rules in the user's file; a missing one is fine.
