@@ -9,7 +9,7 @@ repository = "https://github.com/ahmetenesdur/whodo"
 readme = "README.md"
 keywords = ["tui", "dashboard", "agents", "claude-code", "codex"]
 categories = ["command-line-utilities", "development-tools"]
-exclude = ["docs/*.svg", "docs/*.png", "plugins", ".github"]
+exclude = ["docs/*.svg", "docs/*.png", "docs/readme", "docs/how", "plugins", ".github"]
 
 [dependencies]
 crossterm = { version = "0.29", default-features = false, features = ["events", "bracketed-paste"] }

@@ -1,33 +1,24 @@
 #!/usr/bin/env python3
-"""Take the pictures of the README from whodo --demo.
+"""Take the pictures of the guide from whodo --demo. Those of the README are made by docs/how/make.py, which draws with this.
 
     cargo build --release && python3 docs/screenshot.py [name …]        writes docs/*.png
 
-"dark" and "light" are the main screen; they go into hero-dark.png, hero-light.png and social.png.
-"phone-needs" and "phone-quiet" go into phone-dark.png and phone-light.png.
-
-Needs tmux, Google Chrome (or CHROME=path) and the typeface JetBrains Mono: FONT=folder with its .woff2 files.
+Needs tmux, Google Chrome (or CHROME=path) and the typeface JetBrains Mono: FONT=docs/how/art/fonts has it.
 """
 import base64, html, os, re, subprocess, sys, tempfile, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CHROME = os.environ.get("CHROME", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
 WIDE = (142, 48)  # everything whodo has to show: the list, and the selected agent beside it
-PHONE = (46, 46)
 W, H, TOP, PAD, SIZE = 9, 21, 58, 26, 15
 DARK = ("#0d1017", "#e8eaed", ["#1b1d23", "#ee8379", "#69c06a", "#d7a647", "#6d9bf1", "#b98ae0", "#6cc3cc", "#e8eaed"])
 LIGHT = ("#ffffff", "#24292f", DARK[2])
 SHOTS = {  # file: (size, theme, keys, options)
-    "dark": (WIDE, DARK, (), ()),
-    "light": (WIDE, LIGHT, (), ()),
     "overview": ((142, 35), DARK, ("o",), ()),
     "machines": (WIDE, DARK, (), ("--machines",)),
-    "phone-needs": (PHONE, DARK, (), ()),
-    "phone-quiet": (PHONE, DARK, ("a", "y"), ()),
 }
 PARTS = {  # file: (size, columns, only the lines that matter: keys, first line, number of lines)
     "permission": (WIDE, 82, ((("a",), 43, 5), (("a", "y"), 39, 9))),
-    "finished": ((84, 46), 84, ((("o",), 0, 1), (("o",), 25, 10))),
 }
 DOTS = ((1, 0, 0), (2, 0, 1), (4, 0, 2), (64, 0, 3), (8, 1, 0), (16, 1, 1), (32, 1, 2), (128, 1, 3))
 
@@ -125,13 +116,6 @@ def opened(width, height):
             '<style>%s</style>' % (width, height, SIZE, faces))
 
 
-def bare(text, columns, lines, theme):
-    """The screen alone, as it fills a phone."""
-    width, height = columns * W + 2 * PAD - 8, lines * H + 20
-    return ('%s<rect width="%d" height="%d" fill="%s"/><g transform="translate(-4 %d)">%s</g></svg>' % (
-        opened(width, height), width, height, theme[0], 10 - TOP, frame(text, theme))), width, height
-
-
 def window(text, columns, lines, theme):
     """The terminal window with one screen."""
     width, height = columns * W + 2 * PAD, lines * H + TOP + PAD - 8
@@ -185,8 +169,7 @@ def play(columns, lines, theme, keys, option=()):
 def main():
     for name, ((columns, lines), theme, keys, options) in SHOTS.items():
         if not sys.argv[1:] or name in sys.argv[1:]:
-            draw = bare if name.startswith("phone-") else window
-            picture(name, *draw(play(columns, lines, theme, keys, options), columns, lines, theme))
+            picture(name, *window(play(columns, lines, theme, keys, options), columns, lines, theme))
     for name, of in PARTS.items():
         if not sys.argv[1:] or name in sys.argv[1:]:
             picture(name, *parts(*of))

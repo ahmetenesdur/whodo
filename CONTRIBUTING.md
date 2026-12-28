@@ -10,7 +10,8 @@ a larger change, so that no work is wasted.
 | `cargo run -- --demo --machines` | see the screen with made-up agents on three computers |
 | `cargo build --release` | for the next two, which need tmux |
 | `python3 tests/live/run.py target/release/whodo` | try it with the real Claude Code and Codex, and a fake model; needs Node.js |
-| `FONT=folder python3 docs/screenshot.py` | take the pictures of the program again; needs Google Chrome, and a folder with the `.woff2` files of [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono/releases) |
+| `python3 docs/how/make.py` | make the pictures of the README again; [how it works, and what it needs](docs/how/README.md) |
+| `FONT=docs/how/art/fonts python3 docs/screenshot.py` | take the pictures of the guide again; needs Google Chrome |
 
 - `src/collector.rs` gathers information about the computer, `src/logs` reads the agents' logs, and `src/direct.rs` asks Claude Code and
   Codex about their sessions.
