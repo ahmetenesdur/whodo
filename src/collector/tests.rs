@@ -829,6 +829,8 @@ fn several_chats_of_omp_in_one_editor() {
         &[json!({"type": "session", "cwd": "/w/atlas"}), message("user", 5, json!({"content": "Draw"}))],
     );
     fs::remove_dir_all(home.folder.0.join(".omp/agent/terminal-sessions")).unwrap();
+    let before = std::time::SystemTime::now() - Duration::from_secs(5);
+    fs::File::options().write(true).open(&first).unwrap().set_modified(before).unwrap();
     let mut see = |args: &str| {
         let mut facts = home.facts();
         facts.procs = vec![(10, Proc { ppid: 9, ..proc(args, 600.0) }), (9, proc("/Applications/Zed.app/Contents/MacOS/zed", 700.0))];
@@ -986,7 +988,7 @@ fn codex_in_an_app() {
     let both = |atlas, shop| vec![("Atlas".to_owned(), atlas), ("Shop".to_owned(), shop)];
     assert_eq!(groups(&[]), both(Group::Needs, Group::Needs));
     // Whose command runs: its folder tells.
-    assert_eq!(groups(&[(31, "/bin/zsh -lc 'pnpm run tiles'", "/w/atlas/web")]), both(Group::Working, Group::Needs));
+    assert_eq!(groups(&[(31, "/bin/zsh -lc 'pnpm run tiles'", "/w/atlas/web")]), both(Group::Needs, Group::Needs)); // and its subagent still asks
     // Something runs there, for the chat or for its subagent.
     assert_eq!(groups(&[(31, "node tiles.js", "/w/atlas/web")]), both(Group::Waiting, Group::Needs));
 
@@ -1060,6 +1062,9 @@ fn what_a_subagent_of_codex_asks() {
         home.facts().procs.push((31, Proc { ppid: 30, ..proc("/bin/zsh -lc 'pnpm run tiles'", 8.0) }));
         let a = home.agent();
         assert_eq!((a.group, a.doing.as_str()), (Group::Working, "Waiting for 1 subagent"), "{args}");
+        let ask = json!({"timestamp": at(4), "type": "response_item", "payload": {"type": "function_call", "name": "request_user_input", "call_id": "q", "arguments": "{}"}});
+        home.folder.write(&path, &[first.clone(), turn.clone(), ask]);
+        assert_eq!(home.agent().doing, "Asking you a question", "{args}");
         home.folder.write(&path, &[first, turn.clone(), call.clone(), over.clone()]);
         assert_eq!(home.agent().group, Group::Idle, "{args}");
     }

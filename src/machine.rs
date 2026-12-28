@@ -390,7 +390,11 @@ impl State {
         }
         look.insert("limits".into(), self.limits.clone());
         look.insert("agents".into(), self.rows.values().cloned().map(Value::Object).collect());
-        let s: Snapshot = serde_json::from_value(Value::Object(look)).ok()?;
+        let mut s: Snapshot = serde_json::from_value(Value::Object(look)).ok()?;
+        // What would be run there has to be what is shown here.
+        for ask in s.agents.iter_mut().flat_map(|a| &mut a.requests).filter(|ask| !ask.input.is_empty()) {
+            ask.complete &= crate::json::parse(ask.input.as_bytes()).is_some_and(|input| input["command"] == ask.text.as_str());
+        }
         let is_time = |at: &Option<String>| at.as_ref().is_none_or(|at| clock::is_stamp(at));
         let sound = matches!(s.hourly.len(), 0 | 24)
             && s.agents.iter().all(|a| is_time(&a.ended) && a.steps.iter().all(|(at, _, _)| is_time(at)))

@@ -136,9 +136,15 @@ impl Source {
             let above = |d: &&Value| self.said.iter().find(|up| up["id"] == d["parentThreadId"]);
             let first = std::iter::successors(Some(child), above).take(16).last();
             let root = known.iter_mut().find(|told| first.is_some_and(|d| str_of(d, "id") == told.id));
-            let Some(root) = root else { continue };
+            let Some(root) = root else {
+                // Nobody knows the first one, but the user has to know that somebody waits.
+                let mut orphan = child.clone();
+                orphan["parentThreadId"] = Value::Null;
+                known.extend(of_codex(&orphan).filter(|_| matches!(state, State::Permission | State::Question)));
+                continue;
+            };
             match (state, root.state) {
-                (_, State::Permission | State::Question) => {}
+                (_, State::Permission | State::Question) | (State::Unknown, State::Failed) => {}
                 (State::Permission | State::Question | State::Unknown, _) => (root.state, root.child) = (state, true),
                 (State::Working, State::Idle) => root.state = State::Between, // it goes on once that one is done
                 _ => {}

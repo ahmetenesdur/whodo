@@ -119,14 +119,13 @@ pub fn add(s: &mut Session, d: &Value) {
             s.running.clear();
             s.approvals.clear();
             let calls = || list(&msg["content"]).filter(|c| c["type"] == "toolCall" && c["arguments"].is_object());
-            // What it asks is only here, not where the call begins.
-            let whole = |c: &Value| {
-                if c["name"] == "ask" { question(&c["arguments"]).unwrap_or_default() } else { text(&c["arguments"]["command"]) }
-            };
             s.commands = calls()
-                .map(|c| (text(&c["id"]), Command { text: whole(c), input: String::new(), at: s.when.clone() }))
-                .filter(|(_, command)| !command.text.is_empty())
+                .filter(|c| is_some(&c["arguments"]["command"]))
+                .map(|c| (text(&c["id"]), Command { text: text(&c["arguments"]["command"]), input: String::new(), at: s.when.clone() }))
                 .collect();
+            // What it asks is only here, not where the call begins.
+            let asks = calls().filter(|c| c["name"] == "ask");
+            s.questions = asks.filter_map(|c| Some((text(&c["id"]), question(&c["arguments"])?))).collect();
             s.touching = calls()
                 .filter(|c| matches!(str_of(c, "name"), "edit" | "write" | "ast_edit"))
                 .map(|c| (text(&c["id"]), files_of(&c["arguments"])))

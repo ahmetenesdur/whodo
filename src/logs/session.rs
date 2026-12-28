@@ -71,6 +71,8 @@ pub struct Session {
     pub ended: Option<String>,
     /// The shell commands among them, complete.
     pub commands: IndexMap<String, Command>,
+    /// omp: the questions among them.
+    pub questions: IndexMap<String, String>,
     /// Tool calls that wait for the user's permission.
     pub approvals: IndexSet<String>,
     /// Codex: calls that do nothing but ask the user for one and then run. Its log does not tell when it was given.
