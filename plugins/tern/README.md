@@ -39,7 +39,6 @@ To show agents on other machines, add them to whodo: `whodo --add-machine me@ser
 
 ## Update and remove
 
-```sh
-tern plugin install github.com/ahmetenesdur/whodo/plugins/tern --force
-tern plugin remove whodo
-```
+Update: `tern plugin install github.com/ahmetenesdur/whodo/plugins/tern --force`
+
+Remove: `tern plugin remove whodo`

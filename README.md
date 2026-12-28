@@ -22,11 +22,11 @@ whodo --demo
 The demo shows made-up agents and touches none of yours; `q` quits. Then run `whodo` to see your own. It is free, for macOS and Linux,
 and has no telemetry: [what it reads](#privacy-and-safety). No Homebrew? [Download it](#install).
 
-- **Agents waiting for you come first,** with the command or the question.
-- **A light goes on.** Under the list is a row of small windows, one for each agent. The one that needs you is lit, with a cat in it.
+- **Agents waiting for you come first,** with the command or the question if whodo knows it.
+- **A light goes on.** Under the list is a row of small windows, one for each agent, as many as fit. The one that needs you is lit, with a cat in it.
   When nobody does, two eyes look out of the dark. For this the terminal has to be large: 142 columns and 48 lines for the demo.
 - **No hooks, no special launcher.** You start your agents as always.
-- **It takes you there.** `p` goes to the agent's terminal on this computer. Agents in Paseo you can answer right in whodo.
+- **It takes you there.** `p` goes to the agent's terminal on this computer, [if it can](#keys). Agents in Paseo you can answer right in whodo.
 - **Also:** who may be stuck, what has finished, which agents change the same file, and how busy they keep your computer. With omp, also
   what today cost and your usage limits.
 
@@ -57,12 +57,11 @@ With [Homebrew](https://brew.sh) as above, or download it into a folder on your 
 
 ```sh
 file="whodo-$(uname -s)-$(uname -m).tar.gz"
-curl -fsSLO "https://github.com/ahmetenesdur/whodo/releases/latest/download/$file"
-mkdir -p ~/.local/bin && tar -xzf "$file" -C ~/.local/bin whodo
+curl -fsSLO "https://github.com/ahmetenesdur/whodo/releases/latest/download/$file" && mkdir -p ~/.local/bin && tar -xzf "$file" -C ~/.local/bin whodo
 ```
 
-GitHub builds the downloads and signs where they come from. With the [GitHub CLI](https://cli.github.com) you can check that before you
-unpack one: `gh attestation verify "$file" -R ahmetenesdur/whodo`.
+GitHub builds the downloads and signs where they come from. To check that first, run everything up to `$file"`, then
+`gh attestation verify "$file" -R ahmetenesdur/whodo` with the [GitHub CLI](https://cli.github.com), then the rest.
 
 If your shell cannot find `whodo`, add `export PATH="$HOME/.local/bin:$PATH"` to `~/.zshrc` or `~/.bashrc`.
 
@@ -93,7 +92,7 @@ your servers.
 | `↑` `↓` `Enter` | select an agent, open its details |
 | `a` | allow or deny what it asks for (in Paseo) |
 | `m` `x` | message it, stop it (in Paseo) |
-| `p` | go to its terminal on this computer, or open it in the Paseo app |
+| `p` | go to its terminal, or open it in the Paseo app |
 | `o` | overview: what happened, today's cost and your usage limits |
 | `n` | turn notifications on or off; they are off by default |
 | `l` | English or Turkish |
@@ -177,8 +176,8 @@ It needs Paseo 0.22.4 or later. Turn on plugins in the settings of the computer 
 paseo plugin add git:ahmetenesdur/whodo:plugins/paseo
 ```
 
-**Notifications of the plugin are on from the start.** They come when an agent has waited for 30 seconds and name the session and where it
-runs. Everybody who has access to this Paseo gets them. In the plugin's settings you can leave the names out or turn them off.
+**Notifications of the plugin are on from the start.** They come when a new request still waits for you after 30 seconds, and name the
+session and where it runs. Everybody who has access to this Paseo may see them. In the plugin's settings you can leave the names out or turn them off.
 
 You answer in the agent's own terminal; the plugin only shows. Like every plugin of Paseo it runs with your permissions:
 [its source](plugins/paseo), [more about it](plugins/paseo/README.md).
@@ -198,7 +197,8 @@ Press `o` for what happened since you last looked, or in the last hour, and, wit
 - **It asks** `claude agents --json --all`, the `paseo` command, and the server that Codex runs on your computer for the state of their
   sessions. It joins none of them and starts no server.
 - **It reads** the session logs of omp, Claude Code and Codex, the files omp and Paseo keep about running agents, and the system's list
-  of processes, with their commands, folders, open files and a few environment variables that tell which agent each one belongs to.
+  of processes, with their commands, folders, open files and environment, where it looks for
+  a few variables that tell which agent each one belongs to.
 - **It keeps** only its settings and when you last pressed a key, nothing of what your agents do. From your servers, it gets what
   your agents do there over SSH.
 - **It shows private information:** tasks, replies and commands. What looks like a password is masked in lists, but no such filter is

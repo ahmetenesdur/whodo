@@ -18,6 +18,6 @@ If `enableTerminalAgentHooks` is on in Paseo, Paseo itself tells about Claude Co
 
 The plugin starts `whodo --watch` and reads what it prints: titles, project names, programs, places and times. Commands, questions and replies are not part of it. A session without a title goes by its project. whodo finds the sessions through the system's list of processes and the logs of these programs, and connects only to servers you added to it. The helper on a server sends it what your agents there do, over SSH. The plugin also reads `enableTerminalAgentHooks` in the settings of this Paseo.
 
-Notifications carry the title of the session, unless you turn that off, and the place where it runs. They travel the way of all Paseo notifications: to everybody who has access to this Paseo, and for a phone through push services on the internet. Only the owner of the daemon can see the list itself.
+Notifications carry the title of the session, unless you turn that off, and the place where it runs. They travel the way of all Paseo notifications: Paseo decides on which device they appear, everybody who has access to this Paseo may see them, and for a phone they go through push services on the internet. Only the owner of the daemon can see the list itself.
 
 whodo looks every 5 to 15 seconds; on the author's M-series Mac that takes about 2 % of one processor core.

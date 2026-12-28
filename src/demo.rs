@@ -134,8 +134,9 @@ impl Agent {
         self
     }
 
+    /// Only the logs of omp tell what a session cost today.
     fn cost(mut self, usd: f64) -> Agent {
-        (self.usd, self.today) = (Some(usd), Some(usd * 0.8));
+        (self.usd, self.today) = (Some(usd), (self.tool == "omp").then_some(usd * 0.8));
         self
     }
 

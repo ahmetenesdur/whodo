@@ -18,17 +18,16 @@ paseo plugin add git:ahmetenesdur/whodo:plugins/paseo
 
 Paseo then asks once in each app, on the computer and on the phone, whether to allow the plugin.
 
-**Notifications are on from the start.** They come when an agent has waited for 30 seconds and name the session and where it runs.
-Everybody who has access to this Paseo gets them. In the plugin's settings you can leave the names out or turn them off.
+**Notifications are on from the start.** They come when a new request still waits for you after 30 seconds, and name the session and
+where it runs. Everybody who has access to this Paseo may see them. In the plugin's settings you can leave the names out or turn them off.
 
 What it shows, reads and sends is in the [overview](OVERVIEW.md).
 
 ## Update and remove
 
-```sh
-paseo plugin update whodo
-paseo plugin remove whodo
-```
+Update: `paseo plugin update whodo`
+
+Remove, with its settings: `paseo plugin remove whodo`
 
 ## Development
 
