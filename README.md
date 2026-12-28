@@ -186,6 +186,10 @@ I run many projects at once, and I kept losing track of my agents. So I asked on
 more than ten times: "What is finished? What is waiting for me?" Now I look at one screen instead of asking. It calls no AI model, so
 looking costs no tokens.
 
+The story in 32 seconds. Turn the sound on:
+
+https://github.com/user-attachments/assets/a3940753-d0c1-42a0-a3fe-77980f2d0dce
+
 ### What works with what
 
 | | See&nbsp;it | Answer it |
