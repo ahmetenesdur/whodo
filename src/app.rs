@@ -231,6 +231,7 @@ pub fn run(term: &mut Term, screen: &mut Screen, world: &mut impl World, (to, fr
         term.set_touch(w < PHONE || h < 18)?; // a phone, upright or on its side
         term.set_title(&screen.title(world.name()))?;
         term.set_status(screen.calls())?;
+        term.ask()?;
         // Every key is answered on the screen before the next one counts: nobody confirms what was not shown.
         let event = match waiting.pop_front() {
             Some(event) => event,
@@ -243,7 +244,11 @@ pub fn run(term: &mut Term, screen: &mut Screen, world: &mut impl World, (to, fr
         match event {
             Event::Input(Input::Quit, _) => return Ok(End::Flow(Flow::Quit)),
             Event::Input(Input::Suspend, _) => term.suspend()?,
+            Event::Input(Input::Light(light), _) => term.set_light(light),
             Event::Input(Input::Key(mut key), at) => {
+                if matches!(key, Key::Look | Key::Resize) {
+                    term.doubt();
+                }
                 if key == Key::Resize {
                     term.forget();
                 } else if key == Key::Enter && screen.is_typing() {

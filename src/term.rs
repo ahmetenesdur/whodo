@@ -7,7 +7,7 @@ use std::sync::LazyLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers, MouseButton, MouseEventKind};
+use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers, MouseButton, MouseEventKind};
 use crossterm::terminal;
 
 use crate::canvas::{Cell, Color, Grid, Style};
@@ -129,6 +129,8 @@ fn base64(bytes: &[u8]) -> String {
 }
 
 static FULL: AtomicBool = AtomicBool::new(false);
+/// Whether an answer about the background may come among the keys.
+static ASKED: AtomicBool = AtomicBool::new(false);
 
 /// The full screen. Whatever happens, dropping it gives the terminal back as it was.
 pub struct Term {
@@ -137,6 +139,9 @@ pub struct Term {
     touch: bool,
     title: String,
     status: String,
+    /// When it was asked for its background last, and whether it is time to ask again.
+    asked: Option<Instant>,
+    doubts: bool,
 }
 
 const ENTER: &str = "\x1b[22;0t\x1b[?1049h\x1b[?25l\x1b[?7l\x1b[?2004h\x1b[?1004h\x1b[2J";
@@ -174,7 +179,7 @@ impl Term {
     }
 
     pub fn new(colors: Colors) -> io::Result<Term> {
-        let mut term = Term { colors, drawn: None, touch: false, title: String::new(), status: String::new() };
+        let mut term = Term { colors, drawn: None, touch: false, title: String::new(), status: String::new(), asked: None, doubts: false };
         term.enter()?;
         Ok(term)
     }
@@ -205,6 +210,31 @@ impl Term {
     /// Draw everything anew next time.
     pub fn forget(&mut self) {
         self.drawn = None;
+    }
+
+    /// The background may be another one by now: the theme was changed, or an app of Paseo shows the terminal only now and
+    /// tells what nobody knew at the start.
+    pub fn doubt(&mut self) {
+        self.doubts = true;
+    }
+
+    /// Ask for the background again where that is due, and at most once a second. Only a terminal that told it before.
+    pub fn ask(&mut self) -> io::Result<()> {
+        let knows = matches!(self.colors, Colors::Many(Some(_)));
+        if !self.doubts || !knows || self.asked.is_some_and(|at| at.elapsed() < Duration::from_secs(1)) {
+            return Ok(());
+        }
+        (self.doubts, self.asked) = (false, Some(Instant::now()));
+        ASKED.store(true, Ordering::Release);
+        write("\x1b]11;?\x1b\\")
+    }
+
+    /// What it answered.
+    pub fn set_light(&mut self, light: bool) {
+        if self.colors != Colors::Many(Some(light)) {
+            self.colors = Colors::Many(Some(light));
+            self.forget();
+        }
     }
 
     /// (lines, columns)
@@ -362,6 +392,8 @@ fn light(reply: &str) -> Option<bool> {
 /// What came from the keyboard.
 pub enum Input {
     Key(Key),
+    /// The terminal has a light background, or a dark one.
+    Light(bool),
     /// Ctrl+C.
     Quit,
     /// Ctrl+Z.
@@ -371,10 +403,31 @@ pub enum Input {
 /// Wait for the next key.
 pub fn read() -> io::Result<Input> {
     loop {
-        if let Some(input) = input_of(crossterm::event::read()?) {
+        let event = event::read()?;
+        let input = if letter(&event) == Some((']', true)) && ASKED.swap(false, Ordering::AcqRel) {
+            // The parts of an answer may come one after another over a slow line.
+            let next = || event::poll(Duration::from_millis(500)).ok()?.then(event::read)?.ok();
+            light(&told(std::iter::from_fn(next))).map(Input::Light)
+        } else {
+            input_of(event)
+        };
+        if let Some(input) = input {
             return Ok(input);
         }
     }
+}
+
+/// The rest of `ESC ] 11 ; rgb:ffff/ffff/ffff ESC \`, which crossterm takes for keys: Alt+], letters, and Alt+\ or Ctrl+G.
+fn told(events: impl Iterator<Item = Event>) -> String {
+    let keys = events.filter(|event| matches!(event, Event::Key(_))); // a new size shows at the next look at it
+    keys.map_while(|event| letter(&event).filter(|(_, special)| !special)).map(|(c, _)| c).collect()
+}
+
+/// The letter of a key, and whether Alt or Ctrl was pressed with it.
+fn letter(event: &Event) -> Option<(char, bool)> {
+    let Event::Key(key) = event else { return None };
+    let KeyCode::Char(c) = key.code else { return None };
+    Some((c, key.modifiers.intersects(KeyModifiers::ALT | KeyModifiers::CONTROL)))
 }
 
 fn input_of(event: Event) -> Option<Input> {
@@ -496,6 +549,16 @@ mod tests {
         }
         assert!(answered(b"\x1b]11;rgb:0/0/0\x07\x1b[?62;22c"));
         assert!(!answered(b"\x1b[?62;2") && !answered(b"abc"));
+        // Asked again, it comes as keys, up to Alt+\ or Ctrl+G, and what follows is for whodo.
+        for (last, with) in [('\\', KeyModifiers::ALT), ('g', KeyModifiers::CONTROL)] {
+            let press = |c, with| Event::Key(crossterm::event::KeyEvent::new(KeyCode::Char(c), with));
+            let mut events: Vec<Event> = "11;rgb:ffff/ffff/ffff".chars().map(|c| press(c, KeyModifiers::NONE)).collect();
+            events.insert(9, Event::Resize(80, 24));
+            events.extend([press(last, with), press('y', KeyModifiers::NONE)]);
+            let mut events = events.into_iter();
+            assert_eq!(light(&told(events.by_ref())), Some(true));
+            assert_eq!(events.count(), 1);
+        }
     }
 
     #[test]
