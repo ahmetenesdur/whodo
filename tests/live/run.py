@@ -262,8 +262,8 @@ args = {json.dumps(tool["args"])}
         for app in self.apps:
             app.kill()
         subprocess.run(TMUX + ["kill-server"], stderr=subprocess.DEVNULL)
-        # Codex leaves its server running.
-        subprocess.run(["pkill", "-f", str(self.home)], stderr=subprocess.DEVNULL)
+        # Codex leaves its server running, and that takes no gentle word.
+        subprocess.run(["pkill", "-9", "-f", str(self.home)], stderr=subprocess.DEVNULL)
         time.sleep(1)
         shutil.rmtree(self.home, ignore_errors=True)
 
