@@ -3,6 +3,7 @@
 
 -- On this computer, or on the one whose session is shown: a whodo elsewhere shows other agents.
 local function go(cx: WindowCx, host: ManagedHost)
+	cx.hosts:send(host.id, "opened")
 	local here = host.panes
 	for _, pane in cx.session:panes() do
 		-- whodo gives its tab this title: "🐈‍⬛ 1 needs you · whodo"; the demo's ends with "--demo".
@@ -25,13 +26,21 @@ local function open(cx: WindowCx)
 		return go(cx, shown)
 	end
 	-- The widget is the one of the computer shown, if the plugin runs there, else the one of this computer.
-	cx.hosts:send(nil, "there?", { timeout_ms = 2000 }):next(function(_, err, cx)
-		if cx.hosts:current().id ~= shown.id then
+	cx.hosts:send(nil, "there?", { timeout_ms = 4000 }):next(function(_, err, fresh)
+		local cx = fresh :: WindowCx
+		local host = cx.hosts:current()
+		if host.id ~= shown.id then
 			return -- the user went to another computer meanwhile
+		elseif err == nil then
+			return go(cx, host)
+		elseif host.state ~= "connected" or string.find(err, "timed out", 1, true) then
+			-- The plugin may well run there, and a whodo here shows other agents.
+			cx:toast("warning", `{host.name} does not answer`, "Click again in a moment to open its whodo.")
+			return
 		end
-		for _, host in cx.hosts:list() do
-			if if err then host.kind == "local" else host.current then
-				return go(cx, host)
+		for _, other in cx.hosts:list() do
+			if other.kind == "local" then
+				return go(cx, other)
 			end
 		end
 	end)

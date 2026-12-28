@@ -54,7 +54,7 @@ pub fn add(s: &mut Session, d: &Value) {
         "tool_approval_resolved" => {
             s.approvals.shift_remove(&call);
         }
-        "async-notify" => s.turn_over = false,
+        "async-notify" => s.turn(false),
         _ => {}
     }
     let msg = &d["message"];
@@ -72,11 +72,11 @@ pub fn add(s: &mut Session, d: &Value) {
             s.running.shift_remove(&call);
             s.commands.shift_remove(&call);
             s.approvals.shift_remove(&call);
-            s.turn_over = false;
+            s.turn(false);
         }
         "user" => {
             s.told(words_of(&msg["content"]));
-            s.turn_over = false;
+            s.turn(false);
             s.error.clear();
         }
         "assistant" => {
@@ -92,7 +92,7 @@ pub fn add(s: &mut Session, d: &Value) {
                 .map(|c| (text(&c["id"]), files_of(&c["arguments"])))
                 .collect();
             let why = str_of(msg, "stopReason");
-            s.turn_over = matches!(why, "stop" | "aborted");
+            s.turn(matches!(why, "stop" | "aborted"));
             s.error.clear();
             if why == "error" {
                 let said = text(&msg["errorMessage"]);

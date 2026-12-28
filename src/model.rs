@@ -164,6 +164,9 @@ pub struct Snapshot {
     pub disk_total: f64,
     pub agents: Vec<Agent>,
     pub others: Vec<Other>,
+    /// Seconds that its computer's clock is ahead of the one here, if that is more than a few.
+    #[serde(skip)]
+    pub ahead: i64,
 }
 
 /// Why there is no snapshot.

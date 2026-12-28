@@ -86,7 +86,7 @@ pub fn serve() -> ! {
         match collector.snapshot().map(|s| serde_json::to_value(s).unwrap_or_default()) {
             Ok(mut look) => {
                 shorten(&mut look, &mut sent, &mut limits);
-                send(&json!({"look": look}));
+                send(&json!({"look": look, "now": clock::now() as i64}));
                 if collector.costed < 2 && !collector.frugal {
                     collector.costed += 1;
                     continue;

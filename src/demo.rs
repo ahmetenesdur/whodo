@@ -366,6 +366,7 @@ fn snapshot(orders: &Orders) -> Snapshot {
         disk_total: 994.0,
         agents,
         others,
+        ahead: 0,
     }
 }
 

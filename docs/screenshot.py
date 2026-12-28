@@ -25,8 +25,10 @@ SHOTS = {  # file: (size, theme, keys, options)
     "phone-needs": (PHONE, DARK, (), ()),
     "phone-quiet": (PHONE, DARK, ("a", "y"), ()),
 }
-# The question and what follows the answer, only the lines that change: keys, first line, number of lines
-PARTS, PART_COLUMNS = ((("a",), 43, 5), (("a", "y"), 39, 9)), 82
+PARTS = {  # file: (size, columns, only the lines that matter: keys, first line, number of lines)
+    "permission": (WIDE, 82, ((("a",), 43, 5), (("a", "y"), 39, 9))),
+    "finished": ((84, 46), 84, ((("o",), 0, 1), (("o",), 25, 10))),
+}
 DOTS = ((1, 0, 0), (2, 0, 1), (4, 0, 2), (64, 0, 3), (8, 1, 0), (16, 1, 1), (32, 1, 2), (128, 1, 3))
 
 
@@ -141,13 +143,13 @@ def window(text, columns, lines, theme):
     return "\n".join(out + [frame(text, theme), "</svg>"]), width, height
 
 
-def answered():
-    """An agent asks, and below it what whodo shows once it is allowed."""
-    width, y, out = PART_COLUMNS * W + 2 * PAD - 8, 0, []
-    for keys, first, count in PARTS:
+def parts(size, columns, pieces):
+    """Parts of a screen, one below the other."""
+    width, y, out = columns * W + 2 * PAD - 8, 0, []
+    for keys, first, count in pieces:
         height = count * H + 40
         out.append('<rect x=".5" y="%.1f" width="%d" height="%d" rx="12" fill="%s" stroke="#fff" stroke-opacity=".16"/><g transform="translate(-4 %d)">%s</g>' % (
-            y + .5, width - 1, height - 1, DARK[0], y + 20 - TOP, frame(play(*WIDE, DARK, keys), DARK, first, count, PART_COLUMNS)))
+            y + .5, width - 1, height - 1, DARK[0], y + 20 - TOP, frame(play(*size, DARK, keys), DARK, first, count, columns)))
         y += height + 14
     return "\n".join([opened(width, y - 14)] + out + ["</svg>"]), width, y - 14
 
@@ -185,8 +187,9 @@ def main():
         if not sys.argv[1:] or name in sys.argv[1:]:
             draw = bare if name.startswith("phone-") else window
             picture(name, *draw(play(columns, lines, theme, keys, options), columns, lines, theme))
-    if not sys.argv[1:] or "permission" in sys.argv[1:]:
-        picture("permission", *answered())
+    for name, of in PARTS.items():
+        if not sys.argv[1:] or name in sys.argv[1:]:
+            picture(name, *parts(*of))
 
 
 if __name__ == "__main__":

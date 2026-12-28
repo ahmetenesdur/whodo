@@ -324,7 +324,8 @@ pub fn doing(f: &Facts) -> (Group, String, bool) {
 
 /// What a process that belongs to no agent is called.
 pub fn other_name(p: &Proc, procs: &Procs) -> String {
-    if let Some(app) = pattern!(r"/Applications/([^/]+)\.app/").captures(&p.args) {
+    // The program itself: what it was given may be private.
+    if let Some(app) = pattern!(r"^(?:/Users/[^/]+)?/Applications/([^/]+)\.app/").captures(&p.args) {
         return app[1].to_owned() + tx(" (app)");
     }
     let mut above = (!rules().load.is_empty()).then_some(p);
@@ -626,6 +627,8 @@ mod tests {
         assert_eq!(split_time("Waiting (52 min)"), ("Waiting", "52 min"));
         let name = |args: &str| other_name(&Proc { args: args.into(), ..Proc::default() }, &Procs::new());
         assert_eq!((name("/Applications/A b.app/x").as_str(), name("nginx: worker").as_str()), ("A b (app)", "nginx"));
+        // What a program was given is no name of it.
+        assert_eq!(name("open /Applications/token=private123.app/Contents/file"), "open");
         assert_eq!((name("[kworker/0:1]").as_str(), name("(true)").as_str()), ("Linux kernel", "true"));
     }
 }

@@ -1,7 +1,8 @@
 import { defineSettings, defineSubscription } from "@getpaseo/plugin";
 import { z } from "zod";
 
-const need = z.object({
+/** An agent. What has a default is not told by whodo before 1.5. */
+const agent = z.object({
   /** The same for the same agent; whodo before 1.4.2 tells none. */
   id: z.string().default(""),
   /** Its title, or its project if it has none. */
@@ -9,25 +10,57 @@ const need = z.object({
   project: z.string(),
   /** `claude`, `codex`, `omp`, … */
   tool: z.string(),
-  /** Where it is answered: `Terminal`, `tmux`, … */
+  /** Where it is answered: `Paseo`, `Terminal`, `tmux`, … */
   place: z.string(),
   /** Empty for this computer. */
   machine: z.string(),
   /** `permission`, `question` or empty. */
   kind: z.string(),
-  /** Unix seconds. */
+  /** Unix seconds: since when it needs the user, or when it finished. */
   since: z.number(),
+  /** Which finish this is: the same number until it finishes again. Not to compute with, for a clock may be wrong. */
+  finish: z.number().default(0),
   /** Whether the agent itself tells since when; otherwise that is when whodo saw it first. */
   dated: z.boolean().default(true),
+  /** `needs`, `maybe`, `working`, `waiting`, `stuck` or `done`. */
+  state: z.string(),
+  /** What it does, in plain words. */
+  doing: z.string().default(""),
+  /** Of its own plan; 0 without one. */
+  steps: z.number().default(0),
+  steps_done: z.number().default(0),
+  /** Percent of its whole computer. */
+  cpu: z.number().default(0),
+  /** What Paseo calls it and the host it is on; empty outside Paseo. */
+  agent: z.string().default(""),
+  server: z.string().default(""),
 });
-export type Need = z.infer<typeof need>;
+export type Agent = z.infer<typeof agent>;
+
+const asking = (state: string) => z.array(agent.extend({ state: z.string().default(state) }));
 
 /** A line of `whodo --watch`. */
 export const line = z.object({
   v: z.literal(1),
-  needs: z.array(need),
+  needs: asking("needs"),
   /** Those that may need the user; from outside nobody can be sure. */
-  maybe: z.array(need),
+  maybe: asking("maybe"),
+  /** Everybody else; whodo before 1.5 does not tell. */
+  rest: z.array(agent).optional(),
+  /** How many finished before those in `rest`. */
+  older: z.number().default(0),
+  computers: z
+    .array(
+      z.object({
+        /** Empty for this computer. */
+        name: z.string(),
+        cpu: z.number(),
+        /** What no agent started: a name and percent of the whole computer. */
+        others: z.array(z.tuple([z.string(), z.number()])),
+      }),
+    )
+    .default([]),
+  /** How many are at work, by place: all that whodo before 1.5 tells about them. */
   working: z.record(z.string(), z.number()),
   /** What cannot be seen now, so that its agents may be missing. */
   unseen: z.array(z.string()),
@@ -45,7 +78,7 @@ const look = z.object({
 });
 export type Look = z.infer<typeof look>;
 
-/** What whodo sees outside Paseo, now and whenever it changes. Only for the owner, who knows these sessions. */
+/** What whodo sees, now and whenever it changes. Only for the owner, who knows these sessions. */
 export const looks = defineSubscription({ name: "whodo.looks", input: z.object({}), event: look });
 
 export const WAITS = ["0", "30", "120", "600"] as const;
@@ -63,24 +96,35 @@ export const settings = defineSettings({
   }),
 });
 
+/** Which finished agents the user has seen on this device. */
+export const marks = defineSettings({
+  id: "seen",
+  scope: "device",
+  version: 1,
+  schema: z.object({
+    /** Who finished before that is no news: a night before the plugin was first used here. 0 until then. */
+    from: z.number().default(0),
+    /** When all of them were marked last; 0 if never. */
+    at: z.number().default(0),
+    /** The finish of each one that was seen, the last seen first: if it finishes again, that is news. */
+    finishes: z.record(z.string(), z.number()).default({}),
+  }),
+});
+export type Marks = z.infer<typeof marks.schema>;
+
 /** The programs whose state Paseo follows in its terminals, if it is set to. */
 const FOLLOWED = ["claude", "codex"];
 
-export const isFollowed = (need: Need) => need.place === "a Paseo terminal" && FOLLOWED.includes(need.tool);
+export const isFollowed = (one: Agent) => one.place === "a Paseo terminal" && FOLLOWED.includes(one.tool);
 
-/** Without the agents that Paseo itself tells about: its own and, if it is set to, those it follows in its terminals. */
-export function outside(all: Line, terminals: boolean): Line {
-  const others = (needs: Need[]) => needs.filter((need) => need.place !== "Paseo" && !(terminals && isFollowed(need)));
-  const { Paseo: _, ...working } = all.working;
-  const unseen = all.unseen.filter((what) => what !== "Paseo" && !what.startsWith("Paseo · "));
-  return { ...all, needs: others(all.needs), maybe: others(all.maybe), working, unseen };
-}
+/** Paseo tells about its own agents itself. */
+export const isOutside = (one: Agent) => one.place !== "Paseo";
 
 const TOOLS: Record<string, string> = { claude: "Claude Code", codex: "Codex" };
 
-export const toolName = (need: Need) => TOOLS[need.tool] ?? need.tool;
+export const toolName = (one: Agent) => TOOLS[one.tool] ?? one.tool;
 
-export const asks = (need: Need) =>
-  need.kind === "permission" ? "asks for permission" : need.kind === "question" ? "asks a question" : "needs you";
+export const asks = (one: Agent) =>
+  one.kind === "permission" ? "asks for permission" : one.kind === "question" ? "asks a question" : "needs you";
 
-export const where = (need: Need) => (need.machine ? `${need.place} on ${need.machine}` : need.place);
+export const where = (one: Agent) => (one.machine ? `${one.place} on ${one.machine}` : one.place);

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { type Line, type Need, asks, toolName, where } from "../shared/look.ts";
+import { type Agent, type Line, asks, toolName, where } from "../shared/look.ts";
 
 /** An agent waits for the user, from when it begins to ask until it is answered. */
 interface Wait {
@@ -20,16 +20,14 @@ export interface Alert {
 
 interface Known {
   id: string;
-  need: Need;
+  need: Agent;
   wait: Wait;
   /** It may only be out of sight. */
   away: boolean;
 }
 
-/** Seconds until another try; between two lines at most, while an agent waits; and the most to sleep at once. */
+/** Seconds until another try. */
 const AGAIN = 30;
-const LOOK = 20;
-const LONGEST = 3600;
 
 /** Who was told about already, and who is still to be told about. All times are seconds. */
 export class Alerts {
@@ -40,7 +38,7 @@ export class Alerts {
   private seen: number | null = null;
 
   /** A new line. `clock` tells the time of day, `now` only grows. */
-  see({ needs, unseen }: Line, clock: number, now: number, delay: number): void {
+  see({ needs, unseen }: Pick<Line, "needs" | "unseen">, clock: number, now: number, delay: number): void {
     const before = this.known;
     const first = this.start === null;
     const start = (this.start ??= now);
@@ -69,37 +67,28 @@ export class Alerts {
     for (const one of this.known.values()) one.away = true;
   }
 
-  /** What to tell now, and in how many seconds to ask again. */
-  due(now: number, delay: number, titles = true): { alerts: Alert[]; next: number | null } {
+  /**
+   * What the current line gives to tell. Time alone never does: whodo says after every look that somebody still waits, so
+   * one that is not in a line anymore was answered, and a whodo that hangs tells nothing.
+   */
+  due(delay: number, titles = true): Alert[] {
     const { seen } = this;
-    if (seen === null) return { alerts: [], next: null };
-    const left = [...this.known.values()].filter((one) => !one.away && one.wait.state === "new");
-    // Not by a line from before: it may have been answered since. whodo before 1.4.3 sends no line without a change.
-    const at = ({ wait }: Known) => {
-      const time = Math.max(wait.began + delay, wait.again);
-      return seen >= time ? time : time + LOOK;
-    };
-    const due = left.filter((one) => at(one) <= now);
-    const later = left.filter((one) => at(one) > now);
+    if (seen === null) return [];
+    const due = [...this.known.values()].filter(
+      ({ away, wait }) => !away && wait.state === "new" && Math.max(wait.began + delay, wait.again) <= seen,
+    );
     for (const { wait } of due) wait.state = "sending";
     const line = ({ need }: Known) => (titles ? `${need.name || "A session"} · ${where(need)}` : where(need));
     const about = (some: Known[]) => ({ about: some.map((one) => one.wait), key: keyOf(some) });
-    const alerts =
-      due.length > 3
-        ? [
-            {
-              title: `${due.length} agents need you`,
-              body: due.map((one) => (titles ? line(one) : `${toolName(one.need)} · ${line(one)}`)).join(", "),
-              ...about(due),
-            },
-          ]
-        : due.map((one) => ({ title: `${toolName(one.need)} ${asks(one.need)}`, body: line(one), ...about([one]) }));
-    const next = Math.min(LONGEST, ...later.map((one) => at(one) - now));
-    return { alerts, next: later.length > 0 ? Math.max(1, next) : null };
+    if (due.length <= 3) {
+      return due.map((one) => ({ title: `${toolName(one.need)} ${asks(one.need)}`, body: line(one), ...about([one]) }));
+    }
+    const body = due.map((one) => (titles ? line(one) : `${toolName(one.need)} · ${line(one)}`)).join(", ");
+    return [{ title: `${due.length} agents need you`, body, ...about(due) }];
   }
 
   /** The user is not to be told about these: they are no news later either. */
-  hush(which: (need: Need) => boolean = () => true): void {
+  hush(which: (need: Agent) => boolean = () => true): void {
     for (const { need, wait } of this.known.values()) if (which(need)) wait.state = "told";
   }
 }
@@ -112,7 +101,7 @@ export function sent({ about }: Alert, well: boolean, now: number): void {
 }
 
 /** Whether an agent may be missing because this cannot be seen: its computer, or its program there. */
-function hides(what: string, need: Need): boolean {
+function hides(what: string, need: Agent): boolean {
   const program = toolName(need);
   return need.machine
     ? [need.machine, `${program} · ${need.machine}`].includes(what)

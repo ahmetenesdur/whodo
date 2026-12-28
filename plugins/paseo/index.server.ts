@@ -1,10 +1,11 @@
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { type Alert, Alerts, sent } from "./server/alerts.ts";
 import { Watch } from "./server/watch.ts";
-import { type Look, isFollowed, looks, outside, settings } from "./shared/look.ts";
+import { type Look, isFollowed, isOutside, looks, settings } from "./shared/look.ts";
 
 const clock = () => Date.now() / 1000;
 const now = () => performance.now() / 1000;
@@ -28,7 +29,6 @@ export default function contribute(server: PluginServerContext) {
   let terminals = false;
   let watch: Watch | undefined;
   let seen: Look = { state: "starting", why: "", line: null, now: clock() };
-  let timer: NodeJS.Timeout | undefined;
   let over = false;
 
   const send = async (alert: Alert) => {
@@ -41,24 +41,23 @@ export default function contribute(server: PluginServerContext) {
       console.error("not told:", error);
     }
     sent(alert, well, now());
-    if (!well) check(); // for the time of the next try
   };
   const check = () => {
-    clearTimeout(timer);
-    if (over) return;
+    if (terminals) alerts.hush(isFollowed); // Paseo tells
     if (!wants.alerts) return alerts.hush();
-    const { alerts: due, next } = alerts.due(now(), wants.wait, wants.titles);
-    for (const alert of due) void send(alert);
-    if (next !== null) timer = setTimeout(check, next * 1000);
+    for (const alert of alerts.due(wants.wait, wants.titles)) void send(alert);
   };
   const hear = (look: Look) => {
     if (over) return;
-    seen = { ...look, line: look.line && outside(look.line, terminals) };
-    if (look.line) alerts.see(outside(look.line, false), clock(), now(), wants.wait);
+    const { line } = look;
+    if (line) alerts.see({ needs: line.needs.filter(isOutside), unseen: line.unseen }, clock(), now(), wants.wait);
     else alerts.lose();
-    if (terminals) alerts.hush(isFollowed); // Paseo tells
     check();
-    for (const listener of listeners) listener(seen);
+    // whodo repeats itself; the screens need to hear a thing once, and the time now and then: a phone's clock may be set.
+    const coarse = (one: Look) => ({ ...one, now: Math.floor(one.now / 300) });
+    const news = !isDeepStrictEqual(coarse(look), coarse(seen));
+    seen = look;
+    if (news) for (const listener of listeners) listener(look);
   };
 
   let saved = false;
@@ -81,10 +80,7 @@ export default function contribute(server: PluginServerContext) {
     });
   // Paseo does not tell when its own setting changes.
   const again = setInterval(async () => {
-    const own = await tellsOfTerminals();
-    if (own === terminals) return;
-    terminals = own;
-    if (watch) hear({ ...watch.look, now: clock() });
+    terminals = await tellsOfTerminals();
   }, 30_000);
 
   server.handle(looks, (_, { push }) => {
@@ -99,7 +95,6 @@ export default function contribute(server: PluginServerContext) {
 
   return () => {
     over = true;
-    clearTimeout(timer);
     clearInterval(again);
     unsubscribe();
     watch?.stop();

@@ -1,13 +1,18 @@
 # whodo for Tern
 
-A cat in Tern's widget bar. It stays dark until an AI coding agent **outside** Tern needs you: in Paseo, in Terminal, iTerm2, Rex or
-tmux, or on another machine. Tern itself already tells you about the agents in it, so the plugin leaves those out.
+See what your agents outside Tern are doing, who is finished and who needs you, without leaving the tab you work in.
 
-![Tern's widget bar with an amber cat and the words 2 need you, and a card that tells who, where and since when](../../docs/tern-dark.png)
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="../../docs/tern-light.png">
+  <img src="../../docs/tern-dark.png" alt="Tern's widget bar with an amber cat and the words 1 needs you. The card above it shows five small windows, one with a cat in the light, and below them: Release notes for 2.4, Claude Code in Paseo asks for permission, 4 min; Invoice PDF export finished 14 min ago; three agents working, each with what it does; this computer is 64% busy, and Offline checkout uses 41%.">
+</picture>
+
+Tern tells you about the agents in its own tabs. This plugin adds the others to its widget bar: in Paseo, Terminal, iTerm2, Rex or
+tmux, and on your servers.
 
 ## Install
 
-You need [whodo](https://github.com/ahmetenesdur/whodo) 1.4.3 or later, on macOS or Linux:
+You need [whodo](https://github.com/ahmetenesdur/whodo) 1.5 or later, on macOS or Linux:
 
 ```sh
 brew install ahmetenesdur/tap/whodo
@@ -17,25 +22,47 @@ tern plugin install github.com/ahmetenesdur/whodo/plugins/tern
 Then open the list of commands (⇧⌘P, on Linux Ctrl+Shift+F1), type `whodo` and choose **Add whodo to the widget bar**. ⌘J (on Linux
 Ctrl+Alt+Shift+J) shows the bar if it is hidden.
 
+With whodo 1.4.3 the plugin shows only who needs you and how many are working.
+
 ## What it shows
+
+Next to the cat is the first of these that is true:
 
 | | |
 |---|---|
-| only the cat | nobody outside Tern needs you |
-| **2 need you** | rest the pointer on it to see who, where and since when |
-| 1 may need you | whodo cannot be sure; this happens with a Codex that runs without its app server |
-| **?** | something cannot be seen now, such as a machine that is not reachable; the card names it |
-| **whodo ?** | whodo is starting, missing, too old or has stopped; the card says which |
+| **2 need you** | they ask for permission, have a question or stopped with an error; only this is amber |
+| 1 may need you | it may be stuck, or whodo cannot be sure, as with a Codex that runs without its app server |
+| 2 finished | and you have not marked them as seen |
+| 3 working | |
+| only the cat | no agent is working outside Tern |
 
-A click opens whodo in a tab, or goes to the one that is open.
+A **?** after it means that something cannot be seen now, such as a server that is not reachable; the card names it. **whodo ?** means
+that whodo is starting, missing, too old or has stopped; the card says which.
 
-## What it does
+Rest the pointer on the cat to see the card:
 
-It runs `whodo --watch`, which looks every 5 to 15 seconds; on the author's M-series Mac that takes about 2 % of one processor core. It cannot
-allow, stop or message an agent, and it sends no notices of its own. The titles of your sessions are shown in every Tern window
-attached to this computer, also on your other devices; commands, questions and replies are not, and a session without a title goes by its project.
+- up to 14 small windows, one for each agent, with a cat in the light where somebody needs you
+- who needs you, for what, where and since when; **Open** goes to the agent if it is in Paseo
+- who finished in the last day (after installing, only in the last hour); **Seen** clears them
+- what the others are doing
+- what keeps this computer busy, once it is at least half busy: programs, or agents with the jobs they started, also those in Tern
 
-To show agents on other machines, add them to whodo: `whodo --add-machine me@server`.
+It names five agents at most and counts the rest. A click on the cat opens whodo in a tab, or goes to the one that is open. That clears
+the finished ones too.
+
+To see agents on your servers, add them to whodo: `whodo --add-machine me@server`.
+
+## What it reads and what it costs
+
+It runs `whodo --watch` and reads nothing else. whodo looks every 5 to 15 seconds; on the author's M-series Mac that takes about 3 % of
+one processor core.
+
+It cannot allow, stop or message an agent, and it sends no notices of its own. It stores which finished agents you have seen, by their
+ids and times, and forgets old ones the next time you mark some.
+
+The titles of your sessions, what each agent does in a few plain words ("Running tests") and the names of busy programs are shown in
+every Tern window attached to this computer, also on your other devices. Commands, questions and replies are not, and a session
+without a title goes by its project.
 
 ## Update and remove
 

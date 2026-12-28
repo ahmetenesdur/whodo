@@ -1,8 +1,8 @@
-See which of your AI coding agents needs you. For Claude Code, Codex, omp and your agents in Paseo.
+See what your AI coding agents are doing, what has finished and who needs you: Claude Code, Codex, omp and Paseo.
 
 A session in a terminal appears after its first message; for Claude Code, claude has to be on your PATH. Paseo agents
-appear when Paseo is running and its paseo command is on your PATH. whodo only watches: it asks you to confirm before it
-messages or stops an agent, or answers its permission request, and it can do that only for agents in Paseo.
+appear when Paseo is running and its paseo command is on your PATH. Sessions in a terminal whodo only watches. Agents in
+Paseo you can also message, stop or answer from it, and it asks you to confirm first.
 
 whodo                               open the screen (q quits, ? shows help); when piped, print a plain list of the
                                     agents on this computer
@@ -10,7 +10,8 @@ whodo --add-machine me@server [NAME]
                                     check a computer you reach over SSH, and add its agents to the screen
 whodo --demo [--machines]           open the screen with made-up agents; no real agent is read or messaged
 whodo --json                        print a machine-readable snapshot of this computer, always in English
-whodo --watch                       for plugins: print who needs you on all your machines, a line of JSON at each change
+whodo --watch                       for plugins: print what your agents do, who has finished, who needs you and how busy
+                                    your machines are, as lines of JSON
 whodo --init-config                 write a commented example configuration, or show it if there is a configuration file
 whodo --version                     show the version
 whodo --help                        show this text

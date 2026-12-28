@@ -10,7 +10,7 @@ export default function contribute(client: PluginClientContext) {
   client.addSettingsScreen({ id: "alerts", title: "Notifications", icon: { svg: cat }, Component: Settings });
   client.addCommandCenterItem({
     id: "open",
-    title: "Show agents outside Paseo",
+    title: "Show what my agents do",
     icon: { svg: cat },
     context: "global",
     onSelect: ({ openScreen }) => openScreen({ screenId: "main" }),

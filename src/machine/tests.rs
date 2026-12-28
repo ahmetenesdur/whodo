@@ -60,6 +60,29 @@ fn another_format_is_told_and_does_no_harm() {
 }
 
 #[test]
+fn a_clock_that_is_wrong_over_there_is_no_news() {
+    let now = clock::now() as i64;
+    let mut one = machine();
+    // Its agent finished 60 seconds ago, by a clock that is so far ahead when the look arrives.
+    let mut hear = |ahead: i64| {
+        let mut a = agent();
+        (a["group"], a["ended"], a["steps"]) =
+            (json!("idle"), json!(clock::stamp_of(now + 7200 - 60)), json!([[clock::stamp_of(now + 7200 - 90), "bash", "ls"]]));
+        let mut look: Value = serde_json::from_slice(&look(json!([a]))).unwrap();
+        look["now"] = json!(now + ahead);
+        one.link.hear(look.to_string().as_bytes()).unwrap();
+        let view = merged(vec![one.look()]);
+        let a = &view.now.agents[0];
+        [a.ended.as_deref(), a.steps[0].0.as_deref()].map(|at| clock::moment(at.unwrap()) - now)
+    };
+    let near = |found: [i64; 2]| (found[0] + 60).abs() <= 1 && (found[1] + 90).abs() <= 1;
+    let first = hear(7200);
+    assert!(near(first), "{first:?}");
+    assert_eq!(hear(7195), first); // the way took longer this time
+    assert_eq!(hear(3), [7140, 7110]); // its clock is right now: times are what they say
+}
+
+#[test]
 fn problems_from_over_there() {
     for (sent, expected) in
         [("closed", "Paseo is not running"), ("missing", "no Claude Code, Codex, omp or Paseo found"), ("x", "Paseo is not responding.")]

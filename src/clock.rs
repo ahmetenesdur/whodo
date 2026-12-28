@@ -112,6 +112,14 @@ pub fn moment(ts: &str) -> i64 {
     if utc(t).day as i64 == n(8, 10) { t } else { 0 }
 }
 
+/// A time from a log by a clock that is so many seconds behind the one that wrote it.
+pub fn moved(ts: &str, ahead: i64) -> String {
+    match moment(ts) {
+        0 => ts.into(),
+        t => stamp_of(t.saturating_sub(ahead)),
+    }
+}
+
 /// Whole seconds since a time from a log; 0 without one.
 pub fn seconds_since(ts: Option<&str>) -> i64 {
     ts.map_or(0, |ts| ((now() - moment(ts) as f64) as i64).max(0))

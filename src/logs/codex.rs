@@ -45,12 +45,12 @@ pub fn add(s: &mut Session, d: &Value) {
             s.touching.clear();
             s.escalated.clear();
             s.asks_user = false; // until this turn says who is asked
-            s.turn_over = false;
+            s.turn(false);
         }
         "task_complete" | "turn_aborted" => {
             s.running.clear();
             s.escalated.clear();
-            s.turn_over = true;
+            s.turn(true);
             keep(&mut s.note, plain(str_of(p, "last_agent_message")));
         }
         "token_count" => {

@@ -1,6 +1,7 @@
-import { useSubscription } from "@getpaseo/plugin/client";
+import { useSettings, useSubscription } from "@getpaseo/plugin/client";
 import { useEffect, useState } from "react";
-import { type Look, looks } from "../shared/look.ts";
+import { type Agent, type Look, type Marks, looks, marks } from "../shared/look.ts";
+import { begun, marked } from "./words.ts";
 
 /** What came last, so that a row or screen that is drawn anew does not begin in the dark. */
 let latest: { look: Look; ahead: number; at: number } | null = null;
@@ -23,9 +24,23 @@ export function useLook(): { look: Look | null; error: string | null; now: numbe
   return { look: lost ? null : (seen?.look ?? null), error, now: now + (seen?.ahead ?? 0) };
 }
 
-export function lasted(since: number, now: number): string {
-  const minutes = Math.max(0, Math.floor((now - since) / 60));
-  if (minutes < 1) return "just now";
-  if (minutes < 60) return `${minutes} min`;
-  return minutes < 48 * 60 ? `${Math.floor(minutes / 60)} h` : `${Math.floor(minutes / 1440)} days`;
+/**
+ * What was seen on this device; null until that is known. Only the user marks: nothing is over because it was shown.
+ * `now`: null until the time is known.
+ */
+export function useMarks(now: number | null): {
+  seen: Marks | null;
+  mark: (agents: Agent[], now: number, all: boolean) => Promise<boolean>;
+} {
+  const kept = useSettings(marks);
+  const known = kept.status === "ready" ? kept.values : null;
+  const isNew = known?.from === 0 && now !== null;
+  // Written down once, so that whoever finishes from now on stays news for as long as it takes.
+  useEffect(() => {
+    if (isNew && now !== null && kept.status === "ready") void kept.save(begun(now), kept.revision);
+  }, [isNew]);
+  const seen = known && known.from > 0 ? known : begun(now ?? 0);
+  const mark = async (agents: Agent[], at: number, all: boolean) =>
+    "revision" in kept && (await kept.save(marked(seen, agents, at, all), kept.revision));
+  return { seen: kept.status === "loading" ? null : seen, mark };
 }

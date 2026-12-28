@@ -1,7 +1,7 @@
 {
   "id": "whodo",
   "name": "whodo",
-  "description": "Tells you, also on your phone, when an AI agent outside Paseo needs you: in a terminal or on one of your servers.",
+  "description": "Who's doing what? All your AI coding agents on one screen, also on your phone: what they do, what is finished, who needs you and what loads the computer.",
   "icon": "assets/icon.png",
   "media": ["assets/phone.png", "assets/screen.png"],
   "requirements": { "paseo": ">=0.22.4" }

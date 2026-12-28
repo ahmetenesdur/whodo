@@ -1,9 +1,9 @@
 [package]
 name = "whodo"
-version = "1.4.3"
+version = "1.5.0"
 edition = "2024"
 rust-version = "1.89"
-description = "See which of your AI coding agents needs you: Claude Code, Codex, omp and Paseo in one terminal screen"
+description = "Who's doing what? Your AI coding agents on one terminal screen: Claude Code, Codex, omp and Paseo"
 license = "MIT"
 repository = "https://github.com/ahmetenesdur/whodo"
 readme = "README.md"

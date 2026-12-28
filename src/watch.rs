@@ -1,9 +1,10 @@
-//! `whodo --watch`: who needs the user, for programs that show it elsewhere, such as the plugin for Tern. It writes a line of
-//! JSON at the start and whenever something in it changes, and while someone waits after every look, so that a reader knows
-//! how things are. It takes no orders. Commands, questions and replies are left out:
-//! nobody knows where a reader shows them.
+//! `whodo --watch`: who does what, what is finished, who needs the user and what loads the computers, for programs that show
+//! it elsewhere, such as the plugins for Paseo and Tern. It writes a line of JSON at the start and whenever something in it
+//! changes, after every look while someone waits, and at least once a minute, so that a reader knows how things are. It
+//! takes no orders. Tasks, commands, questions, replies and the names the user gave to jobs are left out: nobody knows where
+//! a reader shows them.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Read;
 use std::os::unix::process::CommandExt;
 use std::process::Command;
@@ -15,7 +16,7 @@ use crate::app::{look, machines};
 use crate::collector::Collector;
 use crate::far::{find_programs, pause, send};
 use crate::lang::tx;
-use crate::model::{Agent, Group, Off, View};
+use crate::model::{Agent, Group, Off, Snapshot, View};
 use crate::screen::Screen;
 use crate::text::clip;
 use crate::{clock, config, sys, words};
@@ -25,17 +26,23 @@ struct Line {
     /// Of this format; new fields may come without a new number.
     v: u8,
     /// Whoever needs the user, as whodo sorts them.
-    needs: Vec<Need>,
+    needs: Vec<One>,
     /// Whoever may need the user; from outside nobody can be sure.
-    maybe: Vec<Need>,
-    /// How many are at work, by place.
+    maybe: Vec<One>,
+    /// Everybody else.
+    rest: Vec<One>,
+    /// How many are finished, but left out of `rest`: whoever finished before those that are in it.
+    older: usize,
+    /// Those that can be seen now.
+    computers: Vec<Computer>,
+    /// How many are at work, by place: for readers that do not know `rest`.
     working: BTreeMap<String, usize>,
     /// What should be watched, but cannot be seen now: its agents may be missing here.
     unseen: Vec<String>,
 }
 
 #[derive(Debug, PartialEq, Serialize)]
-struct Need {
+struct One {
     /// The same for the same agent, and nothing to read out of.
     id: String,
     /// Its title; without one its project, since the words of the user are not for this.
@@ -48,10 +55,96 @@ struct Need {
     machine: String,
     /// `permission`, `question` or nothing.
     kind: &'static str,
-    /// Unix seconds.
+    /// Unix seconds by the clock here: since when it needs the user, or when it finished; 0 for the others.
     since: i64,
+    /// Which finish this is: the same number until it finishes again, whatever its title and however wrong its computer's
+    /// clock. 0 for the others.
+    finish: i64,
     /// Whether its log tells since when; otherwise that is when it was first seen so.
     dated: bool,
+    /// `needs`, `maybe`, `working`, `waiting`, `stuck` or `done`.
+    state: &'static str,
+    /// One of `DOINGS`, or for how many subagents it waits.
+    doing: String,
+    /// How many steps its own plan has, and how many of them it calls done: 0 without a plan.
+    steps: i64,
+    steps_done: i64,
+    /// Percent of its whole computer, with the jobs it started.
+    cpu: i64,
+    /// What Paseo calls it and the computer it is on, to open it there; empty without Paseo.
+    agent: String,
+    server: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+struct Computer {
+    /// Empty for this one.
+    name: String,
+    cpu: i64,
+    /// What no agent started, the heaviest first, in percent of the whole computer.
+    others: Vec<(String, i64)>,
+}
+
+/// How many finished agents are told, the last ones first of all.
+const FINISHED: usize = 40;
+
+/// All that is ever said about what an agent does. The names of tools and jobs come from others, and may tell too much.
+const DOINGS: [&str; 39] = [
+    "Asking you a question",
+    "Between two steps",
+    "Building",
+    "Building the iOS app",
+    "Checking code",
+    "Checking code for errors",
+    "Done, but a job is still running",
+    "Editing files",
+    "Failed and stopped",
+    "Failing repeatedly",
+    "Fetching from the web",
+    "Finished",
+    "Its background job is running",
+    "May be waiting for your answer",
+    "Needs your permission",
+    "No response from the model",
+    "Preparing files",
+    "Reading code",
+    "Reading code and logs",
+    "Running a command",
+    "Running a script",
+    "Running code",
+    "Running tests",
+    "Saving its changes",
+    "Searching the web",
+    "Setting a reminder",
+    "State unknown",
+    "Talking to other agents",
+    "Thinking",
+    "Turn ended, no jobs running",
+    "Updating its to-do list",
+    "Using a phone or simulator",
+    "Using a terminal",
+    "Waiting",
+    "Waiting for an update",
+    "Waiting for its background job",
+    "Waiting for you",
+    "Working",
+    "Working on GitHub",
+];
+
+/// What an agent does, without a time.
+fn doing(a: &Agent) -> String {
+    let text = if a.failing { tx("Failing repeatedly") } else { words::split_time(&a.doing).0 };
+    let subagents = text.strip_prefix("Waiting for ").and_then(|rest| rest.split_once(" subagent"));
+    if DOINGS.contains(&text) || subagents.is_some_and(|(count, end)| count.parse::<usize>().is_ok() && ["", "s"].contains(&end)) {
+        return text.into();
+    }
+    let unknown = match a.group {
+        Group::Needs => "Waiting for you",
+        Group::Working => "Working",
+        Group::Waiting => "Waiting",
+        Group::Idle => "Finished",
+    };
+    unknown.into()
 }
 
 /// Where an agent is answered.
@@ -95,19 +188,71 @@ struct Wait {
     since: i64,
 }
 
+/// The same with other machines or without. Two agents may have the same short one.
+fn id(a: &Agent) -> String {
+    format!("{}/{}", machine(a), a.full)
+}
+
+fn one(a: &Agent, state: &'static str, since: i64, variable: &impl Fn(i32, &str) -> Option<String>) -> One {
+    let of_paseo = |id: &str| if a.alone { String::new() } else { id.to_owned() };
+    let (steps_done, steps) = a.plan.as_ref().map_or((0, 0), |(done, all, _)| (*done, *all));
+    One {
+        id: id(a),
+        name: a.title().into(),
+        project: a.project.clone(),
+        tool: a.tool.clone(),
+        place: place(a, variable),
+        machine: machine(a).into(),
+        kind: "",
+        since,
+        finish: 0,
+        dated: true,
+        state,
+        doing: doing(a),
+        steps,
+        steps_done,
+        cpu: a.cpu.round() as i64,
+        agent: of_paseo(&a.full),
+        server: of_paseo(&a.server),
+    }
+}
+
+/// `named`: loads that the user gave a name to.
+fn computers(view: &View, named: &[config::Rule]) -> Vec<Computer> {
+    let of = |name: &str, look: &Snapshot| {
+        let mut others: Vec<(String, i64)> = vec![];
+        for other in look.others.iter().filter(|other| other.cpu >= 2.0) {
+            let name = if named.iter().any(|rule| rule.name == other.name) { "Other programs" } else { &other.name };
+            match others.iter_mut().find(|(known, _)| known == name) {
+                Some((_, cpu)) => *cpu += other.cpu.round() as i64,
+                None => others.push((name.into(), other.cpu.round() as i64)),
+            }
+        }
+        others.sort_by_key(|(_, cpu)| std::cmp::Reverse(*cpu));
+        others.truncate(3);
+        Computer { name: if name == tx("here") { "" } else { name }.into(), cpu: look.cpu.round() as i64, others }
+    };
+    if view.machines.is_empty() {
+        return vec![of("", &view.now)];
+    }
+    let there = view.machines.iter().filter(|m| m.problem.is_empty());
+    there.filter_map(|m| Some(of(&m.name, m.look.as_ref()?))).collect()
+}
+
 /// `waits`: what each agent asked for in the last line.
 fn line(view: &View, now: i64, waits: &mut HashMap<String, Wait>, variable: impl Fn(i32, &str) -> Option<String>) -> Line {
     let mut line = Line { v: 1, ..Line::default() };
     let agents = || view.now.agents.iter().filter(|a| !a.lost);
     let asks = |a: &Agent| a.group == Group::Needs || Screen::may_need(a);
-    waits.retain(|id, _| agents().any(|a| a.id == *id && asks(a)));
+    let asking: HashSet<String> = agents().filter(|a| asks(a)).map(id).collect();
+    waits.retain(|known, _| asking.contains(known));
     for a in agents() {
         if asks(a) {
             let sure = a.group == Group::Needs;
             // Without how many more there are.
             let more = |rest: &str| rest.strip_suffix(')').is_some_and(|n| n.parse::<usize>().is_ok());
             let question = a.question.rsplit_once(" (+").filter(|(_, rest)| more(rest)).map_or(a.question.as_str(), |(first, _)| first);
-            let wait = waits.entry(a.id.clone()).or_default();
+            let wait = waits.entry(id(a)).or_default();
             // What a subagent asks is not in the log of its parent, nor since when.
             let child = question.is_empty() && !a.subagents.is_empty();
             // Answered and asked again between two looks. The words may come a little later than the question.
@@ -118,22 +263,35 @@ fn line(view: &View, now: i64, waits: &mut HashMap<String, Wait>, variable: impl
             if !question.is_empty() {
                 wait.question = question.into();
             }
-            let need = Need {
-                id: format!("{}/{}", machine(a), a.full), // the same with other machines or without
-                name: a.title().into(),
-                project: a.project.clone(),
-                tool: a.tool.clone(),
-                place: place(a, &variable),
-                machine: machine(a).into(),
-                kind: words::call(a),
-                since: wait.since,
-                dated: a.ended.is_some() && !child,
-            };
-            if sure { &mut line.needs } else { &mut line.maybe }.push(need);
-        } else if a.group == Group::Working {
-            *line.working.entry(place(a, &variable)).or_default() += 1;
+            let (state, list) = if sure { ("needs", &mut line.needs) } else { ("maybe", &mut line.maybe) };
+            let dated = a.ended.is_some() && !child;
+            list.push(One { kind: words::call(a), dated, ..one(a, state, wait.since, &variable) });
+            continue;
         }
+        let ended = a.ended.as_deref().map_or(0, clock::moment);
+        let (state, since) = match a.group {
+            _ if a.stuck || a.failing => ("stuck", 0),
+            Group::Working => ("working", 0),
+            Group::Idle if ended == 0 => continue, // it has done nothing yet
+            Group::Idle => ("done", ended),
+            _ => ("waiting", 0),
+        };
+        let ahead = || view.machines.iter().find(|m| Some(&m.name) == a.machine.as_ref())?.look.as_ref().map(|look| look.ahead);
+        let finish = if state == "done" { ended + ahead().unwrap_or(0) } else { 0 };
+        let one = One { finish, ..one(a, state, since, &variable) };
+        if a.group == Group::Working {
+            *line.working.entry(one.place.clone()).or_default() += 1;
+        }
+        line.rest.push(one);
     }
+    let mut ends: Vec<i64> = line.rest.iter().filter(|one| one.state == "done").map(|one| one.since).collect();
+    if ends.len() > FINISHED {
+        ends.sort_unstable_by(|a, b| b.cmp(a));
+        let all = line.rest.len();
+        line.rest.retain(|one| one.state != "done" || one.since >= ends[FINISHED - 1]);
+        line.older = all - line.rest.len();
+    }
+    line.computers = computers(view, &config::rules().load);
     for (computer, name) in view.computers() {
         let paseo = (computer.off == Off::Broken).then(|| "Paseo".to_owned());
         line.unseen.extend(paseo.into_iter().chain(computer.mute.iter().cloned()).map(|what| what + &name));
@@ -148,6 +306,65 @@ fn line(view: &View, now: i64, waits: &mut HashMap<String, Wait>, variable: impl
         }
     }
     line
+}
+
+/// Whether two loads are the same to a person: less than 3 points or a fifth apart.
+fn near(told: i64, now: i64) -> bool {
+    (told - now).abs() < 3.max(told / 5)
+}
+
+impl Line {
+    fn all(&self) -> impl Iterator<Item = &One> {
+        self.needs.iter().chain(&self.maybe).chain(&self.rest)
+    }
+
+    /// Whether a load is clearly another one now.
+    fn is_moved(&self, now: &Line) -> bool {
+        let known: HashMap<&str, i64> = self.all().map(|one| (one.id.as_str(), one.cpu)).collect();
+        let same = |told: &Computer, now: &Computer| {
+            // One that is missing in a list is as good as nothing.
+            let of = |list: &Computer, name: &str| list.others.iter().find(|(other, _)| other == name).map_or(0, |(_, cpu)| *cpu);
+            let mut names = told.others.iter().chain(&now.others).map(|(name, _)| name);
+            near(told.cpu, now.cpu) && names.all(|name| near(of(told, name), of(now, name)))
+        };
+        now.all().any(|one| known.get(one.id.as_str()).is_some_and(|told| !near(*told, one.cpu)))
+            || now.computers.iter().any(|now| self.computers.iter().any(|told| told.name == now.name && !same(told, now)))
+    }
+}
+
+/// What was told last, and when.
+#[derive(Default)]
+struct Last {
+    line: Option<Line>,
+    at: f64,
+    /// When the loads in it were taken.
+    loads_at: f64,
+}
+
+impl Last {
+    /// The line, if it is to be told now. Loads move all the time: one that is clearly another is a reason to tell, but not
+    /// more often than every half minute, and what is told of them is never older than a minute.
+    fn tell(&mut self, mut line: Line, now: f64) -> Option<&Line> {
+        let age = now - self.loads_at;
+        if let Some(told) = self.line.as_ref().filter(|told| age < 30.0 || age < 60.0 && !told.is_moved(&line)) {
+            let known: HashMap<&str, i64> = told.all().map(|one| (one.id.as_str(), one.cpu)).collect();
+            for one in line.needs.iter_mut().chain(&mut line.maybe).chain(&mut line.rest) {
+                one.cpu = known.get(one.id.as_str()).copied().unwrap_or(one.cpu);
+            }
+            for computer in &mut line.computers {
+                if let Some(known) = told.computers.iter().find(|known| known.name == computer.name) {
+                    computer.clone_from(known);
+                }
+            }
+        } else {
+            self.loads_at = now;
+        }
+        if self.line.as_ref() == Some(&line) && line.needs.is_empty() && now - self.at < 60.0 {
+            return None;
+        }
+        self.at = now;
+        Some(self.line.insert(line))
+    }
 }
 
 /// When the configuration was changed last.
@@ -169,7 +386,7 @@ pub fn serve(with: Option<SystemTime>) -> ! {
     let mut machines = machines();
     let mut collector = Collector::default();
     collector.frugal = true;
-    let (mut told, mut waits, mut looks) = (None, HashMap::new(), 0);
+    let (mut last, mut waits, mut looks) = (Last::default(), HashMap::new(), 0);
     loop {
         if !sys::is_read(1) {
             std::process::exit(0);
@@ -190,9 +407,10 @@ pub fn serve(with: Option<SystemTime>) -> ! {
         let line = line(&view, clock::now() as i64, &mut waits, sys::variable);
         // The first look may come before the programs have answered.
         looks += 1;
-        if looks > 1 && (told.as_ref() != Some(&line) || !line.needs.is_empty()) {
-            send(&serde_json::to_value(&line).unwrap_or_default());
-            told = Some(line);
+        if looks > 1
+            && let Some(line) = last.tell(line, clock::mono())
+        {
+            send(&serde_json::to_value(line).unwrap_or_default());
         }
         std::thread::sleep(Duration::from_secs_f64(if looks < 3 { 1.0 } else { pause(sys::children_time() - used) }));
     }
@@ -202,7 +420,144 @@ pub fn serve(with: Option<SystemTime>) -> ! {
 mod tests {
     use super::*;
     use crate::demo;
-    use crate::model::MachineLook;
+    use crate::model::{MachineLook, Request};
+
+    fn nowhere(_: i32, _: &str) -> Option<String> {
+        None
+    }
+
+    fn said(view: &View) -> Line {
+        line(view, clock::now() as i64, &mut HashMap::new(), nowhere)
+    }
+
+    #[test]
+    fn everybody_is_told_with_what_they_do() {
+        let mut view = demo::view(false, &HashMap::new());
+        let all = said(&view);
+        let of = |name: &str| all.rest.iter().find(|one| one.name == name).unwrap_or_else(|| panic!("{name} in {all:?}"));
+        let works = of("Offline checkout");
+        assert_eq!((works.state, works.doing.as_str(), works.cpu), ("working", "Running tests", 10));
+        assert_eq!((works.steps_done, works.steps, works.agent.as_str()), (3, 5, "demo-2"));
+        let (stuck, done) = (of("Invoice PDF export"), of("Tax rules for 2027"));
+        assert_eq!((stuck.state, stuck.doing.as_str(), stuck.since), ("stuck", "Turn ended, no jobs running", 0));
+        assert_eq!(of("Onboarding in Spanish").doing, "Waiting for 2 subagents");
+        assert!(
+            (done.state, done.doing.as_str()) == ("done", "Finished") && (clock::now() as i64 - 240 - done.since).abs() < 3,
+            "{done:?}"
+        );
+        assert!(of("Map tile cache").agent.is_empty()); // it runs without Paseo
+        assert_eq!(all.needs.len() + all.maybe.len() + all.rest.len(), view.now.agents.len());
+        // The last ones that finished, however long ago; how many more there are is told.
+        let first = view.now.agents.iter().find(|a| a.name == "Tax rules for 2027").unwrap().clone();
+        view.now.agents =
+            (0..50).map(|n| Agent { full: n.to_string(), ended: Some(format!("2026-01-01T00:{n:02}:00Z")), ..first.clone() }).collect();
+        let many = said(&view);
+        assert_eq!((many.rest.len(), many.older), (FINISHED, 10));
+        assert!(many.rest.iter().all(|one| one.name == first.name && one.id != "/9"), "{many:?}");
+    }
+
+    #[test]
+    fn nothing_private_is_told() {
+        let mut view = demo::view(false, &HashMap::new());
+        view.now.agents.retain(|a| a.name == "Offline checkout");
+        let mut a = view.now.agents.remove(0);
+        a.task = "SECRET task".into();
+        a.asked = "SECRET words".into();
+        a.note = "SECRET reply".into();
+        a.plan = Some((3, 5, "SECRET step".into()));
+        a.steps = vec![(None, "SECRET tool".into(), "SECRET command".into())];
+        a.jobs = vec![("SECRET job".into(), 40.0, 1.0, 60.0)];
+        let with = |group, doing: &str| Agent { group, doing: doing.into(), ..a.clone() };
+        let asks = |tool: &str| Request { tool: tool.into(), text: "SECRET text".into(), id: "1".into(), complete: true, checking: false };
+        view.now.agents = vec![
+            with(Group::Working, "Using a tool: SECRET tool (3 min)"),
+            with(Group::Waiting, "SECRET queue (52 min)"),
+            with(Group::Waiting, "Waiting for SECRET subagents"),
+            with(Group::Waiting, "Status: SECRET"),
+            with(Group::Idle, "SECRET end"),
+            Agent { question: "SECRET question".into(), requests: vec![asks("SECRET tool")], ..with(Group::Needs, "SECRET need") },
+            Agent { question: "SECRET question".into(), ..with(Group::Waiting, "May be waiting for your answer") },
+        ];
+        view.now.others[0].name = "SECRET load".into();
+        let mut all = said(&view);
+        let doings: Vec<&str> = all.needs.iter().chain(&all.maybe).chain(&all.rest).map(|one| one.doing.as_str()).collect();
+        assert_eq!(doings, ["Waiting for you", "May be waiting for your answer", "Working", "Waiting", "Waiting", "Waiting", "Finished"]);
+        let rule = config::Rule { signs: vec![], name: "SECRET load".into(), about: "SECRET why".into() };
+        all.computers = computers(&view, &[rule]);
+        assert_eq!(all.computers[0].others[0].0, "Other programs");
+        let text = serde_json::to_string(&all).unwrap();
+        assert!(!text.contains("SECRET"), "{text}");
+    }
+
+    #[test]
+    fn a_wait_belongs_to_one_agent() {
+        let mut view = demo::view(false, &HashMap::new());
+        view.now.agents.retain(|a| a.group == Group::Needs);
+        view.now.agents.truncate(1);
+        let mut twin = view.now.agents[0].clone();
+        view.now.agents[0].quiet = 500;
+        (twin.full, twin.question, twin.quiet) = ("another".into(), "Which one?".into(), 20);
+        view.now.agents.push(twin);
+        let mut waits = HashMap::new();
+        for now in [1000, 1010] {
+            let all = line(&view, now, &mut waits, nowhere);
+            assert_eq!([all.needs[0].since, all.needs[1].since], [500, 980]);
+            view.now.agents.iter_mut().for_each(|a| a.quiet += 10);
+        }
+    }
+
+    #[test]
+    fn a_line_comes_for_news_and_not_for_every_percent() {
+        let mut view = demo::view(false, &HashMap::new());
+        view.now.agents.retain(|a| a.name == "Offline checkout");
+        let mut last = Last::default();
+        let mut at = |view: &View, now: f64| last.tell(said(view), now).map(|line| (line.rest[0].cpu, line.computers[0].cpu));
+        let total = view.now.cpu.round() as i64;
+        assert_eq!(at(&view, 100.0), Some((10, total)));
+        view.now.agents[0].cpu = 12.0;
+        assert_eq!(at(&view, 140.0), None); // about the same
+        view.now.agents[0].cpu = 40.0;
+        assert_eq!(at(&view, 145.0), Some((40, total)));
+        view.now.agents[0].cpu = 5.0;
+        assert_eq!(at(&view, 150.0), None); // told a moment ago
+        view.now.agents[0].doing = "Thinking".into();
+        assert_eq!(at(&view, 155.0), Some((40, total))); // news, and the load has time
+        view.now.others.clear();
+        assert_eq!(at(&view, 176.0), Some((5, total)));
+        view.now.agents[0].cpu = 7.0;
+        assert_eq!(at(&view, 230.0), None);
+        assert_eq!(at(&view, 236.0), Some((7, total))); // still there, and no load is told for longer than it is true
+        view.now.agents[0].group = Group::Needs;
+        assert!(last.tell(said(&view), 240.0).is_some() && last.tell(said(&view), 245.0).is_some()); // somebody waits
+    }
+
+    #[test]
+    fn the_heaviest_load_is_told() {
+        let mut view = demo::view(false, &HashMap::new());
+        for (other, cpu) in view.now.others.iter_mut().zip([8.0, 7.0, 40.0]) {
+            other.cpu = cpu;
+        }
+        let extra = crate::model::Other { name: "ffmpeg".into(), cpu: 7.5, ..view.now.others[0].clone() };
+        view.now.others.insert(1, extra);
+        assert_eq!(said(&view).computers[0].others[0], ("Kernel and small jobs".to_owned(), 40));
+    }
+
+    #[test]
+    fn a_finish_is_the_same_whatever_the_clock_over_there() {
+        let mut a = demo::view(false, &HashMap::new()).now.agents.into_iter().find(|a| a.group == Group::Idle).unwrap();
+        let now = clock::now() as i64;
+        let mut told = |ended: i64, ahead: i64| {
+            a.ended = Some(clock::stamp_of(ended));
+            let look = Snapshot { agents: vec![a.clone()], ahead, ..Snapshot::default() };
+            let machine = MachineLook { name: "dev".into(), problem: String::new(), look: Some(std::sync::Arc::new(look)) };
+            let all = said(&crate::machine::merged(vec![machine]));
+            (all.rest[0].since, all.rest[0].finish)
+        };
+        let ended = now + 7200 - 60;
+        assert_eq!(told(ended, 7200), (now - 60, ended));
+        assert_eq!(told(ended, 7203), (now - 63, ended)); // measured again after a restart
+        assert_eq!(told(now - 30, 0), (now - 30, now - 30));
+    }
 
     #[test]
     fn a_line_tells_who_where_and_since_when() {
@@ -211,7 +566,7 @@ mod tests {
         view.now.agents.truncate(first + 1);
         view.now.agents.drain(..first);
         let mut a = view.now.agents[0].clone();
-        (a.id, a.alone, a.pid, a.quiet) = ("b".into(), true, Some(7), 30);
+        (a.full, a.alone, a.pid, a.quiet) = ("b".into(), true, Some(7), 30);
         view.now.agents.push(a.clone());
         let tern = |_: i32, name: &str| (name == "TERM_PROGRAM" || name == "REX_BLOCK").then(|| "tern".to_owned());
         let mut since = HashMap::new();
@@ -235,7 +590,7 @@ mod tests {
         assert_eq!((again.needs[1].since, &again.needs[1].id), (1068, &said.needs[1].id));
         // A subagent asks: the log of its parent does not tell what, nor since when.
         let mut parent = a.clone();
-        (parent.id, parent.question, parent.quiet, parent.subagents) = ("p".into(), String::new(), 1200, vec!["agent-1".into()]);
+        (parent.full, parent.question, parent.quiet, parent.subagents) = ("p".into(), String::new(), 1200, vec!["agent-1".into()]);
         view.now.agents.push(parent);
         let child = line(&view, 1070, &mut since, tern);
         assert_eq!((child.needs[2].since, child.needs[2].dated), (1070, false));

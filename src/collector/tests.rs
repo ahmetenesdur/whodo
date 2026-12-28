@@ -485,6 +485,26 @@ fn passwords_stay_out_of_what_was_said() {
 }
 
 #[test]
+fn passwords_stay_out_of_names_of_projects() {
+    let mut home = home(&[]);
+    home.facts().procs.clear();
+    home.paseo("a", "omp", json!({}));
+    if let Some(Ok(rows)) = &mut home.facts().listing {
+        rows[0]["cwd"] = json!("/w/token=private123");
+    }
+    let a = home.agent();
+    assert!(!a.project.contains("private123") && !a.title().contains("private123"), "{a:?}");
+}
+
+#[test]
+fn a_finished_agent_stays_so_whatever_is_written_afterwards() {
+    let title = json!({"type": "title_change", "title": "A better title", "timestamp": at(5)});
+    let a = home(&[task(), said(240, "stop", "Done."), title]).agent();
+    assert_eq!((a.group, a.name.as_str()), (Group::Idle, "A better title"));
+    assert!((a.quiet - 240).abs() <= 1 && a.ended.is_some_and(|ended| (at(240)[..19]).cmp(&ended[..19]).is_eq()), "{}", a.quiet);
+}
+
+#[test]
 fn the_latest_codex_limits_count() {
     let limits = |ago: i64, used: i64, resets: f64| {
         json!({"timestamp": at(ago), "type": "event_msg", "payload": {"type": "token_count",

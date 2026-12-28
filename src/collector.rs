@@ -911,6 +911,7 @@ impl Collector {
             disk_total: disk_total / 1e9,
             agents,
             others,
+            ahead: 0,
         })
     }
 
@@ -1013,6 +1014,8 @@ impl Collector {
             }
             attention = self.questions.contains_key(&row.id).then_some("permission");
         }
+        let over = s.filter(|_| status == "idle").and_then(|s| s.ended.clone());
+        let (quiet, ended) = if over.is_some() { (clock::seconds_since(over.as_deref()), over) } else { (quiet, ended) };
         let recent = &history[history.len().saturating_sub(3)..];
         // In Codex's log a command that waits for a permission looks like one that runs, but then nothing was started for it.
         let called = s.filter(|s| state.is_none() && s.kind == Kind::Codex && alone && !s.turn_over && quiet >= 5).and_then(|s| {
@@ -1095,7 +1098,7 @@ impl Collector {
         // It may be the first words of a message, which the task has without the marks of Markdown.
         let bare = |text: &str| crate::logs::plain(text).chars().filter(|c| c.is_alphanumeric()).collect::<String>();
         let untitled = name == tx("Untitled session") || s.is_none_or(|s| s.task.is_empty() || bare(&s.task).contains(&bare(&name)));
-        let name = discreet(&name).into_owned();
+        let (project, name) = (discreet(&project).into_owned(), discreet(&name).into_owned());
         if let Some(s) = s.filter(|_| group != Group::Idle) {
             for (path, _) in s.edits.iter().filter(|(_, at)| clock::seconds_since(at.as_deref()) < 1800) {
                 round.edits.entry(path.clone()).or_default().insert(row.id.clone(), name.clone());
@@ -1187,14 +1190,17 @@ impl Collector {
         if small >= 1.0 {
             rows.push((tx("Kernel and small jobs").into(), small, small_pids));
         }
-        let row = |(name, cpu, pids): (String, f64, Vec<i32>)| Other {
-            id: format!("other {name}"),
-            cpu,
-            mem: sum(pids.iter().map(|pid| procs[pid].mem)),
-            history: self.past(&format!("other {name}"), cpu),
-            jobs: jobs(&pids, procs),
-            name,
-            machine: None,
+        let row = |(name, cpu, pids): (String, f64, Vec<i32>)| {
+            let name = discreet(&name).into_owned(); // a program may call itself as it likes
+            Other {
+                id: format!("other {name}"),
+                cpu,
+                mem: sum(pids.iter().map(|pid| procs[pid].mem)),
+                history: self.past(&format!("other {name}"), cpu),
+                jobs: jobs(&pids, procs),
+                name,
+                machine: None,
+            }
         };
         rows.into_iter().map(row).collect()
     }

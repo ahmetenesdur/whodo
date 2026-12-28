@@ -1,9 +1,9 @@
 {
   "name": "paseo-whodo",
   "private": true,
-  "version": "1.0.0",
+  "version": "1.5.0",
   "type": "module",
-  "description": "Tells you, also on your phone, when an AI agent outside Paseo needs you: in a terminal or on one of your servers.",
+  "description": "Who's doing what? All your AI coding agents on one screen, also on your phone: what they do, what is finished, who needs you and what loads the computer.",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -21,7 +21,7 @@
     "shared/"
   ],
   "scripts": {
-    "test": "node --test server/*.test.ts",
+    "test": "node --test client/*.test.ts server/*.test.ts",
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {

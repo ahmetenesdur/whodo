@@ -64,6 +64,8 @@ pub struct Session {
     /// Tool calls without a result yet.
     pub running: IndexMap<String, Step>,
     pub turn_over: bool,
+    /// When it was over. What is written later, like a new title, is no work.
+    pub ended: Option<String>,
     /// The shell commands among them, complete.
     pub commands: IndexMap<String, Command>,
     /// Tool calls that wait for the user's permission.
@@ -135,6 +137,12 @@ impl Session {
             None => Path::new(&self.cwd).join(path),
         };
         self.edits.insert(path.to_string_lossy().into_owned(), self.when.clone());
+    }
+
+    /// The latest record ends the turn, or goes on with it.
+    pub(super) fn turn(&mut self, over: bool) {
+        self.turn_over = over;
+        self.ended = self.when.clone().filter(|_| over);
     }
 
     /// The user wrote this.

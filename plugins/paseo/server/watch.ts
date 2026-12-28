@@ -3,8 +3,12 @@ import { homedir } from "node:os";
 import { delimiter, join } from "node:path";
 import { type Look, line } from "../shared/look.ts";
 
-/** Seconds until whodo has said something, and the most that it can say at once. */
-const PATIENCE = 90;
+/**
+ * Seconds between two looks at whether whodo still speaks, how many of them it may be silent, and the most it can say at once.
+ * It speaks at least once a minute, but only after a look at all agents, and the first of these looks may come at once.
+ */
+const PULSE = 30;
+const SILENCE = 5;
 const MOST = 1_000_000;
 
 const seconds = () => Math.floor(Date.now() / 1000);
@@ -23,6 +27,7 @@ export class Watch {
   look: Look = { state: "starting", why: "", line: null, now: seconds() };
   private child: ChildProcess | null = null;
   private again: NodeJS.Timeout | undefined;
+  private pulse: NodeJS.Timeout | undefined;
   private failures = 0;
   private over = false;
   private readonly tell: (look: Look) => void;
@@ -35,6 +40,7 @@ export class Watch {
   stop(): void {
     this.over = true;
     clearTimeout(this.again);
+    clearInterval(this.pulse);
     this.child?.kill();
   }
 
@@ -57,21 +63,25 @@ export class Watch {
       child.stdout.removeAllListeners("data").destroy();
       child.kill("SIGKILL");
     };
-    const mute = setTimeout(() => give("It says nothing."), PATIENCE * 1000);
+    // Counted, so that a computer that slept does not take its sleep for silence.
+    let silent = 0;
+    this.pulse = setInterval(() => {
+      if (this.speaks && ++silent >= SILENCE) give("It says nothing.");
+    }, PULSE * 1000);
     child.stdout.setEncoding("utf8").on("data", (text: string) => {
       const lines = (rest + text).split("\n");
       if (lines.some((one) => one.length > MOST)) return give("It says too much.");
       rest = lines.pop() ?? "";
-      for (const one of lines) if (this.hear(one)) clearTimeout(mute);
+      for (const one of lines) if (this.hear(one)) silent = 0;
     });
     child.stderr.setEncoding("utf8").on("data", (text: string) => (said = (said + text).slice(-2000)));
     let ended = false;
     const end = (state: Look["state"], why: string) => {
       if (ended) return;
       ended = true;
-      clearTimeout(mute);
-      this.child = null;
       if (this.over) return;
+      clearInterval(this.pulse);
+      this.child = null;
       this.show(state, why);
       this.failures += 1;
       // Soon at first, then ever more rarely: it may be installed or updated meanwhile.
@@ -81,6 +91,11 @@ export class Watch {
     child.on("close", () =>
       end(said.includes("unknown arguments") ? "old" : "ended", said.trim().split("\n").slice(0, 3).join("\n")),
     );
+  }
+
+  /** Whether another line has to come soon. whodo before 1.5 may be silent for as long as nothing changes. */
+  private get speaks(): boolean {
+    return this.look.line === null || this.look.line.rest !== undefined;
   }
 
   /** Whether it was a line of whodo, of whatever version. */

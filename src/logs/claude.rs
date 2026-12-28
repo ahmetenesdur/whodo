@@ -75,16 +75,16 @@ pub fn add(s: &mut Session, d: &Value) {
             let words = words_of(&msg["content"]);
             if words.starts_with("[Request interrupted") {
                 s.running.clear();
-                s.turn_over = true;
+                s.turn(true);
             } else if results {
-                s.turn_over = false;
+                s.turn(false);
                 s.told(String::new());
             } else if !words.is_empty() && !is_some(&d["isMeta"]) {
                 // A new turn: what the last one left without a result, as when the computer went off, is over.
                 s.running.clear();
                 s.commands.clear();
                 s.touching.clear();
-                s.turn_over = false;
+                s.turn(false);
                 s.told(words);
             }
         }
@@ -120,7 +120,7 @@ pub fn add(s: &mut Session, d: &Value) {
             }
             keep(&mut s.model, str_of(msg, "model"));
             keep(&mut s.note, words_of(&msg["content"]));
-            s.turn_over = matches!(str_of(msg, "stop_reason"), "end_turn" | "stop_sequence");
+            s.turn(matches!(str_of(msg, "stop_reason"), "end_turn" | "stop_sequence"));
         }
         _ => {}
     }

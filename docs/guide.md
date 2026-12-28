@@ -1,0 +1,83 @@
+# More about whodo
+
+The [README](../README.md) tells what whodo is for and how to install it. This is the rest.
+
+[Windows and terminals](#windows-and-terminals) · [What whodo knows](#what-whodo-knows) · [The overview](#the-overview) · [Servers](#servers) · [Phone](#phone) · [Scripts and settings](#scripts-and-settings)
+
+## Windows and terminals
+
+With at least 140 columns and 20 lines, the details of the selected agent are beside the list. The row of small windows also needs nine
+free lines below the list: 142 columns and 48 lines are enough for the demo. It has a window for each agent, as many as fit. The one
+that needs you is lit, with a cat in it. When nobody needs you all are dark, and you see only the cat's eyes, if whodo is sure about everybody. The smallest window
+is 32 columns by 12 lines.
+
+`p` finds the tab in tmux, Terminal, iTerm2, [Rex](https://superlogical.com/rex) and [Tern](https://stencil.so/tern). On a Mac it brings other
+terminal apps to the front. If you run whodo itself over SSH, `p` works inside tmux and Rex.
+
+In Rex and Tern, whodo's own tab is marked when any agent on its list needs you, also one in Paseo or on a server. whodo reports it with
+the [Program Status Protocol](https://www.superlogical.com/rex/docs/build/program-status), which any terminal may support.
+
+## What whodo knows
+
+- **Claude Code and Codex** tell whodo themselves what they are doing. Codex does so through its app server. If it runs without one,
+  whodo reads its log. When the log does not tell whether Codex waits for you, it appears under *Waiting* with a `?` and its light
+  stays off. Several sessions of Codex can share one app server; then whodo cannot tell which of them causes its load.
+- **Allowing and denying** need only the `paseo` command, not the plugin. [What can be allowed](../README.md#what-works-with-what)
+- **Questions** with several options are answered in the Paseo app or in the terminal.
+- **Costs** are known for omp, and for other agents if Paseo or their log tells them; the total of the day counts omp only. They are
+  estimates at API prices; subscriptions are billed differently.
+- **Usage limits** come from omp, for the accounts you set up in it. Without omp, whodo shows what Codex wrote down last.
+
+![An agent in Paseo asks to run git push origin release/2.4. After y the row of windows is dark: nobody needs you](permission.png)
+
+## The overview
+
+Press `o` for what happened since you last looked, if you were away for more than ten minutes, or else in the last hour. *Finished* names the agents
+that have finished in that time and still are: one that got new work is at work again, and a closed session is gone. With omp you also see what
+today cost and your usage limits.
+
+![The overview: who needs you, who may be stuck, the cost of each hour, the limits of each account, and what has finished](overview.png)
+
+## Servers
+
+```sh
+whodo --add-machine me@server.example.com
+```
+
+![Agents from three computers in one list, with a line at the top for each computer; a fourth cannot be reached](machines.png)
+
+- **Use the name or address you type after `ssh`.** Ports and other options belong in `~/.ssh/config`. It has to work without a
+  password; if it does not yet, `ssh-copy-id` copies your public key there. If your key has a passphrase, add it to your ssh-agent
+  with `ssh-add`.
+- **The server needs your agents, but not whodo.** whodo copies a small helper (2 MB to send, 3 to 4 MB there) to `~/.cache/whodo`
+  on the server and runs it only while you are connected. The helper sends what your agents there do over SSH, with their tasks,
+  replies and requests. The names you gave to jobs in your configuration go to the server.
+- **Your answer** goes only to the machine that the confirmation names.
+- **To remove a machine,** delete its section from `~/.config/whodo/config.ini`.
+
+whodo cannot find agents inside containers yet.
+
+## Phone
+
+- **At the top** is the agent that needs you, with what it asks for and one large button. It says *Allow or deny* only for agents in Paseo.
+- **Tap** a group to open it, an agent for its details, or the bar at the bottom. This needs an app that passes taps
+  on; the keys always work, and `,` opens More.
+- **Any window of 32 to 75 columns** and at least 12 lines gets this view, also a narrow pane on your computer.
+- **A long request** has to be scrolled to its end before you can allow it, and the place you tap to read on is never the button that
+  allows.
+- **Notifications** appear on the computer that whodo runs on. A Linux computer without a desktop rings the terminal's bell
+  instead. For your phone there is [the plugin for Paseo](../plugins/paseo/README.md).
+
+## Scripts and settings
+
+```sh
+whodo --json | jq -r '.agents[] | select(.group == "needs") | .name'
+```
+
+For a plugin or a status bar of your own, `whodo --watch` prints a line of JSON when something changes on your machines: who needs
+you, what the others are doing in a few fixed words, who has finished, and how busy each computer is. While somebody needs you it prints one every
+few seconds, otherwise at least one a minute. The lines have titles, projects, and the names of busy programs, but no commands, questions or
+replies. It ends when whoever started it closes the pipe to its input.
+
+`whodo --init-config` writes a commented example, or only shows it if you have a configuration file already. Use it to name the jobs of your own
+projects. Run `whodo --help` for all other options.

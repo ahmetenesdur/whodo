@@ -94,6 +94,8 @@ struct State {
     problem: String,
     rows: IndexMap<String, Map<String, Value>>,
     limits: Value,
+    /// `Snapshot::ahead` of what arrives.
+    ahead: i64,
     /// What the thread that writes to ssh takes; it may wait for a slow line, nobody else does.
     pipe: Option<mpsc::SyncSender<Letter>>,
     /// Orders without an answer yet.
@@ -265,6 +267,7 @@ impl Link {
             }
             return Ok(None);
         }
+        let there = message["now"].as_i64();
         if let Some(problem) = message["problem"].as_str() {
             state.data = None;
             state.problem = match problem {
@@ -275,7 +278,13 @@ impl Link {
             .into();
         } else if let Some(look) = message.get_mut("look").and_then(Value::as_object_mut) {
             let look = std::mem::take(look);
-            state.data = Some(Arc::new(state.whole(look).ok_or(Unknown)?));
+            // A few seconds are the way from there. What was found stays until it is clearly another: times must not tremble.
+            let ahead = there.filter(|there| (0..1 << 40).contains(there)).map_or(0, |there| there - clock::now() as i64);
+            if (ahead - state.ahead).abs() > 10 {
+                state.ahead = if ahead.abs() > 10 { ahead } else { 0 };
+            }
+            let look = state.whole(look).ok_or(Unknown)?;
+            state.data = Some(Arc::new(Snapshot { ahead: state.ahead, ..look }));
             state.at = Some(clock::mono());
             state.problem.clear();
         } else {
@@ -464,11 +473,13 @@ pub fn merged(looks: Vec<MachineLook>) -> View {
         let Some(s) = &m.look else { continue };
         let id = |id: &str| format!("{}/{id}", m.name);
         let machine = Some(m.name.clone());
-        now.agents.extend(s.agents.iter().map(|a| Agent {
-            id: id(&a.id),
-            machine: machine.clone(),
-            lost: !m.problem.is_empty(),
-            ..a.clone()
+        now.agents.extend(s.agents.iter().map(|a| {
+            let mut a = Agent { id: id(&a.id), machine: machine.clone(), lost: !m.problem.is_empty(), ..a.clone() };
+            if s.ahead != 0 {
+                let times = a.steps.iter_mut().map(|(at, _, _)| at).chain([&mut a.ended]);
+                times.flatten().for_each(|at| *at = clock::moved(at, s.ahead));
+            }
+            a
         }));
         let big = s.others.iter().filter(|o| o.cpu >= 5.0 && o.name != small);
         now.others.extend(big.map(|o| Other { id: id(&o.id), machine: machine.clone(), ..o.clone() }));

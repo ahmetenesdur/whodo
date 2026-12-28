@@ -2,3 +2,47 @@
 #widgetbar .wg[data-widget="whodo/needs"][data-tone="warn"] {
 	color: var(--warn);
 }
+
+/* The parts of a card have no documented names. Should Tern rename them, its own plain rows and bars are left. */
+.wgc[data-widget="whodo/needs"] {
+	/* The names stand out, and one that is too long makes room for what the agent does. */
+	.wgc-plugin-row:not(:has(> .wgc-plugin-chart)) {
+		flex-wrap: nowrap;
+	}
+	.wgc-plugin-v {
+		white-space: nowrap;
+	}
+	.wgc-k {
+		max-width: none;
+		color: var(--t1);
+		& + .wgc-plugin-v {
+			flex: none;
+			max-width: 62%;
+			margin-left: auto;
+			color: var(--t3);
+		}
+	}
+	.wgc-sh:has(+ .bare) .wgc-plugin-v {
+		color: var(--t1);
+	}
+	.wgc-plugin-act {
+		margin-right: -6px;
+	}
+
+	/* The windows of whodo: one for each agent, and a cat in the light where somebody needs you. */
+	.wgc-plugin-chart {
+		height: 24px;
+		gap: 3px;
+		.b[data-tone] {
+			max-width: 13px;
+			border-radius: 0;
+			border-top: 2px solid light-dark(#7890cc, #3b5aa0);
+			background: light-dark(#35528f, #1e2a5c);
+		}
+		.b[data-tone="warn"] {
+			max-width: 28px;
+			border: 0;
+			background: #ffc45a url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 12' shape-rendering='crispEdges'%3E%3Cpath fill='%230D1330' d='M3 1h1v1h-1zM8 1h1v1h-1zM3 2h2v1h-2zM7 2h2v1h-2zM3 3h6v1h-6zM3 4h1v1h-1zM5 4h2v1h-2zM8 4h1v1h-1zM3 5h6v1h-6zM4 6h4v1h-4zM3 7h6v1h-6zM12 7h1v1h-1zM2 8h8v1h-8zM13 8h1v1h-1zM2 9h8v1h-8zM13 9h1v1h-1zM2 10h8v1h-8zM12 10h1v1h-1zM2 11h10v1h-10z'/%3E%3C/svg%3E") center bottom / contain no-repeat;
+		}
+	}
+}
