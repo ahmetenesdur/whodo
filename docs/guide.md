@@ -77,9 +77,9 @@ the system; only the gap is something it knows about Claude Code.
   around an agent, it says so.
 - **A restart** stops everybody. You can open the sessions again: `claude --resume`, `codex resume`, `omp --restore`. Agents in Paseo go on when you send
   them a message, or by themselves if `agents.resumeOnStartup` is `true` in `~/.paseo/config.json`. A Mac also empties `/tmp`, as many Linux systems do: whodo
-  names the agents that work in a folder there, or in a Git repository that lies directly in it.
+  names the agents that were started there, and those whose commands and edits are about a Git repository there.
 - **Usage limits:** whodo warns you from 80% of a five-hour limit and 95% of a weekly one; if only omp uses it, the average of your accounts counts, for omp
-  goes on with another one. whodo knows the limits from omp, or else what Codex wrote down last; otherwise it says that they are not known.
+  goes on with another one as long as one has room. whodo knows the limits from omp, or else what Codex wrote down last; otherwise it says that they are not known.
 - **On Linux** whodo asks systemd, and in a session of GNOME also its power settings. Where another desktop or the computer around a container decides,
   whodo says that it cannot tell.
 - **What it cannot know:** whether an agent ends with a question or gives up, whether a program crashes, an update restarts the computer or the
