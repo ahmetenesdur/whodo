@@ -64,6 +64,11 @@ impl World for Fake {
         if args[0] == "permit" {
             return Answer::Said(facts.permits.clone());
         }
+        if args[0] == "inspect" {
+            let asks: Value = serde_json::from_str(&facts.permits).unwrap();
+            let of_it = list(&asks).filter(|ask| ask["agentId"] == args[1]).map(|ask| json!({"id": ask["id"], "tool": ask["name"]}));
+            return Answer::Said(json!({"PendingPermissions": of_it.collect::<Vec<_>>()}).to_string());
+        }
         match &facts.listing {
             None => Answer::Missing,
             Some(Ok(rows)) => Answer::Said(rows.to_string()),
@@ -214,6 +219,68 @@ fn paseo_is_asked_rarely_its_files_always() {
     home.collector.paseo.at = Some(clock::mono() - 31.0);
     home.look();
     assert_eq!(asked(&home), 4);
+}
+
+/// Paseo's database with these records, as 0.23 has it, and with so many old agents besides.
+fn paseo_db(home: &Home, records: &[(&str, Value)], old: usize) -> rusqlite::Connection {
+    let db = rusqlite::Connection::open(home.folder.0.join(".paseo/paseo.db")).unwrap();
+    db.execute_batch(
+        "pragma journal_mode = wal;
+         create table schema_versions (module text primary key, version integer, min_reader_version integer);
+         insert into schema_versions values ('agents', 2, 1);
+         create table agent_storage_meta (key text primary key, value text);
+         insert into agent_storage_meta values ('legacy_json_import_v1', '{}');
+         create table agents (id text primary key, archived_at text, record_json text);",
+    )
+    .unwrap();
+    for (id, record) in records {
+        db.execute("insert into agents values (?1, null, ?2)", [*id, &record.to_string()]).unwrap();
+    }
+    for i in 0..old {
+        db.execute("insert into agents values (?1, 'long ago', '{}')", [format!("old{i}")]).unwrap();
+    }
+    db
+}
+
+#[test]
+fn the_records_of_paseo_in_its_database() {
+    let mut home = home(&[]);
+    home.paseo("p1", "omp", json!({"lastStatus": "idle"})); // a file that was left there tells nothing any more
+    let db = paseo_db(&home, &[("p1", json!({"lastStatus": "running", "provider": "omp"}))], 0);
+    let asked = |home: &Home| home.facts().asked.iter().filter(|a| *a == "ls --json").count();
+    home.look();
+    assert_eq!((home.look().agents[0].group, asked(&home)), (Group::Working, 1));
+    db.execute("update agents set record_json = '{\"lastStatus\": \"idle\"}'", []).unwrap();
+    assert_eq!((home.look().agents[0].group, asked(&home)), (Group::Idle, 1));
+    db.execute("insert into agents values ('p2', null, '{}')", []).unwrap(); // a new agent
+    home.look();
+    assert_eq!(asked(&home), 2);
+    db.execute("update schema_versions set min_reader_version = 3", []).unwrap(); // from a Paseo this program does not know
+    assert!(records(&home.folder.0.join(".paseo")).is_none());
+}
+
+#[test]
+fn with_many_old_agents_only_those_that_may_ask_are_asked_for() {
+    let mut home = home(&[]);
+    let record =
+        |provider: &str, handle: &str| json!({"provider": provider, "lastStatus": "running", "persistence": {"nativeHandle": handle}});
+    let all = [("p1", record("claude", OTHER)), ("p2", record("omp", "")), ("p3", record("claude", ""))];
+    for (id, record) in &all {
+        home.paseo(id, str_of(record, "provider"), json!({}));
+    }
+    let _db = paseo_db(&home, &all, 501);
+    let call = json!([{"type": "tool_use", "id": "a", "name": "Bash", "input": {"command": "rm -r x"}}]);
+    home.folder.write(
+        &format!("claude/projects/w/{OTHER}.jsonl"),
+        &[claude("user", 60, json!("Pay"), json!({})), claude("assistant", 50, call, json!({}))],
+    );
+    home.facts().permits = json!([{"id": "r", "agentId": "p1", "name": "Bash", "description": "-"}]).to_string();
+    let seen = home.look().agents;
+    let of = |id: &str| seen.iter().find(|a| a.id == id).unwrap();
+    assert_eq!((of("p1").group, of("p1").requests[0].text.as_str()), (Group::Needs, "rm -r x"));
+    assert_eq!((of("p2").group, of("p3").group), (Group::Working, Group::Working));
+    let asked: Vec<String> = home.facts().asked.iter().filter(|a| *a != "ls --json").cloned().collect();
+    assert_eq!(asked, ["inspect p1 --json", "inspect p3 --json"]);
 }
 
 #[test]

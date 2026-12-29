@@ -46,6 +46,10 @@ pub trait World: Send {
     fn terminal(&self, pid: i32) -> Option<String>;
     fn memory_free(&self) -> Option<i64>;
     fn paseo(&self, args: &[&str]) -> Answer;
+    /// What Paseo says about each of these agents.
+    fn paseo_about(&self, ids: &[String]) -> Vec<Answer> {
+        ids.iter().map(|id| self.paseo(&["inspect", id, "--json"])).collect()
+    }
     /// What Claude Code and Codex say about their sessions.
     fn claude(&self, folder: Option<PathBuf>) -> direct::Question;
     fn codex(&self, folder: PathBuf) -> direct::Question;
@@ -92,6 +96,15 @@ impl World for Here {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Answer::Missing,
             Err(e) => Answer::Failed(e.to_string()),
         }
+    }
+    fn paseo_about(&self, ids: &[String]) -> Vec<Answer> {
+        let about = |ids: &[String]| -> Vec<Answer> {
+            std::thread::scope(|all| {
+                let asked: Vec<_> = ids.iter().map(|id| all.spawn(|| self.paseo(&["inspect", id, "--json"]))).collect();
+                asked.into_iter().map(|one| one.join().unwrap_or_else(|_| Answer::Failed(String::new()))).collect()
+            })
+        };
+        ids.chunks(8).flat_map(about).collect()
     }
     fn usage(&self) -> Box<dyn FnOnce() -> String + Send> {
         // --redact: account names never get here in full.
@@ -184,14 +197,18 @@ struct Row {
     alone: Option<Alone>,
 }
 
-/// The agents that Paseo knows. The paseo command costs a third of a second of processor time, so in between, its files
+/// The agents that Paseo knows. The paseo command costs a third of a second of processor time, so in between, its records
 /// tell what each agent does and whether there is a new one.
 #[derive(Default)]
 struct Paseo {
     rows: Vec<Row>,
     off: Off,
     at: Option<f64>,
-    files: HashSet<PathBuf>,
+    ids: HashSet<String>,
+    /// Its database, open for one round. Before 0.23 there was a file for each agent.
+    records: Option<rusqlite::Connection>,
+    /// Whether listing all requests takes long: Paseo goes through every agent there ever was for that.
+    slow: bool,
 }
 
 /// When Paseo told all requests last, and those of then.
@@ -252,6 +269,8 @@ pub struct Collector {
     children: HashMap<PathBuf, (u64, SystemTime, bool, f64)>,
     questions: HashMap<String, Vec<Request>>,
     questions_at: Option<f64>,
+    /// For how many seconds that is good enough.
+    pause: f64,
     /// Whether Paseo did not answer that time.
     unanswered: bool,
     /// Reading old logs takes a moment: 0 skips costs, 1 has the listed agents', 2 the whole day's.
@@ -301,6 +320,7 @@ impl Collector {
             children: HashMap::new(),
             questions: HashMap::new(),
             questions_at: None,
+            pause: 6.0,
             unanswered: false,
             costed: 0,
             frugal: false,
@@ -412,8 +432,8 @@ impl Collector {
 
     /// Paseo's agents; `self.paseo.off` tells why there are none.
     fn listing(&mut self) -> Vec<Row> {
-        let folders = crate::paths::entries(self.folders.paseo.join("agents"));
-        let files: HashSet<PathBuf> = folders.iter().flat_map(crate::paths::entries).collect();
+        self.paseo.records = records(&self.folders.paseo);
+        let ids = self.paseo_ids();
         let now = clock::mono();
         let patience = match self.paseo.off {
             Off::No => 30.0,
@@ -426,15 +446,15 @@ impl Collector {
         if asked {
             self.questions_at = None; // what it told before may be answered
         }
-        if asked || self.paseo.at.is_none_or(|at| now - at > patience) || !files.is_subset(&self.paseo.files) {
+        if asked || self.paseo.at.is_none_or(|at| now - at > patience) || !ids.is_subset(&self.paseo.ids) {
             let found = self.ask_listing();
-            (self.paseo.at, self.paseo.files) = (Some(clock::mono()), files);
+            (self.paseo.at, self.paseo.ids) = (Some(clock::mono()), ids);
             match found {
                 Ok((rows, off)) => {
                     (self.paseo.rows, self.paseo.off) = (rows, off);
                     return self.paseo.rows.clone();
                 }
-                Err(_) => self.paseo.off = Off::Broken, // those it told last go on with what its files say
+                Err(_) => self.paseo.off = Off::Broken, // those it told last go on with what its records say
             }
         }
         let mut rows = self.paseo.rows.clone();
@@ -476,8 +496,30 @@ impl Collector {
         Ok((list(&all).map(row).filter(|row| row.status != "closed").collect(), Off::No))
     }
 
+    /// The agents that Paseo has a record of.
+    fn paseo_ids(&mut self) -> HashSet<String> {
+        if let Some(db) = &self.paseo.records {
+            let read = || -> rusqlite::Result<(HashSet<String>, i64)> {
+                let mut all = db.prepare("select id from agents where archived_at is null")?;
+                let ids = all.query_map([], |row| row.get(0))?.collect::<rusqlite::Result<_>>()?;
+                Ok((ids, db.query_row("select count(*) from agents", [], |row| row.get(0))?))
+            };
+            // While it cannot be read, nothing is new.
+            let Ok((ids, count)) = read() else { return HashSet::new() };
+            self.paseo.slow |= count > 500;
+            return ids;
+        }
+        let folders = crate::paths::entries(self.folders.paseo.join("agents"));
+        let files = folders.iter().flat_map(crate::paths::entries);
+        files.filter_map(|path| Some(path.file_stem()?.to_str()?.to_owned())).collect()
+    }
+
     /// What Paseo keeps about an agent, or nothing.
     fn meta_of(&mut self, id: &str) -> Value {
+        if let Some(db) = &self.paseo.records {
+            let record = db.query_row("select record_json from agents where id = ?1", [id], |row| row.get::<_, String>(0));
+            return record.ok().and_then(|text| json::parse(text.as_bytes())).unwrap_or_default();
+        }
         if !self.meta.contains_key(id) && !id.contains('/') {
             let name = format!("{id}.json");
             let folders = crate::paths::entries(self.folders.paseo.join("agents"));
@@ -948,9 +990,8 @@ impl Collector {
         self.questions_at = Some(clock::mono());
         self.questions.clear(); // without an answer the state still shows, without the words
         self.unanswered = true;
-        let Answer::Said(said) = self.world.paseo(&["permit", "ls", "--json"]) else { return };
-        let Some(all) = json::parse(said.as_bytes()).filter(Value::is_array) else { return };
-        for p in list(&all) {
+        let Some(all) = (if self.paseo.slow { self.requests_of_each() } else { self.requests() }) else { return };
+        for p in &all {
             let (agent, id) = (str_of(p, "agentId"), str_of(p, "id"));
             if agent.is_empty() || id.is_empty() || id.starts_with('-') {
                 return self.questions.clear(); // not the answer this program knows
@@ -972,6 +1013,44 @@ impl Collector {
         let since = self.questions.values().flatten().map(|r| (r.id.clone(), known(&r.id))).collect();
         self.absent = Absent { asked, since };
         self.unanswered = false;
+    }
+
+    /// All requests in Paseo at once.
+    fn requests(&mut self) -> Option<Vec<Value>> {
+        match self.world.paseo(&["permit", "ls", "--json"]) {
+            Answer::Said(said) => json::parse(said.as_bytes())?.as_array().cloned(),
+            _ => {
+                self.paseo.slow = true; // the next time each agent is asked for
+                None
+            }
+        }
+    }
+
+    /// The requests of the agents that may have one, without their words: those only the list has.
+    fn requests_of_each(&mut self) -> Option<Vec<Value>> {
+        let known: Vec<(String, String)> = self.paseo.rows.iter().map(|row| (row.id.clone(), row.status.clone())).collect();
+        let may_ask = |(id, status): (String, String)| {
+            let meta = self.meta_of(&id);
+            let now = Some(str_of(&meta, "lastStatus")).filter(|now| !now.is_empty()).unwrap_or(&status);
+            let told = is_some(&meta["requiresAttention"]) && meta["attentionReason"] == "permission";
+            // Whether an omp waits is in its own log.
+            (told || now == "running" && str_of(&meta, "provider") != "omp").then_some(id)
+        };
+        let ids: Vec<String> = known.into_iter().filter_map(may_ask).collect();
+        self.pause = (ids.len() as f64 * 2.0).max(6.0); // each costs a third of a second of processor time
+        let mut all = vec![];
+        for (id, answer) in ids.iter().zip(self.world.paseo_about(&ids)) {
+            let said = match answer {
+                Answer::Said(said) => said,
+                Answer::Failed(why) if why.contains("AGENT_NOT_FOUND") => continue, // it is gone since
+                _ => return None,
+            };
+            let about = json::parse(said.as_bytes())?;
+            for ask in about["PendingPermissions"].as_array()? {
+                all.push(serde_json::json!({"agentId": id, "id": ask["id"], "name": ask["tool"], "description": "-"}));
+            }
+        }
+        Some(all)
     }
 
     pub fn snapshot(&mut self) -> Result<Snapshot, Trouble> {
@@ -1175,7 +1254,7 @@ impl Collector {
         {
             // Only omp's log tells a tool that runs from one that waits for permission, so Paseo is asked, but not all the time.
             if !round.asked {
-                if self.questions_at.is_none_or(|at| clock::mono() - at > 6.0) {
+                if self.questions_at.is_none_or(|at| clock::mono() - at > self.pause) {
                     self.ask_questions();
                 }
                 round.asked = true;
@@ -1189,7 +1268,7 @@ impl Collector {
             && !prices
             && status == "running"
             && attention.is_none_or(str::is_empty)
-            && self.questions_at.is_some_and(|at| clock::mono() - at <= 6.0)
+            && self.questions_at.is_some_and(|at| clock::mono() - at <= self.pause)
             && self.questions.contains_key(&row.id)
         {
             // Its log is behind, or it was answered elsewhere in the meantime.
@@ -1660,7 +1739,21 @@ fn noted_sessions(folders: &Folders, terminals: &HashMap<i32, String>, procs: &P
     terminals.iter().filter_map(latest).collect()
 }
 
-/// A database of omp's, only to read.
+/// Paseo's database if its records of agents are in there and this program knows how. A copy that nobody has open is left
+/// alone: opening it would leave files behind.
+fn records(paseo: &Path) -> Option<rusqlite::Connection> {
+    let path = paseo.join("paseo.db");
+    if !paseo.join("paseo.db-shm").is_file() {
+        return None;
+    }
+    let db = database(&path).ok()?;
+    let reader: i64 = db.query_row("select min_reader_version from schema_versions where module = 'agents'", [], |row| row.get(0)).ok()?;
+    // Set once it has taken over the files, which may still be there.
+    let moved = db.query_row("select 1 from agent_storage_meta where key = 'legacy_json_import_v1'", [], |_| Ok(())).is_ok();
+    (reader <= 2 && moved).then_some(db)
+}
+
+/// A database of another program, only to read.
 fn database(path: &Path) -> rusqlite::Result<rusqlite::Connection> {
     let how = rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX;
     let db = rusqlite::Connection::open_with_flags(path, how)?;
