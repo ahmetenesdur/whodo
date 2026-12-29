@@ -1033,8 +1033,16 @@ impl Collector {
             let meta = self.meta_of(&id);
             let now = Some(str_of(&meta, "lastStatus")).filter(|now| !now.is_empty()).unwrap_or(&status);
             let told = is_some(&meta["requiresAttention"]) && meta["attentionReason"] == "permission";
+            let provider = str_of(&meta, "provider");
             // Whether an omp waits is in its own log.
-            (told || now == "running" && str_of(&meta, "provider") != "omp").then_some(id)
+            let may = told
+                || provider != "omp"
+                    && (now == "running"
+                        || now == "idle"
+                            && self
+                                .log_of(provider, str_of(&meta["persistence"], "nativeHandle"))
+                                .is_some_and(|(kind, log)| children_of(kind, &log).iter().any(|path| self.silent_child(path).is_some())));
+            may.then_some(id)
         };
         let ids: Vec<String> = known.into_iter().filter_map(may_ask).collect();
         self.pause = (ids.len() as f64 * 2.0).max(6.0); // each costs a third of a second of processor time
@@ -1183,16 +1191,7 @@ impl Collector {
                 self.session(provider, str_of(&meta["persistence"], "nativeHandle"))
             }
         };
-        let children = log.as_ref().map_or(vec![], |(tail, s)| {
-            let base = tail.path.with_extension("");
-            if s.kind != Kind::Claude {
-                return child_logs(&base);
-            }
-            // The agents of a workflow have a folder for each run.
-            let base = base.join("subagents");
-            let runs = crate::paths::entries(base.join("workflows"));
-            child_logs(&base).into_iter().chain(runs.iter().flat_map(|run| child_logs(run))).collect()
-        });
+        let children = log.as_ref().map_or(vec![], |(tail, s)| children_of(s.kind, &tail.path));
         let silent: Vec<(&PathBuf, f64)> = children.iter().filter_map(|path| Some((path, self.silent_child(path)?))).collect();
         let subs: Vec<String> = silent
             .iter()
@@ -1248,9 +1247,11 @@ impl Collector {
             status = "error"; // omp has given up trying again
         } else if !alone
             && !prices
-            && status == "running"
-            && attention.is_none_or(str::is_empty)
-            && s.is_none_or(|s| shared || !s.running.is_empty() && quiet >= 3)
+            && (status == "running"
+                && attention.is_none_or(str::is_empty)
+                && s.is_none_or(|s| shared || !s.running.is_empty() && quiet >= 3)
+                // Its turn is over, but a subagent goes on in the background and may ask something.
+                || status == "idle" && shared && pid.is_some())
         {
             // Only omp's log tells a tool that runs from one that waits for permission, so Paseo is asked, but not all the time.
             if !round.asked {
@@ -1259,7 +1260,7 @@ impl Collector {
                 }
                 round.asked = true;
             }
-            attention = self.questions.contains_key(&row.id).then_some("permission");
+            attention = self.questions.contains_key(&row.id).then_some("permission").or(attention);
             // It may work or wait for the user, unless its log tells that it asks something.
             if self.unanswered && !s.is_some_and(|s| s.running.values().any(|(_, tool, _)| tool == "ask")) {
                 state = Some(State::Unknown);
@@ -1311,23 +1312,26 @@ impl Collector {
             }
         }
 
-        let mut asks = vec![];
-        if alone {
+        // omp leaves it to its log what it asks.
+        let of_log = |state: Option<State>| {
             let waits =
                 s.filter(|_| group == Group::Needs).into_iter().flat_map(|s| s.approvals.iter().filter_map(|call| s.commands.get(call)));
-            asks.extend(waits.map(|command| Request {
+            let waits = waits.map(|command| Request {
                 id: String::new(),
                 tool: String::new(),
                 text: command.text.clone(),
                 complete: false,
                 checking: false,
                 input: String::new(),
-            }));
-            // omp leaves it to its log what it asks.
+            });
             let asking = || s.is_some_and(|s| s.running.values().any(|(_, tool, _)| tool == "ask")).then_some(State::Question);
             let state = if silent { Some(State::Permission) } else { state.or_else(asking) };
-            asks.extend(s.filter(|_| !shared && !by_child).and_then(|s| asked_for(state, s)));
-        } else {
+            waits.chain(s.filter(|_| !shared && !by_child).and_then(|s| asked_for(state, s))).collect::<Vec<_>>()
+        };
+        // Only for the eyes: these cannot be answered from here.
+        let mut read = if alone || prices && group == Group::Needs { of_log(state) } else { vec![] };
+        let mut asks = vec![];
+        if !alone {
             if group == Group::Needs && !round.asked {
                 self.ask_questions();
                 round.asked = true;
@@ -1336,8 +1340,9 @@ impl Collector {
                 asks.extend(self.questions.get(&row.id).cloned().unwrap_or_default());
             }
         }
-        if !alone {
-            self.told(&mut asks, row.provider.split('/').next().unwrap_or(""), log.as_mut(), shared);
+        self.told(&mut asks, row.provider.split('/').next().unwrap_or(""), log.as_mut(), shared);
+        if asks.is_empty() {
+            asks.append(&mut read);
         }
         let s = log.as_ref().map(|(_, s)| s);
         let (project, name) = words::title(&row.name, if row.label.is_empty() { &row.cwd } else { &row.label });
@@ -1355,7 +1360,7 @@ impl Collector {
             discreet(&joined(&first.text)).into_owned() + &more
         });
         // A question ("OMP ask", "AskUserQuestion") wants more than yes or no.
-        asks.retain(|ask| !alone && !is_question(&ask.tool));
+        asks.retain(|ask| !ask.id.is_empty() && !is_question(&ask.tool));
         let of = |field: fn(&Session) -> &String| s.map(|s| discreet(field(s)).into_owned()).unwrap_or_default();
         let tool = match &row.alone {
             Some(a) => a.kind.name().to_owned(),
@@ -1675,6 +1680,18 @@ fn asked_for(state: Option<State>, s: &Session) -> Option<Request> {
 fn is_question(tool: &str) -> bool {
     static ASK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\bask").unwrap());
     ASK.is_match(tool)
+}
+
+/// The logs of a session's subagents.
+fn children_of(kind: Kind, log: &Path) -> Vec<PathBuf> {
+    let base = log.with_extension("");
+    if kind != Kind::Claude {
+        return child_logs(&base);
+    }
+    // The agents of a workflow have a folder for each run.
+    let base = base.join("subagents");
+    let runs = crate::paths::entries(base.join("workflows"));
+    child_logs(&base).into_iter().chain(runs.iter().flat_map(|run| child_logs(run))).collect()
 }
 
 /// The logs of omp's sessions that each process has open, at least one, the latest first.

@@ -340,7 +340,7 @@ Claude Code has to appear in `claude agents --json --all`, an agent of Paseo in 
 waits for its turn, give it a name in the [configuration](docs/guide.md#scripts-and-settings).
 
 **Something looks wrong after an update of an agent.** whodo also reads files that these programs keep for themselves, and their format can
-change. A [weekly check](.github/workflows/programs.yml) runs it with the latest Claude Code and Codex, but
+change. A [weekly check](.github/workflows/programs.yml) runs it with the latest Claude Code, Codex, omp and Paseo, but
 [tell me](https://github.com/ahmetenesdur/whodo/issues) if you see it first.
 
 </details>

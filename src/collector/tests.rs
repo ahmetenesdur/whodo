@@ -284,6 +284,22 @@ fn with_many_old_agents_only_those_that_may_ask_are_asked_for() {
 }
 
 #[test]
+fn what_omp_asks_in_a_paseo_with_many_old_agents() {
+    let mut home = home(&[]);
+    let log = home.folder.0.join(session_file());
+    let record = json!({"provider": "omp", "lastStatus": "running", "requiresAttention": false, "persistence": {"nativeHandle": log}});
+    home.facts().procs.clear();
+    home.paseo("p1", "omp", record.clone());
+    let _db = paseo_db(&home, &[("p1", record)], 501);
+    let ask = json!([{"type": "toolCall", "id": "ask", "name": "ask", "arguments": {"questions": [{"question": "Which color?"}]}}]);
+    let begins = event("tool_execution_start", 5, json!({"toolCallId": "ask", "toolName": "ask", "startedAt": at(5)}));
+    let lines = [task(), message("assistant", 5, json!({"stopReason": "toolUse", "content": ask})), begins];
+    home.folder.append(&session_file(), &lines.iter().map(crate::logs::tests::line).collect::<String>());
+    let a = home.agent();
+    assert_eq!((a.group, a.question.as_str(), a.requests.len()), (Group::Needs, "Which color?", 0));
+}
+
+#[test]
 fn claude_waiting_for_permission() {
     let mut home = home(&[]);
     let meta =
@@ -423,6 +439,36 @@ fn a_subagent_that_waits_for_long_still_counts() {
     fs::create_dir_all(run.parent().unwrap()).unwrap();
     fs::rename(&child, &run).unwrap();
     assert_eq!(seen(5000, &run), ("Bash".into(), false));
+}
+
+#[test]
+fn a_subagent_asks_after_the_turn_of_its_agent() {
+    for many in [false, true] {
+        let mut home = home(&[]);
+        let of_p1 = json!({"provider": "claude", "lastStatus": "idle", "requiresAttention": true, "attentionReason": "finished", "persistence": {"nativeHandle": OTHER}});
+        home.paseo("p1", "claude", of_p1.clone());
+        let _db = many.then(|| paseo_db(&home, &[("p1", of_p1.clone())], 501));
+        home.facts().procs = vec![(20, proc("claude", 7200.0))];
+        home.facts().variables = vec![(20, "PASEO_AGENT_ID", "p1".into())];
+        let over = claude("assistant", 60, json!([{"type": "text", "text": "Done"}]), json!({"stop_reason": "end_turn"}));
+        home.folder.write(&format!("claude/projects/w/{OTHER}.jsonl"), &[claude("user", 90, json!("Pay"), json!({})), over]);
+        let look = |home: &mut Home| {
+            home.collector.questions_at = None;
+            let a = home.agent();
+            (a.group, a.doing.split(" (").next().unwrap().to_owned(), a.requests.first().map(|ask| ask.complete))
+        };
+        let done = (Group::Idle, "Done, not viewed".to_owned(), None);
+        look(&mut home); // the list still says that it runs
+        home.facts().asked.clear();
+        assert_eq!(look(&mut home), done);
+        assert!(!home.facts().asked.iter().any(|a| a.starts_with("permit") || a.starts_with("inspect"))); // nothing goes on
+        let asks = json!([{"type": "tool_use", "id": "x", "name": "Bash", "input": {"command": "rm -r x"}}]);
+        let child = format!("claude/projects/w/{OTHER}/subagents/agent-1.jsonl");
+        home.folder.write(&child, &[claude("assistant", 50, asks, json!({"stop_reason": "tool_use"}))]);
+        assert_eq!(look(&mut home), done); // it works
+        home.facts().permits = json!([{"id": "r", "agentId": "p1", "name": "Bash", "description": "-"}]).to_string();
+        assert_eq!(look(&mut home), (Group::Needs, "Needs your permission".into(), Some(false)));
+    }
 }
 
 #[test]

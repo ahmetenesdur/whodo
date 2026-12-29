@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""See whether whodo still understands the real Claude Code, Codex and omp, wherever they run and whatever they wait for.
+"""See whether whodo still understands the real Claude Code, Codex, omp and Paseo, wherever they run and whatever they wait for.
 
     python3 tests/live/run.py path/to/whodo [ssh-host]
 
-Needs claude, codex, node and tmux; omp is left out where it is missing. The programs run in a folder of their own, with a
-fake model, so this costs nothing and touches neither settings nor sessions of the user. With an SSH host that is this
-computer, whodo looks at them from there as well.
+Needs claude, codex, node and tmux; omp and Paseo are left out where they are missing. The programs run in a folder of their
+own, with a fake model, so this costs nothing and touches neither settings nor sessions of the user; Paseo has a daemon of its
+own there. With an SSH host that is this computer, whodo looks at them from there as well.
 """
-import json, os, pathlib, shutil, subprocess, sys, tempfile, time
+import json, os, pathlib, shutil, sqlite3, subprocess, sys, tempfile, time
 
 HERE = pathlib.Path(__file__).resolve().parent
 PORT = 18900 + os.getpid() % 90
@@ -16,12 +16,15 @@ COMMAND = "touch made-by-the-agent"
 
 DONE = ("idle", "Done, your turn", "")
 THINKS = ("working", "Thinking", "")
+# Before its first answer omp keeps no log.
+BUSY = ("working", "Working, details unavailable", "")
 FAILED = ("needs", "Failed and stopped", "")
 MAYBE = ("waiting", "May be waiting for your answer", None)
 RUN = ("needs", "Needs your permission", COMMAND)
 PERMISSION = ("needs", "Needs your permission", None)
 SUBAGENT = ("needs", "Needs your permission", "")
 COLOR = ("needs", "Asking you a question", "Which color?")
+SEEN = ("idle", "Done, not viewed", "")
 
 # What the model is asked to do; what whodo has to say then: group, words and question (None: any); the key the user
 # presses, and what it has to say after that.
@@ -44,7 +47,19 @@ TABLE = {
     "omp": SHARED + [
         ("RUN", RUN, "Escape", DONE), ("ASK", COLOR), ("CODE", PERMISSION), ("PLAN", MAYBE, "Escape", None), ("LIMIT", FAILED),
     ],
+    # In Paseo the key is one of whodo's: `y` allows what whodo shows.
+    "claude in paseo": [
+        ("HELLO", SEEN), ("SLOW", THINKS, "", SEEN), ("RUN", RUN, "y", SEEN), ("ASK", PERMISSION), ("SUB", PERMISSION), ("LIMIT", FAILED),
+    ],
+    "codex in paseo": [("HELLO", SEEN), ("SLOW", THINKS, "", SEEN), ("RUN", PERMISSION), ("LIMIT", FAILED)],
+    "omp in paseo": [("HELLO", SEEN), ("SLOW", BUSY, "", SEEN), ("RUN", RUN, "y", SEEN), ("ASK", COLOR), ("LIMIT", FAILED)],
+    # Listing all requests takes Paseo long then, and whodo asks in another way.
+    "claude in old paseo": [("HELLO", SEEN), ("RUN", RUN, "y", SEEN), ("SUB", PERMISSION), ("ASK", PERMISSION)],
+    "omp in old paseo": [("RUN", RUN), ("ASK", COLOR)],
 }
+# How Paseo starts them, so that they ask before they do something.
+PASEO = {"claude": ["claude", "--mode", "default"], "codex": ["codex", "--mode", "auto"], "omp": ["omp/fake/fake-1", "--mode", "ask"]}
+OLD = 8000
 
 
 def run(*args, **more):
@@ -134,7 +149,64 @@ args = {json.dumps(tool["args"])}
         self.env = {name: os.environ[name] for name in kept if name in os.environ}
         self.env |= {"HOME": str(self.home), "TERM": "xterm-256color", "ANTHROPIC_BASE_URL": f"http://127.0.0.1:{PORT}", "ANTHROPIC_API_KEY": key,
                      "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "DISABLE_AUTOUPDATER": "1", "ENABLE_TOOL_SEARCH": "false", "WHODO_LANG": "en"}
-        self.failed, self.apps, self.more = 0, [], {}
+        self.failed, self.apps, self.more, self.old = 0, [], {}, False
+        self.paseo_home = self.home / ".paseo"
+
+    def paseo(self, *args):
+        """Ask the Paseo of this folder, never the user's."""
+        return run("paseo", *args, stderr=subprocess.DEVNULL, env=self.env | {"PASEO_HOME": str(self.paseo_home)})
+
+    def start_paseo(self):
+        self.paseo_home.mkdir()
+        about = {"version": 1, "daemon": {"listen": f"127.0.0.1:{PORT + 100}", "relay": {"enabled": False}},
+                 "agents": {"providers": {"omp": {"enabled": True}}}}
+        (self.paseo_home / "config.json").write_text(json.dumps(about))
+        self.paseo("daemon", "start", "--home", str(self.paseo_home))
+
+    def grow_old(self):
+        """Paseo has had many agents: the same one again and again, in its archive."""
+        db = sqlite3.connect(self.paseo_home / "paseo.db", timeout=30)
+        names = [column[1] for column in db.execute("pragma table_info(agents)")]
+        one = dict(zip(names, db.execute("select * from agents limit 1").fetchone()))
+        when = "2026-01-01T00:00:00.000Z"
+
+        def copy(number):
+            new = {"id": f"00000000-0000-4000-8000-{number:012d}", "archived_at": when, "last_status": "closed"}
+            record = json.loads(one["record_json"]) | {"id": new["id"], "archivedAt": when, "lastStatus": "closed"}
+            return list((one | new | {"record_json": json.dumps(record)}).values())
+
+        with db:
+            db.executemany(f"insert into agents ({','.join(names)}) values ({','.join('?' * len(names))})", map(copy, range(OLD)))
+        db.close()
+
+    def allow(self, name):
+        """Allow in whodo what this one asks, as the user does. The others wait for something else."""
+        self.open("whodo", self.whodo)
+        try:
+            self.until("whodo", "NEEDS YOU")
+            self.say("whodo", f"/{name}")
+            self.press("whodo", "a")
+            self.until("whodo", "y yes, allow")  # the y comes once whodo is sure what is asked
+            if COMMAND not in self.screen("whodo"):
+                raise RuntimeError("whodo does not show the command")
+            time.sleep(2)
+            self.press("whodo", "y")
+            end = time.time() + 30
+            while not (self.home / name / "made-by-the-agent").exists():
+                if time.time() > end:
+                    raise RuntimeError("what was allowed did not run")
+                time.sleep(1)
+        except RuntimeError as why:
+            self.failed += 1
+            print("WRONG", name, why, self.screen("whodo"), sep="\n")
+        subprocess.run([*TMUX, "kill-session", "-t", "=whodo"], stderr=subprocess.DEVNULL)
+
+    def until(self, name, words):
+        end = time.time() + 40
+        while words not in self.screen(name):
+            if time.time() > end:
+                raise RuntimeError(f"no {words!r} on the screen")
+            time.sleep(1)
 
     def open(self, name, *command):
         env = [f"{key}={value}" for key, value in self.env.items() if not (name.startswith("omp") and key.startswith("ANTHROPIC"))]
@@ -191,7 +263,7 @@ args = {json.dumps(tool["args"])}
         while time.time() < end:
             seen = self.look()
             right = {name for name, what in wanted.items() if fits(seen.get(name, []), what)}
-            passed |= {name for name in right if wanted[name] == THINKS}
+            passed |= {name for name in right if wanted[name][0] == "working"}
             if right | passed == set(wanted):
                 break
             time.sleep(1)
@@ -204,6 +276,17 @@ args = {json.dumps(tool["args"])}
                 print(self.screen(name), "\n")
 
     def start(self, where, names):
+        if where.endswith("paseo"):
+            if not self.paseo_home.exists():
+                self.start_paseo()
+            # What only passes by comes last.
+            for name in sorted(names, key=lambda name: self.rows[name][1][0] == "SLOW"):
+                told = ["--cwd", str(self.home / name), f"PLEASE {self.rows[name][1][0]}"]
+                self.paseo("run", "--detach", "--provider", *PASEO[where.split()[0]], *told)
+            if "old" in where and not self.old:
+                self.old = True
+                self.grow_old()
+            return None
         if where == "codex in an app":
             app = Codex(self.env)
             self.apps.append(app.program)
@@ -246,7 +329,10 @@ args = {json.dumps(tool["args"])}
         self.expect({name: self.rows[name][1][1] for name in names}, "", 75)
         answered = [name for name in names if len(self.rows[name][1]) > 2]
         for name in answered:
-            if self.rows[name][1][2]:
+            if where.endswith("paseo"):
+                if self.rows[name][1][2]:
+                    self.allow(name)
+            elif self.rows[name][1][2]:
                 self.press(name, self.rows[name][1][2])
         then = {name: self.rows[name][1][3] for name in answered if self.rows[name][1][3]}
         if then:
@@ -259,6 +345,8 @@ args = {json.dumps(tool["args"])}
         self.apps = []
 
     def close(self):
+        if self.paseo_home.exists():
+            self.paseo("daemon", "stop", "--home", str(self.paseo_home))
         for app in self.apps:
             app.kill()
         subprocess.run(TMUX + ["kill-server"], stderr=subprocess.DEVNULL)
@@ -270,14 +358,14 @@ args = {json.dumps(tool["args"])}
 
 def main():
     whodo, ssh = sys.argv[1], sys.argv[2] if len(sys.argv) > 2 else None
-    programs = [name for name in ("claude", "codex", "omp") if shutil.which(name)]
+    programs = [name for name in ("claude", "codex", "omp", "paseo") if shutil.which(name)]
     print(*(run(name, "--version").strip() for name in programs), run(whodo, "--version").strip(), sep=" | ", end=f" | ssh: {ssh}\n")
     lab = Lab(whodo, ssh)
     try:
         lab.open("model", "node", str(HERE / "model.mjs"), str(PORT))
         time.sleep(1)
         for where in TABLE:
-            if where != "omp" or "omp" in programs:
+            if all(name in programs or name not in where for name in ("omp", "paseo")):
                 lab.try_all(where)
     finally:
         lab.close()
