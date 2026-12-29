@@ -444,7 +444,7 @@ mod tests {
 
     #[test]
     fn what_finished_is_news_until_the_user_looks() {
-        let view = demo::view(false, &HashMap::new());
+        let view = demo::view(false, &Default::default());
         let fresh = |minutes: i64| {
             let all = said(&view).since(clock::now() as i64 - 60 * minutes);
             all.rest.into_iter().filter(|one| one.fresh).map(|one| one.name).collect::<Vec<_>>()
@@ -455,7 +455,7 @@ mod tests {
 
     #[test]
     fn everybody_is_told_with_what_they_do() {
-        let mut view = demo::view(false, &HashMap::new());
+        let mut view = demo::view(false, &Default::default());
         let all = said(&view);
         let of = |name: &str| all.rest.iter().find(|one| one.name == name).unwrap_or_else(|| panic!("{name} in {all:?}"));
         let works = of("Offline checkout");
@@ -481,7 +481,7 @@ mod tests {
 
     #[test]
     fn nothing_private_is_told() {
-        let mut view = demo::view(false, &HashMap::new());
+        let mut view = demo::view(false, &Default::default());
         view.now.agents.retain(|a| a.name == "Offline checkout");
         let mut a = view.now.agents.remove(0);
         a.task = "SECRET task".into();
@@ -523,7 +523,7 @@ mod tests {
 
     #[test]
     fn a_wait_belongs_to_one_agent() {
-        let mut view = demo::view(false, &HashMap::new());
+        let mut view = demo::view(false, &Default::default());
         view.now.agents.retain(|a| a.group == Group::Needs);
         view.now.agents.truncate(1);
         let mut twin = view.now.agents[0].clone();
@@ -540,7 +540,7 @@ mod tests {
 
     #[test]
     fn a_line_comes_for_news_and_not_for_every_percent() {
-        let mut view = demo::view(false, &HashMap::new());
+        let mut view = demo::view(false, &Default::default());
         view.now.agents.retain(|a| a.name == "Offline checkout");
         let mut last = Last::default();
         let mut at = |view: &View, now: f64| last.tell(said(view), now).map(|line| (line.rest[0].cpu, line.computers[0].cpu));
@@ -565,7 +565,7 @@ mod tests {
 
     #[test]
     fn the_heaviest_load_is_told() {
-        let mut view = demo::view(false, &HashMap::new());
+        let mut view = demo::view(false, &Default::default());
         for (other, cpu) in view.now.others.iter_mut().zip([8.0, 7.0, 40.0]) {
             other.cpu = cpu;
         }
@@ -576,7 +576,7 @@ mod tests {
 
     #[test]
     fn a_finish_is_the_same_whatever_the_clock_over_there() {
-        let mut a = demo::view(false, &HashMap::new()).now.agents.into_iter().find(|a| a.group == Group::Idle).unwrap();
+        let mut a = demo::view(false, &Default::default()).now.agents.into_iter().find(|a| a.group == Group::Idle).unwrap();
         let now = clock::now() as i64;
         let mut told = |ended: i64, ahead: i64| {
             a.ended = Some(clock::stamp_of(ended));
@@ -593,7 +593,7 @@ mod tests {
 
     #[test]
     fn a_line_tells_who_where_and_since_when() {
-        let mut view = demo::view(false, &HashMap::new());
+        let mut view = demo::view(false, &Default::default());
         let first = view.now.agents.iter().position(|a| a.group == Group::Needs).unwrap();
         view.now.agents.truncate(first + 1);
         view.now.agents.drain(..first);

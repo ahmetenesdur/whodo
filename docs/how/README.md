@@ -58,7 +58,7 @@ lead back to the one that needs you.
 |---|---|---|---|
 | `nobody` | 142 × 48 | `o` `o` `a` `y` | the row of windows, to "All dark. Nobody needs you." |
 | `needs-you` | 142 × 48 | | the row of windows, to "… needs you." |
-| `away` | 84 × 26 | `w` | from "… needs you before you go." to the end of IF YOU CLOSE THE LID |
+| `away` | 84 × 26 | `o` `o` `a` `y` `w` | from "Not yet: …" to the end of IF YOU CLOSE THE LID |
 | `finished` | 96 × 46 | `o` | from FINISHED to the end |
 | `trouble` | 96 × 46 | `o` | "Same file", and MAY BE STUCK |
 | `cost` | 96 × 46 | `o` | from COST TODAY to the end of LIMITS |

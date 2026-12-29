@@ -627,8 +627,9 @@ impl Screen {
         lines: Vec<Parts>,
         links: &[(usize, String)],
     ) -> std::ops::Range<usize> {
-        let (h, open) = (c.grid.h, self.detail.clone().filter(|_| !self.help && self.summary.is_none()));
-        let tabs = self.summary.is_some() && !self.help;
+        let above = self.help || self.leaving; // another page, whatever is open below it
+        let (h, open) = (c.grid.h, self.detail.clone().filter(|_| !above && self.summary.is_none()));
+        let tabs = self.summary.is_some() && !above;
         let bottom = if tabs { h - 3 } else { h - 4 };
         let (room, count) = (bottom.max(1), lines.len() as i32);
         self.scroll = self.scroll.min(count - room).max(0);
@@ -646,8 +647,8 @@ impl Screen {
             return seen;
         }
         let back = match self.folder {
-            _ if self.help && self.menu => tx("More").to_owned(),
-            _ if self.help && self.detail.is_some() => capital(tx("back")),
+            _ if above && self.menu => tx("More").to_owned(),
+            _ if above && (self.detail.is_some() || self.summary.is_some()) => capital(tx("back")),
             _ if self.from.is_some() => tx("Overview").to_owned(),
             Some(Folder::Section(section)) => section.label().to_owned(),
             Some(Folder::Others) => tx("OTHER LOAD").to_owned(),

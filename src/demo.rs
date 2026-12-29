@@ -9,7 +9,9 @@ use crate::act::Outcome;
 use crate::app::{Event, Latest, World, show};
 use crate::lang::{ago, lasted, tx};
 use crate::machine::merged;
-use crate::model::{Account, Agent, Group, Job, Lid, MachineLook, Nap, Off, Other, Provider, Request, Rest, Snapshot, View, Window, sum};
+use crate::model::{
+    Account, Agent, Awake, Group, Job, Lid, MachineLook, Nap, Off, Other, Provider, Request, Rest, Snapshot, View, Window, sum,
+};
 use crate::screen::{EVERY, Kind, Task};
 use crate::state::State;
 use crate::{clock, tf};
@@ -19,8 +21,12 @@ pub fn state() -> State {
     State { last: clock::now() - 2400.0, ..State::default() }
 }
 
-/// What the user did with which agent last, and when.
-type Orders = HashMap<String, (Kind, i64)>;
+/// What the user did with which agent last, and when; and how often the page before leaving was opened.
+#[derive(Default)]
+pub struct Orders {
+    given: HashMap<String, (Kind, i64)>,
+    leaving: usize,
+}
 
 pub struct Demo {
     machines: bool,
@@ -54,14 +60,19 @@ impl World for Demo {
         match task {
             Task::Act(ask, _) => {
                 let mut orders = self.orders.lock().unwrap();
-                orders.insert(ask.agent.full.clone(), (ask.kind, clock::now() as i64));
+                orders.given.insert(ask.agent.full.clone(), (ask.kind, clock::now() as i64));
                 show(&self.latest, to, Ok(view(self.machines, &orders)));
                 let _ = to.send(Event::Acted(ask, Outcome::Done));
             }
             Task::Open(..) | Task::GoTo(_) => {
                 let _ = to.send(Event::OnlyDemo);
             }
-            Task::Notify(_) | Task::Refresh | Task::Save(_) | Task::Looked => {}
+            Task::Refresh => {
+                let mut orders = self.orders.lock().unwrap();
+                orders.leaving += 1;
+                show(&self.latest, to, Ok(view(self.machines, &orders)));
+            }
+            Task::Notify(_) | Task::Save(_) | Task::Looked => {}
         }
     }
 
@@ -130,8 +141,8 @@ fn agent(number: i32, name: &str, project: &str, group: Group, doing: impl Into<
         subagents: vec![],
         subs_total: 0,
         shared: vec![],
-        may_ask: Some(false),
-        awake: group != Group::Idle,
+        may_ask: Some(group == Group::Needs),
+        awake: Awake::No,
         over_ssh: false,
         machine: None,
         lost: false,
@@ -331,10 +342,10 @@ fn account(name: &str, plan: &str, used: [(i64, f64, f64); 2]) -> Account {
 
 /// What an agent does after the user's order.
 fn follow(a: &mut Agent, orders: &Orders) {
-    let Some((kind, at)) = orders.get(&a.full) else { return };
+    let Some((kind, at)) = orders.given.get(&a.full) else { return };
     let since = clock::now() as i64 - at;
     (a.requests, a.question, a.asks, a.stuck, a.new) = (vec![], String::new(), String::new(), false, false);
-    (a.quiet, a.ended) = (since, Some(stamp(*at)));
+    (a.quiet, a.ended, a.may_ask) = (since, Some(stamp(*at)), Some(false));
     (a.group, a.doing) = match kind {
         Kind::Stop => (Group::Idle, tf!("Idle (%s)", ago(since))),
         _ => (Group::Working, tx("Thinking").into()),
@@ -354,7 +365,7 @@ fn snapshot(orders: &Orders) -> Snapshot {
         [2.1, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.4, 6.8, 9.9, 7.2, 3.1, 8.4, 11.6, 9.3, 5.2, 6.1, 3.3, 1.2, 0.0, 0.0, 0.0, 0.0];
     let mut agents = agents();
     agents.iter_mut().for_each(|a| follow(a, orders));
-    if orders.contains_key("demo-1") {
+    if orders.given.contains_key("demo-1") {
         // Meanwhile the job that it waited for has reported back.
         for a in agents.iter_mut().filter(|a| a.stuck) {
             (a.group, a.doing, a.stuck, a.quiet, a.ended) = (Group::Working, tx("Thinking").into(), false, 5, Some(at(5)));
@@ -370,7 +381,7 @@ fn snapshot(orders: &Orders) -> Snapshot {
     let now = clock::local(clock::now() as i64).hour as usize;
     let hourly: Vec<f64> = HOURS.iter().enumerate().map(|(i, usd)| if i <= now { *usd } else { 0.0 }).collect();
     let claude =
-        vec![account("wo*", "Max 20x", [(5, 62.0, 2.0), (168, 81.0, 9.0)]), account("ho*", "Pro", [(5, 18.0, 4.0), (168, 35.0, 75.0)])];
+        vec![account("wo*", "Max 20x", [(5, 62.0, 2.0), (168, 74.0, 9.0)]), account("ho*", "Pro", [(5, 18.0, 4.0), (168, 35.0, 75.0)])];
     Snapshot {
         time: clock::wall(),
         cpu,
@@ -388,7 +399,8 @@ fn snapshot(orders: &Orders) -> Snapshot {
         mem_free: Some(48),
         disk_free: 212.0,
         disk_total: 994.0,
-        rest: Rest { nap: Nap::After(10), lid: Lid::Sleeps, ..Rest::default() },
+        // The first time nothing keeps it awake, the second time the user has done what the page says.
+        rest: Rest { nap: if orders.leaving > 1 { Nap::Kept } else { Nap::After(10) }, lid: Lid::Sleeps, ..Rest::default() },
         agents,
         others,
         ahead: 0,
@@ -414,6 +426,7 @@ fn several(whole: Snapshot) -> View {
             agents: whole.agents.iter().filter(|a| a.project == project).cloned().collect(),
             others: if here { whole.others[1..].to_vec() } else { vec![] },
             shared: if here { whole.shared.clone() } else { vec![] },
+            rest: if here { whole.rest.clone() } else { Rest { nap: Nap::Never, ..Rest::default() } },
             ..whole.clone()
         };
         looks.push(MachineLook { name: name.into(), problem: String::new(), look: Some(Arc::new(look)) });
@@ -429,10 +442,10 @@ mod tests {
     #[test]
     fn an_order_moves_the_agent() {
         let find = |orders: &Orders, name| view(true, orders).now.agents.into_iter().find(|a| a.full == name).unwrap();
-        let mut orders = Orders::new();
+        let mut orders = Orders::default();
         assert_eq!(find(&orders, "demo-1").group, Group::Needs);
-        orders.insert("demo-1".into(), (Kind::Permit, clock::now() as i64));
-        orders.insert("demo-2".into(), (Kind::Stop, clock::now() as i64));
+        orders.given.insert("demo-1".into(), (Kind::Permit, clock::now() as i64));
+        orders.given.insert("demo-2".into(), (Kind::Stop, clock::now() as i64));
         let (allowed, stopped) = (find(&orders, "demo-1"), find(&orders, "demo-2"));
         assert!(allowed.group == Group::Working && allowed.requests.is_empty() && stopped.group == Group::Idle);
     }

@@ -54,8 +54,8 @@ laptop, and, for agents that you started over SSH, if that connection ends.
 
 | While it works, does it keep a Mac awake? | |
 |---|---|
-| Claude Code in a terminal | yes, until half a minute after it is done or begins to wait for you |
 | omp | yes, also while it waits for you |
+| Claude Code in a terminal | yes, but [with a gap every four minutes](https://github.com/anthropics/claude-code/issues/81832) in which the Mac can fall asleep once its display is off, and only until half a minute after it is done or begins to wait for you |
 | Codex | no |
 | Claude Code in Paseo | no |
 
@@ -65,8 +65,8 @@ checks it every week. whodo itself does not rely on this table: it asks the syst
 - **Permissions:** whodo looks at how each agent is set. Claude Code may stop to ask you in *default*, *accept edits* and *plan*, Codex if you are its reviewer,
   and omp if its settings or the way you started it say so; by itself omp asks for nothing. Where a model decides instead of you, as in the *auto* mode of
   Claude Code, whodo expects the agent to go on, although it can still turn to you now and then. An agent whose setting is not known is listed with a `?`.
-- **Sleep:** agents on a computer that sleeps pause until it wakes up. If nothing keeps your Mac awake, `caffeinate -i` in a terminal does, for as long as it
-  runs. Locking the screen stops nobody; what counts is whether the computer sleeps.
+- **Sleep:** agents on a computer that sleeps pause until it wakes up, and one that was in the middle of a reply may end with an error then. If nothing
+  keeps your Mac awake, `caffeinate -i` in a terminal does, for as long as it runs. Locking the screen stops nobody; what counts is whether the computer sleeps.
 - **The lid:** a laptop normally sleeps when you close it, also with `caffeinate`. A Mac stays awake if a display and power are connected.
 - **SSH:** an agent that you started in an SSH connection ends with it, also when the computer you connect from goes to sleep. In tmux it goes on.
 - **Usage limits:** whodo warns you from 80%. It knows them from omp, or else what Codex wrote down last; otherwise it says that they are not known.

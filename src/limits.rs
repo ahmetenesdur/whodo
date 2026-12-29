@@ -55,8 +55,9 @@ fn window(limit: &Value, now: f64) -> Option<Window> {
 pub struct Together {
     pub key: i64,
     pub tier: String,
-    /// In percent.
+    /// In percent, on average, and of the account that has used most of it.
     pub used: f64,
+    pub most: f64,
     /// When one of the fullest is reset next; 0 if that is not known.
     pub resets: f64,
 }
@@ -73,7 +74,8 @@ pub fn together(provider: &Provider) -> Vec<Together> {
             let same: Vec<&Window> = all().filter(|w| w.key == key && w.tier == *tier).collect();
             let next = same.iter().filter(|w| w.resets != 0.0 && w.used >= 90.0).map(|w| w.resets).min_by(f64::total_cmp);
             let used = sum(same.iter().map(|w| w.used.min(100.0))) / same.len() as f64;
-            Together { key, tier: tier.clone(), used, resets: next.unwrap_or(0.0) }
+            let most = same.iter().map(|w| w.used.min(100.0)).fold(0.0, f64::max);
+            Together { key, tier: tier.clone(), used, most, resets: next.unwrap_or(0.0) }
         })
         .collect()
 }

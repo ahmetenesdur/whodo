@@ -105,11 +105,12 @@ class Parts:
     # Before you go: the answer, and the two ways to leave
 
     def away(self, mode):
-        screen, theme = self.screen("dark" if mode == "narrow" else mode, NARROW if mode == "narrow" else (84, 26), ("w",))
-        rows, lines, words = plain(screen), screen.split("\n"), " needs you before"
-        first = line(rows, words)
+        size, keys = NARROW if mode == "narrow" else (84, 26), ("o", "o", "a", "y", "w")  # nobody waits any more
+        screen, theme = self.screen("dark" if mode == "narrow" else mode, size, keys)
+        rows, lines = plain(screen), screen.split("\n")
+        first = line(rows, "Not yet:")
         if mode != "narrow":
-            lines[first] = cut(lines[first], rows[first].index(words) + len(words + " you go."))  # without the title behind it
+            lines[first] = cut(lines[first], rows[first].index("BEFORE YOU GO"))  # without the title behind it
         pieces = [(first, line(rows, "This is what whodo sees", first) - first - 1)]
         screen = "\n".join(lines)
         return self.card("away", screen, pieces, (2, 42)) if mode == "narrow" else self.bare("away", mode, screen, theme, pieces, (2, 82))

@@ -1401,6 +1401,15 @@ fn whether_it_may_stop_for_a_permission() {
         assert_eq!(claude_in(mode), Some(asks), "{mode}");
     }
     assert_eq!((claude_in("dreaming"), only_claude(json!({"status": "busy"}), &[]).agent().may_ask), (None, None));
+    // A rule for some tools asks in every mode.
+    let with_rule = |rule: Value| {
+        let mut said = claude("user", 5, json!("Go on"), json!({}));
+        said["permissionMode"] = json!("auto");
+        let mut home = only_claude(json!({"status": "busy"}), &[said]);
+        home.folder.write("claude/settings.json", &[json!({"permissions": {"ask": rule}})]);
+        home.agent().may_ask
+    };
+    assert_eq!((with_rule(json!(["Bash(git push *)"])), with_rule(json!([]))), (Some(true), Some(false)));
 
     let codex_with = |policy: &str, reviewer: &str| {
         let turn =
@@ -1444,6 +1453,9 @@ fn whether_it_may_stop_for_a_permission() {
         ("omp --yolo", Some("tools:\n  approval:\n    bash: prompt\n"), None, &[], Some(true)),
         ("omp --yolo", Some("tools:\n  restrictedFolders:\n    - ~/secrets\n"), None, &[], Some(true)),
         ("omp --yolo", Some("tools:\n  # bash: prompt\n  restrictedFolders: []\n"), None, &[], Some(false)),
+        ("omp", Some("tools: {approvalMode: write}"), None, &[], Some(true)),
+        ("omp", Some("tools: {approvalMode: yolo, approval: {bash: prompt}}"), None, &[], Some(true)),
+        ("omp acp", Some("theme: x"), None, &[], Some(true)),
     ] {
         assert_eq!(omp(args, own, project, log), asks, "{args} {own:?} {project:?}");
     }
@@ -1485,23 +1497,32 @@ fn who_keeps_the_computer_awake() {
     };
     let none = || Vec::<String>::new();
     let omp = (10, 1, "omp");
-    assert_eq!(see(&[omp], &[]), (false, false, none()));
-    assert_eq!(see(&[omp], &[(10, "omp")]), (true, false, none()));
-    assert_eq!(see(&[omp, (11, 10, "caffeinate -i -t 300")], &[(11, "caffeinate")]), (true, false, none()));
+    assert_eq!(see(&[omp], &[]), (Awake::No, false, none()));
+    assert_eq!(see(&[omp], &[(10, "19.8.16")]), (Awake::Yes, false, none()));
+    // One that ends by itself leaves a gap before the next one.
+    for (args, awake) in [("caffeinate -i", Awake::Yes), ("caffeinate -i -t 300", Awake::Barely), ("caffeinate -iw10", Awake::Yes)] {
+        assert_eq!(see(&[omp, (11, 10, args)], &[(11, "caffeinate")]), (awake, false, none()), "{args}");
+    }
+    assert_eq!(see(&[omp, (11, 1, "caffeinate -i -w 10")], &[(11, "caffeinate")]).0, Awake::Yes);
+    // What a command of the agent does ends with that command.
+    let build = [omp, (11, 10, "/bin/zsh -c build"), (12, 11, "caffeinate -i ./build.sh")];
+    assert_eq!(see(&build, &[(12, "caffeinate")]), (Awake::No, false, vec!["caffeinate".to_owned()]));
     // `caffeinate omp` holds it for as long as omp runs; a terminal that does so for itself may stop any time.
     let above = |args| [(9, 1, args), (10, 9, "omp")];
     // Another program that it has started keeps it awake for reasons of its own.
-    assert_eq!(see(&[omp, (11, 10, "/x/chrome")], &[(11, "Chrome")]), (false, false, vec!["Chrome".to_owned()]));
-    assert!(see(&above("/usr/bin/caffeinate -i omp"), &[(9, "caffeinate")]).0);
-    let of_others = (false, false, vec!["Music".to_owned(), "Terminal".to_owned()]);
-    let music = [(9, "Terminal"), (12, "Music"), (12, "Music"), (13, "powerd"), (99, "gone")];
+    assert_eq!(see(&[omp, (11, 10, "/x/chrome")], &[(11, "Chrome")]), (Awake::No, false, vec!["Chrome".to_owned()]));
+    assert_eq!(see(&above("/usr/bin/caffeinate -i omp"), &[(9, "caffeinate")]).0, Awake::Yes);
+    let held = if sys::MAC { vec!["TV", "Terminal", "sound"] } else { vec!["TV", "Terminal", "powerd", "sound"] };
+    let of_others = (Awake::No, false, held.into_iter().map(str::to_owned).collect());
+    let wakers = [(9, "Terminal"), (12, "TV"), (12, "TV"), (13, "powerd"), (14, "coreaudiod"), (99, "gone")];
     let procs = [
         (9, 1, "/Applications/Terminal.app/Contents/MacOS/Terminal"),
         (10, 9, "omp"),
-        (12, 1, "/Applications/Music.app/Contents/MacOS/Music"),
+        (12, 1, "/System/Applications/TV.app/Contents/MacOS/TV"),
         (13, 1, "/System/Library/CoreServices/powerd.bundle/powerd"),
+        (14, 1, "/usr/sbin/coreaudiod"),
     ];
-    assert_eq!(see(&procs, &music), of_others);
+    assert_eq!(see(&procs, &wakers), of_others);
     // What was started over SSH ends with the connection, unless something like tmux is between them.
     let ssh = |parent| [(7, 1, "sshd-session: me@ttys001"), (8, 7, "-zsh"), (9, parent, "tmux new"), (10, 9, "omp")];
     assert_eq!((see(&ssh(8), &[]).1, see(&ssh(1), &[]).1), (true, false));

@@ -64,12 +64,13 @@ sleep, runs on battery or a usage limit is near.
 <picture>
   <source media="(max-width: 600px)" srcset="docs/readme/away-narrow.webp">
   <source media="(prefers-color-scheme: light)" srcset="docs/readme/away-light.webp">
-  <img src="docs/readme/away-dark.webp" width="838" alt="ALT">
+  <img src="docs/readme/away-dark.webp" width="838" alt="Not yet: this Mac goes to sleep within 10 min. If you walk away, all 9 agents pause until you are back: nothing keeps this Mac awake, and caffeinate -i in a terminal does. No agent waits for you, none is set to ask for permissions, and no usage limit is above 80%. If you close the lid, all 9 pause until you open it.">
 </picture>
 </p>
 
-Some agents keep a Mac awake while they work, and some do not: Codex lets it go to sleep, and so does Claude Code when it runs in Paseo. whodo asks the
-system what keeps your computer awake right now. [How it knows, and what it cannot know](docs/guide.md#before-you-go)
+An agent at work does not always keep a Mac awake. Codex does not, nor does Claude Code in Paseo. Claude Code in a terminal does, but
+[with a gap every four minutes](https://github.com/anthropics/claude-code/issues/81832) in which the Mac can fall asleep. whodo asks the system what keeps your
+computer awake right now. [How it knows, and what it cannot know](docs/guide.md#before-you-go)
 
 ### What is finished?
 
@@ -117,7 +118,7 @@ prices; a subscription is billed differently.
 <picture>
   <source media="(max-width: 600px)" srcset="docs/readme/cost-narrow.webp">
   <source media="(prefers-color-scheme: light)" srcset="docs/readme/cost-light.webp">
-  <img src="docs/readme/cost-dark.webp" width="838" alt="Cost today $71.10. Five-hour and seven-day limits used: Claude 62% and 81% on one account, 18% and 35% on another; Codex 12% and 24%.">
+  <img src="docs/readme/cost-dark.webp" width="838" alt="Cost today $71.10. Five-hour and seven-day limits used: Claude 62% and 74% on one account, 18% and 35% on another; Codex 12% and 24%.">
 </picture>
 </p>
 

@@ -18,7 +18,7 @@ use crate::direct::{self, Source, Told};
 use crate::json::{self, is_some, list, str_of};
 use crate::lang::tx;
 use crate::logs::{Kind, Session, Tail, child_logs, claude_asks, claude_tool, is_open};
-use crate::model::{Agent, Group, Nap, Off, Other, Provider, Request, Rest, Snapshot, Trouble, sum};
+use crate::model::{Agent, Awake, Group, Nap, Off, Other, Provider, Request, Rest, Snapshot, Trouble, sum};
 use crate::paths::{Folders, base_name};
 use crate::sys::{self, Procs, cores, kids, tree};
 use crate::text::{clip, joined};
@@ -918,10 +918,21 @@ impl Collector {
     /// Whether an agent may stop to ask for a permission, if that is known.
     fn may_ask(&self, row: &Row, meta: &Value, s: Option<&Session>, args: &str) -> Option<bool> {
         let mode = [&meta["lastModeId"], &meta["runtimeInfo"]["modeId"]].into_iter().find_map(Value::as_str);
+        // A rule for some tools asks in every mode of Claude Code.
+        let has_rule = || {
+            let files = Path::new(&row.cwd).ancestors().map(|folder| folder.join(".claude")).chain([self.folders.claude.clone()]);
+            let mut files = files.flat_map(|folder| ["settings.json", "settings.local.json"].map(|name| folder.join(name)));
+            !self.frugal
+                && files.any(|file| {
+                    fs::read(file).ok().and_then(|text| json::parse(&text)).is_some_and(|set| is_some(&set["permissions"]["ask"]))
+                })
+        };
+        let claude = |asks: Option<bool>| asks.map(|asks| asks || has_rule());
         let (log, args) = match (&row.alone, row.provider.split('/').next().unwrap_or(""), mode) {
-            (Some(a), ..) if a.kind != Kind::Omp => return s?.may_ask,
+            (Some(a), ..) if a.kind == Kind::Claude => return claude(s?.may_ask),
+            (Some(a), ..) if a.kind == Kind::Codex => return s?.may_ask,
             (Some(a), ..) => (a.log.as_deref(), args),
-            (_, "claude", Some(mode)) => return claude_asks(mode),
+            (_, "claude", Some(mode)) => return claude(claude_asks(mode)),
             (_, "codex", Some("auto")) | (_, "omp", Some("ask" | "write")) => return Some(true),
             (_, "codex", Some("full-access" | "auto-review")) => return Some(false),
             (_, "omp", Some("full")) => (None, "--yolo"),
@@ -931,10 +942,11 @@ impl Collector {
         if self.frugal || s.is_some_and(|s| s.may_ask.is_some()) {
             return s.and_then(|s| s.may_ask);
         }
-        let read = |folder: &Path| fs::read_to_string(folder.join("config.yml")).ok();
+        let read = |folder: &Path| ["config.yml", "config.yaml"].iter().find_map(|name| fs::read_to_string(folder.join(name)).ok());
         let own = log.into_iter().flat_map(Path::ancestors).take(4).find_map(read);
         let own = own.or_else(|| self.folders.omp().iter().find_map(|folder| read(folder)));
-        omp_asks(args, &read(&Path::new(&row.cwd).join(".omp")).into_iter().chain(own).collect::<Vec<_>>())
+        let project = Path::new(&row.cwd).ancestors().find_map(|folder| read(&folder.join(".omp")));
+        omp_asks(args, &project.into_iter().chain(own).collect::<Vec<_>>())
     }
 
     /// Keep `self.limits` fresh without waiting for it. omp answers from its own cache and asks the providers rarely.
@@ -1191,11 +1203,18 @@ impl Collector {
         }
         // What the system itself does on a Mac lasts for a moment, or as long as the screen is on.
         let is_other = |pid: &i32| {
-            let system = |p: &sys::Proc| ["/usr/libexec/", "/usr/sbin/", "/System/"].iter().any(|folder| p.args.starts_with(folder));
-            !round.awake.contains(pid) && procs.get(pid).is_some_and(|p| !sys::MAC || !system(p))
+            let folders = ["/usr/libexec/", "/usr/sbin/", "/System/Library/"];
+            let system = |args: &str| folders.iter().any(|folder| args.starts_with(folder)) && program_name(args) != "coreaudiod";
+            !round.awake.contains(pid) && procs.get(pid).is_some_and(|p| !sys::MAC || !system(&p.args))
         };
         let others = || self.rest.1.iter().filter(|(pid, _)| is_other(pid));
-        let mut held: Vec<String> = others().map(|(_, name)| name.clone()).collect();
+        // The process of omp is named after its version.
+        let named = |(pid, name): &(i32, String)| match name.as_str() {
+            "coreaudiod" => tx("sound").to_owned(),
+            name if name.starts_with(|c: char| c.is_ascii_digit()) => program_name(&procs[pid].args).to_owned(),
+            name => name.to_owned(),
+        };
+        let mut held: Vec<String> = others().map(named).collect();
         held.sort();
         held.dedup();
         let kept = self.rest.0.nap != Nap::Never && others().any(|(pid, _)| keeps_on(&procs[pid].args));
@@ -1301,10 +1320,30 @@ impl Collector {
 
         let parent = |pid: &i32| procs.get(pid).map(|p| p.ppid).filter(|pid| procs.contains_key(pid));
         let above: Vec<i32> = std::iter::successors(pid.as_ref().and_then(parent), parent).take(64).collect();
-        // It keeps the computer awake itself, or with a program for that; what else it has started does so for reasons of its own.
-        let for_it = |waker: &i32| roots.contains(waker) || (own.contains(waker) || above.contains(waker)) && stays_up(&procs[waker].args);
-        let awake: Vec<i32> = self.rest.1.iter().map(|(waker, _)| *waker).filter(for_it).collect();
-        round.awake.extend(&awake);
+        // It keeps the computer awake itself, or a program does that for it. What else it has started does so for reasons of its own.
+        let holds = |(waker, _): &(i32, String)| {
+            let p = procs.get(waker)?;
+            let ends = p.args.contains(" -t");
+            let hold = match () {
+                () if roots.contains(waker) => Awake::Yes,
+                () if !stays_up(&p.args) => return None,
+                () if waits_for(&p.args).is_some_and(|pid| roots.contains(&pid)) => Awake::Yes,
+                () if above.contains(waker) && !ends => Awake::Yes,
+                // Claude Code ends its `caffeinate -t 300` every four minutes before it starts the next one. If the display is off,
+                // a Mac may fall asleep between them: https://github.com/anthropics/claude-code/issues/81832
+                () if roots.contains(&p.ppid) => {
+                    if ends {
+                        Awake::Barely
+                    } else {
+                        Awake::Yes
+                    }
+                }
+                () => return None,
+            };
+            Some((*waker, hold))
+        };
+        let awake: Vec<(i32, Awake)> = self.rest.1.iter().filter_map(holds).collect();
+        round.awake.extend(awake.iter().map(|(waker, _)| waker));
 
         // Whether it seems to wait for the user, and whether that is certain; also what its subagents ask.
         let (mut held, mut by_child, mut asking) = (None, false, false);
@@ -1464,8 +1503,10 @@ impl Collector {
         };
         let agent = Agent {
             may_ask: self.may_ask(row, meta, s, pid.map_or("", |pid| &procs[&pid].args)),
-            awake: !awake.is_empty(),
-            over_ssh: above.iter().any(|pid| is_ssh(&procs[pid].args)),
+            awake: awake.iter().map(|(_, hold)| *hold).max().unwrap_or_default(),
+            // A session that the server of Codex tells about goes on there without its window.
+            over_ssh: above.iter().any(|pid| is_ssh(&procs[pid].args))
+                && !row.alone.as_ref().is_some_and(|a| a.kind == Kind::Codex && a.state.is_some()),
             tool,
             id: row.short.clone(),
             full: row.id.clone(),
@@ -1782,10 +1823,11 @@ fn asked_for(state: Option<State>, s: &Session) -> Option<Request> {
 /// Whether omp may stop to ask for a permission, from how it was started and from its settings, those of the project first.
 fn omp_asks(args: &str, settings: &[String]) -> Option<bool> {
     // These ask in every mode: a tool with a rule of its own, and a restricted folder.
-    static RULES: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r#"(?m)^[^#\n]*:\s*["']?prompt["']?\s*$|^\s+restrictedFolders:\s*(?:\[\s*[^\]\s]|\n\s+-)"#).unwrap());
+    static RULES: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"(?m)^[^#\n]*:\s*["']?prompt["']?\s*(?:$|[,}#])|^[^#\n]*\brestrictedFolders:\s*(?:\[\s*[^\]\s]|\n\s+-)"#).unwrap()
+    });
     static STARTED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"--approval-mode[ =]([a-z-]+)").unwrap());
-    static SET: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?m)^\s+approvalMode:\s*["']?([a-z-]+)"#).unwrap());
+    static SET: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?m)^[^#\n]*\bapprovalMode["']?:\s*["']?([a-z-]+)"#).unwrap());
     let mode = |pattern: &Regex, text: &str| Some(pattern.captures(text)?[1].to_owned());
     if settings.iter().any(|text| RULES.is_match(text)) {
         return Some(true);
@@ -1808,6 +1850,12 @@ fn omp_asks(args: &str, settings: &[String]) -> Option<bool> {
 /// A program that keeps the computer awake, for the one that it runs or that has started it.
 fn stays_up(args: &str) -> bool {
     matches!(program_name(args), "caffeinate" | "systemd-inhibit" | "gnome-session-inhibit")
+}
+
+/// The process whose end `caffeinate -w` waits for.
+fn waits_for(args: &str) -> Option<i32> {
+    static WAITS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\s-[a-z]*w\s*(\d+)").unwrap());
+    WAITS.captures(args)?[1].parse().ok()
 }
 
 /// What ends with an SSH connection has one of these above it.

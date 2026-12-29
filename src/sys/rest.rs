@@ -81,7 +81,9 @@ pub fn of_linux(said: &Linux) -> (Rest, Vec<Waker>) {
         "" | "ignore" | "lock" => None,
         _ => Some(span(value("IdleActionUSec")).map_or(Nap::Unknown, |minutes| Nap::After(minutes.max(1)))),
     };
+    let is_laptop = said.lid || said.battery.is_some();
     let nap = of_system.unwrap_or(match (said.desktop, said.desktop_idle) {
+        _ if said.settings.is_empty() && is_laptop => Nap::Unknown, // without systemd something else may do it
         (false, _) | (_, Some(0)) => Nap::Never,
         (_, Some(seconds)) => Nap::After((seconds / 60).max(1)),
         (_, None) => Nap::Unknown,

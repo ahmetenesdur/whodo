@@ -101,9 +101,9 @@ pub struct Agent {
     /// Whether it may stop to ask for a permission, if its mode is known.
     #[serde(default)]
     pub may_ask: Option<bool>,
-    /// It keeps its computer from going to sleep by itself.
+    /// Whether it keeps its computer from going to sleep by itself.
     #[serde(default)]
-    pub awake: bool,
+    pub awake: Awake,
     /// It runs in an SSH connection and ends with that.
     #[serde(default)]
     pub over_ssh: bool,
@@ -159,6 +159,17 @@ pub enum Off {
     /// It does not answer; its agents are those it told last.
     #[serde(rename = "broken")]
     Broken,
+}
+
+/// Whether an agent keeps its computer awake while it works.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Awake {
+    #[default]
+    No,
+    /// With a gap now and then in which the computer can fall asleep.
+    Barely,
+    Yes,
 }
 
 /// When a computer goes to sleep by itself, unless something keeps it awake.

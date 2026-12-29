@@ -266,8 +266,9 @@ args = {json.dumps(tool["args"])}
         where, row = self.rows[name]
         # All were started so that they ask for permissions, except for the one that shows a plan.
         asks = one[3] == (row[0] != "PLAN")
-        # While they work, omp and Claude Code in a terminal keep a Mac awake; Codex, and Claude Code in Paseo, do not.
-        return asks and (one[0] != "working" or sys.platform != "darwin" or one[4] == (where in ("claude", "omp", "omp in paseo")))
+        # Whether it keeps a Mac awake while it works. Claude Code renews what does that, with a gap in between.
+        awake = {"claude": "barely", "omp": "yes", "omp in paseo": "yes"}.get(where, "no")
+        return asks and (one[0] != "working" or sys.platform != "darwin" or one[4] == awake)
 
     def expect(self, wanted, when, seconds):
         """All of these at once; what only passes by, like the thinking, once."""

@@ -402,16 +402,18 @@ pub struct Notice {
     pub text: String,
 }
 
-/// What the computers are short of, and whether that is room on the disk or memory.
-pub fn short_of(view: &View) -> Vec<(Notice, bool)> {
+/// What the computers are short of: the notice, which computer as `at_machine` names it, and whether it is room on the disk or
+/// memory.
+pub fn short_of(view: &View) -> Vec<(Notice, String, bool)> {
     let mut out = vec![];
-    let mut tell = |disk, what: &str, place: &str, text| out.push((Notice { urgent: true, what: what.to_owned() + place, text }, disk));
     for (s, place) in view.computers() {
+        let mut tell =
+            |disk, what: &str, text| out.push((Notice { urgent: true, what: what.to_owned() + &place, text }, place.clone(), disk));
         if s.mem_free.is_some_and(|free| free < 15) {
-            tell(false, tx("Memory is low"), &place, tx("The computer may slow down").into());
+            tell(false, tx("Memory is low"), tx("The computer may slow down").into());
         }
         if s.disk_free < (s.disk_total / 10.0).min(30.0) {
-            tell(true, tx("Disk space is low"), &place, tf!("%.0f GB left", s.disk_free));
+            tell(true, tx("Disk space is low"), tf!("%.0f GB left", s.disk_free));
         }
     }
     out
@@ -419,7 +421,7 @@ pub fn short_of(view: &View) -> Vec<(Notice, bool)> {
 
 /// The notices that are about no single agent, so no row of the list tells them.
 pub fn alarms(view: &View) -> Vec<Notice> {
-    let mut out: Vec<Notice> = short_of(view).into_iter().map(|(notice, _)| notice).collect();
+    let mut out: Vec<Notice> = short_of(view).into_iter().map(|(notice, ..)| notice).collect();
     let mut tell = |urgent, what: String, text: String| out.push(Notice { urgent, what, text });
     for p in &view.now.limits {
         for t in together(p).iter().filter(|t| t.used >= 90.0) {
