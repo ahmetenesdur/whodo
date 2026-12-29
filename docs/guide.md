@@ -52,6 +52,8 @@ the [Program Status Protocol](https://www.superlogical.com/rex/docs/build/progra
 Press `w` before you leave your computer. The first line is the answer. Below it is what happens to your agents if you walk away, if you close the lid of a
 laptop, and, for agents that you started over SSH, if that connection ends.
 
+![You can go. Leave the lid open. All 9 agents keep working: no agent waits for you, none is set to ask for permissions, caffeinate keeps this Mac awake, and no usage limit is near. With the lid closed all 9 pause](leaving.png)
+
 | While it works, does it keep a Mac awake? | |
 |---|---|
 | omp | yes, also while it waits for you |

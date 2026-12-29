@@ -20,33 +20,24 @@ It needs tmux, Google Chrome (or `CHROME=path`) and Python 3.9 or later. Put thi
 
 The plan stands at the top of `moving.py`. Change it there: keys, seconds, words, sizes.
 
-**Wide** (`whodo-dark.webp`, `whodo-light.webp`): 142 columns, 48 lines, 17.5 seconds, 838 px wide, twice as sharp.
+**Wide** (`whodo-dark.webp`, `whodo-light.webp`): 110 columns, 38 lines, 18.6 seconds, 838 px wide, twice as sharp.
 
 | Second | Key | What happens | The words above |
 |---|---|---|---|
-| 0 | | nothing for three seconds; the cat's tail moves once | Who is doing what? |
-| 3.2, 3.7, 4.2, 4.7 | ↓ | down to *Offline checkout*; its details follow | |
-| 6.8 | `o` | the overview | What is finished? |
-| 10.2 | `o` | back to the list | |
-| 10.5 | `s` | sorted by load | What keeps my computer busy? |
-| 13.2 | ↑ | back to *Release notes for 2.4* | Who is waiting for me? |
-| 13.9 | `a` | whodo shows the command and asks | |
-| 15.0 | `y` | allowed: the light goes out, in the program and on the cat | |
-| 15.8 | | | Nobody. |
-| 17.5 | | from the beginning | |
+| 0 | | nothing for a moment; the cat's tail moves once | Who is waiting for me? |
+| 2.6 | `a` | whodo shows the command and asks | |
+| 4.2 | `y` | allowed: the light goes out, in the program and on the cat | |
+| 5.9 | `o` | the overview, where the last question is read | What is finished? |
+| 9.0 | `o` | back to the list: all dark | Nobody is waiting. |
+| 11.0 | `w` | before you go: nothing keeps this Mac awake | Can I go? |
+| 14.3 | `Esc` | the user does what the page says | $ caffeinate -i |
+| 15.5 | `w` | the same page again: you can go; the cat dozes off | Now I can. |
+| 18.6 | | from the beginning | |
 
-**Narrow** (`whodo-narrow.webp`): 44 columns, 37 lines, 11.6 seconds, 328 px wide, three times as sharp.
+**Narrow** (`whodo-narrow.webp`): 44 columns, 37 lines, 13.2 seconds, 328 px wide, three times as sharp. The same without the overview: `a` at 2.2, `y` at 4.0,
+`w` at 6.0, `Esc` at 9.4 and `w` at 10.4.
 
-| Second | Key | What happens | The words above |
-|---|---|---|---|
-| 0 | | the view of a phone, with a light | Who is doing what? |
-| 3.0 | `a` | what it asks for, with large buttons | Who is waiting for me? |
-| 5.0 | `y` | allowed: the light goes out | from 5.5: Nobody. |
-| 8.2 | `o` | the overview | What is finished? |
-| 11.6 | | from the beginning | |
-
-If the made-up agents of the demo change, look at two places: four times ↓ has to end on the agent whose details you want to show, and ↑ after `s` has to
-lead back to the one that needs you.
+In the demo the page before leaving says at first that nothing keeps the Mac awake, and from the second time on that `caffeinate` does.
 
 `whodo-still.webp` and `whodo-narrow-still.webp` are the first moment, for everybody who has switched movement off.
 

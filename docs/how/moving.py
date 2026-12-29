@@ -11,31 +11,30 @@ from program import sitting
 
 WIDE = {
     "view": "window",
-    "size": (142, 48),          # columns and lines: with these, whodo shows the list, the details and the row of windows
-    "seconds": 17.5,
-    "keys": [(3.2, "Down"), (3.7, "Down"), (4.2, "Down"), (4.7, "Down"),  # to Offline checkout; its details follow
-             (6.8, "o"), (10.2, "o"),                                     # the overview, and back
-             (10.5, "s"),                                                 # sorted by load
-             (13.2, "Up"), (13.9, "a"), (15.0, "y")],                     # back to the agent that needs you; allow, yes: the light goes out
-    "words": [(0, "Who is doing what?"), (6.8, "What is finished?"), (10.5, "What keeps my computer busy?"),
-              (13.2, "Who is waiting for me?"), (15.8, "Nobody.")],
+    "size": (110, 38),          # columns and lines: with these, whodo shows every agent and the row of windows, in letters that can be read
+    "seconds": 18.6,
+    "keys": [(2.6, "a"), (4.2, "y"),                       # what it asks for; allow, yes: the light goes out
+             (5.9, "o"), (9.0, "o"),                       # the overview, where the last question is read, and back
+             (11.0, "w"), (14.3, "Escape"), (15.5, "w")],  # before leaving; the user does what the page says, and looks again
+    "words": [(0, "Who is waiting for me?"), (5.9, "What is finished?"), (9.0, "Nobody is waiting."), (11.0, "Can I go?"),
+              (14.3, "$ caffeinate -i"), (15.5, "Now I can.")],
     "caps": True,               # show the pressed key beside the words
     "width": 838, "strip": 88, "scale": 2,  # as shown on GitHub; the strip is the space above the window; twice as sharp
     "letters": 27, "left": 1, "under": 23,  # size of the words, their distance from the left and from the window
-    "cat": {"x": 752, "tail": 1.6, "down": 1.7, "lower": 13.2, "out": 15.0, "up": 15.9,
-            "half": [(16.7, 16.76), (16.96, 17.02)], "shut": [(5.7, 5.83), (15.42, 15.55), (16.76, 16.96)]},
+    "cat": {"x": 752, "tail": 1.6, "down": 1.7, "lower": 2.6, "out": 4.2, "up": 5.1,
+            "half": [(17.2, 17.26)], "shut": [(7.6, 7.73), (12.3, 12.43), (17.26, 18.6)]},  # at the end it dozes off
 }
 NARROW = {
     "view": "phone",
     "size": (44, 37),           # the view of a phone
-    "seconds": 11.6,
-    "keys": [(2.6, "o"), (5.4, "o"), (6.4, "a"), (8.2, "y")],  # the overview, and back; allow or deny; allow: the light goes out
-    "words": [(0, "Who is doing what?"), (2.6, "What is finished?"), (5.4, "Who is waiting for me?"), (8.7, "Nobody.")],
+    "seconds": 13.2,
+    "keys": [(2.2, "a"), (4.0, "y"), (6.0, "w"), (9.4, "Escape"), (10.4, "w")],  # the same without the overview
+    "words": [(0, "Who is waiting for me?"), (4.6, "Nobody."), (6.0, "Can I go?"), (9.4, "$ caffeinate -i"), (10.4, "Now I can.")],
     "caps": False,
     "width": 328, "strip": 78, "scale": 3,
     "letters": 22, "left": 14, "under": 18,
-    "cat": {"x": 284, "tail": 1.6, "down": 1.8, "lower": None, "out": 8.2, "up": 9.0,
-            "half": [], "shut": [(4.1, 4.23), (8.55, 8.68), (10.1, 10.28)]},
+    "cat": {"x": 284, "tail": 1.6, "down": 1.8, "lower": None, "out": 4.0, "up": 4.9,
+            "half": [], "shut": [(6.9, 7.03), (11.8, 13.2)]},
 }
 STEP = .06    # seconds for each picture while the cat turns its head
 PRESSED = .18  # seconds that a key cap is amber
@@ -82,7 +81,7 @@ class Cat:
 def the_words(second, plan):
     """(words, key cap, whether it is pressed, how visible they are)"""
     since, words = [w for w in plan["words"] if w[0] <= second + 1e-6][-1]
-    pressed = [k for k in plan["keys"] if since - 1e-6 <= k[0] <= second + 1e-6] if plan["caps"] else []
+    pressed = [k for k in plan["keys"] if since - 1e-6 <= k[0] <= second + 1e-6 and k[1] != "Escape"] if plan["caps"] else []
     cap = ARROWS.get(pressed[-1][1], pressed[-1][1]) if pressed else ""
     down = bool(cap) and second - pressed[-1][0] < PRESSED - 1e-6
     seen = next((much for until, much in FADE if since and second - since < until - 1e-6), 1.)
@@ -91,8 +90,10 @@ def the_words(second, plan):
 
 
 def written(words, cap, down, plan, color):
-    """The words above the window, with the key that was pressed."""
+    """The words above the window, with the key that was pressed. A command looks like one."""
     size = plan["letters"]
+    if words.startswith("$ "):
+        words = '<span style="font:600 %dpx/%dpx Key;letter-spacing:0"><span style="opacity:.5">$</span> %s</span>' % (round(size * .86), size, words[2:])
     box = round(size * 1.06)
     look = "background:{0};border:1px solid {0};color:#2a1c00".format(AMBER) if down else (
         "background:{cap};border:1px solid {line};box-shadow:inset 0 -1.5px 0 {line};color:{key}".format(**color))

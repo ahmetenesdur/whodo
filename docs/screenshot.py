@@ -15,11 +15,12 @@ W, H, TOP, PAD, SIZE = 9, 21, 58, 26, 15
 DARK = ("#0d1017", "#e8eaed", ["#1b1d23", "#ee8379", "#69c06a", "#d7a647", "#6d9bf1", "#b98ae0", "#6cc3cc", "#e8eaed"])
 LIGHT = ("#ffffff", "#24292f", DARK[2])
 SHOTS = {  # file: (size, theme, keys, options)
-    "overview": ((142, 35), DARK, ("o",), ()),
+    "overview": ((142, 39), DARK, ("o",), ()),
+    "leaving": ((100, 24), DARK, ("o", "o", "a", "y", "w", "Escape", "w"), ()),
     "machines": (WIDE, DARK, (), ("--machines",)),
 }
 PARTS = {  # file: (size, columns, only the lines that matter: keys, first line, number of lines)
-    "permission": (WIDE, 82, ((("a",), 43, 5), (("a", "y"), 39, 9))),
+    "permission": (WIDE, 82, ((("a",), 43, 5), (("o", "o", "a", "y"), 0, 8))),
 }
 DOTS = ((1, 0, 0), (2, 0, 1), (4, 0, 2), (64, 0, 3), (8, 1, 0), (16, 1, 1), (32, 1, 2), (128, 1, 3))
 
