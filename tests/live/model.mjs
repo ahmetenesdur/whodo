@@ -56,6 +56,8 @@ function answer(asked, response, content, slow) {
 
 const use = (name, input) => ({ type: "tool_use", name, input });
 const DONE = [{ type: "text", text: "All done." }];
+/** The same with a question to whoever reads it. */
+const ENDS = [{ type: "text", text: "All done.\n\n**Shall I push it?** A yes is enough." }];
 const said = (asked) => (asked.messages ?? []).filter((m) => m.role === "user").map((m) => JSON.stringify(m));
 
 function claude(asked, response) {
@@ -72,6 +74,8 @@ function claude(asked, response) {
     SUB: [use(tools.includes("Agent") ? "Agent" : "Task", { description: "helper", prompt: "PLEASE RUN", subagent_type: "general-purpose" })],
     ASK: [use("AskUserQuestion", { questions: [{ question: "Which color?", header: "Color", multiSelect: false, options }] })],
     MCP: [use(mcp ?? "none", {})],
+    END: ENDS,
+    WORKER: ENDS,
   }[wants];
   answer(asked, response, content ?? DONE, wants === "SLOW");
 }
@@ -90,6 +94,8 @@ function omp(asked, response) {
     RUN: [use("bash", { i: "Making a file", command: COMMAND })],
     ASK: [use("ask", { i: "Asking", html: `<form><p>Which color?</p>${color}</form>` })],
     CODE: [use("eval", { i: "Running code", language: "js", code: `await tool.bash({ i: "x", command: "${COMMAND}" })` })],
+    END: ENDS,
+    WORKER: ENDS,
   }[wants];
   answer(asked, response, plan ? [plan] : (content ?? DONE), wants === "SLOW");
 }
@@ -109,13 +115,15 @@ function codex(asked, response) {
     return { type: "function_call", id: `fc_${key}`, call_id: `call_${key}`, name, ...(namespace && { namespace }), arguments: JSON.stringify(args) };
   };
   const asks = { cmd: COMMAND, sandbox_permissions: "require_escalated", justification: "make a file" };
+  const words = (text) => ({ type: "message", id: `m_${id}`, role: "assistant", content: [{ type: "output_text", text }] });
   const items = {
     RUN: () => [call("exec_command", asks)],
     TWO: () => [call("exec_command", asks), call("exec_command", { cmd: "sleep 120", yield_time_ms: 100000 })],
     SUB: () => [call("spawn_agent", { task_name: "helper", message: "PLEASE RUN", agent_type: "default" })],
     MCP: () => [call("make_thing", {})],
     ALLOW: () => [call("request_permissions", { reason: "write elsewhere", permissions: { network: { enabled: true } } })],
-  }[wants]?.() ?? [{ type: "message", id: `m_${id}`, role: "assistant", content: [{ type: "output_text", text: "All done." }] }];
+    END: () => [words(ENDS[0].text)],
+  }[wants]?.() ?? [words(DONE[0].text)];
   const usage = { input_tokens: 10, output_tokens: 5, total_tokens: 15, input_tokens_details: { cached_tokens: 0 }, output_tokens_details: { reasoning_tokens: 0 } };
   const done = () =>
     say(response, [

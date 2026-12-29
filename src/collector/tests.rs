@@ -652,6 +652,25 @@ fn a_finished_agent_stays_so_whatever_is_written_afterwards() {
 }
 
 #[test]
+fn a_question_at_the_end_is_for_whoever_reads_the_reply() {
+    let mut home = home(&[task(), said(5, "stop", "Done. Shall I push it?")]);
+    let a = home.agent();
+    assert!(a.alone && a.group == Group::Idle && a.asks == "Shall I push it?" && a.question.is_empty());
+    let log = home.folder.write("log.jsonl", &[task(), said(5, "stop", "Done. Which one?")]);
+    let meta =
+        json!({"lastStatus": "idle", "requiresAttention": true, "attentionReason": "finished", "persistence": {"nativeHandle": log}});
+    home.facts().procs.clear();
+    home.paseo("one", "omp", meta.clone());
+    home.paseo("two", "omp", meta);
+    if let Some(Ok(rows)) = &mut home.facts().listing {
+        rows[1]["labels"] = json!({"paseo.parent-agent-id": "one"}); // that one reads it
+    }
+    let mut found: Vec<_> = home.look().agents.into_iter().map(|a| (a.id, a.asks)).collect();
+    found.sort();
+    assert_eq!(found, [("one".to_owned(), "Which one?".to_owned()), ("two".to_owned(), String::new())]);
+}
+
+#[test]
 fn the_latest_codex_limits_count() {
     let limits = |ago: i64, used: i64, resets: f64| {
         json!({"timestamp": at(ago), "type": "event_msg", "payload": {"type": "token_count",

@@ -1,7 +1,8 @@
-//! The top of the screen: the computer, or one line for each, and the subscriptions.
+//! The top of the screen: the windows of the agents, and beside them the computers and the subscriptions.
 
+use super::street::{self, About};
 use super::{EVERY, Group, Hit, Key, PHONE, Screen, TALL};
-use crate::canvas::{Canvas, Color, Parts, Style, alarm, bar, bold, curve, heading, part, trail, wide};
+use crate::canvas::{Canvas, Color, Part, Parts, Style, alarm, bold, curve, heading, part, trail, wide};
 use crate::lang::{lasted, money, percent, span, tx};
 use crate::limits::together;
 use crate::model::{MachineLook, Off, Provider, Snapshot, Trouble, View, sum};
@@ -30,105 +31,141 @@ fn today(s: &Snapshot, counting: &str) -> String {
     }
 }
 
+/// Where the windows of the agents are in a window of `h` lines, and the computer beside them: (their first line, how many
+/// they have). A very low one has none for them.
+fn lines_for(h: i32) -> (i32, i32) {
+    match h {
+        TALL.. => (2, street::TALLEST),
+        28.. => (2, street::LOW),
+        14.. => (1, street::LOW),
+        _ => (1, 0),
+    }
+}
+
 impl Screen {
-    /// Draw the top of the screen; returns the line after it.
-    pub(super) fn header(&mut self, c: &mut Canvas, view: &View, w: i32, tall: bool) -> i32 {
-        let s = &view.now;
-        let (stale, closed) = (self.stale(), self.error == Some(Trouble::Closed));
-        let machines = !view.machines.is_empty();
-        // The agents are still listed, but nobody knows how they are now.
-        let broken = format!("! {}", tx("Paseo is not responding"));
-        let old = s.off == Off::Broken;
-        c.put_bold(0, 2, tx("MY AGENTS"), Color::Head);
-        if stale && closed {
-            c.put_right(0, w - 2, &tf!("Paseo is not running. Data from %s", &s.time), Color::Wait);
-        } else if stale {
-            // Without an answer of Paseo itself: whodo was asleep, or something else takes its time.
-            let paseo = self.error.is_some();
-            let text =
-                if paseo { tf!("! Paseo is not responding. Data from %s", &s.time) } else { tf!("! No response. Data: %s", &s.time) };
-            c.put_right(0, w - 2, &text, Color::Bad);
-        } else {
-            let (text, color) = if old { (broken.as_str(), Color::Bad) } else { (s.time.as_str(), Color::Dim) };
-            c.put_right(0, w - 2, text, color);
-            self.counts(c, view, w - wide(text));
+    /// Draw the top of the screen: the windows of the agents, beside them the computers and the subscriptions. `list`: how
+    /// wide the list is, if something stands beside it. Returns the line after it.
+    pub(super) fn header(&mut self, c: &mut Canvas, view: &View, w: i32, list: Option<i32>) -> i32 {
+        self.first_line(c, view, w);
+        let (y, high) = lines_for(c.grid.h);
+        if high == 0 {
+            return self.strip(c, view, w);
         }
-        let low = c.grid.h < TALL;
-        if machines {
-            return if low { self.machine_strip(c, view, w) } else { self.machine_lines(c, view, w) };
-        }
-        if low {
-            let parts = figures(s, 2, w);
-            c.parts(1, &parts);
-            self.limits_strip(c, view, 1, parts.last().map_or(2, |last| last.x + wide(&last.text) + 3), w);
-            2
-        } else if tall {
-            tall_header(c, s, w)
-        } else {
-            low_header(c, s, w)
-        }
-    }
-
-    /// The computers in one line: how busy each is, those with a problem first.
-    fn machine_strip(&mut self, c: &mut Canvas, view: &View, w: i32) -> i32 {
-        let ill = |m: &MachineLook| {
-            !m.problem.is_empty() && m.problem != tx("connecting…") || m.look.as_ref().is_some_and(|s| s.off == Off::Broken)
+        let several = !view.machines.is_empty();
+        let x = match list {
+            Some(list) => list + 3, // in line with what stands below
+            None if w >= 112 => w - w * 9 / 20,
+            None => w - if several { 32 } else { 26 },
         };
-        let mut machines: Vec<_> = view.machines.iter().collect();
-        machines.sort_by_key(|m| !ill(m));
-        let (mut x, y) = (2, 1);
-        for (i, m) in machines.iter().enumerate() {
-            let (sign, value, color) = match &m.look {
-                _ if ill(m) => ("! ", tx("problem").to_owned(), Color::Wait), // the overview says which
-                Some(s) => ("", percent(s.cpu), busy(s.cpu).1),
-                None => ("", "…".into(), Color::Dim),
+        let below = self.street(c, Some(view), y, x - 2, high);
+        self.computers(c, view, y, x, w - 2, high).max(below)
+    }
+
+    /// The windows before anybody looked; returns the line after them.
+    pub(super) fn no_street(&mut self, c: &mut Canvas) -> i32 {
+        let (y, high) = lines_for(c.grid.h);
+        if high == 0 { y } else { self.street(c, None, y, c.grid.w, high) }
+    }
+
+    /// Who needs the user, and how many do what.
+    fn first_line(&self, c: &mut Canvas, view: &View, w: i32) {
+        let s = &view.now;
+        if self.stale() {
+            // The agents are still listed, but nobody knows how they are now.
+            let (text, color) = match self.error {
+                Some(Trouble::Closed) => (tf!("Paseo is not running. Data from %s", &s.time), Color::Wait),
+                Some(_) => (tf!("! Paseo is not responding. Data from %s", &s.time), Color::Bad),
+                None => (tf!("! No response. Data: %s", &s.time), Color::Bad), // whodo was asleep, or something else takes its time
             };
-            // Room for this one and, unless it is the last, for the number of those left out.
-            let rest = tf!("+%d", machines.len() - i);
-            let more = if i + 1 < machines.len() { 3 + wide(&rest) } else { 0 };
-            let name = shorten(&m.name, (w - 4 - wide(sign) - wide(&value) - more).clamp(3, 16) as usize);
-            let width = wide(sign) + wide(&name) + 1 + wide(&value);
-            if x + width + more > w - 1 && x > 2 {
-                c.put(y, x, &rest, if ill(m) { Color::Wait } else { Color::Dim });
-                return y + 1;
-            }
-            c.put_bold(y, x, sign, color);
-            c.put(y, x + wide(sign), &name, Color::Plain);
-            c.put_bold(y, x + wide(sign) + wide(&name) + 1, &value, color);
-            x += width + 3;
+            return c.put_bold(0, 2, &text, color);
         }
-        self.limits_strip(c, view, y, x, w);
-        y + 1
+        let says = self.verdict(view, (w / 2 - 4).min(72));
+        c.put_bold(0, 2, &says.text, says.color);
+        let broken = format!("! {}", tx("Paseo is not responding"));
+        let (text, color) = if s.off == Off::Broken { (broken.as_str(), Color::Bad) } else { (s.time.as_str(), Color::Dim) };
+        c.put_right(0, w - 2, text, color);
+        self.counts(c, view, says.about, 5 + wide(&says.text), w - 6 - wide(text));
     }
 
-    /// The subscriptions behind the figures of a low window, as far as there is room.
-    fn limits_strip(&mut self, c: &mut Canvas, view: &View, y: i32, mut x: i32, w: i32) {
-        for p in &view.now.limits {
-            let parts = shares(p, x, 1);
-            let end = parts.last().map_or(0, |last| last.x + wide(&last.text));
-            if parts.len() > 1 && end < w - 1 {
-                c.parts(y, &parts);
-                self.zones.push((y, x, end, Hit::Key(Key::Char('o'))));
-                x = end + 3;
+    /// All about the computers in one line; returns the one after it.
+    fn strip(&mut self, c: &mut Canvas, view: &View, w: i32) -> i32 {
+        let pieces = if view.machines.is_empty() { figures(&view.now) } else { machines(view, 16) };
+        let limits = limits(view, 1);
+        let mut lines = fit(pieces, 2, w - 1, 1);
+        let line = lines.pop().unwrap_or_default();
+        let mut x = line.last().map_or(2, |last| last.x + wide(&last.text) + 3);
+        c.parts(1, &line);
+        for piece in limits {
+            let width = width_of(&piece);
+            if x + width < w - 1 {
+                c.parts(1, &moved(piece, x));
+                self.zones.push((1, x, x + width, Hit::Key(Key::Char('o'))));
+                x += width + 3;
             }
         }
+        2
     }
 
-    /// How many agents are in which state, as far as there is room.
-    fn counts(&self, c: &mut Canvas, view: &View, w: i32) {
+    /// The computers and the subscriptions in columns x to `end` and `high` lines from y, or more if they need them and there
+    /// is room; returns the line after them.
+    fn computers(&mut self, c: &mut Canvas, view: &View, mut y: i32, x: i32, end: i32, high: i32) -> i32 {
+        let (s, room, tall) = (&view.now, end - x, high == street::TALLEST);
+        let mut left = if tall { (c.grid.h / 4).max(high) } else { high };
+        let sum = (!view.machines.is_empty()).then(|| figures(s).swap_remove(2)); // what all of them cost today
+        let all = flow(sum.into_iter().chain(limits(view, 1)).collect(), x, end, 3);
+        let mut lines: Vec<Parts>;
+        if !view.machines.is_empty() {
+            lines = if tall { machine_lines(view, x, end, left) } else { fit(machines(view, 14), x, end, left) };
+        } else if tall && room >= 46 {
+            load(c, s, y, x, end);
+            (y, left) = (y + 4, left - 4);
+            lines = flow(figures(s).split_off(1).into_iter().chain([disk(s)]).collect(), x, end, 3);
+        } else if tall {
+            // One below the other, in columns.
+            lines = facts(s).into_iter().map(|(label, value, color)| vec![part(x, label, Color::Dim), bold(x + 8, value, color)]).collect();
+        } else if room >= 80 {
+            load(c, s, y, x, end - 28);
+            lines = flow(figures(s).split_off(1), end - 25, end, 3);
+            return self.with_limits(c, lines, flow(limits(view, 1), end - 25, end, 3), y, left);
+        } else {
+            lines = flow(figures(s), x, end, 2);
+            // How much room the disk has matters least.
+            let more = flow(figures(s).into_iter().chain([disk(s)]).collect(), x, end, 2);
+            if more.len() == lines.len() {
+                lines = more;
+            }
+        }
+        self.with_limits(c, lines, all, y, left)
+    }
+
+    /// Draw these lines from y, `most` at most, and return the line after them. A tap on a limit opens the overview.
+    fn with_limits(&mut self, c: &mut Canvas, lines: Vec<Parts>, limits: Vec<Parts>, y: i32, most: i32) -> i32 {
+        let count = lines.len();
+        let mut at = y;
+        for (i, line) in lines.iter().chain(&limits).take(most.max(0) as usize).enumerate() {
+            c.parts(at, line);
+            if let (true, Some(first), Some(last)) = (i >= count, line.first(), line.last()) {
+                self.zones.push((at, first.x, last.x + wide(&last.text), Hit::Key(Key::Char('o'))));
+            }
+            at += 1;
+        }
+        at
+    }
+
+    /// How many agents are in which state, as far as there is room between two columns; what is said already is left out.
+    fn counts(&self, c: &mut Canvas, view: &View, said: About, mut x: i32, end: i32) {
         let agents = &view.now.agents;
         let count = |group| agents.iter().filter(|a| a.group == group).count();
-        let needs = count(Group::Needs);
-        let (mut x, end) = (5 + wide(tx("MY AGENTS")), w - 4);
-        let stuck = Self::stuck(view).len();
+        let (needs, maybe, stuck) = (count(Group::Needs), agents.iter().filter(|a| self.maybe(a)).count(), Self::stuck(view).len());
         for (n, text, color) in [
-            (needs, if needs == 1 { tf!("%d needs you", needs) } else { tf!("%d need you", needs) }, Color::Bad),
+            // What those on a lost machine needed is said here alone.
             (
-                agents.iter().filter(|a| Self::may_need(a)).count(),
-                tf!("%d may need you", agents.iter().filter(|a| Self::may_need(a)).count()),
-                Color::Wait,
+                if said == About::Needs { 0 } else { needs },
+                if needs == 1 { tf!("%d needs you", needs) } else { tf!("%d need you", needs) },
+                Color::Bad,
             ),
-            (stuck, tf!("%d may be stuck", stuck), Color::Wait),
+            (if said == About::Maybe { 0 } else { maybe }, tf!("%d may need you", maybe), Color::Wait),
+            (if said == About::Stuck && stuck == 1 { 0 } else { stuck }, tf!("%d may be stuck", stuck), Color::Wait),
             (count(Group::Working), tf!("%d working", count(Group::Working)), Color::Ok),
             (count(Group::Waiting), tf!("%d waiting", count(Group::Waiting)), Color::Plain),
             (count(Group::Idle), tf!("%d idle", count(Group::Idle)), Color::Dim),
@@ -147,172 +184,191 @@ impl Screen {
             c.put_right(0, end, tx("notifications on"), Color::Dim);
         }
     }
-
-    /// One line per machine; returns the line after them.
-    fn machine_lines(&self, c: &mut Canvas, view: &View, w: i32) -> i32 {
-        let room = (c.grid.h / 4).max(2) as usize;
-        let silent = |m: &MachineLook| m.look.as_ref().is_some_and(|s| s.off == Off::Broken);
-        let ill = |m: &MachineLook| !m.problem.is_empty() || silent(m);
-        let mut machines: Vec<_> = view.machines.iter().collect();
-        let mut hidden = 0; // of those with a problem
-        if machines.len() > room {
-            machines.sort_by_key(|m| !ill(m)); // those with a problem first
-            hidden = machines.split_off(room - 1).into_iter().filter(|m| ill(m)).count();
-        }
-        let name_w = machines.iter().map(|m| wide(&m.name)).max().unwrap_or(0).min(20);
-        let mut y = 2;
-        for m in &machines {
-            c.put_bold(y, 2, &shorten(&m.name, name_w as usize), Color::Plain);
-            let mut x = 4 + name_w;
-            match &m.look {
-                _ if !m.problem.is_empty() => {
-                    c.put(y, x, &m.problem, if m.problem == tx("connecting…") { Color::Dim } else { Color::Wait });
-                }
-                Some(_) if silent(m) => {
-                    c.put(y, x, tx("Paseo is not responding"), Color::Wait);
-                }
-                Some(s) => {
-                    let (word, color) = busy(s.cpu);
-                    c.put(y, x, tx("CPU"), Color::Dim);
-                    x += wide(tx("CPU")) + 5;
-                    c.put_right_bold(y, x, &percent(s.cpu), color);
-                    c.put(y, x + 1, word, color);
-                    x += 13;
-                    if w >= 112 {
-                        c.put(y, x, &trail(&s.history, 100.0), color);
-                        x += 13;
-                    }
-                    let used = s.mem_free.map(|free| 100 - free);
-                    for (label, value, width, color) in [
-                        (
-                            tx("Memory"),
-                            used.map_or("?".into(), |used| tf!("%d%% used", used)),
-                            20,
-                            used.map_or(Color::Plain, |used| memory_color(used, Color::Plain)),
-                        ),
-                        (tx("Today "), today(s, tx("counting")), 18, Color::Plain),
-                        ("Disk", tf!("%.0f GB free", s.disk_free), 19, Color::Plain),
-                    ] {
-                        if x + width <= w - 2 {
-                            c.put(y, x, label, Color::Dim);
-                            c.put_right_bold(y, x + width, &value, color);
-                        }
-                        x += width + 3;
-                    }
-                }
-                None => {}
-            }
-            y += 1;
-        }
-        if machines.len() < view.machines.len() {
-            let rest = view.machines.len() - machines.len();
-            if hidden > 0 {
-                c.put(y, 2, &tf!("not shown: %d, problems: %d", rest, hidden), Color::Wait);
-            } else {
-                c.put(y, 2, &tf!("machines not shown: %d", rest), Color::Dim);
-            }
-            y += 1;
-        }
-        y
-    }
-
-    /// How much of the subscriptions is used, on line y if there are any; returns the line after it.
-    pub(super) fn limits_line(&mut self, c: &mut Canvas, view: &View, mut y: i32, w: i32, x: i32) -> i32 {
-        if view.now.limits.is_empty() || c.grid.h < TALL {
-            return y; // a low window is for the agents
-        }
-        c.put(y, 2, tx("Limits"), Color::Dim);
-        let start = x.max(4 + wide(tx("Limits")));
-        let open = |y| (y, 0, w, Hit::Key(Key::Char('o')));
-        let mut x = start;
-        for p in &view.now.limits {
-            let width = shares(p, 0, 2).last().map_or(0, |last| last.x + wide(&last.text));
-            if width <= wide(&p.name) {
-                continue;
-            }
-            if x > start && x + width > w - 1 {
-                self.zones.push(open(y));
-                (y, x) = (y + 1, start);
-            }
-            let mut parts = shares(p, x, 2);
-            parts[0].color = Color::Plain;
-            c.parts(y, &parts);
-            x += width + 5;
-        }
-        c.put(y, x - 2, tx("used"), Color::Dim);
-        self.zones.push(open(y));
-        y + 1
-    }
 }
 
-fn tall_header(c: &mut Canvas, s: &Snapshot, w: i32) -> i32 {
+/// How busy the computer is now, and how it was lately, three lines high.
+fn load(c: &mut Canvas, s: &Snapshot, y: i32, x: i32, end: i32) {
     let (word, color) = busy(s.cpu);
     let number = percent(s.cpu);
-    c.put(2, 2, tx("CPU"), Color::Dim);
-    c.put_bold(2, 11, &number, color);
-    c.put(2, 12 + wide(&number), word, color);
-    c.put(3, 11, &agents_share(s), Color::Dim);
-    let width = (w - 58).min(120);
-    for (i, parts) in curve(&s.history, 100.0, w - 30 - width, width as usize, 3, color).iter().enumerate() {
-        c.parts(2 + i as i32, parts);
+    c.put(y, x, tx("CPU"), Color::Dim);
+    let at = x + wide(tx("CPU")) + 2;
+    c.put_bold(y, at, &number, color);
+    c.put(y, at + 1 + wide(&number), word, color);
+    c.put(y + 1, at, &agents_share(s), Color::Dim);
+    let from = at + 15;
+    let width = (end - from).clamp(1, 120);
+    for (i, parts) in curve(&s.history, 100.0, from, width as usize, 3, color).iter().enumerate() {
+        c.parts(y + i as i32, parts);
     }
     let seconds = s.history.len().min(2 * width as usize) as f64 * EVERY;
-    c.put(4, 11, &tf!("last %s", lasted(seconds as i64)), Color::Dim);
+    c.put(y + 2, at, &tf!("last %s", lasted(seconds as i64)), Color::Dim);
+}
+
+/// What is to know about a computer: (label, value, its color).
+fn facts(s: &Snapshot) -> [(&'static str, String, Color); 4] {
     let used = s.mem_free.map(|free| 100 - free);
-    for (i, (label, value, color)) in [
+    [
+        (tx("CPU"), format!("{} {}", percent(s.cpu), busy(s.cpu).0), busy(s.cpu).1),
         (
             tx("Memory"),
             used.map_or("?".into(), |used| tf!("%d%% used", used)),
             used.map_or(Color::Plain, |used| memory_color(used, Color::Plain)),
         ),
-        (tx("Today "), today(s, tx("counting")), Color::Plain),
+        (tx("Today ").trim(), today(s, tx("counting")), Color::Plain),
         ("Disk", tf!("%.0f GB free", s.disk_free), Color::Plain),
     ]
-    .into_iter()
-    .enumerate()
-    {
-        c.put(2 + i as i32, w - 26, label, Color::Dim);
-        c.put_right_bold(2 + i as i32, w - 2, &value, color);
-    }
-    5
 }
 
-fn low_header(c: &mut Canvas, s: &Snapshot, w: i32) -> i32 {
-    let gauges = w >= 104;
-    let (word, color) = busy(s.cpu);
-    let mut x = 2;
-    c.put(2, x, tx("CPU"), Color::Dim);
-    x += wide(tx("CPU")) + 1;
-    if gauges {
-        c.parts(2, &bar(x, s.cpu, color));
-        x += 11;
+/// A label and its value.
+fn piece(label: &str, value: String, color: Color) -> Parts {
+    vec![part(0, label, Color::Dim), bold(wide(label) + 1, value, color)]
+}
+
+/// The state of a computer in few words.
+fn figures(s: &Snapshot) -> Vec<Parts> {
+    let used = s.mem_free.map(|free| 100 - free);
+    vec![
+        piece(tx("CPU"), percent(s.cpu), busy(s.cpu).1),
+        piece(
+            tx("Memory"),
+            used.map_or("?".into(), |used| percent(used as f64)),
+            used.map_or(Color::Plain, |used| memory_color(used, Color::Plain)),
+        ),
+        piece(tx("Today ").trim(), today(s, "…"), Color::Plain),
+    ]
+}
+
+fn disk(s: &Snapshot) -> Parts {
+    piece("Disk", tf!("%.0f GB free", s.disk_free), Color::Plain)
+}
+
+/// The same in one line from column x, as much as fits in a window of `w` columns.
+pub(super) fn figures_line(s: &Snapshot, x: i32, w: i32) -> Parts {
+    flow(figures(s), x, w - 1, 2).into_iter().next().unwrap_or_default()
+}
+
+/// Whether something is wrong with a machine.
+fn ill(m: &MachineLook) -> bool {
+    !m.problem.is_empty() && m.problem != tx("connecting…") || m.look.as_ref().is_some_and(|s| s.off == Off::Broken)
+}
+
+/// How busy each machine is, those with a problem first. `room`: how wide a name may be.
+fn machines(view: &View, room: usize) -> Vec<Parts> {
+    let mut machines: Vec<_> = view.machines.iter().collect();
+    machines.sort_by_key(|m| !ill(m));
+    let look = |m: &&MachineLook| {
+        let (value, color) = match &m.look {
+            _ if ill(m) => (tx("problem").to_owned(), Color::Wait), // the overview says which
+            Some(s) => (percent(s.cpu), busy(s.cpu).1),
+            None => ("…".into(), Color::Dim),
+        };
+        let name = shorten(&m.name, room);
+        let sign = if ill(m) { vec![bold(0, "!", color)] } else { vec![] };
+        let at = if ill(m) { 2 } else { 0 };
+        sign.into_iter().chain([part(at, name.as_ref(), Color::Plain), bold(at + wide(&name) + 1, value, color)]).collect()
+    };
+    machines.iter().map(look).collect()
+}
+
+/// One line for each machine, `most` at most, in columns x to `end`.
+fn machine_lines(view: &View, x: i32, end: i32, most: i32) -> Vec<Parts> {
+    let silent = |m: &MachineLook| m.look.as_ref().is_some_and(|s| s.off == Off::Broken);
+    let sick = |m: &MachineLook| !m.problem.is_empty() || silent(m);
+    let mut machines: Vec<_> = view.machines.iter().collect();
+    let mut hidden = vec![];
+    if machines.len() as i32 > most {
+        machines.sort_by_key(|m| !sick(m)); // those with a problem first
+        hidden = machines.split_off((most - 1).max(0) as usize);
     }
-    let now = tf!("%.0f%% %s", s.cpu, word);
-    c.put_bold(2, x, &now, color);
-    let share = agents_share(s);
-    c.put(2, x + wide(&now) + 2, &share, Color::Dim);
-    x += wide(&now) + wide(&share) + 5;
-    if let Some(free) = s.mem_free {
-        let used = 100 - free;
-        let color = memory_color(used, Color::Ok);
-        c.put(2, x, tx("Memory"), Color::Dim);
-        x += wide(tx("Memory")) + 1;
-        if gauges {
-            c.parts(2, &bar(x, used as f64, color));
-            x += 11;
+    let name_w = machines.iter().map(|m| wide(&m.name)).max().unwrap_or(0).min(14);
+    let line = |m: &&MachineLook| {
+        let mut parts = vec![bold(x, shorten(&m.name, name_w as usize), Color::Plain)];
+        let at = x + name_w + 2;
+        let room = (end - at).max(1) as usize;
+        match &m.look {
+            _ if !m.problem.is_empty() => {
+                parts.push(part(at, clip(&m.problem, room), if m.problem == tx("connecting…") { Color::Dim } else { Color::Wait }));
+            }
+            Some(_) if silent(m) => parts.push(part(at, clip(tx("Paseo is not responding"), room), Color::Wait)),
+            Some(s) => {
+                let (word, color) = busy(s.cpu);
+                let number = percent(s.cpu);
+                parts.push(bold(at + 4 - wide(&number), number, color));
+                let used = s.mem_free.map(|free| 100 - free);
+                let memory = used.map_or("?".into(), |used| percent(used as f64));
+                let mut at = at + 5;
+                for (piece, width) in [
+                    (vec![part(0, word, color)], 9),
+                    (vec![part(0, trail(&s.history, 100.0), color)], 10),
+                    (
+                        piece(tx("Memory"), memory, used.map_or(Color::Plain, |used| memory_color(used, Color::Plain))),
+                        wide(tx("Memory")) + 5,
+                    ),
+                    (piece(tx("Today ").trim(), today(s, "…"), Color::Plain), wide(tx("Today ")) + 7),
+                ] {
+                    if at + width > end {
+                        break;
+                    }
+                    parts.extend(moved(piece, at));
+                    at += width + 2;
+                }
+            }
+            None => {}
         }
-        let text = tf!("%d%% used", used);
-        c.put_bold(2, x, &text, color);
-        x += wide(&text) + 3;
+        parts
+    };
+    let mut lines: Vec<Parts> = machines.iter().map(line).collect();
+    if !hidden.is_empty() {
+        lines.push(match hidden.iter().filter(|m| sick(m)).count() {
+            0 => vec![part(x, tf!("machines not shown: %d", hidden.len()), Color::Dim)],
+            problems => vec![part(x, tf!("not shown: %d, problems: %d", hidden.len(), problems), Color::Wait)],
+        });
     }
-    for (label, value) in [(tx("Today "), today(s, tx("counting"))), ("Disk ", tf!("%.0f GB free", s.disk_free))] {
-        if x + wide(label) + wide(&value) <= w - 2 {
-            c.put(2, x, label, Color::Dim);
-            c.put_bold(2, x + wide(label), &value, Color::Plain);
-            x += wide(label) + wide(&value) + 3;
+    lines
+}
+
+/// How much of each subscription is used.
+fn limits(view: &View, gap: i32) -> Vec<Parts> {
+    view.now.limits.iter().map(|p| shares(p, 0, gap)).filter(|parts| parts.len() > 1).collect()
+}
+
+fn width_of(piece: &Parts) -> i32 {
+    piece.last().map_or(0, |last| last.x + wide(&last.text))
+}
+
+fn moved(piece: Parts, x: i32) -> Parts {
+    piece.into_iter().map(|p| Part { x: p.x + x, ..p }).collect()
+}
+
+/// Pieces side by side in columns x to `end`, and on the next line where one has no room.
+fn flow(pieces: Vec<Parts>, x: i32, end: i32, gap: i32) -> Vec<Parts> {
+    let (mut lines, mut at): (Vec<Parts>, i32) = (vec![], x);
+    for piece in pieces {
+        let width = width_of(&piece);
+        if lines.is_empty() || at + width > end {
+            lines.push(vec![]);
+            at = x;
         }
+        if let Some(line) = lines.last_mut() {
+            line.extend(moved(piece, at));
+        }
+        at += width + gap;
     }
-    3
+    lines
+}
+
+/// The same in `most` lines at most; the last word is then how many are left out.
+fn fit(mut pieces: Vec<Parts>, x: i32, end: i32, most: i32) -> Vec<Parts> {
+    let all = pieces.len();
+    loop {
+        let left = all - pieces.len();
+        let more = (left > 0).then(|| vec![part(0, tf!("+%d", left), Color::Dim)]);
+        let lines = flow(pieces.iter().cloned().chain(more).collect(), x, end, 3);
+        if lines.len() as i32 <= most || pieces.len() <= 1 {
+            return lines;
+        }
+        pieces.pop();
+    }
 }
 
 fn agents_share(s: &Snapshot) -> String {
@@ -329,29 +385,6 @@ fn shares(p: &Provider, x: i32, gap: i32) -> Parts {
         parts.push(bold(at, number.as_str(), alarm(t.used, 70.0, 90.0, Color::Plain)));
         parts.push(part(at + wide(&number), window.as_str(), Color::Dim));
         at += wide(&number) + wide(&window) + gap;
-    }
-    parts
-}
-
-/// The state of one computer from column x, in as many words as fit.
-pub(super) fn figures(s: &Snapshot, mut x: i32, w: i32) -> Parts {
-    let used = s.mem_free.map(|free| 100 - free);
-    let mut parts = vec![];
-    for (label, value, color) in [
-        (tx("CPU"), percent(s.cpu), busy(s.cpu).1),
-        (
-            tx("Memory"),
-            used.map_or("?".into(), |used| percent(used as f64)),
-            used.map_or(Color::Plain, |used| memory_color(used, Color::Plain)),
-        ),
-        (tx("Today "), today(s, ""), Color::Plain),
-    ] {
-        let label = label.trim();
-        if x + wide(label) + 1 + wide(&value) > w - 1 {
-            break;
-        }
-        parts.extend([part(x, label, Color::Dim), bold(x + wide(label) + 1, value.as_str(), color)]);
-        x += wide(label) + wide(&value) + 3;
     }
     parts
 }

@@ -316,3 +316,53 @@ fn a_call_that_was_never_answered_ends_with_the_next_turn() {
     log.push(claude("user", 5, json!("Go on"), json!({}))); // the computer was off in between
     assert!(read(Kind::Claude, &log).running.is_empty());
 }
+
+#[test]
+fn the_question_that_a_reply_ends_with() {
+    let far = format!("Shall I push it? {}", "And so on. ".repeat(30));
+    for (reply, question) in [
+        ("It is done.\n\nShall I push it?", "Shall I push it?"),
+        ("Two steps are left. **Shall I begin?** Say yes and I will.", "Shall I begin?"),
+        ("- Keep the name?\n- Which license, MIT or Apache 2.0? I prefer MIT.", "Which license, MIT or Apache 2.0?"),
+        ("Should I also\nupdate the `docs`?", "Should I also update the docs?"),
+        ("Shall I push it?\n```\ngit push\n```", "Shall I push it?"),
+        ("Bitti. Göndereyim mi?! 🚀", "Göndereyim mi?"),
+        ("完成了。要我继续吗？可以的话请告诉我。", "要我继续吗？"),
+        // Nobody is asked.
+        ("It is done.", ""),
+        ("## What changed?\nOnly the footer.", ""),
+        ("**Why?** The cache was cold.", ""),
+        ("They wrote “is it ready?” and left.", ""),
+        ("```\ngrep 'colou?r' # why?\n```", ""),
+        ("| Ready? | yes |", ""),
+        ("> Can you fix it?\n\nI sent them that.", ""),
+        ("See https://example.com/?a=1 for more.", ""),
+        (far.as_str(), ""),
+    ] {
+        assert_eq!(session::last_question(reply), question, "{reply}");
+    }
+}
+
+#[test]
+fn a_question_stands_until_somebody_answers() {
+    let (asks, text) = ("Shall I push it?", json!([{"type": "text", "text": "Done. Shall I push it?"}]));
+    let answered = |kind, records: Vec<Value>, answer: Value| {
+        let mut records = records;
+        assert_eq!(read(kind, &records).asks, asks, "{kind:?}");
+        records.push(answer);
+        assert_eq!(read(kind, &records).asks, "", "{kind:?}");
+    };
+    let user = message("user", 2, json!({"content": [{"type": "text", "text": "Yes"}]}));
+    answered(Kind::Omp, vec![task(), said(5, "stop", "Done. Shall I push it?")], user);
+    let turn = |stop: &str| claude("assistant", 5, text.clone(), json!({"stop_reason": stop}));
+    answered(
+        Kind::Claude,
+        vec![claude("user", 9, json!("Fix it"), json!({})), turn("end_turn")],
+        claude("user", 2, json!("Yes"), json!({})),
+    );
+    let over = |message: &str| codex("event_msg", 5, json!({"type": "task_complete", "last_agent_message": message}));
+    answered(Kind::Codex, vec![over("Done. Shall I push it?")], codex("event_msg", 2, json!({"type": "task_started"})));
+    // In the middle of its work it goes on by itself.
+    assert_eq!(read(Kind::Omp, &[task(), said(5, "toolUse", "Is it the cache?")]).asks, "");
+    assert_eq!(read(Kind::Claude, &[turn("tool_use")]).asks, "");
+}

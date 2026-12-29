@@ -52,6 +52,8 @@ pub struct Session {
     pub asked: String,
     /// The agent's latest words.
     pub note: String,
+    /// The question that its last reply ended with, until somebody writes to it.
+    pub asks: String,
     pub title: String,
     pub cwd: String,
     /// Codex: another session started this one, and which.
@@ -154,6 +156,7 @@ impl Session {
     pub(super) fn turn(&mut self, over: bool) {
         self.turn_over = over;
         self.ended = self.when.clone().filter(|_| over);
+        self.asks.clear();
     }
 
     /// The user wrote this.
@@ -212,12 +215,73 @@ pub(super) fn keep(to: &mut String, text: impl Into<String>) {
 
 /// The last text of a message's content, on one line.
 pub(super) fn words_of(content: &Value) -> String {
+    said_in(content).map(|(_, words)| words).unwrap_or_default()
+}
+
+/// The same as it was written, and on one line.
+fn said_in(content: &Value) -> Option<(&str, String)> {
     match content {
-        Value::String(text) => plain(text),
+        Value::String(text) => Some((text, plain(text))),
         content => {
-            list(content).filter(|c| c["type"] == "text").map(|c| plain(str_of(c, "text"))).rfind(|t| !t.is_empty()).unwrap_or_default()
+            let texts = list(content).filter(|c| c["type"] == "text").map(|c| str_of(c, "text"));
+            texts.map(|text| (text, plain(text))).rfind(|(_, words)| !words.is_empty())
         }
     }
+}
+
+/// The question that the text of a message ends with.
+pub(super) fn asked_in(content: &Value) -> String {
+    said_in(content).map(|(text, _)| last_question(text)).unwrap_or_default()
+}
+
+/// The question that a reply ends with, or nothing. It stands in the last lines, and the agent asks it itself: what it
+/// quotes, a heading, a table and code ask nobody, nor does one word that it goes on to answer, as in `Why? Because …`.
+pub(super) fn last_question(reply: &str) -> String {
+    const LAST: usize = 280; // characters
+    static ITEM: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:[-*+•]|\d+[.)])\s+").unwrap());
+    static SENTENCE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?:[^\d\s][.!…]|[?。！？؟])["”»’)*_]*(?:\s+|$)|[。！？]"#).unwrap());
+    // Paragraphs and items, each on one line.
+    let mut blocks: Vec<String> = vec![];
+    let (mut code, mut goes_on) = (false, false);
+    for line in reply.lines().map(str::trim) {
+        let fence = line.starts_with("```") || line.starts_with("~~~");
+        code ^= fence;
+        let heading = line.starts_with('#') && line.trim_start_matches('#').starts_with(' ');
+        if fence || code || heading || line.is_empty() || line.starts_with(['|', '>']) {
+            goes_on = false;
+            continue;
+        }
+        let item = ITEM.find(line).map_or(0, |mark| mark.end());
+        match blocks.last_mut().filter(|_| goes_on && item == 0) {
+            Some(block) => *block = format!("{block} {line}"),
+            None => blocks.push(line[item..].into()),
+        }
+        goes_on = true;
+    }
+    let mut left = LAST;
+    for block in blocks.iter().rev() {
+        let from = block.char_indices().rev().nth(left - 1).map_or(0, |(i, _)| i);
+        for (at, sign) in block.rmatch_indices(['?', '？', '؟']).take_while(|(at, _)| *at >= from) {
+            let (end, spaced) = (at + sign.len(), sign != "？");
+            let rest = block[end..].trim_start_matches(['*', '_', ')', '?', '!']);
+            if rest.starts_with(['"', '”', '“', '»', '\'', '’', '」', '』'])
+                || spaced && !rest.is_empty() && !rest.starts_with(char::is_whitespace)
+            {
+                continue;
+            }
+            let begin = SENTENCE.find_iter(&block[..at]).last().map_or(0, |before| before.end());
+            let question = &block[begin..end];
+            if spaced && !rest.trim().is_empty() && question.split_whitespace().nth(1).is_none() {
+                continue;
+            }
+            return plain(question);
+        }
+        left = left.saturating_sub(block.chars().count() + 1);
+        if left == 0 {
+            break;
+        }
+    }
+    String::new()
 }
 
 /// Without what only the agent should read, like `<paseo-message …/>`, and the marks of Markdown.

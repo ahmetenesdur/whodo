@@ -194,6 +194,8 @@ struct Row {
     thinking: Option<String>,
     /// Its project in Paseo's words.
     label: String,
+    /// Another agent started it, and that one reads its replies.
+    worker: bool,
     alone: Option<Alone>,
 }
 
@@ -490,6 +492,7 @@ impl Collector {
                 provider: text("provider"),
                 thinking: Some(text("thinking")).filter(|t| !t.is_empty()),
                 label: json::text(&a["labels"]["project"]),
+                worker: is_some(&a["labels"]["paseo.parent-agent-id"]),
                 alone: None,
             }
         };
@@ -641,6 +644,7 @@ impl Collector {
             provider: s.model.clone(),
             thinking: Some(s.thinking.clone()).filter(|t| !t.is_empty()),
             label: String::new(),
+            worker: alone.child,
             alone: Some(alone),
         }
     }
@@ -1362,6 +1366,8 @@ impl Collector {
         // A question ("OMP ask", "AskUserQuestion") wants more than yes or no.
         asks.retain(|ask| !ask.id.is_empty() && !is_question(&ask.tool));
         let of = |field: fn(&Session) -> &String| s.map(|s| discreet(field(s)).into_owned()).unwrap_or_default();
+        // Its turn is over, even where its subagents or jobs go on. What it asks then holds up nobody but itself.
+        let ends = !row.worker && (group == Group::Idle || group != Group::Needs && state.is_none());
         let tool = match &row.alone {
             Some(a) => a.kind.name().to_owned(),
             None => row.provider.split('/').next().unwrap_or("").to_owned(),
@@ -1383,6 +1389,7 @@ impl Collector {
             stuck,
             new: group == Group::Idle && attention == Some("finished"),
             question,
+            asks: if ends { of(|s| &s.asks) } else { String::new() },
             requests: asks,
             ended,
             failing: status == "running" && s.is_some_and(Session::failing),

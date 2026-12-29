@@ -1,16 +1,17 @@
-//! Where a tall window has room to spare: every agent has a window, and a light is on, with a cat in it, where one needs
-//! the user. The windows keep their places; only the light moves.
+//! Every agent has a window. A light is on, with a cat in it, where one needs the user, and a question mark stands where one
+//! may. The windows keep their places; only the light moves.
 
-use super::{Group, tx};
+use super::{Group, Hit, Screen, wrapped};
 use crate::canvas::{Canvas, Color, Parts, part, wide};
-use crate::model::Agent;
+use crate::lang::tx;
+use crate::model::{Agent, View};
 use crate::text::shorten;
 use crate::tf;
 
-/// What it takes: a free line above, the windows, and what they mean.
-pub const HEIGHT: i32 = 8;
-pub const TALLEST: i32 = 6;
-/// The width of a lit window, and of the one on a phone.
+/// How many lines the windows take: where there is room, and in a low window, where only the head of the cat fits.
+pub const TALLEST: i32 = CAT.len() as i32 / 2;
+pub const LOW: i32 = HEAD.len() as i32 / 2;
+/// The width of the one window on a phone.
 pub const WIDTH: i32 = CAT[0].len() as i32;
 
 /// Two pixels are one character: `#` is the cat, everything else the light behind it.
@@ -28,30 +29,67 @@ const CAT: [&str; 12] = [
     "  ########  # ",
     "  ##########  ",
 ];
+const HEAD: [&str; 6] = ["            ", "   #   #    ", "   #####  # ", "   # # #   #", "   #####  # ", "  ########  "];
+/// `#` is what stands in the dark window of a phone.
+const MARK: [&str; 12] = [
+    "              ",
+    "              ",
+    "     ####     ",
+    "    ##  ##    ",
+    "        ##    ",
+    "       ##     ",
+    "      ##      ",
+    "              ",
+    "      ##      ",
+    "              ",
+    "              ",
+    "              ",
+];
 
-/// The one window of a phone.
-#[derive(Clone, Copy, PartialEq)]
+/// The answer to who needs the user.
+pub(super) struct Verdict {
+    pub text: String,
+    pub color: Color,
+    pub about: About,
+}
+
+/// Whom it is about.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum About {
+    Needs,
+    Maybe,
+    Stuck,
+    /// All is well.
+    Nobody,
+    /// Not everything is known.
+    Nothing,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Light {
     On,
+    /// Dark, but its agent may need the user.
+    Maybe,
     Off,
     /// Dark, and nobody needs the user: only the eyes of the cat are seen.
     Eyes,
 }
 
-/// It alone, line by line, from column x.
+/// The window of a phone, line by line, from column x.
 pub fn window(x: i32, light: Light) -> [Parts; TALLEST as usize] {
     let wall = "█".repeat(WIDTH as usize);
     std::array::from_fn(|row| match (light, row) {
-        (Light::On, _) => vec![part(x, pixels(row), Color::Cat)],
+        (Light::On, _) => vec![part(x, pixels(&CAT, row), Color::Cat)],
         (_, 0) => vec![part(x, "▀".repeat(WIDTH as usize), Color::Edge)],
+        (Light::Maybe, _) => vec![part(x, pixels(&MARK, row), Color::Eyes)],
         (Light::Eyes, 2) => vec![part(x, wall.as_str(), Color::Window), part(x + 4, "▄", Color::Eyes), part(x + 8, "▄", Color::Eyes)],
         _ => vec![part(x, wall.as_str(), Color::Window)],
     })
 }
 
-/// A line of the cat in the light.
-fn pixels(row: usize) -> String {
-    let both = CAT[2 * row].chars().zip(CAT[2 * row + 1].chars());
+/// A line of such a drawing.
+fn pixels(drawing: &[&str], row: usize) -> String {
+    let both = drawing[2 * row].chars().zip(drawing[2 * row + 1].chars());
     both.map(|both| match both {
         ('#', '#') => '█',
         ('#', _) => '▀',
@@ -61,79 +99,196 @@ fn pixels(row: usize) -> String {
     .collect()
 }
 
-struct Window {
-    /// Its place in the street.
-    place: u32,
-    lit: bool,
-    w: i32,
-    h: i32,
+/// A window of the street, and where it is: `top` and `h` in pixels, two of them for each line.
+pub(super) struct Window<'a> {
+    /// Whose it is; an empty street has windows too.
+    pub id: &'a str,
+    pub light: Light,
+    pub x: i32,
+    pub top: i32,
+    pub w: i32,
+    pub h: i32,
 }
 
-impl Window {
-    /// `room`: how wide a dark one may be.
-    fn of(id: &str, lit: bool, room: i32) -> Window {
-        // As different as the houses of a street, and the same every day.
-        let place = id.bytes().fold(0x811c_9dc5_u32, |sum, b| (sum ^ u32::from(b)).wrapping_mul(0x0100_0193));
-        let kind = ((place ^ place >> 15).wrapping_mul(0x2c1b_3c6d) >> 8) as i32;
-        let (w, h) = if lit { (WIDTH, TALLEST) } else { (room.min(5 + kind % 3), 3 + kind / 3 % 3) };
-        Window { place, lit, w, h }
-    }
-}
+/// Where the windows are in columns 2 to `end` and `high` lines from the first one. `agents`: whoever needs the user first, as
+/// (id, its own name for good, light). As different as the houses of a street, and the same every day. With many agents they
+/// get smaller, and then there are two or three floors of them; whoever still finds no room has none.
+pub(super) fn places<'a>(agents: &[(&'a str, &str, Light)], end: i32, high: i32) -> Vec<Window<'a>> {
+    let (tall, room) = (high == TALLEST, end - 2);
+    let lit = if tall { WIDTH } else { HEAD[0].len() as i32 };
+    let on = agents.iter().filter(|(.., light)| *light == Light::On).count() as i32;
+    let dark = agents.len() as i32 - on;
+    let size = |on: i32, floors: i32, gap: i32| (room + gap - on * (lit + gap)) / ((dark + floors - 1) / floors).max(1) - gap;
+    // The others stay on their floor when the first light goes on.
+    let fits = |floors, gap, least| size(on.max(1), floors, gap) >= least;
+    let (floors, gap) = match tall {
+        _ if fits(1, 2, 5) => (1, 2),
+        true if fits(2, 1, 4) => (2, 1),
+        true => (3, 1),
+        false if fits(1, 1, 4) => (1, 1),
+        false => (2, 1),
+    };
+    let size = size(on, floors, gap).max(2);
+    // Of the houses in a street with room, some are large.
+    let more = if floors == 1 { ((size - 7) / 2).clamp(0, 4) } else { 0 };
 
-/// `agents`: whoever needs the user first. An empty street has windows too. `sure`: everybody's state is known.
-pub fn street(c: &mut Canvas, y: i32, w: i32, agents: &[&Agent], sure: bool) {
-    let needs = |a: &Agent| a.group == Group::Needs && !a.lost;
-    // With many agents the dark windows get smaller, down to two columns; whoever still finds no room has none.
-    let lit = agents.iter().filter(|a| needs(a)).count() as i32;
-    let others = (agents.len() as i32 - lit).max(1);
-    let size = |gap: i32| (w - 4 + gap - lit * (WIDTH + gap)) / others - gap;
-    let gap = if size(2) >= 5 { 2 } else { 1 };
-    let mut windows: Vec<Window> = vec![];
-    let mut room = w - 4;
-    for a in agents {
-        let window = Window::of(&a.full, needs(a), size(gap).max(2));
-        if window.w > room {
+    let (mut left, mut seen) = (room, 0);
+    let mut windows: Vec<(u32, &str, Light)> = vec![];
+    for (id, full, light) in agents {
+        let needs = match light {
+            Light::On => lit + gap,
+            _ if seen % floors == 0 => size + gap,
+            _ => 0, // it is below another one
+        };
+        if needs > left + gap {
             break;
         }
-        room -= window.w + gap;
-        windows.push(window);
+        seen += i32::from(*light != Light::On);
+        left -= needs;
+        windows.push((full.bytes().fold(0x811c_9dc5_u32, |sum, b| (sum ^ u32::from(b)).wrapping_mul(0x0100_0193)), id, *light));
     }
-    windows.sort_by_key(|window| window.place);
-    if windows.is_empty() {
-        windows = ["one", "two", "three", "four", "five", "six"].map(|id| Window::of(id, false, 7)).into();
-    }
-    let dark = !windows.iter().any(|window| window.lit);
-    let middle = windows.len() / 2;
-    let watcher = (0..windows.len()).filter(|i| windows[*i].w >= 5).min_by_key(|i| i.abs_diff(middle));
-    let ground = y + TALLEST;
+    windows.sort_by_key(|(place, ..)| *place);
+
     let mut x = 2;
-    for (i, window) in windows.iter().enumerate() {
-        for row in 0..window.h {
-            let (sign, color) = if row == 0 { ("▀", Color::Edge) } else { ("█", Color::Window) };
-            c.put(ground - window.h + row, x, &sign.repeat(window.w as usize), color);
+    let mut house = (0, 0, floors); // where it is, how wide, and how many of its floors are taken
+    let place = |(place, id, light): (u32, &'a str, Light)| {
+        let kind = ((place ^ place >> 15).wrapping_mul(0x2c1b_3c6d) >> 8) as i32;
+        if light == Light::On {
+            x += lit + gap;
+            return Window { id, light, x: x - lit - gap, top: 0, w: lit, h: 2 * high };
         }
-        if window.lit {
-            for row in 0..TALLEST {
-                c.put(y + row, x, &pixels(row as usize), Color::Cat);
-            }
-        } else if dark && sure && Some(i) == watcher {
-            // Nobody needs the user: only its eyes are seen.
-            for eye in [1, 3] {
-                c.put(ground - window.h + 1, x + (window.w - 5) / 2 + eye, "▄", Color::Eyes);
-            }
+        if house.2 == floors {
+            house = (x, size.min(if tall { 5 } else { 4 } + kind % 3 + more), 0);
+            x += house.1 + gap;
         }
-        x += window.w + gap;
-    }
-    let name = |name: &str| shorten(name, (w - 40).max(8) as usize).into_owned();
-    let odd = agents.iter().find(|a| a.stuck || a.failing);
-    let waiting: Vec<_> = agents.iter().filter(|a| needs(a)).collect();
-    let (text, color) = match waiting[..] {
-        [] if !sure => return,
-        [] if odd.is_some() => (tf!("All dark, but have a look at %s.", name(odd.map_or("", |a| &a.name))), Color::Wait),
-        [] => (tx("All dark. Nobody needs you.").to_owned(), Color::Dim),
-        [one] => (tf!("%s needs you.", name(&one.name)), Color::Lamp),
-        _ => (tf!("%d agents need you.", waiting.len()), Color::Lamp),
+        let (x, w, floor) = house;
+        house.2 += 1;
+        let (top, h) = match (floors, tall) {
+            (1, true) => (2 * high, 2 * if w > 8 { 4 + kind / 3 % 2 } else { 3 + kind / 3 % 3 }),
+            (1, false) => (2 * high, 4 + 2 * (kind / 3 % 2)),
+            (2, true) => (6 * floor, 5 + floor), // half a line is between them
+            (_, true) => (4 * floor, 4),
+            (_, false) => (3 * floor, 3),
+        };
+        Window { id, light, x, top: if floors == 1 { top - h } else { top }, w, h }
     };
-    debug_assert!(wide(&text) < w);
-    c.put(ground + 1, 2, &text, color);
+    windows.into_iter().map(place).collect()
+}
+
+impl Window<'_> {
+    /// The lines that are all wall, below the edge; between them is what there is to see.
+    fn wall(&self) -> std::ops::RangeInclusive<i32> {
+        (self.top + 2) / 2..=(self.top + self.h) / 2 - 1
+    }
+
+    fn draw(&self, c: &mut Canvas, y: i32, cat: &[&str]) {
+        let Window { light, x, top, w, h, .. } = *self;
+        for row in top / 2..(top + h + 1) / 2 {
+            let (sign, color) = match row {
+                _ if light == Light::On => (pixels(cat, row as usize), Color::Cat),
+                _ if 2 * row == top => ("▀".repeat(w as usize), Color::Edge),
+                _ if 2 * row < top => ("▄".repeat(w as usize), Color::Edge), // the wall of the one above it is there too
+                _ => (if 2 * row + 1 < top + h { "█" } else { "▀" }.repeat(w as usize), Color::Window),
+            };
+            c.put(y + row, x, &sign, color);
+        }
+        let wall = self.wall();
+        match light {
+            Light::Eyes => {
+                let apart = if w > 8 { 4 } else { 2 } + (w + 1) % 2; // in the middle
+                [0, apart].iter().for_each(|eye| c.put(y + wall.start(), x + (w - apart - 1) / 2 + eye, "▄", Color::Eyes));
+            }
+            Light::Maybe => {
+                let row = if wall.is_empty() { top / 2 } else { (wall.start() + wall.end()) / 2 };
+                c.put_bold(y + row, x + (w - 1) / 2, "?", Color::Eyes);
+            }
+            Light::On | Light::Off => {}
+        }
+    }
+}
+
+impl Screen {
+    /// What is seen in the window of an agent.
+    pub(super) fn light(&self, a: &Agent) -> Light {
+        match a.group {
+            _ if a.lost || self.stale() => Light::Off, // nobody knows how it is now
+            Group::Needs => Light::On,
+            _ if self.maybe(a) => Light::Maybe,
+            _ => Light::Off,
+        }
+    }
+
+    /// The windows of all agents in columns 2 to `end` and `high` lines from y; returns the line after them. Without a view
+    /// nobody has looked yet.
+    pub(super) fn street(&mut self, c: &mut Canvas, view: Option<&View>, y: i32, end: i32, high: i32) -> i32 {
+        let agents = view.map_or(vec![], |view| self.everybody(view));
+        let mut lights: Vec<_> = agents.iter().map(|a| (a.id.as_str(), a.full.as_str(), self.light(a))).collect();
+        if lights.is_empty() {
+            lights = ["one", "two", "three", "four", "five", "six"].map(|name| ("", name, Light::Off)).into();
+        }
+        let mut windows = places(&lights, end, high);
+        if view.is_some_and(|view| self.verdict(view, 0).about == About::Nobody) {
+            let middle = windows.len() / 2;
+            let fits = |i: &usize| ![1, 2, 4].contains(&windows[*i].w) && !windows[*i].wall().is_empty();
+            if let Some(i) = (0..windows.len()).filter(fits).min_by_key(|i| i.abs_diff(middle)) {
+                windows[i].light = Light::Eyes;
+            }
+        }
+        for window in &windows {
+            window.draw(c, y, if high == TALLEST { &CAT } else { &HEAD });
+            if !window.id.is_empty() {
+                let lines = (window.top + 1) / 2..(window.top + window.h + 1) / 2;
+                self.zones.extend(lines.map(|row| (y + row, window.x, window.x + window.w, Hit::Row(window.id.into()))));
+            }
+        }
+        y + high
+    }
+
+    /// What the windows mean, in `room` columns.
+    pub(super) fn verdict(&self, view: &View, room: i32) -> Verdict {
+        let agents = self.everybody(view);
+        let of = |light| agents.iter().filter(move |a| self.light(a) == light);
+        let named = |a: &Agent, text: fn(&str) -> String| text(&shorten(&a.name, (room - wide(&text(""))).max(8) as usize));
+        let is = |text, color, about| Verdict { text, color, about };
+        let unknown = || is(tx("Not everything is known right now.").into(), Color::Wait, About::Nothing);
+        if self.stale() {
+            return unknown();
+        }
+        let (needs, maybe) = (of(Light::On).count(), of(Light::Maybe).count());
+        if let Some(first) = of(Light::On).next() {
+            let text = if needs == 1 { named(first, |name| tf!("%s needs you.", name)) } else { tf!("%d agents need you.", needs) };
+            return is(text, Color::Lamp, About::Needs);
+        }
+        if let Some(first) = of(Light::Maybe).next() {
+            let text = match maybe {
+                1 if self.asks(first) => named(first, |name| tf!("%s has a question for you.", name)),
+                1 => named(first, |name| tf!("%s may need you.", name)),
+                _ => tf!("%d agents may need you.", maybe),
+            };
+            return is(text, Color::Wait, About::Maybe);
+        }
+        if !self.is_sure(view, &agents) {
+            return unknown();
+        }
+        match agents.iter().find(|a| a.stuck || a.failing) {
+            Some(odd) => is(named(odd, |name| tf!("All dark, but have a look at %s.", name)), Color::Wait, About::Stuck),
+            None => is(tx("All dark. Nobody needs you.").into(), Color::Plain, About::Nobody),
+        }
+    }
+
+    /// All there is in a window that is too small for anything else.
+    pub(super) fn only_street(&mut self, c: &mut Canvas) {
+        let (h, w) = (c.grid.h, c.grid.w);
+        let view = self.view.clone();
+        let says = view.as_ref().map(|view| self.verdict(view, w - 4));
+        let (text, color) = says.map_or((tx("Loading your agents…").into(), Color::Plain), |says| (says.text, says.color));
+        let lines = wrapped(2, &text, (h - LOW).max(1) as usize, w);
+        for (y, line) in lines.iter().enumerate() {
+            c.put_bold(y as i32, 2, line, color);
+        }
+        let y = lines.len() as i32;
+        let high = if h - y >= TALLEST { TALLEST } else { LOW };
+        self.street(c, view.as_deref(), y, w - 2, high);
+        self.zones.clear(); // a tap would open what has no room here
+    }
 }

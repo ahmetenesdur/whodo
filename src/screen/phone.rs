@@ -1,7 +1,7 @@
 //! The screens for a phone, after Apple's Human Interface Guidelines: who needs the user comes first, one clear action on
 //! each screen, targets a finger can hit, and everything else one tap away. The keys work as everywhere.
 
-use super::street::{self, Light};
+use super::street::{self, About, Light};
 use super::{Folder, GROUPS, Group, Hit, Key, Kind, Row, Screen, TALL, color_of, header, label, mark, text_lines, whole, wrapped, written};
 use crate::canvas::{Canvas, Color, Parts, bold, heading, load, part, wide};
 use crate::lang::{ago, gigabytes, money, percent, tx};
@@ -273,12 +273,12 @@ impl Screen {
         }
         let open = || Some(Hit::Key(Key::Char('o')));
         if view.machines.is_empty() && free >= 1 {
-            lines.push(line(open(), header::figures(&view.now, 2, w)));
+            lines.push(line(open(), header::figures_line(&view.now, 2, w)));
         } else if !view.machines.is_empty() && view.machines.len() as i32 <= free {
             for m in &view.machines {
                 let mut parts = vec![part(2, shorten(&m.name, 14), Color::Dim)];
                 match &m.look {
-                    Some(s) if m.problem.is_empty() => parts.extend(header::figures(s, 18, w)),
+                    Some(s) if m.problem.is_empty() => parts.extend(header::figures_line(s, 18, w)),
                     _ => parts.push(part(18, "–", Color::Dim)),
                 }
                 lines.push(line(open(), parts));
@@ -290,7 +290,7 @@ impl Screen {
     /// The window: lit, with the cat, and beside it who needs the user; or dark. `tall`: there is room for it.
     fn front(&self, view: &View, shown: &[&Agent], w: i32, tall: bool) -> Vec<Line> {
         let needs: Vec<&Agent> = shown.iter().copied().filter(|a| a.group == Group::Needs).collect();
-        let first = needs.first().copied().or_else(|| shown.iter().copied().find(|a| Self::may_need(a)));
+        let first = needs.first().copied().or_else(|| shown.iter().copied().find(|a| self.maybe(a)));
         let Some(a) = first else {
             return if self.query.is_empty() || shown.is_empty() { self.quiet(view, shown, w, tall) } else { vec![] };
         };
@@ -322,8 +322,7 @@ impl Screen {
             side.push(vec![part(x, clip(&from, room as usize), Color::Dim)]);
             side.push(vec![part(x, clip(doing, room as usize), color)]);
             side.push(vec![part(x, since, Color::Dim)]);
-            let light = if certain && !a.lost { Light::On } else { Light::Off };
-            for (window, beside) in street::window(2, light).into_iter().zip(side.into_iter().chain(std::iter::repeat(vec![]))) {
+            for (window, beside) in street::window(2, self.light(a)).into_iter().zip(side.into_iter().chain(std::iter::repeat(vec![]))) {
                 lines.push(Line { hit: Some(row.clone()), parts: window.into_iter().chain(beside).collect(), lit: mine });
             }
         } else {
@@ -336,7 +335,8 @@ impl Screen {
         if tall {
             lines.push(Line::default());
         }
-        if a.question.is_empty() {
+        let asked = if a.question.is_empty() { &a.asks } else { &a.question };
+        if asked.is_empty() {
             let said = if a.note.is_empty() { doing } else { &a.note };
             lines.extend(
                 text_lines(2, wrapped(2, said, if tall { 3 } else { 1 }, w), Color::Dim).map(|parts| line(Some(row.clone()), parts)),
@@ -344,9 +344,10 @@ impl Screen {
         } else {
             if tall {
                 let tool = a.requests.first().map_or("", |r| r.tool.as_str());
-                lines.push(line(Some(row.clone()), heading(tx("ASKS FOR"), Color::Head, tool, w)));
+                let title = if a.question.is_empty() { tx("ASKS YOU") } else { tx("ASKS FOR") };
+                lines.push(line(Some(row.clone()), heading(title, Color::Head, tool, w)));
             }
-            let text = wrapped(2, &a.question, 3, w);
+            let text = wrapped(2, asked, 3, w);
             lines.extend(text.into_iter().map(|text| line(Some(row.clone()), vec![bold(2, text, Color::Plain)])));
         }
         match self.main_action(a) {
@@ -391,40 +392,29 @@ impl Screen {
             lines.push(Line::default());
             return lines;
         }
-        let sure = self.is_sure(view, shown);
-        let odd = shown.iter().find(|a| a.stuck || a.failing);
         let x = if tall { 4 + street::WIDTH } else { 2 };
         let room = (w - x - 2).max(8) as usize;
+        let says = self.verdict(view, 2 * room as i32);
+        let nobody = says.about == About::Nobody;
         let mut side: Vec<Parts> = if tall { vec![vec![]] } else { vec![] };
-        let mut hit = None;
-        if let Some(a) = odd {
-            let text = tf!("All dark, but have a look at %s.", shorten(&a.name, 2 * room - 34.min(room)).as_ref());
-            side.extend(crate::text::wrap(&text, room, Some(4)).into_iter().map(|text| vec![bold(x, text, Color::Wait)]));
-            hit = Some(Hit::Row(a.id.clone()));
-        } else if sure {
-            for text in tx("All dark. Nobody needs you.").split_inclusive(". ") {
-                side.extend(crate::text::wrap(text, room, Some(2)).into_iter().map(|text| vec![bold(x, text, Color::Plain)]));
-            }
-            if tall {
-                let count = |group| shown.iter().filter(|a| a.group == group).count();
-                let (working, waiting) = (count(Group::Working), count(Group::Waiting));
-                let counts = [(working, tf!("%d working", working)), (waiting, tf!("%d waiting", waiting))];
-                let counts: Vec<String> = counts.into_iter().filter(|(count, _)| *count > 0).map(|(_, text)| text).collect();
-                side.extend([vec![], vec![part(x, clip(&counts.join(", "), room), Color::Dim)]]);
-            }
-        } else {
-            side.extend(
-                crate::text::wrap(tx("Not everything is known right now."), room, Some(3))
-                    .into_iter()
-                    .map(|text| vec![part(x, text, Color::Wait)]),
-            );
+        let end = if nobody { ". " } else { "\n" };
+        for text in says.text.split_inclusive(end) {
+            side.extend(crate::text::wrap(text, room, Some(4)).into_iter().map(|text| vec![bold(x, text, says.color)]));
         }
+        if tall && nobody {
+            let count = |group| shown.iter().filter(|a| a.group == group).count();
+            let (working, waiting) = (count(Group::Working), count(Group::Waiting));
+            let counts = [(working, tf!("%d working", working)), (waiting, tf!("%d waiting", waiting))];
+            let counts: Vec<String> = counts.into_iter().filter(|(count, _)| *count > 0).map(|(_, text)| text).collect();
+            side.extend([vec![], vec![part(x, clip(&counts.join(", "), room), Color::Dim)]]);
+        }
+        let odd = shown.iter().find(|a| says.about == About::Stuck && (a.stuck || a.failing));
+        let hit = odd.map(|a| Hit::Row(a.id.clone()));
         if !tall {
             return side.into_iter().map(|parts| line(hit.clone(), parts)).chain([Line::default()]).collect();
         }
-        let light = if sure && odd.is_none() { Light::Eyes } else { Light::Off };
         let beside = side.into_iter().chain(std::iter::repeat(vec![]));
-        let lines = street::window(2, light).into_iter().zip(beside);
+        let lines = street::window(2, if nobody { Light::Eyes } else { Light::Off }).into_iter().zip(beside);
         lines.map(|(window, beside)| line(hit.clone(), window.into_iter().chain(beside).collect())).chain([Line::default()]).collect()
     }
 
@@ -457,6 +447,7 @@ impl Screen {
                 let fits = since.is_empty() || wide(&a.name) + wide(&all) <= w - 8;
                 (if fits { all } else { since.to_owned() }, Color::Wait)
             }
+            _ if self.asks(a) => (tx("asks you").to_owned(), Color::Wait),
             _ if Self::may_need(a) => (tx("may need you").to_owned(), Color::Wait),
             1 if a.found => (percent(a.cpu), Color::Dim),
             2 => (if a.priced { money(a.usd) } else { "–".into() }, Color::Dim),
@@ -490,7 +481,7 @@ impl Screen {
                     let place = a.machine.clone().unwrap_or_else(|| a.project.clone());
                     let says = [split_time(&a.doing).0, split_time(&a.doing).1, &kind].map(str::to_owned);
                     let says = says.into_iter().filter(|text| !text.is_empty()).collect::<Vec<_>>().join(" · ");
-                    (place, says, if a.stuck || Self::may_need(a) { Color::Wait } else { Color::Dim })
+                    (place, says, if a.stuck || self.maybe(a) { Color::Wait } else { Color::Dim })
                 }
                 Row::Other(o) => (percent(o.cpu), gigabytes(o.mem) + &o.at_machine(), Color::Dim),
             };

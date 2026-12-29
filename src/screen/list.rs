@@ -1,6 +1,6 @@
 //! The list as a table, with the details of the selected row beside or below it.
 
-use super::{GROUPS, Group, Key, Row, SPLIT, Screen, TALL, lately, street, wrapped};
+use super::{GROUPS, Group, Key, Row, SPLIT, Screen, TALL, lately, wrapped};
 use crate::canvas::{Canvas, Color, Parts, Style, heading, load, part, wide};
 use crate::lang::{ago, gigabytes, money, tx};
 use crate::model::View;
@@ -75,11 +75,13 @@ impl Table {
         self.machine() + self.machine_w
     }
 
-    /// Whether the line has no room for all that an agent asks for.
-    fn is_cut(&self, a: &crate::model::Agent) -> bool {
-        a.group == Group::Needs
-            && !a.question.is_empty()
-            && wide(split_time(&a.doing).0) + 2 + wide(&a.question) > self.until - self.doing() - 1
+    /// What an agent asks, if its line has no room for all of it.
+    fn cut<'a>(&self, a: &'a crate::model::Agent) -> Option<&'a str> {
+        let (before, asked) = match a.group {
+            Group::Needs => (wide(split_time(&a.doing).0) + 2, &a.question),
+            _ => (wide(tx("Asks: %s")) - 2, &a.asks),
+        };
+        (!asked.is_empty() && before + wide(asked) > self.until - self.doing() - 1).then_some(asked)
     }
 
     fn titles(&self, c: &mut Canvas, y: i32, sort: usize) {
@@ -105,24 +107,14 @@ impl Screen {
     pub(super) fn list_view(&mut self, c: &mut Canvas, view: &View) {
         let h = c.grid.h;
         let full = c.grid.w.min(240);
-        let mut w = full;
-        let tall = w >= 104 && h >= TALL;
-        let names = view.machines.iter().map(|m| wide(&m.name)).max();
-        // In line with what is above.
-        let beside = names.map_or(if tall { 11 } else { 0 }, |longest| 4 + longest.min(20));
-        let mut y = self.header(c, view, w, tall);
-        if tall && !view.now.limits.is_empty() {
-            y += 1; // a subject of its own, not one more line about the computer
-        }
-        y = self.limits_line(c, view, y, w, beside) + i32::from(h >= 20); // a very low window has no line to spare
-        let start = y;
-        let split = w >= SPLIT && h >= 20;
+        let split = full >= SPLIT && h >= 20;
+        // The list keeps the room it needs, the rest shows the selected row.
+        let w = if split { (full * 11 / 20).clamp(84, 120) } else { full };
+        let start = self.header(c, view, full, split.then_some(w)) + i32::from(h >= 14); // a very low window has no line to spare
         if split {
-            // The list keeps the room it needs, the rest shows the selected row.
-            w = (w * 11 / 20).clamp(84, 120);
             c.edge = Some(w);
         }
-        y = self.notes(c, view, y, w, start);
+        let mut y = self.notes(c, view, start, w, start);
 
         let shown = self.agents(view);
         let table = Table::new(view, &shown, w, self.kept.sort);
@@ -135,8 +127,8 @@ impl Screen {
                 for a in shown.iter().filter(|a| a.group == group) {
                     lines.push(Line::Row(Row::Agent(a)));
                     let selected = Some(&a.id) == self.selected.as_ref();
-                    if selected && !split && table.is_cut(a) {
-                        lines.extend(wrapped(table.doing(), &a.question, 3, w).into_iter().map(Line::More));
+                    if let Some(asked) = table.cut(a).filter(|_| selected && !split) {
+                        lines.extend(wrapped(table.doing(), asked, 3, w).into_iter().map(Line::More));
                     }
                 }
                 lines.push(Line::Parts(vec![]));
@@ -199,10 +191,6 @@ impl Screen {
             } else {
                 self.peek(c, row, w, room - count, 8, h);
             }
-        }
-        if (split || chosen.is_none()) && room - count > street::HEIGHT && self.query.is_empty() && self.ask.is_none() && !self.stale() {
-            let sure = self.is_sure(view, &shown);
-            street::street(c, h - 2 - street::HEIGHT, w, &shown, sure);
         }
         let agent = chosen.and_then(Row::agent);
         if self.typing {
@@ -328,7 +316,12 @@ impl Screen {
             }
             let (text, since) = split_time(&a.doing);
             let room = t.until - t.doing() - 1;
-            let text = if a.question.is_empty() || apart && c.lit { text.to_owned() } else { format!("{text}: {}", a.question) };
+            let text = match a.question.as_str() {
+                _ if apart && c.lit => text.to_owned(),
+                "" if !a.asks.is_empty() => tf!("Asks: %s", &a.asks),
+                "" => text.to_owned(),
+                question => format!("{text}: {question}"),
+            };
             // The heading says already that it needs the user; what for matters more.
             let text = if a.group == Group::Needs && wide(&text) > room && !a.question.is_empty() && !(apart && c.lit) {
                 a.question.clone()
@@ -338,7 +331,7 @@ impl Screen {
             let color = match a.group {
                 _ if a.lost => Color::Dim, // without a connection it is only what the agent did last
                 Group::Needs => Color::Bad,
-                _ if a.stuck || Self::may_need(a) => Color::Wait,
+                _ if a.stuck || self.maybe(a) => Color::Wait,
                 _ => Color::Plain,
             };
             c.draw(y, t.doing(), &text, strongly(color), Some(room));

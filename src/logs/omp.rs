@@ -6,7 +6,7 @@ use memchr::memmem::find;
 use regex::Regex;
 use serde_json::Value;
 
-use super::session::{Command, Session, files_of, keep, plan_of, words_of};
+use super::session::{Command, Session, asked_in, files_of, keep, plan_of, words_of};
 use crate::json::{is_some, list, parse, stamp, str_of, text};
 use crate::text::{first, joined};
 
@@ -132,6 +132,9 @@ pub fn add(s: &mut Session, d: &Value) {
                 .collect();
             let why = str_of(msg, "stopReason");
             s.turn(matches!(why, "stop" | "aborted"));
+            if why == "stop" {
+                s.asks = asked_in(&msg["content"]);
+            }
             s.planned &= why == "aborted"; // it stops itself to show the plan
             s.error.clear();
             if why == "error" {

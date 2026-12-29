@@ -28,12 +28,12 @@ brew install ahmetenesdur/tap/whodo
 whodo --demo
 ```
 
-The demo shows made-up agents and touches none of yours; <kbd>q</kbd> quits. Make the window large to see it like in the pictures. Then run `whodo` to see your own. No Homebrew? [Download it](#install).
+The demo shows made-up agents and touches none of yours; <kbd>q</kbd> quits. Then run `whodo` to see your own. No Homebrew? [Download it](#install).
 
 ### Who needs you?
 
-In a terminal of about 140 columns and 48 lines there is a row of windows, one for each agent that fits; a smaller one shows the list. A window stays dark while its agent runs by itself. Dark is good news. When
-nobody needs you, only two eyes look out, and if whodo is not sure about someone, it says so.
+The first line tells you. Below it every agent has a window, in a terminal of any size. It stays dark while its agent runs by itself. Dark is good
+news. When nobody needs you, only two eyes look out.
 
 <p>
 <picture>
@@ -43,8 +43,9 @@ nobody needs you, only two eyes look out, and if whodo is not sure about someone
 </picture>
 </p>
 
-A light means that an agent needs you. When it no longer does, its window is dark again. In a terminal whodo only watches, and you answer there. Agents in
-Paseo you can also answer from whodo: [what you can allow](#what-works-with-what).
+A light means that an agent needs you. When it no longer does, its window is dark again. A `?` means that one may need you: it ended with a question, or
+whodo cannot be sure. In a terminal whodo only watches, and you answer there. Agents in Paseo you can also answer from whodo:
+[what you can allow](#what-works-with-what).
 
 <p>
 <picture>

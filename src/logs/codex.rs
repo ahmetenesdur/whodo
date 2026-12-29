@@ -6,7 +6,7 @@ use regex::Regex;
 use serde_json::Value;
 
 use super::TAIL;
-use super::session::{Command, Session, edited_in, keep, plain, plan_of};
+use super::session::{Command, Session, edited_in, keep, last_question, plain, plan_of};
 use crate::json::{is_some, list, parse, stamp, str_of, text};
 use crate::model::{Account, Provider, Window};
 use crate::run::quoted;
@@ -64,6 +64,9 @@ pub fn add(s: &mut Session, d: &Value) {
             s.turn(true);
             s.error = plain(str_of(&p["error"], "message"));
             keep(&mut s.note, plain(str_of(p, "last_agent_message")));
+            if s.error.is_empty() {
+                s.asks = last_question(str_of(p, "last_agent_message"));
+            }
         }
         "token_count" => {
             let used = p["info"]["last_token_usage"]["total_tokens"].as_i64();

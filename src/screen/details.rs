@@ -40,6 +40,10 @@ impl Screen {
                 lines.extend(head(tx("ASKS FOR"), ""));
                 lines.extend(text_lines(2, wrapped_in(2, &a.question, 9, w), Color::Plain));
             }
+            if !a.asks.is_empty() {
+                lines.extend(head(tx("ASKS YOU"), ""));
+                lines.extend(text_lines(2, wrapped_in(2, &a.asks, 9, w), Color::Plain));
+            }
             if !a.subagents.is_empty() {
                 // Above what may not fit beside the list.
                 const SHOWN: usize = 5;
@@ -138,7 +142,7 @@ impl Screen {
             lines.extend(job_lines(row, w).into_iter().take(4));
             return lines;
         };
-        let said = [(tx("Asks for"), &a.question), (tx("Reply"), &a.note), (tx("Task"), &a.task)];
+        let said = [(tx("Asks for"), &a.question), (tx("Asks you"), &a.asks), (tx("Reply"), &a.note), (tx("Task"), &a.task)];
         if let Some((label, text)) = said.into_iter().find(|(_, text)| !text.is_empty()) {
             for (i, text) in wrapped(12, text, 3, w).into_iter().enumerate() {
                 lines.push(vec![part(2, if i == 0 { label } else { "" }, Color::Dim), part(12, text, Color::Plain)]);

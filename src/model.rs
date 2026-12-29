@@ -64,6 +64,9 @@ pub struct Agent {
     /// Its result was not opened in Paseo yet.
     pub new: bool,
     pub question: String,
+    /// The question to the user that its last reply ended with, while nobody has written to it since.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub asks: String,
     pub requests: Vec<Request>,
     pub ended: Option<String>,
     pub failing: bool,

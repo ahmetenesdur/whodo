@@ -34,10 +34,10 @@ impl Screen {
                     .map(|(i, line)| vec![bold(2, if i == 0 { "!" } else { "" }, Color::Wait), part(4, line, Color::Wait)]),
             );
         }
-        let maybe: Vec<&Agent> = view.now.agents.iter().filter(|a| Self::may_need(a)).collect();
+        let maybe: Vec<&Agent> = view.now.agents.iter().filter(|a| self.maybe(a)).collect();
         let nothing = maybe.is_empty() && needs.is_empty() && stuck.is_empty() && ended.is_empty();
         let mut links = vec![];
-        let mut rows = |lines: &mut Vec<Parts>, label: &str, color, agents: &[&Agent]| {
+        let mut rows = |lines: &mut Vec<Parts>, label: &str, color, agents: &[&Agent], done: bool| {
             if agents.is_empty() {
                 return;
             }
@@ -51,6 +51,7 @@ impl Screen {
                     Group::Needs => &a.question,
                     _ if a.failing => tx("Failing repeatedly"),
                     _ if a.stuck => &a.doing,
+                    _ if !done && self.asks(a) => &a.asks,
                     _ if a.note.is_empty() => tx("No final message"),
                     _ => a.note.as_str(),
                 };
@@ -65,16 +66,16 @@ impl Screen {
             }
             lines.pop_if(|last| last.is_empty()); // what follows brings its own
         };
-        rows(&mut lines, tx("▲ NEEDS YOU"), Color::Bad, &needs);
-        rows(&mut lines, tx("? MAY NEED YOU"), Color::Wait, &maybe);
-        rows(&mut lines, tx("! MAY BE STUCK"), Color::Wait, &stuck);
+        rows(&mut lines, tx("▲ NEEDS YOU"), Color::Bad, &needs, false);
+        rows(&mut lines, tx("? MAY NEED YOU"), Color::Wait, &maybe, false);
+        rows(&mut lines, tx("! MAY BE STUCK"), Color::Wait, &stuck, false);
         if w < PHONE && view.machines.is_empty() {
-            lines.extend([vec![], header::figures(&view.now, 2, w)]);
+            lines.extend([vec![], header::figures_line(&view.now, 2, w)]);
         }
         // What does not need the user comes after those who do.
         lines.extend(cost_lines(view, w));
         lines.extend(header::limit_lines(view, w));
-        rows(&mut lines, tx("○ FINISHED"), Color::Ok, &ended);
+        rows(&mut lines, tx("○ FINISHED"), Color::Ok, &ended, true);
         if nothing {
             lines.extend([vec![], vec![part(2, tx("No agent has finished, and none seems stuck."), Color::Plain)]]);
         }
@@ -242,7 +243,7 @@ fn cost_lines(view: &View, w: i32) -> Vec<Parts> {
     }
     if w < 80 {
         // No room for the hours. On a phone the sum stands with the other figures, unless there are several computers or no room for it.
-        let told = || header::figures(&view.now, 2, w).iter().any(|p| p.text == tx("Today ").trim());
+        let told = || header::figures_line(&view.now, 2, w).iter().any(|p| p.text == tx("Today ").trim());
         if w < PHONE && view.machines.is_empty() && told() {
             return vec![];
         }
@@ -313,12 +314,12 @@ fn help() -> Vec<(&'static str, &'static str)> {
         ("", ""),
         (tx("MARKS"), ""),
         ("↳", tx("In a request: the line above goes on here")),
-        ("?", tx("May need you: its log looks like it, but cannot tell for sure")),
+        ("?", tx("May need you: it ended with a question, or its log cannot tell for sure whether it waits")),
         ("!", tx("May be stuck, or fails repeatedly")),
         ("✓", tx("Has just finished")),
         ("3/5", tx("How much of its own to-do list is done")),
         ("–", tx("Not known")),
-        ("■", tx("The windows below the list: one for each agent, and a light where one needs you")),
+        ("■", tx("The windows at the top: one for each agent. A light is on where one needs you, and a ? stands where one may")),
         ("", ""),
         (tx("COLUMNS"), ""),
         (tx("Load"), tx("Share of its computer's total CPU. The small graph shows the last 30 seconds.")),

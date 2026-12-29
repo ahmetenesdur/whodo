@@ -25,16 +25,18 @@ PERMISSION = ("needs", "Needs your permission", None)
 SUBAGENT = ("needs", "Needs your permission", "")
 COLOR = ("needs", "Asking you a question", "Which color?")
 SEEN = ("idle", "Done, not viewed", "")
+# It ended with a question; a worker's is for the agent that started it.
+ENDED, ENDED_SEEN = (*DONE[:2], "Shall I push it?"), (*SEEN[:2], "Shall I push it?")
 
 # What the model is asked to do; what whodo has to say then: group, words and question (None: any); the key the user
 # presses, and what it has to say after that.
-SHARED = [("HELLO", DONE), ("SLOW", THINKS, "", DONE)]
+SHARED = [("HELLO", DONE), ("SLOW", THINKS, "", DONE), ("END", ENDED)]
 TABLE = {
     "claude": SHARED + [
         ("RUN", RUN, "Escape", DONE), ("ASK", COLOR, "Escape", DONE), ("TWO", PERMISSION), ("SUB", SUBAGENT), ("MCP", PERMISSION, "Enter", DONE),
         ("LIMIT", FAILED), ("CREDIT", FAILED), ("MENU", DONE),
     ],
-    "claude in an app": [("HELLO", DONE), ("RUN", RUN), ("ASK", COLOR), ("LIMIT", FAILED)],
+    "claude in an app": [("HELLO", DONE), ("END", ENDED), ("RUN", RUN), ("ASK", COLOR), ("LIMIT", FAILED)],
     "codex": SHARED + [
         ("RUN", RUN, "Escape", DONE), ("TWO", PERMISSION), ("SUB", SUBAGENT), ("MCP", PERMISSION, "Enter", DONE), ("ALLOW", PERMISSION),
         ("LIMIT", FAILED),
@@ -43,16 +45,18 @@ TABLE = {
     "codex --no-daemon": SHARED + [
         ("RUN", RUN, "Enter", DONE), ("TWO", PERMISSION), ("SUB", SUBAGENT), ("MCP", MAYBE, "Enter", DONE), ("ALLOW", PERMISSION), ("LIMIT", FAILED),
     ],
-    "codex in an app": [("HELLO", DONE), ("RUN", RUN), ("TWO", PERMISSION), ("SUB", SUBAGENT), ("MCP", MAYBE), ("ALLOW", PERMISSION), ("LIMIT", FAILED)],
+    "codex in an app": [("HELLO", DONE), ("END", ENDED), ("RUN", RUN), ("TWO", PERMISSION), ("SUB", SUBAGENT), ("MCP", MAYBE), ("ALLOW", PERMISSION), ("LIMIT", FAILED)],
     "omp": SHARED + [
         ("RUN", RUN, "Escape", DONE), ("ASK", COLOR), ("CODE", PERMISSION), ("PLAN", MAYBE, "Escape", None), ("LIMIT", FAILED),
     ],
     # In Paseo the key is one of whodo's: `y` allows what whodo shows.
     "claude in paseo": [
-        ("HELLO", SEEN), ("SLOW", THINKS, "", SEEN), ("RUN", RUN, "y", SEEN), ("ASK", PERMISSION), ("SUB", PERMISSION), ("LIMIT", FAILED),
+        ("HELLO", SEEN), ("SLOW", THINKS, "", SEEN), ("END", ENDED_SEEN), ("RUN", RUN, "y", SEEN), ("ASK", PERMISSION), ("SUB", PERMISSION), ("LIMIT", FAILED),
     ],
-    "codex in paseo": [("HELLO", SEEN), ("SLOW", THINKS, "", SEEN), ("RUN", PERMISSION), ("LIMIT", FAILED)],
-    "omp in paseo": [("HELLO", SEEN), ("SLOW", BUSY, "", SEEN), ("RUN", RUN, "y", SEEN), ("ASK", COLOR), ("LIMIT", FAILED)],
+    "codex in paseo": [("HELLO", SEEN), ("SLOW", THINKS, "", SEEN), ("END", ENDED_SEEN), ("RUN", PERMISSION), ("LIMIT", FAILED)],
+    "omp in paseo": [
+        ("HELLO", SEEN), ("SLOW", BUSY, "", SEEN), ("END", ENDED_SEEN), ("WORKER", SEEN), ("RUN", RUN, "y", SEEN), ("ASK", COLOR), ("LIMIT", FAILED),
+    ],
     # Listing all requests takes Paseo long then, and whodo asks in another way.
     "claude in old paseo": [("HELLO", SEEN), ("RUN", RUN, "y", SEEN), ("SUB", PERMISSION), ("ASK", PERMISSION)],
     "omp in old paseo": [("RUN", RUN), ("ASK", COLOR)],
@@ -152,9 +156,9 @@ args = {json.dumps(tool["args"])}
         self.failed, self.apps, self.more, self.old = 0, [], {}, False
         self.paseo_home = self.home / ".paseo"
 
-    def paseo(self, *args):
+    def paseo(self, *args, **env):
         """Ask the Paseo of this folder, never the user's."""
-        return run("paseo", *args, stderr=subprocess.DEVNULL, env=self.env | {"PASEO_HOME": str(self.paseo_home)})
+        return run("paseo", *args, stderr=subprocess.DEVNULL, env=self.env | {"PASEO_HOME": str(self.paseo_home)} | env)
 
     def start_paseo(self):
         self.paseo_home.mkdir()
@@ -253,16 +257,18 @@ args = {json.dumps(tool["args"])}
             agents = json.loads(said.stdout)["agents"] if said.returncode == 0 else []
         found = {}
         for a in agents:
-            found.setdefault(a["project"].lower(), []).append((a["group"], a["doing"].split(" (")[0], a["question"]))
+            found.setdefault(a["project"].lower(), []).append((a["group"], a["doing"].split(" (")[0], a["question"] or a.get("asks", "")))
         return found
 
     def expect(self, wanted, when, seconds):
         """All of these at once; what only passes by, like the thinking, once."""
         end, passed, seen = time.time() + seconds, set(), {}
-        fits = lambda found, what: len(found) == 1 and found[0][:2] == what[:2] and what[2] in (None, found[0][2])
+        fits = lambda one, what: one[:2] == what[:2] and what[2] in (None, one[2])
+        # Beside a worker is the agent that started it.
+        count = lambda name: 2 if self.rows[name][1][0] == "WORKER" else 1
         while time.time() < end:
             seen = self.look()
-            right = {name for name, what in wanted.items() if fits(seen.get(name, []), what)}
+            right = {name for name, what in wanted.items() if [fits(one, what) for one in seen.get(name, [])] == [True] * count(name)}
             passed |= {name for name in right if wanted[name][0] == "working"}
             if right | passed == set(wanted):
                 break
@@ -281,8 +287,14 @@ args = {json.dumps(tool["args"])}
                 self.start_paseo()
             # What only passes by comes last.
             for name in sorted(names, key=lambda name: self.rows[name][1][0] == "SLOW"):
-                told = ["--cwd", str(self.home / name), f"PLEASE {self.rows[name][1][0]}"]
-                self.paseo("run", "--detach", "--provider", *PASEO[where.split()[0]], *told)
+                begin = lambda word, **env: self.paseo(
+                    "run", "--detach", "--provider", *PASEO[where.split()[0]], "--cwd", str(self.home / name), f"PLEASE {word}", **env)
+                word, above = self.rows[name][1][0], {}
+                if word == "WORKER":
+                    # An agent that starts another one gives its own id along, and both are in its folder.
+                    begin("HELLO")
+                    above["PASEO_AGENT_ID"] = next(a["id"] for a in json.loads(self.paseo("ls", "--json")) if a["cwd"].endswith(name))
+                begin(word, **above)
             if "old" in where and not self.old:
                 self.old = True
                 self.grow_old()

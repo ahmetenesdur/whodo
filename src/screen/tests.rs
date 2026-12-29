@@ -49,11 +49,16 @@ impl Desk {
         self.draw();
     }
 
-    fn draw(&mut self) -> String {
+    fn grid(&mut self) -> crate::canvas::Grid {
         let mut c = Canvas::new(self.size.0, self.size.1);
         self.screen.draw(&mut c);
         self.screen.shown();
-        (0..self.size.0).map(|y| c.grid.text(y).trim_end().to_owned() + "\n").collect()
+        c.grid
+    }
+
+    fn draw(&mut self) -> String {
+        let grid = self.grid();
+        (0..self.size.0).map(|y| grid.text(y).trim_end().to_owned() + "\n").collect()
     }
 
     fn keys(&mut self, keys: impl IntoIterator<Item = Key>) {
@@ -1294,35 +1299,132 @@ fn a_tap_while_searching_is_no_letter() {
     assert!(d.screen.query.is_empty() && !d.screen.typing);
 }
 
+/// What stands in the windows, in every size that has any.
 #[test]
 fn a_light_is_on_where_somebody_needs_the_user() {
     let mut d = Desk::new();
-    d.size = (60, 150);
+    let (first, second) = (d.agents[0].name.clone(), d.agents[1].name.clone());
+    // A line of the cat before the light, its eyes, a question mark.
+    let seen = |d: &mut Desk| {
+        let grid = d.grid();
+        let count = |color, sign: Option<char>| {
+            grid.cells.iter().filter(|cell| cell.style.color == color && sign.is_none_or(|sign| cell.sign[0] == sign)).count()
+        };
+        (count(Color::Cat, None) > 0, count(Color::Eyes, Some('▄')), count(Color::Eyes, Some('?')))
+    };
+    for size in [(60, 150), (40, 100), (30, 100), (24, 80), (14, 76), (9, 40), (4, 60)] {
+        (d.size, d.agents) = (size, vec![agent("a", "working"), agent("b", "working"), agent("c", "idle")]);
+        let is = |d: &mut Desk, text: &str, windows| {
+            d.look();
+            let screen = d.draw().split_whitespace().collect::<Vec<_>>().join(" "); // it may take two lines
+            assert!(screen.contains(text), "{size:?} {text}\n{}", d.draw());
+            assert_eq!(seen(d), windows, "{size:?} {text}\n{}", d.draw());
+        };
+        is(&mut d, "All dark. Nobody needs you.", (false, 2, 0));
+        d.agents[0].stuck = true;
+        is(&mut d, &format!("All dark, but have a look at {first}."), (false, 0, 0));
+        (d.agents[1].group, d.agents[1].doing) = (Group::Waiting, "State unknown".into());
+        is(&mut d, &format!("{second} may need you."), (false, 0, 1));
+        d.agents[2].asks = "Shall I push it?".into();
+        d.agents[2].new = true;
+        is(&mut d, "2 agents may need you.", (false, 0, 2));
+        d.agents[1].group = Group::Working;
+        is(&mut d, "Agent c has a question for you.", (false, 0, 1));
+        d.agents[0].group = Group::Needs;
+        is(&mut d, &format!("{first} needs you."), (true, 0, 1));
+        d.agents[1].group = Group::Needs;
+        is(&mut d, "2 agents need you.", (true, 0, 1));
+        (d.agents[0].lost, d.agents[1].lost) = (true, true);
+        d.agents[2].asks.clear();
+        is(&mut d, "Not everything is known right now.", (false, 0, 0));
+        d.agents.clear();
+        is(&mut d, "All dark. Nobody needs you.", (false, 2, 0));
+    }
+    d.agents = vec![agent("a", "needs")];
+    d.size = (12, 100); // no room for windows, but for the words
     d.look();
-    assert!(d.shows("All dark. Nobody needs you."));
-    let name = d.agents[1].name.clone();
-    (d.agents[1].group, d.agents[1].question) = (Group::Waiting, "git push".into()); // it may need the user
+    assert!(d.shows("Agent a needs you.") && seen(&mut d) == (false, 0, 0));
+}
+
+#[test]
+fn a_question_at_the_end_counts_until_it_was_seen() {
+    let mut d = Desk::new();
+    let a = &mut d.agents[2];
+    (a.alone, a.asks, a.doing) = (true, "Shall I push it?".into(), "Done, your turn (2 h ago)".into());
     d.look();
-    assert!(!d.shows("Nobody needs you"));
+    assert!(d.shows("Agent c has a question for you.") && d.shows("? Agent c") && d.shows("Asks: Shall I push it?"));
+    d.agents[2].quiet = 7200;
+    d.look();
+    assert!(d.shows("Nobody needs you") && !d.shows("? Agent c") && d.shows("Asks: Shall I push it?  2 h ago"));
+    d.screen.away = Some(clock::now() - 9000.0); // it asked while the user was away
+    assert!(d.shows("Agent c has a question for you."));
+    d.letters("o");
+    assert!(d.shows("? MAY NEED YOU 1") && d.shows("Shall I push it?"));
+    d.letters("o");
+    // Paseo knows whether its result was opened.
+    (d.agents[2].alone, d.agents[2].quiet) = (false, 0);
+    d.look();
+    assert!(d.shows("Nobody needs you"));
+    d.agents[2].new = true;
+    d.look();
+    assert!(d.shows("Agent c has a question for you."));
+}
+
+#[test]
+fn a_tap_on_a_window_opens_its_agent() {
+    let mut d = Desk::new();
     d.agents[1].group = Group::Needs;
+    d.size = (24, 80);
     d.look();
-    assert!(d.shows(&format!("{name} needs you.")) && !d.shows("All dark"));
-    d.agents[1].group = Group::Working;
-    d.agents[0].stuck = true;
-    let odd = d.agents[0].name.clone();
-    d.look();
-    assert!(d.shows(&format!("All dark, but have a look at {odd}.")) && !d.shows("Nobody needs you"));
-    d.agents[0].stuck = false;
-    d.agents[1].group = Group::Needs;
-    d.look();
-    d.size = (18, 150); // no room to spare
-    d.look();
-    assert!(!d.shows(&format!("{name} needs you.")));
-    d.agents.clear();
-    for size in [(60, 150), (40, 80)] {
-        d.size = size;
-        d.look();
-        assert!(d.shows("No agents yet") && d.shows("All dark"));
+    let at = |d: &mut Desk| d.grid().cells.iter().position(|cell| cell.style.color == Color::Cat).unwrap() as i32;
+    let at = at(&mut d);
+    d.screen.before = None; // it was there for a while
+    d.keys([Key::Tap(at % 80, at / 80)]);
+    assert_eq!(d.screen.detail.as_ref().map(|open| open.row().name().to_owned()), Some("Agent b".into()));
+}
+
+#[test]
+fn only_the_light_moves() {
+    use super::street::{LOW, Light, TALLEST, places};
+    for high in [TALLEST, LOW] {
+        for count in [1, 2, 3, 5, 8, 13, 21, 40, 90] {
+            for end in [30, 50, 64, 82, 106, 120] {
+                let ids: Vec<String> = (0..count).map(|i| format!("agent-{i}")).collect();
+                let street = |on: usize| {
+                    let agents: Vec<_> = ids
+                        .iter()
+                        .enumerate()
+                        .map(|(i, id)| (id.as_str(), id.as_str(), if i < on { Light::On } else { Light::Off }))
+                        .collect();
+                    let windows = places(&agents, end, high);
+                    for (i, a) in windows.iter().enumerate() {
+                        assert!(a.x >= 2 && a.w >= 2 && a.x + a.w <= end && a.top >= 0 && a.top + a.h <= 2 * high, "{high} {count} {end}");
+                        let apart = |b: &super::street::Window| {
+                            a.x + a.w <= b.x || b.x + b.w <= a.x || a.top + a.h <= b.top || b.top + b.h <= a.top
+                        };
+                        assert!(windows[i + 1..].iter().all(apart), "{high} {count} {end}");
+                    }
+                    // Nobody who needs the user is left out for one who does not.
+                    let lit = windows.iter().filter(|a| a.light == Light::On).count();
+                    assert!(lit == on.min(count) || lit == windows.len(), "{high} {count} {end}");
+                    windows.into_iter().map(|a| (a.id.to_owned(), a.light, a.h)).collect::<Vec<_>>()
+                };
+                let (dark, one) = (street(0), street(1));
+                assert!(!dark.is_empty());
+                let rest = |windows: &[(String, Light, i32)]| {
+                    windows
+                        .iter()
+                        .filter(|(id, ..)| id != "agent-0")
+                        .map(|(id, _, h)| (id.clone(), high == LOW || *h > 6))
+                        .collect::<Vec<_>>()
+                };
+                if dark.len() == count && one.len() == count {
+                    assert_eq!(rest(&dark).len(), rest(&one).len());
+                    assert!(rest(&dark).iter().map(|(id, _)| id).eq(rest(&one).iter().map(|(id, _)| id)), "{high} {count} {end}");
+                }
+                street(3);
+            }
+        }
     }
 }
 
@@ -1337,9 +1439,11 @@ fn the_street_fits_every_window() {
                 a
             })
             .collect();
-        for w in (140..260).step_by(7) {
-            d.size = (110, w);
-            d.look();
+        for w in (20..260).step_by(7) {
+            for h in [4, 7, 11, 13, 14, 20, 28, 36, 50] {
+                d.size = (h, w);
+                d.look();
+            }
         }
     }
 }

@@ -95,6 +95,7 @@ fn agent(number: i32, name: &str, project: &str, group: Group, doing: impl Into<
         stuck: false,
         new: false,
         question: String::new(),
+        asks: String::new(),
         requests: vec![],
         ended: Some(at(quiet)),
         failing: false,
@@ -260,9 +261,15 @@ fn agents() -> Vec<Agent> {
         }
         .cost(2.31)
         .says("I started the export job and will continue when it reports back."),
-        Agent { new: true, ..agent(8, "Tax rules for 2027", "Ledger", Group::Idle, tf!("Done, not viewed (%s)", ago(240)), 240) }
-            .cost(5.6)
-            .says("All 31 rules are in, each with its source. One needs your decision: how to round split invoices."),
+        Agent {
+            new: true,
+            asks: "Should a split invoice be rounded once, or each of its parts?".into(),
+            ..agent(8, "Tax rules for 2027", "Ledger", Group::Idle, tf!("Done, not viewed (%s)", ago(240)), 240)
+        }
+        .cost(5.6)
+        .says(
+            "All 31 rules are in, each with its source. One is left for you. Should a split invoice be rounded once, or each of its parts?",
+        ),
         Agent { new: true, ..agent(9, "Dark mode contrast", "Shop", Group::Idle, tf!("Done, not viewed (%s)", ago(1080)), 1080) }
             .cost(1.92)
             .says("All text now meets the 4.5:1 contrast target. I changed seven colors and left the layout alone."),
@@ -317,7 +324,7 @@ fn account(name: &str, plan: &str, used: [(i64, f64, f64); 2]) -> Account {
 fn follow(a: &mut Agent, orders: &Orders) {
     let Some((kind, at)) = orders.get(&a.full) else { return };
     let since = clock::now() as i64 - at;
-    (a.requests, a.question, a.stuck, a.new) = (vec![], String::new(), false, false);
+    (a.requests, a.question, a.asks, a.stuck, a.new) = (vec![], String::new(), String::new(), false, false);
     (a.quiet, a.ended) = (since, Some(self::at(since)));
     (a.group, a.doing) = match kind {
         Kind::Stop => (Group::Idle, tf!("Idle (%s)", ago(since))),

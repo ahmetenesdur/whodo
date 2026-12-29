@@ -690,7 +690,16 @@ impl Screen {
 
     /// The agents of the list, in its order.
     fn agents<'a>(&self, view: &'a View) -> Vec<&'a Agent> {
-        let query = fold(&self.query);
+        self.found(view, &self.query)
+    }
+
+    /// The same, whatever is searched for.
+    fn everybody<'a>(&self, view: &'a View) -> Vec<&'a Agent> {
+        self.found(view, "")
+    }
+
+    fn found<'a>(&self, view: &'a View, query: &str) -> Vec<&'a Agent> {
+        let query = fold(query);
         let words: Vec<&str> = query.split_whitespace().collect();
         let now = clock::mono();
         let last = |a: &Agent| (a.ended.is_none(), a.quiet); // those that ended at an unknown time come last
@@ -705,6 +714,7 @@ impl Screen {
                 || !words.is_empty()
                 || a.cpu >= 2.0
                 || results.contains(a.id.as_str())
+                || self.asks(a)
                 || self.fresh.get(&a.id).is_some_and(|until| *until > now)
                 || self.moved && self.selected.as_ref() == Some(&a.id)
         };
@@ -764,12 +774,12 @@ impl Screen {
             && view.computers().iter().all(|(s, _)| s.mute.is_empty())
             && view.now.off != Off::Broken
             && view.machines.iter().all(|m| m.is_empty() || m.problem.is_empty() && m.look.as_ref().is_some_and(|s| s.off != Off::Broken))
-            && !shown.iter().any(|a| a.lost || Self::may_need(a))
+            && !shown.iter().any(|a| a.lost || self.maybe(a))
     }
 
     /// Whether an agent asks what cannot be answered here: a question wants more than yes or no.
     fn asks_more(a: &Agent) -> bool {
-        (a.group == Group::Needs && a.alone || !a.question.is_empty()) && a.requests.is_empty()
+        (a.group == Group::Needs && a.alone || !a.question.is_empty() || !a.asks.is_empty()) && a.requests.is_empty()
     }
 
     /// The permission requests of an agent that were not answered here yet.
@@ -800,6 +810,20 @@ impl Screen {
         a.group == Group::Waiting && !a.stuck && (!a.question.is_empty() || unsure())
     }
 
+    /// Whether it ended with a question that the user may not have seen: Paseo tells whether a result was opened, and
+    /// otherwise it counts for an hour, or since the user was here last, and as long as the overview tells of it.
+    fn asks(&self, a: &Agent) -> bool {
+        const HOUR: f64 = 3600.0;
+        let seen = !a.alone && a.group == Group::Idle && !a.new;
+        let since = self.summary.or_else(|| self.absent());
+        !a.asks.is_empty() && !a.lost && !seen && (a.quiet as f64) < since.map_or(HOUR, |since| HOUR.max(clock::now() - since))
+    }
+
+    /// Whether it may need the user, for one of the two reasons.
+    fn maybe(&self, a: &Agent) -> bool {
+        Self::may_need(a) || self.asks(a)
+    }
+
     // ---- drawing
 
     pub fn draw(&mut self, c: &mut Canvas) {
@@ -814,6 +838,9 @@ impl Screen {
     fn paint(&mut self, c: &mut Canvas) {
         let (h, w) = (c.grid.h, c.grid.w);
         if too_small(h, w) {
+            if self.ask.is_none() && h > street::LOW && w >= 20 {
+                return self.only_street(c);
+            }
             c.put(0, 0, &tf!("Window too small: %d×%d", w, h), Color::Plain);
             c.put(1, 0, tx("Needs at least 32×12"), Color::Plain);
             c.put(2, 0, tx("Make it larger or press q"), Color::Plain);
@@ -850,12 +877,19 @@ impl Screen {
 
     /// Before the first look has ended.
     fn first_view(&mut self, c: &mut Canvas) {
-        c.put_bold(0, 2, tx("MY AGENTS"), Color::Head);
         let w = c.grid.w;
+        if self.error.is_none() && !self.phone {
+            // Everything is where it will be, still dark.
+            c.put_bold(0, 2, tx("Loading your agents…"), Color::Plain);
+            self.no_street(c);
+            return self.footer(c, vec![("q", tx("quit").into())]);
+        }
+        c.put_bold(0, 2, tx("MY AGENTS"), Color::Head);
+        let mut y = if self.phone { 2 } else { self.no_street(c) + 1 };
         if self.error == Some(Trouble::Closed) && !self.phone {
-            c.put(2, 2, mark(Group::Idle), Color::Dim);
-            c.put_bold(2, 4, tx("Paseo is not running"), Color::Plain);
-            let mut y = 3;
+            c.put(y, 2, mark(Group::Idle), Color::Dim);
+            c.put_bold(y, 4, tx("Paseo is not running"), Color::Plain);
+            y += 1;
             for (text, color) in [
                 (tx("Open the Paseo app or run: paseo start"), Color::Plain),
                 (tx("Your agents will appear here once it is running."), Color::Dim),
@@ -884,10 +918,7 @@ impl Screen {
             return self.phone_first(c, &text, color, self.error.is_some());
         }
         for (i, line) in wrapped(2, &text, 6, w).iter().enumerate() {
-            c.put(2 + i as i32, 2, line, color);
-        }
-        if self.error.is_none() && w >= SPLIT && c.grid.h >= TALL {
-            street::street(c, c.grid.h - 2 - street::HEIGHT, w, &[], false); // still dark, where they will be
+            c.put(y + i as i32, 2, line, color);
         }
         let again = self.error.map(|_| ("r", tx("try again").into()));
         self.footer(c, again.into_iter().chain([("q", tx("quit").into())]).collect());
@@ -1004,7 +1035,7 @@ impl Screen {
         if a.failing || a.stuck {
             return Some(("!", if a.failing { Color::Bad } else { Color::Wait }));
         }
-        if Self::may_need(a) {
+        if self.maybe(a) {
             return Some(("?", Color::Wait));
         }
         self.fresh.get(&a.id).filter(|until| **until > clock::mono()).map(|_| ("✓", Color::Ok))

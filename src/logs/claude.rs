@@ -3,7 +3,7 @@
 use memchr::memmem::find;
 use serde_json::Value;
 
-use super::session::{Command, Session, files_of, keep, plan_of, words_of};
+use super::session::{Command, Session, asked_in, files_of, keep, plan_of, words_of};
 use crate::json::{is_some, list, parse, stamp, str_of, text};
 
 /// Claude Code's tools by omp's names, which `words::action` knows; others keep their own.
@@ -125,6 +125,9 @@ pub fn add(s: &mut Session, d: &Value) {
             keep(&mut s.model, str_of(msg, "model"));
             keep(&mut s.note, words_of(&msg["content"]));
             s.turn(matches!(str_of(msg, "stop_reason"), "end_turn" | "stop_sequence"));
+            if s.turn_over && s.error.is_empty() {
+                s.asks = asked_in(&msg["content"]);
+            }
         }
         _ => {}
     }

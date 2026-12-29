@@ -6,10 +6,12 @@ The [README](../README.md) tells what whodo is for and how to install it. This i
 
 ## Windows and terminals
 
-With at least 140 columns and 20 lines, the details of the selected agent are beside the list. The row of small windows also needs nine
-free lines below the list: 142 columns and 48 lines are enough for the demo. It has a window for each agent, as many as fit. The one
-that needs you is lit, with a cat in it. When nobody needs you all are dark, and you see only the cat's eyes, if whodo is sure about everybody. The smallest window
-is 32 columns by 12 lines, or 76 columns by 10.
+The first line says who needs you. Below it are the windows of your agents, as many as fit; many agents get two or three floors. The one that
+needs you is lit, with a cat in it, and a `?` stands where one may need you. When nobody does, you see only the cat's eyes, if whodo is sure about
+everybody. Tap or click a window to open its agent.
+
+With at least 140 columns and 20 lines, the details of the selected agent are beside the list. The list itself needs 76 columns by 10 lines, or 32 by 12.
+A smaller pane, down to 20 columns by 4 lines, shows only the first line and the windows, for a corner of your screen.
 
 `p` tries to go to the tab in tmux, Terminal, iTerm2, [Rex](https://superlogical.com/rex) and [Tern](https://stencil.so/tern). On a Mac it brings other
 terminal apps to the front. If you run whodo itself over SSH, `p` works inside tmux and Rex.
@@ -28,6 +30,10 @@ the [Program Status Protocol](https://www.superlogical.com/rex/docs/build/progra
 - **Claude Code in the Claude app** is told by Claude Code itself, like one in a terminal. Without the `claude` command, whodo reads its notes.
 - **A light also goes on** when an agent stopped because a usage limit is reached, credit is missing or a login failed, and for what a subagent asks.
   A plan that omp shows you, and a tool that a Codex without a server may have to ask for, appear with a `?`: their logs do not tell for sure.
+- **A question at the end,** as in *Shall I push it?*, puts a `?` in the agent's window, and the list shows the question. The light stays off,
+  because the agent has finished. whodo finds it by its question mark in the last lines of the reply. The `?` goes when you answer, when you open the
+  reply in Paseo, or after an hour; one from while you were away stays until you have opened the overview. What an agent in Paseo tells the agent that
+  started it is not counted.
 - **Allowing and denying** need only the `paseo` command, not the plugin. When you allow a command of Claude Code, whodo tells Paseo to run exactly
   what you saw: a hook may have changed it on the way, and that change is then left out. [What can be allowed](../README.md#what-works-with-what)
 - **Questions** with several options are answered in the Paseo app or in the terminal.
@@ -41,9 +47,9 @@ the [Program Status Protocol](https://www.superlogical.com/rex/docs/build/progra
 
 ## The overview
 
-Press `o` for what happened since you last looked, if you were away for more than ten minutes, or else in the last hour. *Finished* names the agents
-that have finished in that time and still are: one that got new work is at work again, and a closed session is gone. With omp you also see what
-today cost and your usage limits.
+Press `o` for what happened since you last looked, if you were away for more than ten minutes, or else in the last hour. Whoever needs you, or
+ended with a question, comes first. *Finished* names the agents that have finished in that time and still are: one that got new work is at work
+again, and a closed session is gone. With omp you also see what today cost and your usage limits.
 
 ![The overview: who needs you, who may be stuck, the cost of each hour, the limits of each account, and what has finished](overview.png)
 

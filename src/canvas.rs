@@ -13,9 +13,10 @@ pub enum Color {
     /// What is less important.
     Dim,
     Head,
-    /// Only rules and gauge tracks, never text.
+    /// Only rules and base lines, never text.
     Line,
-    /// The street of windows: a dark one, its upper edge, words about a light, the cat before the light, its eyes in the dark.
+    /// The windows of the agents: a dark one, its upper edge, words about a light, the cat before the light, its eyes or a
+    /// question mark in the dark.
     Window,
     Edge,
     Lamp,
@@ -205,16 +206,6 @@ pub fn load(x: i32, cpu: f64, history: &[f64], peak: f64) -> Parts {
     parts
 }
 
-/// A gauge of 10 cells in half-cell steps.
-pub fn bar(x: i32, share: f64, color: Color) -> Parts {
-    const WIDTH: usize = 10;
-    let halves = (share / 100.0 * 2.0 * WIDTH as f64).round_ties_even().clamp(1.0, 2.0 * WIDTH as f64) as usize;
-    let halves = if share >= 0.5 { halves } else { 0 };
-    let full = "━".repeat(halves / 2) + if halves % 2 == 1 { "╸" } else { "" };
-    let rest = WIDTH as i32 - wide(&full);
-    vec![bold(x, full.as_str(), color), part(x + wide(&full), "─".repeat(rest as usize), Color::Line)]
-}
-
 const BARS: [char; 9] = [' ', '▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
 
 /// The last 10 values as small bars, latest at the right; quiet moments stay empty.
@@ -279,7 +270,6 @@ mod tests {
         assert_eq!(trail(&[0.0, 25.0, 1.0], 25.0), "        █▁");
         assert_eq!(columns(&[1.0, 2.0], 1), ["▄▄ ██"]);
         assert_eq!(columns(&[0.0], 1), ["  "]);
-        assert_eq!(bar(0, 26.0, Color::Ok)[0].text, "━━╸");
         let lines = curve(&[1.0, 100.0], 100.0, 0, 3, 2, Color::Ok);
         assert_eq!((lines[0][0].x, lines[0][0].text.as_str(), lines[1][1].text.as_str()), (2, "⢸", "⣀⣀"));
     }
