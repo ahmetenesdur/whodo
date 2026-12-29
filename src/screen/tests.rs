@@ -1307,10 +1307,10 @@ fn a_light_is_on_where_somebody_needs_the_user() {
     // A line of the cat before the light, its eyes, a question mark.
     let seen = |d: &mut Desk| {
         let grid = d.grid();
-        let count = |color, sign: Option<char>| {
-            grid.cells.iter().filter(|cell| cell.style.color == color && sign.is_none_or(|sign| cell.sign[0] == sign)).count()
+        let count = |color, signs: &[char]| {
+            grid.cells.iter().filter(|cell| cell.style.color == color && (signs.is_empty() || signs.contains(&cell.sign[0]))).count()
         };
-        (count(Color::Cat, None) > 0, count(Color::Eyes, Some('▄')), count(Color::Eyes, Some('?')))
+        (count(Color::Cat, &[]) > 0, count(Color::Eyes, &['▄', '▀']), count(Color::Eyes, &['?']))
     };
     for size in [(60, 150), (40, 100), (30, 100), (24, 80), (14, 76), (9, 40), (4, 60)] {
         (d.size, d.agents) = (size, vec![agent("a", "working"), agent("b", "working"), agent("c", "idle")]);

@@ -207,7 +207,8 @@ impl Window<'_> {
         match light {
             Light::Eyes => {
                 let apart = if w > 8 { 4 } else { 2 } + (w + 1) % 2; // in the middle
-                [0, apart].iter().for_each(|eye| c.put(y + wall.start(), x + (w - apart - 1) / 2 + eye, "▄", Color::Eyes));
+                let sign = if wall.start() == wall.end() { "▀" } else { "▄" }; // never on its floor
+                [0, apart].iter().for_each(|eye| c.put(y + wall.start(), x + (w - apart - 1) / 2 + eye, sign, Color::Eyes));
             }
             Light::Maybe => {
                 let row = if wall.is_empty() { top / 2 } else { (wall.start() + wall.end()) / 2 };
