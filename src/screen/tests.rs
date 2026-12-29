@@ -1873,7 +1873,11 @@ fn whether_the_user_can_go() {
         (&|d| d.agents.retain(|a| a.id == "c"), &["You can go. Nobody is working."]),
         (
             &|d| d.agents[0].over_ssh = true,
-            &["You can go. Leave the lid open.", "IF THE SSH CONNECTION ENDS 1 will stop, 1 will keep working. ▲ Agent a tmux keeps"],
+            &[
+                "You can go, but Agent a may stop.",
+                "? Agent a may lose the SSH connection: whodo cannot tell whether the computer you connect from goes to sleep",
+                "IF THE SSH CONNECTION ENDS 1 will stop, 1 will keep working. ▲ Agent a tmux keeps",
+            ],
         ),
     ];
     for size in [FULL, (60, 60), (90, 34)] {

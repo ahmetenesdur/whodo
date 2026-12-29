@@ -58,6 +58,7 @@ impl Sleep<'_> {
 
     fn why(&self) -> String {
         match (self.nap, &self.keep[..]) {
+            (Nap::Unknown, _) => tf!("whodo cannot tell whether %s goes to sleep", &self.name),
             (Nap::Dark, _) => tf!("%s goes to sleep once its display is off", &self.name),
             _ if !self.held.is_empty() => {
                 let all = of(&self.keep).chain(self.held.iter().map(String::as_str));
@@ -68,8 +69,7 @@ impl Sleep<'_> {
             _ if self.barely => {
                 tf!("Claude Code keeps %s awake, but with a gap every 4 min in which it can fall asleep", &self.name)
             }
-            (Nap::After(_), _) => tf!("nothing keeps %s awake", &self.name),
-            _ => tf!("whodo cannot tell whether %s goes to sleep", &self.name),
+            _ => tf!("nothing keeps %s awake", &self.name),
         }
     }
 }
@@ -265,6 +265,12 @@ impl Screen {
                 }
             }
         }
+        // What runs here in a connection from elsewhere ends with the computer there.
+        let stop: Vec<&Agent> = at_work.iter().copied().filter(|a| a.over_ssh && is_here(a)).collect();
+        if !stop.is_empty() {
+            let name = tx("the computer you connect from").to_owned();
+            sleeps.push(Sleep { name, nap: Nap::Unknown, stop, keep: vec![], barely: false, held: vec![], connected: true });
+        }
         Crew {
             needs: of(Section::Needs),
             maybe: of(Section::Maybe),
@@ -341,7 +347,7 @@ impl Screen {
                 Some(Way { window: drawing(2, &ASLEEP), title, outcome, notes })
             }
             Lid::Stays => {
-                let outcome = (tx("The same as with the lid open.").into(), Color::Ok);
+                let outcome = (tx("The same as with the lid open.").into(), ways[0].outcome.1);
                 let notes = note(tx("As it is now, it stays awake with its lid closed."));
                 Some(Way { window: awake(2), title, outcome, notes })
             }

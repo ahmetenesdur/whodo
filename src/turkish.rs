@@ -274,6 +274,7 @@ pub const TURKISH: &[(&str, &str)] = &[
     ("has finished and asks: %s", "bitirdi ve soruyor: %s"),
     ("may stop to ask for a permission", "izin istemek için durabilir"),
     ("sound", "ses"),
+    ("the computer you connect from", "bağlandığın bilgisayar"),
     ("Claude Code keeps %s awake, but with a gap every 4 min in which it can fall asleep", "Claude Code %s uyumasın diye uğraşıyor ama 4 dakikada bir boşluk bırakıyor, o anda uyuyabilir"),
     ("nothing keeps %s awake", "uyanık tutan bir şey yok: %s"),
     ("%s goes to sleep once %s is done", "%s, %s bitince uykuya geçer"),
