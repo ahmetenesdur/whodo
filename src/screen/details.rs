@@ -10,22 +10,23 @@ use crate::{clock, tf};
 
 impl Screen {
     pub(super) fn detail_view(&mut self, c: &mut Canvas, view: &View, row: Row) {
-        self.reading.extend(row.agent().filter(|a| !a.asks.is_empty()).map(|a| (whose(a), a.asks.clone())));
-        let lines = self.detail_lines(view, row, c.grid.w.min(150), false, c.grid.h);
+        let (lines, asked) = self.detail_lines(view, row, c.grid.w.min(150), false, c.grid.h);
         let mut keys = vec![("Esc", tx("back").into())];
         keys.extend(self.agent_keys(row.agent()));
         keys.push(("↑↓", tx("previous / next").into()));
         keys.extend(Self::visit_key(row.agent()));
-        self.page(c, lines, &[], keys);
+        let seen = self.page(c, lines, &[], keys);
+        self.saw(seen, row.agent().filter(|_| !asked.is_empty()).map(|a| (asked, whose(a), a.asks.clone())));
     }
 
-    /// `w` columns wide, on a screen of `h` lines. In the pane, beside the list, a bit shorter.
-    pub(super) fn detail_lines(&self, view: &View, row: Row, w: i32, pane: bool, h: i32) -> Vec<Parts> {
+    /// `w` columns wide, on a screen of `h` lines, and which of the lines are what it asked at the end. In the pane, beside
+    /// the list, a bit shorter.
+    pub(super) fn detail_lines(&self, view: &View, row: Row, w: i32, pane: bool, h: i32) -> (Vec<Parts>, std::ops::Range<usize>) {
         let head = |text: &str, more: &str| [vec![], heading(text, Color::Head, more, w)];
         let place = if pane || w < PHONE { String::new() } else { self.place_of(view, row) };
         let place = part(w - 2 - wide(&place), place, Color::Dim);
         let mut lines = self.title_lines(row, w, pane, place);
-        let mut steps = vec![];
+        let (mut steps, mut asked) = (vec![], 0..0);
         if let Row::Agent(a) = row {
             if !a.steps.is_empty() {
                 steps.extend(head(tx("LATEST STEPS"), tx("newest first")));
@@ -43,7 +44,9 @@ impl Screen {
             }
             if !a.asks.is_empty() {
                 lines.extend(head(tx("ASKS YOU"), ""));
-                lines.extend(text_lines(2, wrapped_in(2, &a.asks, 9, w), Color::Plain));
+                let first = lines.len();
+                lines.extend(text_lines(2, wrapped_in(2, &a.asks, usize::MAX, w), Color::Plain));
+                asked = first..lines.len();
             }
             if !a.subagents.is_empty() {
                 // Above what may not fit beside the list.
@@ -87,7 +90,7 @@ impl Screen {
             lines.extend(job_lines(row, w));
         }
         lines.extend(steps);
-        lines
+        (lines, asked)
     }
 
     /// `3 / 12`: which row of the list it is.

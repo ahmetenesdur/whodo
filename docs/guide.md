@@ -7,7 +7,7 @@ The [README](../README.md) tells what whodo is for and how to install it. This i
 ## Windows and terminals
 
 The first line says who needs you. Below it are the windows of your agents, as many as fit; many agents get two or three floors. The one that
-needs you is lit, with a cat in it, and a `?` stands where one may need you. When nobody does, and whodo is sure about everybody, you see only the
+needs you is lit, with a cat in it, and a `?` stands where one may need you. When all is well, and whodo is sure about everybody, you see only the
 cat's eyes.
 
 With at least 140 columns and 20 lines, the details of the selected agent are beside the list. The list itself needs 76 columns by 10 lines, or 32 by 12.
@@ -33,9 +33,9 @@ the [Program Status Protocol](https://www.superlogical.com/rex/docs/build/progra
   A plan that omp shows you, and a tool that a Codex without a server may have to ask for, appear with a `?`: their logs do not tell for sure.
 - **A question at the end,** as in *Shall I push it?*, puts a `?` in the agent's window, and the list shows the question under *May need you*. The
   light stays off, because the agent has finished. whodo finds it by its question mark: in the last lines of the reply, or anywhere in it if the words
-  turn to you, in English or Turkish. The `?` goes when you answer, when you read the question in the overview, in the agent's details or in Paseo, when
-  `p` takes you to the agent, or after an hour, not counting the time you were away. What an agent in Paseo tells the agent that started it is not
-  counted.
+  turn to you, in English or Turkish. The `?` goes when you answer, when you have opened the question in the overview (`o`), in the agent's details
+  (`Enter`) or in Paseo, when `p` has brought you to its terminal, or after an hour, not counting the time you were away. What an agent in Paseo tells
+  the agent that started it is not counted.
 - **Allowing and denying** need only the `paseo` command, not the plugin. When you allow a command of Claude Code, whodo tells Paseo to run exactly
   what you saw: a hook may have changed it on the way, and that change is then left out. [What can be allowed](../README.md#what-works-with-what)
 - **Questions** with several options are answered in the Paseo app or in the terminal.

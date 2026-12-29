@@ -522,7 +522,12 @@ impl Screen {
         self.urgent.extend(now.into_iter().map(|(key, _)| key));
         self.met.extend(view.machines.iter().filter(|m| m.look.is_some()).map(|m| m.name.clone()));
         self.looks = self.looks.saturating_add(1);
-        self.read.retain(|who, asks| view.now.agents.iter().any(|a| a.asks == *asks && whose(a) == *who));
+        // Once it is at work again, the same question counts anew.
+        self.read.retain(|who, asks| {
+            let is = |a: &&Agent| a.full == who.1 && a.machine.as_deref().unwrap_or_default() == who.0;
+            let goes_on = |a: &Agent| a.group == Group::Working || !a.asks.is_empty() && a.asks != *asks;
+            !view.now.agents.iter().find(is).is_some_and(goes_on)
+        });
         self.finished(&view);
         self.check_request(&view);
         self.view = Some(Arc::new(view));
@@ -589,6 +594,11 @@ impl Screen {
 
     /// The open details and the selection go on with the new view, unless something else is in front of them.
     fn follow(&mut self) {
+        let page = (self.detail.as_ref().map(|open| open.row().id().to_owned()), self.summary.is_some());
+        if self.page != page {
+            self.page = page;
+            self.read.extend(self.reading.drain());
+        }
         let Some(view) = self.view.clone().filter(|_| !self.help && self.summary.is_none()) else { return };
         let ids: Vec<String> = self.rows_here(&view).iter().map(|row| row.id().to_owned()).collect();
         let place = |id: &Option<String>| ids.iter().position(|known| Some(known) == id.as_ref());
@@ -661,10 +671,22 @@ impl Screen {
         self.tasks.push(Task::Refresh);
     }
 
-    /// The terminal of an agent is in front now, or it is only known where that is.
-    pub fn went(&mut self, there: bool, place: &str) {
+    /// The terminal of an agent's process is in front now, or it is only known where that is.
+    pub fn went(&mut self, pid: i32, there: bool, place: &str) {
         let text = if there { tf!("Switched to: %s", place) } else { tf!("It runs in %s", place) };
         self.say(text, there, if there { 5.0 } else { 12.0 });
+        if there && !self.is_held() {
+            // Now the user reads there what it asks. Of its own agents Paseo tells that itself.
+            let agents = self.view.iter().flat_map(|view| &view.now.agents);
+            let agent = agents.filter(|a| a.alone && a.process() == Some(pid) && !a.asks.is_empty()).find(|a| Self::has_place(a));
+            self.read.extend(agent.map(|a| (whose(a), a.asks.clone())));
+        }
+    }
+
+    /// These questions stand in these lines of a page. Those that are whole in sight are read once it is left.
+    fn saw(&mut self, seen: std::ops::Range<usize>, asked: impl IntoIterator<Item = (std::ops::Range<usize>, Who, String)>) {
+        let whole = asked.into_iter().filter(|(lines, ..)| seen.start <= lines.start && lines.end <= seen.end);
+        self.reading.extend(whole.map(|(_, who, asks)| (who, asks)));
     }
 
     /// A link could not be opened; not told over news of a later key.
@@ -890,11 +912,6 @@ impl Screen {
 
     fn paint(&mut self, c: &mut Canvas) {
         let (h, w) = (c.grid.h, c.grid.w);
-        let page = (self.detail.as_ref().map(|open| open.row().id().to_owned()), self.summary.is_some());
-        if self.page != page {
-            self.page = page;
-            self.read.extend(self.reading.drain());
-        }
         if too_small(h, w) {
             if self.ask.is_none() && h > street::LOW && w >= 20 {
                 return self.only_street(c);

@@ -246,7 +246,8 @@ pub(super) fn last_question(reply: &str) -> String {
         LazyLock::new(|| Regex::new(r"(?i)(?:^|[\s(])(?:vs|e\.g|i\.e|cf|no|mr|mrs|ms|dr|st|örn|bkz)\.\s+$").unwrap());
     static LEAD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^(?:and |but |so )?(?:what|why|how|when|where|who)\b").unwrap());
     static OURS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(?:i|me|my|we|us|our|you|your|should|shall)\b").unwrap());
-    static ANSWER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^(?:yes|yep|no|nope|evet|hayır)\s*[,.:;!–—-]").unwrap());
+    static ANSWER: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?i)^(?:yes|yep|no|nope|not really|evet|hayır)(?:[,.:;!]|\s*[–—]|\s+-\s)").unwrap());
     // `Can you …?`, but not `What can you …?`; an offer of its own in any case. In the languages of whodo itself.
     static TO_USER: LazyLock<Regex> = LazyLock::new(|| {
         let english =
@@ -289,7 +290,8 @@ pub(super) fn last_question(reply: &str) -> String {
                 || rest.starts_with(['"', '”', '“', '»', '\'', '’', '」', '』']);
             // `Press ? for help`, but not `Voulez-vous continuer ?`
             let key = before.ends_with(char::is_whitespace) && rest.trim_start().starts_with(char::is_lowercase);
-            let within = sign != "？" && rest.starts_with(|c: char| c.is_ascii() && !c.is_ascii_whitespace()); // a word or an address
+            // Within a word or an address; a tag may follow.
+            let within = sign != "？" && rest.starts_with(|c: char| c.is_ascii() && !c.is_ascii_whitespace() && c != '<');
             if quoted || key || within {
                 continue;
             }

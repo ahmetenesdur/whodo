@@ -23,7 +23,7 @@ pub enum Event {
     /// There is a new view in the box.
     Look(Latest),
     Acted(Box<Ask>, Outcome),
-    Went(bool, String),
+    Went(i32, bool, String),
     NotOpened(String),
     /// The demo opens nothing.
     OnlyDemo,
@@ -137,7 +137,7 @@ impl World for Computers {
             Task::GoTo(pid) => {
                 std::thread::spawn(move || {
                     let (there, place) = act::go_to(pid);
-                    to.send(Event::Went(there, place))
+                    to.send(Event::Went(pid, there, place))
                 });
             }
             Task::Open(link, text) => {
@@ -283,7 +283,7 @@ pub fn run(term: &mut Term, screen: &mut Screen, world: &mut impl World, (to, fr
                 screen.acted(*ask, outcome);
             }
             Event::Configured => anew = true,
-            Event::Went(there, place) => screen.went(there, &place),
+            Event::Went(pid, there, place) => screen.went(pid, there, &place),
             Event::NotOpened(text) => screen.not_opened(&text),
             Event::OnlyDemo => screen.say(tx("This is only the demo, so nothing was opened"), false, 4.0),
             Event::Signal(signal) => return Ok(End::Signal(signal)),

@@ -80,8 +80,7 @@ impl Screen {
             lines.extend([vec![], vec![part(2, tx("No agent has finished, and none seems stuck."), Color::Plain)]]);
         }
         let seen = self.page(c, lines, &links, vec![("Esc", tx("back").into())]);
-        let in_sight = |lines: &std::ops::Range<usize>| seen.start <= lines.start && lines.end <= seen.end;
-        self.reading.extend(asked.into_iter().filter(|(lines, ..)| in_sight(lines)).map(|(_, who, asks)| (who, asks)));
+        self.saw(seen, asked);
     }
 
     /// The lines of a permission request that fit on the screen. A complete one can be allowed once its end was shown.

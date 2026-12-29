@@ -32,8 +32,8 @@ The demo shows made-up agents and touches none of yours; <kbd>q</kbd> quits. The
 
 ### Who needs you?
 
-The first line tells you. Below it are the windows of your agents. A dark one is good news: its agent runs by itself. When nobody needs you, only two
-eyes look out.
+The first line tells you. Below it are the windows of your agents. A dark one is good news: its agent runs by itself. When all is well, only two eyes
+look out.
 
 <p>
 <picture>

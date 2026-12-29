@@ -1383,12 +1383,20 @@ fn a_question_counts_until_it_was_read() {
     assert_eq!(d.screen.selected.as_deref(), Some("a"));
     d.keys([Key::Esc]);
     assert!(!may_need(&mut d));
-    // What it still does in the background does not make it a new one, but the same question after an answer does.
+    // It stays read whatever goes on in the background, and where one look did not find it.
     d.agents[2].ended = Some("2026-02-02T00:00:00Z".into());
     assert!(!may_need(&mut d));
+    let gone = d.agents.pop().unwrap();
+    d.look();
+    d.agents.push(Agent { asks: String::new(), group: Group::Waiting, ..gone.clone() });
+    d.look();
+    d.agents[2] = gone;
+    assert!(!may_need(&mut d));
+    // The same question after an answer is a new one.
+    d.agents[2].group = Group::Working;
     d.agents[2].asks.clear();
     d.look();
-    d.agents[2].asks = "Shall I push it?".into();
+    (d.agents[2].group, d.agents[2].asks) = (Group::Idle, "Shall I push it?".into());
     assert!(may_need(&mut d));
     d.letters("o");
     d.look();
@@ -1443,7 +1451,47 @@ fn a_question_is_read_only_where_it_was_in_sight() {
     d.agents[2].machine = None;
     d.look();
     d.letters("p");
-    assert!(matches!(d.screen.tasks[..], [Task::GoTo(5)]) && !waits(&d));
+    assert!(matches!(d.screen.tasks[..], [Task::GoTo(5)]) && waits(&d));
+    d.screen.went(5, false, "Terminal");
+    assert!(waits(&d));
+    d.screen.went(5, true, "Terminal");
+    assert!(!waits(&d));
+    // Below what fits, until somebody scrolls there.
+    let mut d = asked(1);
+    d.agents[2].question = "a long command ".repeat(60);
+    d.size = (10, 100);
+    d.look();
+    d.keys([Key::Enter, Key::Esc]);
+    assert!(waits(&d));
+    d.keys([Key::Enter, Key::PageDown, Key::PageDown, Key::Esc]);
+    assert!(!waits(&d));
+}
+
+#[test]
+fn reading_moves_no_key_to_another_agent() {
+    // Nobody chose a row, so the first one is selected: whoever asks. Once that is read, the first one is another, and the
+    // screen shows so at once.
+    let mut d = asked(1);
+    d.agents[1].group = Group::Idle; // a works, b and c are idle
+    d.screen.moved = false;
+    d.look();
+    assert_eq!(d.screen.selected.as_deref(), Some("c"));
+    d.letters("oo");
+    let selected = d.screen.selected.clone();
+    assert_eq!(selected.as_deref(), Some("a"));
+    d.look();
+    assert_eq!(d.screen.selected, selected);
+    // Whoever is chosen by a key stays so.
+    let mut d = asked(1);
+    d.screen.moved = false;
+    d.look();
+    d.letters("p");
+    d.screen.went(5, true, "Terminal");
+    d.look();
+    assert_eq!(d.screen.selected.as_deref(), Some("c"));
+    d.letters("m");
+    assert_eq!(d.screen.ask.as_ref().map(|ask| ask.agent.id.as_str()), None); // in its terminal
+    assert!(d.shows("Reply in its own terminal"));
 }
 
 #[test]
@@ -1492,6 +1540,18 @@ fn a_corner_of_the_screen_tells_what_is_known() {
     for size in [(4, 20), (9, 60), (9, 200)] {
         d.size = size;
         assert!(flat(&mut d).contains("All dark. Nobody needs you."), "{size:?} {}", d.draw()); // whole, before there are windows
+    }
+    // However long the name is, what is said about it is there.
+    d.agents[0].name = "Fix the login redirect on mobile Safari after the token refresh".into();
+    for h in 4..12 {
+        for w in 20..32 {
+            d.size = (h, w);
+            for (group, words) in [(Group::Needs, "needs you."), (Group::Working, "All dark, but have a look at")] {
+                (d.agents[0].group, d.agents[0].stuck) = (group, true);
+                d.look();
+                assert!(flat(&mut d).contains(words), "{h} {w}\n{}", d.draw());
+            }
+        }
     }
     d.screen.at -= 30.0;
     assert!(flat(&mut d).contains("Not everything is known right now."));

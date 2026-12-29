@@ -293,19 +293,15 @@ impl Screen {
     pub(super) fn only_street(&mut self, c: &mut Canvas) {
         let (h, w) = (c.grid.h, c.grid.w);
         let view = self.view.clone();
-        let said = view.as_deref().map(|view| (self.verdict(view, i32::MAX), self.verdict(view, w - 4)));
-        let (whole, short, color) = match said {
-            Some((whole, short)) => (whole.text, short.text, short.color),
-            None => {
-                let (text, color) = self.first_words(false);
-                (text.clone(), text, color)
-            }
+        let says = |room| match view.as_deref().map(|view| self.verdict(view, room)) {
+            Some(says) => (says.text, says.color),
+            None => self.first_words(false),
         };
-        let lines = |text: &str| wrapped(2, text, h as usize, w);
-        let has_room = |lines: &Vec<String>| h - lines.len() as i32 >= LOW;
-        // A shorter name rather than no window, but nothing that the words say is left out.
-        let short = lines(&short);
-        let lines = Some(lines(&whole)).filter(|whole| has_room(whole) || short.len() > 1 || !has_room(&short)).unwrap_or(short);
+        // A shorter name rather than no window, but nothing that is said about it is left out.
+        let shorter = || std::iter::once(i32::MAX).chain((1..=h).rev().map(|lines| lines * (w - 4))).map(says);
+        let within = |most: i32| shorter().find(|(text, _)| wrapped(2, text, usize::MAX, w).len() as i32 <= most);
+        let (text, color) = within(h - LOW).or_else(|| within(h)).unwrap_or_else(|| says(w - 4));
+        let lines = wrapped(2, &text, h as usize, w);
         for (y, line) in lines.iter().enumerate() {
             c.put_bold(y as i32, 2, line, color);
         }

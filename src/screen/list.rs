@@ -374,7 +374,7 @@ impl Screen {
             c.put(y, left, "│", Color::Line);
         }
         c.left = left + 1;
-        let lines = self.detail_lines(view, row, w - left - 1, true, h);
+        let (lines, _) = self.detail_lines(view, row, w - left - 1, true, h);
         for (y, parts) in lines.iter().take(room.max(0) as usize).enumerate() {
             c.parts(top + y as i32, parts);
         }
