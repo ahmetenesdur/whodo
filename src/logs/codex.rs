@@ -6,7 +6,7 @@ use regex::Regex;
 use serde_json::Value;
 
 use super::TAIL;
-use super::session::{Command, Session, edited_in, keep, last_question, plain, plan_of};
+use super::session::{Command, Session, edited_in, keep, last_question, outline, plain, plan_of};
 use crate::json::{is_some, list, parse, stamp, str_of, text};
 use crate::model::{Account, Provider, Window};
 use crate::run::quoted;
@@ -34,6 +34,10 @@ fn words(item: &Value) -> String {
     };
     // What Codex tells itself in the user's name.
     if INSERTED.is_match(raw.trim_start()) { String::new() } else { said }
+}
+
+fn reply(item: &Value) -> String {
+    list(&item["content"]).map(|c| outline(str_of(c, "text"))).rfind(|said| !said.is_empty()).unwrap_or_default()
 }
 
 pub fn add(s: &mut Session, d: &Value) {
@@ -69,7 +73,7 @@ pub fn add(s: &mut Session, d: &Value) {
             s.gated.clear();
             s.turn(true);
             s.error = plain(str_of(&p["error"], "message"));
-            keep(&mut s.note, plain(str_of(p, "last_agent_message")));
+            keep(&mut s.note, outline(str_of(p, "last_agent_message")));
             if s.error.is_empty() {
                 s.asks = last_question(str_of(p, "last_agent_message"));
             }
@@ -94,7 +98,7 @@ pub fn add(s: &mut Session, d: &Value) {
             s.touching.shift_remove(&id);
         }
         "message" if !s.itemized && p["role"] == "user" => s.told(words(p)),
-        "message" if !s.itemized && p["role"] == "assistant" => keep(&mut s.note, words(p)),
+        "message" if !s.itemized && p["role"] == "assistant" => keep(&mut s.note, reply(p)),
         _ => {}
     }
 }
@@ -141,6 +145,9 @@ fn call(s: &mut Session, p: &Value) {
                 s.commands.insert(id.clone(), Command { text: detail.clone(), input: String::new(), at: s.when.clone() });
             }
         }
+        static FOLDER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"\bworkdir"?\s*:\s*"((?:[^"\\]|\\.)*)""#).unwrap());
+        FOLDER.captures_iter(&whole).for_each(|found| s.keep_path(&found[1]));
+        s.keep_paths(&detail);
         "bash"
     } else if whole.contains("*** Begin Patch") {
         let mut files = edited_in(&whole.replace("\\n", "\n"));
@@ -186,10 +193,15 @@ fn item(s: &mut Session, item: &Value) {
     let step = |s: &mut Session, tool: &str, detail: &str| s.step(Session::step_of(s.when.clone(), tool, detail));
     match str_of(item, "type") {
         "UserMessage" => s.told(words(item)),
-        "AgentMessage" => keep(&mut s.note, words(item)),
+        "AgentMessage" => keep(&mut s.note, reply(item)),
         "CommandExecution" => {
-            let command = item["command"].as_array().and_then(|words| words.last()).unwrap_or(&item["command"]);
-            step(s, "bash", &text(command));
+            let words = item["command"].as_array();
+            for word in words.into_iter().flatten().chain([&item["command"]]).filter_map(Value::as_str) {
+                s.keep_path(word); // an argument may be a path with spaces, or a whole command
+                s.keep_paths(word);
+            }
+            s.keep_path(str_of(item, "cwd"));
+            step(s, "bash", &text(words.and_then(|words| words.last()).unwrap_or(&item["command"])));
             s.attempt(is_some(&item["exit_code"]));
         }
         "FileChange" => {

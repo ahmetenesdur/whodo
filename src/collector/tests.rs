@@ -99,8 +99,13 @@ fn proc(args: &str, age: f64) -> Proc {
 fn home(log: &[Value]) -> Home {
     crate::lang::set(crate::lang::Lang::En);
     let folder = Folder::new();
-    let folders =
-        Folders { home: folder.0.clone(), paseo: folder.0.join(".paseo"), claude: folder.0.join("claude"), codex: folder.0.join("codex") };
+    let folders = Folders {
+        home: folder.0.clone(),
+        paseo: folder.0.join(".paseo"),
+        claude: folder.0.join("claude"),
+        codex: folder.0.join("codex"),
+        app: folder.0.join("app.json"),
+    };
     let path = folder.write(&session_file(), &[&[json!({"type": "session", "cwd": "/w/shop"})], log].concat());
     folder.write(".omp/agent/terminal-sessions/ttys001", &[json!("/w/shop"), json!(path.to_str().unwrap())]);
     let facts = Fake::default();
@@ -356,7 +361,13 @@ impl Guess {
     fn new(ago: i64) -> Guess {
         let folder = Folder::new();
         let path = folder.write("c.jsonl", &[claude("user", 60, json!("Pay"), json!({})), Guess::call("a", ago, "sleep 99")]);
-        let folders = Folders { home: folder.0.clone(), paseo: folder.0.clone(), claude: folder.0.clone(), codex: folder.0.clone() };
+        let folders = Folders {
+            home: folder.0.clone(),
+            paseo: folder.0.clone(),
+            claude: folder.0.clone(),
+            codex: folder.0.clone(),
+            app: folder.0.join("app.json"),
+        };
         let mut guess = Guess {
             log: (Tail::new(path), Session::new(Kind::Claude)),
             collector: Collector::new(Box::new(Fake::default()), folders),
@@ -729,7 +740,13 @@ fn two_agents_on_one_file() {
 /// CPU percent per process after each round of a second; a process is (id, parent, own seconds, seconds of ended children).
 fn rounds(rounds: &[&[(i32, i32, f64, f64)]]) -> Vec<Vec<(i32, i64)>> {
     let folder = Folder::new();
-    let folders = Folders { home: folder.0.clone(), paseo: folder.0.clone(), claude: folder.0.clone(), codex: folder.0.clone() };
+    let folders = Folders {
+        home: folder.0.clone(),
+        paseo: folder.0.clone(),
+        claude: folder.0.clone(),
+        codex: folder.0.clone(),
+        app: folder.0.join("app.json"),
+    };
     let mut collector = Collector::new(Box::new(Fake::default()), folders);
     let round = |processes: &&[(i32, i32, f64, f64)]| {
         let one = |(pid, ppid, spent, reaped): &(i32, i32, f64, f64)| {
@@ -777,7 +794,13 @@ fn time_collected_a_round_late() {
 fn a_real_snapshot_of_this_computer_is_whole() {
     let folder = Folder::new();
     fs::create_dir_all(folder.0.join(".omp/agent")).unwrap();
-    let folders = Folders { home: folder.0.clone(), paseo: folder.0.clone(), claude: folder.0.clone(), codex: folder.0.clone() };
+    let folders = Folders {
+        home: folder.0.clone(),
+        paseo: folder.0.clone(),
+        claude: folder.0.clone(),
+        codex: folder.0.clone(),
+        app: folder.0.join("app.json"),
+    };
     struct Mostly;
     impl World for Mostly {
         fn processes(&self, known: &[i32]) -> Procs {
@@ -1480,6 +1503,24 @@ fn whether_it_may_stop_for_a_permission() {
         assert_eq!(paseo(provider, json!(mode)), Some(asks), "{provider} {mode}");
     }
     assert_eq!((paseo("claude", Value::Null), paseo("opencode", json!("build"))), (None, None)); // nobody knows
+    // The project may have rules of its own. Paseo writes `~` for the home folder.
+    let with_rules = |provider: &str, meta: Value, file: &str, text: &str| {
+        let mut home = home(&[]);
+        home.facts().procs.clear();
+        home.paseo("p1", provider, meta);
+        home.facts().listing =
+            Some(Ok(json!([{"id": "p1", "status": "running", "name": "Pay", "cwd": "~/work/shop", "provider": provider}])));
+        fs::write(home.folder.0.join(".omp/agent/config.yml"), "theme: x").unwrap();
+        let file = home.folder.0.join("work/shop").join(file);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, text).unwrap();
+        let a = home.agent();
+        (a.may_ask, a.project)
+    };
+    let rule = json!({"permissions": {"ask": ["Bash(git push *)"]}}).to_string();
+    let shop = |asks: bool| (Some(asks), "Shop".to_owned());
+    assert_eq!(with_rules("claude", json!({"lastModeId": "auto"}), ".claude/settings.json", &rule), shop(true));
+    assert_eq!(with_rules("claude", json!({"lastModeId": "auto"}), ".claude/settings.json", "{}"), shop(false));
 }
 
 #[test]
@@ -1559,6 +1600,157 @@ fn who_keeps_the_computer_awake() {
     home.facts().procs = vec![(10, proc("omp", 600.0)), (7, proc("sshd-session: me@ttys001", 60.0)), (12, ssh)];
     let look = home.look();
     assert_eq!((look.rest.nap, look.rest.held), (Nap::After(10), vec!["caffeinate".to_owned()]));
+}
+
+#[test]
+fn what_an_agent_ends_with() {
+    let mut home = home(&[task(), said(9, "toolUse", "")]);
+    // What stands above it, the nearest first.
+    let mut see = |above: &[&str]| {
+        let chain = ["omp"].iter().chain(above).enumerate().map(|(i, args)| {
+            let ppid = if i == above.len() { 1 } else { 11 + i as i32 };
+            (10 + i as i32, Proc { ppid, ..proc(args, 600.0) })
+        });
+        home.facts().procs = chain.collect();
+        home.agent().ends_with
+    };
+    const TERMINAL: &str = "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal";
+    const PYTHON: &str = "/opt/homebrew/Cellar/python@3.13/3.13.1/Frameworks/Python.framework/Versions/3.13/Resources/Python.app/Contents/MacOS/Python run.py";
+    const REX: &str =
+        "/Users/me/Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS/rex server";
+    const CODE: &str = "/Applications/Visual Studio Code.app/Contents/Frameworks/Code Helper.app/Contents/MacOS/Code Helper --type=utility";
+    let app = |name: &str| Some(name.to_owned());
+    for (above, ends) in [
+        (&["-zsh", "login -pf me", TERMINAL][..], app("Terminal")),
+        (&["-zsh", PYTHON, "-zsh", "login -pf me", TERMINAL], app("Terminal")), // an app too, but no terminal
+        (&["/Applications/Xcode.app/Contents/Developer/usr/bin/make agent", "-zsh", TERMINAL], app("Terminal")),
+        (&["/Applications/Xcode.app/Contents/Developer/usr/bin/make agent", "-zsh"], None),
+        (
+            &["/Applications/Xcode.app/Contents/Developer/usr/bin/make APP=/Applications/Safari.app/Contents/MacOS/Safari", "tmux: server"],
+            app(""),
+        ),
+        (&["-zsh", PYTHON], None),
+        (&["-zsh", "/Users/me/Downloads/Ghostty.app/Contents/MacOS/ghostty"], app("Ghostty")),
+        (&["-zsh", "/Users/me/Library/Application Support/iTerm2/iTermServer-3.6.11 /Users/me/x.socket"], app("iTerm2")),
+        (&["-zsh", CODE], app("Visual Studio Code")),
+        (&["-zsh", CODE, "-zsh", "tmux: server"], app("Visual Studio Code")), // started from tmux
+        (&["-zsh", "/Applications/Ghostty.app/Contents/MacOS/ghostty"], app("Ghostty")),
+        (&["bash", "/usr/libexec/gnome-terminal-server"], app("GNOME Terminal")),
+        (&["bash", "/usr/bin/ptyxis-agent --socket-fd=3"], app("Ptyxis")),
+        (&["bash", "/usr/share/code/code --type=zygote"], app("VS Code")),
+        // A server keeps the terminal, whatever started that.
+        (&["-zsh", "tmux: server"], app("")),
+        (&["-zsh", "tmux new", TERMINAL], app("")),
+        (&["-zsh", "/usr/bin/zellij --server /run/zellij/x"], app("")),
+        (&["-zsh", "tern daemon"], app("")),
+        (&["-zsh", REX], app("")),
+        (&["-zsh", &format!("{REX} run --listen unix:///x")], app("")),
+        (&["-zsh", "sshd-session: me@ttys001"], app("")), // no app of this computer
+        // Nobody knows, or nobody should see it.
+        (&["-zsh", "/Applications/Paseo.app/Contents/MacOS/Paseo worker.mjs --paseo-terminal-worker 1"], None),
+        (&["-zsh", "/Applications/token=example123.app/Contents/MacOS/runner"], None),
+        (&["bash", "/opt/something"], None),
+        (&[], None),
+    ] {
+        assert_eq!(see(above), ends, "{above:?}");
+    }
+    // Without a terminal nobody knows what it hangs on.
+    let log = home.folder.0.join(session_file());
+    home.facts().files = vec![(11, log.to_string_lossy().into_owned())];
+    home.facts().procs = vec![(11, Proc { ppid: 12, ..proc("omp", 600.0) }), (12, proc(TERMINAL, 900.0))];
+    home.collector.owners_at = None;
+    assert_eq!(home.agent().ends_with, None);
+}
+
+#[test]
+fn whether_paseo_goes_on_without_its_app() {
+    let mut home = home(&[]);
+    home.paseo("p1", "omp", json!({"provider": "omp"}));
+    let mut see = |note: Value, parent: i32, settings: Value| {
+        let app = proc("/Applications/Paseo.app/Contents/MacOS/Paseo", 900.0);
+        home.facts().procs = vec![(20, app), (21, Proc { ppid: parent, ..proc("Paseo Supervisor", 800.0) })];
+        home.folder.write(".paseo/paseo.pid", &[note]);
+        home.folder.write("app.json", &[settings]);
+        home.agent().ends_with
+    };
+    let (by_app, alone) = (json!({"pid": 21, "desktopManaged": true}), json!({"pid": 21}));
+    let keeps = |yes: bool| json!({"settings": {"daemon": {"keepRunningAfterQuit": yes}}});
+    let app = |name: &str| Some(name.to_owned());
+    assert_eq!((see(by_app.clone(), 20, keeps(false)), see(by_app.clone(), 20, json!({}))), (app("Paseo"), app("Paseo")));
+    assert_eq!((see(by_app.clone(), 20, keeps(true)), see(alone, 20, keeps(false))), (app(""), app("")));
+    assert_eq!(see(by_app, 1, keeps(false)), app("")); // the app that started it was quit
+    assert_eq!((see(json!({"pid": 99}), 20, keeps(true)), see(json!("half a no"), 20, keeps(true))), (None, None));
+    // What started it cannot be seen: only its setting tells.
+    let by_app = json!({"pid": 21, "desktopManaged": true});
+    assert_eq!((see(by_app.clone(), 77, keeps(false)), see(by_app, 77, keeps(true))), (None, app("")));
+    assert!(!home.look().resumes);
+    home.folder.write(".paseo/config.json", &[json!({"agents": {"resumeOnStartup": true}})]);
+    assert!(home.look().resumes);
+}
+
+#[test]
+fn whose_work_a_restart_loses() {
+    let in_tmp = |folder: &str, command: &str| {
+        let mut home = home(&[]);
+        let step = started("a", "bash", 9, json!({"i": "Looking around", "command": command}));
+        home.folder.write(&session_file(), &[json!({"type": "session", "cwd": folder}), task(), step]);
+        home.agent().in_tmp
+    };
+    let empties = sys::empties_tmp();
+    for (folder, lost) in [("/tmp", true), ("/tmp/tree", true), ("/private/tmp/tree/src", sys::MAC), ("/tmpfs", false), ("/w/tmp/x", false)]
+    {
+        assert_eq!(in_tmp(folder, "ls"), lost && empties, "{folder}");
+    }
+    // It may work in another folder than the one it was started in: a repository counts, a file does not.
+    let trees = format!("/tmp/whodo-trees-{}", std::process::id());
+    fs::create_dir_all(format!("{trees}/shop/.git")).unwrap();
+    fs::create_dir_all(format!("{trees}/shop/src")).unwrap();
+    let found = ["shop", "shop/src/cart.rs", "notes.md"].map(|path| in_tmp("/w/shop", &format!("git -C {trees}/{path} status")));
+    assert_eq!(found, [empties, empties, false]);
+    // One that was cloned a moment ago counts once the user wants to know.
+    let mut home = home(&[]);
+    let step = started("a", "bash", 9, json!({"command": format!("git clone x {trees}/new")}));
+    home.folder.write(&session_file(), &[json!({"type": "session", "cwd": "/w/shop"}), task(), step]);
+    assert!(!home.agent().in_tmp);
+    fs::create_dir_all(format!("{trees}/new/.git")).unwrap();
+    home.collector.look_again.store(true, Ordering::Release);
+    assert_eq!(home.agent().in_tmp, empties);
+    fs::remove_dir_all(trees).unwrap();
+}
+
+#[test]
+fn what_was_before_a_gap_says_nothing_about_now() {
+    let mut home = home(&[]);
+    let mut see = |looks: u64, load: f64| {
+        home.collector.looks += looks;
+        home.collector.past("other TV", load)
+    };
+    see(1, 60.0);
+    assert_eq!(see(1, 60.0), [60.0, 60.0]);
+    // In three looks it did too little to be listed.
+    assert_eq!(see(4, 3.0), [60.0, 60.0, 0.0, 0.0, 0.0, 3.0]);
+    home.collector.history.get_mut("other TV").unwrap().1 -= 30.0;
+    home.collector.looks += 1;
+    assert_eq!(home.collector.past("other TV", 4.0), [4.0]);
+}
+
+#[test]
+fn a_program_that_others_push_off_the_list_is_measured_on() {
+    let mut home = home(&[]);
+    let mut see = |loads: [f64; 7]| {
+        let proc = |(i, cpu): (usize, f64)| (100 + i as i32, Proc { cpu, ..proc(&format!("/opt/tools/busy{i} --fast"), 900.0) });
+        home.collector.looks += 1;
+        let procs: Procs = loads.into_iter().enumerate().map(proc).collect();
+        let all = sum(loads) / cores();
+        home.collector.others(&procs, &HashSet::new(), all).into_iter().map(|o| (o.name, o.history)).collect::<HashMap<_, _>>()
+    };
+    let share = |load: f64| load * cores();
+    let (few, many) = ([10.0, 5.0, 5.0, 5.0, 5.0, 5.0, 0.0].map(share), [10.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0].map(share));
+    let first = see(few);
+    assert!(first.contains_key("busy0"), "{first:?}");
+    assert!(!see(many).contains_key("busy0") && !see(many).contains_key("busy0"));
+    let again = see(few).remove("busy0").unwrap();
+    assert!(again.len() == 4 && again.iter().all(|load| (load - 10.0).abs() < 0.01), "{again:?}");
 }
 
 #[test]

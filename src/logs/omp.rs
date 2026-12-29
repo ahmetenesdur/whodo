@@ -6,7 +6,7 @@ use memchr::memmem::find;
 use regex::Regex;
 use serde_json::Value;
 
-use super::session::{Command, Session, asked_in, files_of, keep, plan_of, words_of};
+use super::session::{Command, Session, asked_in, files_of, keep, plan_of, reply_in, words_of};
 use crate::json::{is_some, list, parse, stamp, str_of, text};
 use crate::text::{first, joined};
 
@@ -79,6 +79,8 @@ pub fn add(s: &mut Session, d: &Value) {
             let tool = str_of(data, "toolName");
             let detail = if tool == "ask" { question(args).unwrap_or_default() } else { detail };
             let step = Session::step_of(stamp(d, "timestamp").map(str::to_owned), tool, &detail);
+            s.keep_paths(str_of(args, "command"));
+            ["path", "cwd"].iter().for_each(|key| s.keep_path(str_of(args, key)));
             s.step(step.clone());
             s.running.insert(call, step);
         }
@@ -145,7 +147,7 @@ pub fn add(s: &mut Session, d: &Value) {
             s.context = msg["usage"]["totalTokens"].as_i64().filter(|n| *n != 0).unwrap_or(s.context);
             keep(&mut s.model, str_of(msg, "model"));
             keep(&mut s.provider, str_of(msg, "provider"));
-            keep(&mut s.note, words_of(&msg["content"]));
+            keep(&mut s.note, reply_in(&msg["content"]));
         }
         _ => {}
     }

@@ -36,6 +36,20 @@ fn unchanged_facts_are_sent_once_and_kept() {
 }
 
 #[test]
+fn an_outage_is_no_load() {
+    let mut one = machine();
+    let seen = |one: &mut Machine| one.look().look.unwrap().agents[0].history.clone();
+    one.link.hear(&look(json!([agent()]))).unwrap();
+    assert_eq!((seen(&mut one), seen(&mut one)), (vec![1.0], vec![1.0, 1.0]));
+    // What was known last is still shown, but nobody knows what it does now.
+    one.link.state().problem = "gone".into();
+    assert_eq!((seen(&mut one), seen(&mut one)), (vec![1.0, 1.0], vec![1.0, 1.0]));
+    one.link.state().problem.clear();
+    one.well -= 30.0;
+    assert_eq!(seen(&mut one), [1.0]);
+}
+
+#[test]
 fn another_format_is_told_and_does_no_harm() {
     let changes = [
         ("cpu", json!("2")),

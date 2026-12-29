@@ -131,7 +131,7 @@ fn a_last_record_longer_than_the_tail_is_read() {
     let log = folder.write("s.jsonl", &[task(), said(900, "stop", "Old."), json!("x".repeat(3000)), said(9, "stop", &long)]);
     let mut s = Session::with_tail(Kind::Omp, 2000);
     Tail::new(log).update(&mut s).unwrap();
-    assert_eq!((s.task.as_str(), s.note.as_str()), ("Fix the cart", &long[..900]));
+    assert_eq!((s.task.as_str(), s.note.as_str()), ("Fix the cart", &long[..2000]));
     // The older answer is outside the tail.
     let log = folder.write("s.jsonl", &[task(), said(900, "stop", "Old."), json!("x".repeat(3000)), started("a", "edit", 4, json!({}))]);
     let mut s = Session::with_tail(Kind::Omp, 2000);
@@ -315,6 +315,123 @@ fn a_call_that_was_never_answered_ends_with_the_next_turn() {
     assert_eq!(read(Kind::Claude, &log).running.len(), 1);
     log.push(claude("user", 5, json!("Go on"), json!({}))); // the computer was off in between
     assert!(read(Kind::Claude, &log).running.is_empty());
+}
+
+#[test]
+fn a_reply_keeps_its_lines_but_not_its_marks() {
+    let text = "## What I changed
+
+- **Cart**: the total is `rounded` once
+  and that is enough.
+* [x] See [the docs](https://x.y/z) and ![a picture](shot.png)
+
+| File | Change |
+|---|:---:|
+| `a.ts` | new, short |
+| b.ts | |
+
+1. One
+2) Two <br> &c
+
+:::note Mind this
+A `Vec<String>` stays.
+:::
+```sh
+npm  test
+```
+```svg
+<rect width='10'/>
+```
+***
+> Shall I push it?";
+    let lines = [
+        "What I changed:",
+        "· Cart: the total is rounded once and that is enough.",
+        "· See the docs and",
+        "· a.ts: new, short",
+        "· b.ts",
+        "1. One",
+        "2) Two &c",
+        "Mind this",
+        "A Vec<String> stays.",
+        "npm test",
+        "Shall I push it?",
+    ];
+    assert_eq!(session::outline(text).lines().collect::<Vec<_>>(), lines);
+    assert_eq!(session::outline("One line\nand its rest.\n\nAnother one."), "One line and its rest.\nAnother one.");
+    // Code keeps what is in it, also what looks like a mark; one that is nothing but a drawing is told as it is.
+    assert_eq!(session::outline("| pattern | `a\\|b` |\n| type | `Vec<i>` |\n| end | a\\||"), "· pattern: a|b\n· type: Vec<i>\n· end: a|");
+    assert_eq!(
+        session::outline("Use `[manual](docs/guide.md)`, see [`cart.rs`](src/cart.rs)."),
+        "Use [manual](docs/guide.md), see cart.rs."
+    );
+    assert_eq!((session::outline("").as_str(), session::outline("```mermaid\nA --> B\n```").as_str()), ("", "mermaid A --> B"));
+    // A very long one takes no time.
+    let since = std::time::Instant::now();
+    assert_eq!(session::outline(&"a\n".repeat(400_000)).chars().count(), 2000);
+    assert!(session::outline(&format!("```svg\n{}```\nHere it is.", "<path d='M0 0'/>\n".repeat(20_000))) == "Here it is.");
+    assert!(session::outline(&"![**".repeat(250_000)).chars().count() <= 2000);
+    assert!(session::outline(&"(data:".repeat(250_000)).chars().count() <= 2000);
+    let picture = format!("![shot](data:image/png;base64,{}) Build failed. Do not deploy.", "Zm9v".repeat(9_000));
+    assert_eq!(session::outline(&picture), "Build failed. Do not deploy.");
+    assert!(since.elapsed().as_secs() < 3);
+    // The same for each program.
+    let codex_said = codex("event_msg", 5, json!({"type": "task_complete", "last_agent_message": "Done:\n- one\n- two"}));
+    let claude_said = claude("assistant", 5, json!([{"type": "text", "text": "Done:\n- one\n- two"}]), json!({"stop_reason": "end_turn"}));
+    for (kind, record) in [(Kind::Omp, said(5, "stop", "Done:\n- one\n- two")), (Kind::Codex, codex_said), (Kind::Claude, claude_said)] {
+        assert_eq!(read(kind, &[record]).note, "Done:\n· one\n· two", "{kind:?}");
+    }
+}
+
+#[test]
+fn what_is_named_in_tmp_is_kept_the_latest_first() {
+    // What the step tells is not the command, and a long one is cut there.
+    let bash =
+        |ago: i64, command: &str| started("a", "bash", ago, json!({"i": "Looking around", "command": "true; ".repeat(99) + command}));
+    let folders = |records: &[Value]| read(Kind::Omp, records).in_tmp.into_iter().collect::<Vec<_>>();
+    let records = [
+        bash(9, "cd /tmp/one && git -C '/private/tmp/two/src' status"),
+        bash(8, "TREE=/tmp/three make; cat /home/me/tmp/four /var/tmp/five ./tmp/six"),
+        started("b", "edit", 7, json!({"path": "/tmp/seven/a.rs"})),
+        bash(6, "ls /tmp/one"),
+    ];
+    assert_eq!(folders(&records), ["/private/tmp/two/src", "/tmp/three", "/tmp/seven/a.rs", "/tmp/one"]);
+    // Folders with spaces, however they are written, and none that cannot be one.
+    let spaces = [
+        bash(9, "git -C '/tmp/My Shop' status && cat \"/tmp/Your Shop/a.md\""),
+        bash(8, "ls /tmp/Their\\ Shop/src"),
+        started("b", "edit", 7, json!({"path": "/tmp/One More/a.rs"})),
+        bash(6, &format!("ls /tmp/{}x", "x/".repeat(50_000))),
+    ];
+    let found = folders(&spaces);
+    for folder in ["/tmp/My Shop", "/tmp/Your Shop/a.md", "/tmp/Their Shop/src", "/tmp/One More/a.rs"] {
+        assert!(found.iter().any(|path| path == folder), "{folder} {found:?}");
+    }
+    assert!(found.len() == 4, "{found:?}");
+    let command = [bash(9, "sh -c \"/tmp/tool --in /tmp/shop\"")];
+    assert_eq!(folders(&command), ["/tmp/tool", "/tmp/shop"]);
+    // What Codex runs, all of it, and not what it writes into its plan.
+    let call = |name: &str, args: Value| {
+        codex("response_item", 9, json!({"type": "function_call", "call_id": name, "name": name, "arguments": args.to_string()}))
+    };
+    let item = json!({"type": "item_completed", "item": {"type": "CommandExecution", "command": ["git", "-C", "/tmp/My Shop", "status"]}});
+    let of_codex = [
+        call("update_plan", json!({"plan": [{"step": "Do not touch /tmp/one", "status": "pending"}]})),
+        call("exec_command", json!({"cmd": "ls /tmp/two", "workdir": "/tmp/three"})),
+        codex(
+            "response_item",
+            8,
+            json!({"type": "custom_tool_call", "call_id": "x", "name": "exec",
+            "input": "await tools.exec_command({cmd: \"make build\", workdir: \"/tmp/six\"})"}),
+        ),
+        codex("event_msg", 5, item),
+    ];
+    let found: Vec<String> = read(Kind::Codex, &of_codex).in_tmp.into_iter().collect();
+    assert!(["/tmp/three", "/tmp/two", "/tmp/six", "/tmp/My Shop"].iter().all(|path| found.iter().any(|one| one == path)), "{found:?}");
+    assert!(!found.iter().any(|path| path == "/tmp/one"), "{found:?}");
+    let many: Vec<Value> = (0..60).map(|i| bash(99 - i, &format!("ls /tmp/tree{i}"))).collect();
+    let kept = folders(&many);
+    assert_eq!((kept.len(), kept[39].as_str()), (40, "/tmp/tree59"));
 }
 
 #[test]

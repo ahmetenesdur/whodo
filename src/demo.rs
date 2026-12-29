@@ -145,6 +145,8 @@ fn agent(number: i32, name: &str, project: &str, group: Group, doing: impl Into<
         may_ask: Some(group == Group::Needs),
         awake: Awake::No,
         over_ssh: false,
+        ends_with: Some("Paseo".into()),
+        in_tmp: false,
         machine: None,
         lost: false,
         untitled: false,
@@ -265,13 +267,14 @@ fn agents() -> Vec<Agent> {
             model: "gpt-6.3-astra".into(),
             limited_by: "Codex".into(),
             full: "01a2b5c0-7e1d-4c55-9a0e-3f6d2b8c7a14".into(),
+            ends_with: Some(String::new()), // Codex goes on in its server
             ..agent(5, "Map tile cache", "Atlas", Group::Working, tx("Reading code and logs"), 12)
         }
         .cost(1.07)
         .task("The app takes 2 GB after a week. Find out why.")
         .says("Old tiles are never deleted, so the cache only grows. I am looking for where that should happen.")
         .steps(&[(12, "grep", "tileCache"), (31, "read", "src/map/cache.ts"), (64, "bash", "git log --oneline src/map")]),
-        agent(6, "Crash on rotation", "Atlas", Group::Waiting, tx("Waiting for its background job"), 130)
+        Agent { in_tmp: true, ..agent(6, "Crash on rotation", "Atlas", Group::Waiting, tx("Waiting for its background job"), 130) }
             .load(2.2, 0.5, 11.0)
             .cost(4.55)
             .task("The map crashes when the tablet is turned. Fix it and prove it.")
@@ -300,6 +303,7 @@ fn agents() -> Vec<Agent> {
             pid: Some(1),
             model: "claude-sonnet-5-6".into(),
             full: "8c41d7f2-05ab-4b9e-a6c3-91e07d52f3b8".into(),
+            ends_with: Some(if crate::sys::MAC { "Terminal" } else { "GNOME Terminal" }.into()),
             ..agent(11, "Photo upload retries", "Shop", Group::Working, tx("Thinking"), 3)
         }
         .load(1.1, 0.4, 12.0)
@@ -404,6 +408,7 @@ fn snapshot(orders: &Orders) -> Snapshot {
         disk_total: 994.0,
         // The first time nothing keeps it awake, the second time the user has done what the page says.
         rest: Rest { nap: if orders.leaving > 1 { Nap::Kept } else { Nap::After(10) }, lid: Lid::Sleeps, ..Rest::default() },
+        resumes: false,
         agents,
         others,
         ahead: 0,

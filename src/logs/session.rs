@@ -104,6 +104,8 @@ pub struct Session {
     pub never_asks: bool,
     /// Whether it may stop to ask for a permission, if the log tells its mode.
     pub may_ask: Option<bool>,
+    /// What its commands and edits name in /tmp, the latest last.
+    pub in_tmp: IndexSet<String>,
     tail: Option<u64>,
 }
 
@@ -120,6 +122,35 @@ impl Session {
     /// Whether most of its latest attempts failed.
     pub fn failing(&self) -> bool {
         self.failed.iter().filter(|failed| **failed).count() >= 3
+    }
+
+    /// Keep a path if it is in /tmp and can be one.
+    pub(super) fn keep_path(&mut self, path: &str) {
+        const LONGEST: usize = 1024;
+        if path.len() > LONGEST || !["/tmp/", "/private/tmp/"].iter().any(|tmp| path.starts_with(tmp)) {
+            return;
+        }
+        self.in_tmp.shift_remove(path);
+        self.in_tmp.insert(path.to_owned());
+        if self.in_tmp.len() > 40 {
+            self.in_tmp.shift_remove_index(0);
+        }
+    }
+
+    /// The same for each path in a command. A step tells less than the whole command.
+    pub(super) fn keep_paths(&mut self, command: &str) {
+        static PATH: LazyLock<Regex> = LazyLock::new(|| {
+            let quoted = r#"'(/[^'\n]* [^'\n]*)'|"(/[^"\n]* [^"\n]*)""#;
+            Regex::new(&format!(r#"{quoted}|(?:^|[\s=:'"(])((?:/private)?/tmp/(?:[\w.@+/-]|\\ )+)"#)).unwrap()
+        });
+        for found in PATH.captures_iter(command) {
+            match found.get(1).or(found.get(2)) {
+                // Between quotes one may have spaces, but a whole command may stand there too.
+                Some(text) if [" /", " -"].iter().any(|sign| text.as_str().contains(sign)) => self.keep_paths(text.as_str()),
+                Some(path) => self.keep_path(path.as_str()),
+                None => self.keep_path(&found[3].replace("\\ ", " ")),
+            }
+        }
     }
 
     pub(super) fn step(&mut self, step: Step) {
@@ -153,7 +184,9 @@ impl Session {
             Some(rest) => crate::paths::HOME.join(rest),
             None => Path::new(&self.cwd).join(path),
         };
-        self.edits.insert(path.to_string_lossy().into_owned(), self.when.clone());
+        let path = path.to_string_lossy().into_owned();
+        self.keep_path(&path);
+        self.edits.insert(path, self.when.clone());
     }
 
     /// The latest record ends the turn, or goes on with it.
@@ -327,6 +360,122 @@ pub(super) fn last_question(reply: &str) -> String {
 pub fn plain(text: &str) -> String {
     static MARKS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)</?[a-z]+-[a-z-]+[^>]*>|\*\*|`|^#+ ").unwrap());
     first(&joined(&MARKS.replace_all(text, "")), 900).to_owned()
+}
+
+/// A line without the data of the pictures in it, which may be longer than all that is said.
+fn without_data(line: &str) -> std::borrow::Cow<'_, str> {
+    let (mut out, mut rest) = (String::new(), line);
+    while let Some((before, data)) = rest.split_once("(data:") {
+        out.push_str(before);
+        out.push_str("()");
+        rest = data.split_once(')').map_or("", |(_, after)| after);
+    }
+    out.push_str(rest);
+    out.into()
+}
+
+/// A line of Markdown without its marks. Code keeps what is in it, and a link its words.
+fn unmarked(line: &str) -> std::borrow::Cow<'_, str> {
+    static MARKS: LazyLock<Regex> = LazyLock::new(|| {
+        // Tags, pictures, one of which may have been cut, links, and the signs that omp shows a picture for.
+        let tags = r"</?(?:[a-z]+-[a-z-]+|a|b|br|details|div|i|iframe|img|kbd|p|small|span|strong|sub|summary|sup)(?:\s[^>]*)?/?>";
+        let more = r"!\[[^\]]*\]\([^)\s]*(?:\)|$)|\[([^\]]+)\]\([^)\s]*\)|\s?\(?\$\$[A-Z]+\d+\$\$\)?|\*\*|`";
+        Regex::new(&format!(r"`([^`]+)`|{tags}|{more}")).unwrap()
+    });
+    MARKS.replace_all(line, |found: &regex::Captures| match (found.get(1), found.get(2)) {
+        (Some(code), _) => code.as_str().to_owned(),
+        (_, Some(words)) => unmarked(words.as_str()).into_owned(),
+        _ => String::new(),
+    })
+}
+
+/// The last text of a message's content as it is read: each paragraph, item and row of a table on a line of its own.
+pub(super) fn reply_in(content: &Value) -> String {
+    said_in(content).map(|(text, _)| outline(text)).unwrap_or_default()
+}
+
+/// The same for a text in Markdown. Its marks, drawings, and the titles of columns are left out: what stands in a row is told
+/// as `· one: two, three`.
+pub(super) fn outline(text: &str) -> String {
+    const MOST: usize = 2000; // characters
+    const LONGEST: usize = 16_000; // of a line: finding the marks in a much longer one could take very long
+    static ITEM: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:[-*+•]|(\d+[.)]))\s+(?:\[[ xX]\]\s+)?").unwrap());
+    static RULE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[\s|:*_-]*(?:--|\*\*\*|___)[\s|:*_-]*$").unwrap());
+    let clean = |text: &str| joined(&unmarked(text));
+    let ended = |text: &str| text.ends_with(['.', ':', '?', '!', '…', ',', ';']);
+    let mut lines: Vec<String> = vec![];
+    let (mut fence, mut drawing, mut goes_on) = (None, false, false);
+    let mut source = text.lines().map(str::trim).peekable();
+    let (mut whole, mut length) = (0, 0); // how many lines are complete, and how long these are
+    while let Some(line) = source.next() {
+        let line = if line.len() > LONGEST { without_data(line) } else { line.into() };
+        let line = first(&line, LONGEST);
+        while whole + 1 < lines.len() {
+            (whole, length) = (whole + 1, length + lines[whole].len());
+        }
+        if length + lines.last().map_or(0, String::len) > 4 * MOST {
+            break; // a reply may be as long as a book
+        }
+        if let Some(mark) = ["```", "~~~", ":::"].into_iter().find(|mark| line.starts_with(mark)) {
+            let about = line.trim_start_matches([':', '`', '~']);
+            goes_on = false;
+            match fence {
+                _ if mark == ":::" => {
+                    // A box with a name: `:::note The name`.
+                    let title = clean(about.split_once(' ').map_or("", |(_, title)| title));
+                    lines.extend(Some(title).filter(|title| !title.is_empty()));
+                }
+                Some(open) if open == mark => (fence, drawing) = (None, false),
+                Some(_) => {}
+                None if about.contains(mark) => lines.push(clean(line)), // all of it in one line
+                None => (fence, drawing) = (Some(mark), ["html", "mermaid", "svg"].contains(&about.trim())),
+            }
+            continue;
+        }
+        if drawing || line.is_empty() || fence.is_none() && RULE.is_match(line) {
+            goes_on = false;
+            continue;
+        }
+        if fence.is_some() {
+            lines.push(joined(line));
+            continue;
+        }
+        let title = line.trim_start_matches('#');
+        if title.len() < line.len() && title.starts_with(' ') {
+            let title = clean(title);
+            let end = if ended(&title) || title.is_empty() { "" } else { ":" };
+            lines.push(title + end);
+            goes_on = false;
+        } else if line.starts_with('|') {
+            if source.peek().is_some_and(|next| next.starts_with('|') && RULE.is_match(next)) {
+                continue; // the titles of the columns
+            }
+            const PIPE: &str = "\u{1}"; // one that is part of a cell
+            let row = line.replace("\\|", PIPE);
+            let cells: Vec<String> =
+                row.trim_matches('|').split('|').map(|cell| clean(&cell.replace(PIPE, "|"))).filter(|cell| !cell.is_empty()).collect();
+            if let Some((name, rest)) = cells.split_first() {
+                let end = if rest.is_empty() || ended(name) { "" } else { ":" };
+                lines.push(format!("· {name}{end} {}", rest.join(", ")).trim_end().to_owned());
+            }
+            goes_on = false;
+        } else {
+            let line = line.trim_start_matches('>').trim_start();
+            let item = ITEM.captures(line).map(|found| (found[0].len(), found.get(1).map_or("·", |number| number.as_str()).to_owned()));
+            match (item, lines.last_mut().filter(|_| goes_on)) {
+                (Some((start, sign)), _) => lines.push(format!("{sign} {}", clean(&line[start..]))),
+                (None, Some(last)) => {
+                    last.push(' ');
+                    last.push_str(&clean(line));
+                }
+                (None, None) => lines.push(clean(line)),
+            }
+            goes_on = true;
+        }
+    }
+    lines.retain(|line| !line.is_empty());
+    // One that is nothing but a drawing is told as it is.
+    if lines.is_empty() { plain(text) } else { first(&lines.join("\n"), MOST).to_owned() }
 }
 
 /// The files an edit is about, from the arguments of its tool.

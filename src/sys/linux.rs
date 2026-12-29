@@ -1,5 +1,6 @@
 //! Linux: nearly everything is in /proc.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -95,6 +96,30 @@ pub fn memory_free() -> Option<i64> {
     let all = text("/proc/meminfo".into())?;
     let kb = |name: &str| all.lines().find_map(|l| l.strip_prefix(name)?.strip_prefix(':')?.split_whitespace().next()?.parse::<f64>().ok());
     Some((100.0 * kb("MemAvailable")? / kb("MemTotal")?).round() as i64)
+}
+
+/// Whether /tmp is emptied when the computer starts: it is kept in memory, or systemd is told to do so.
+pub fn empties_tmp() -> bool {
+    static EMPTIES: LazyLock<bool> = LazyLock::new(|| {
+        let mounts = text("/proc/mounts".into()).unwrap_or_default();
+        let in_memory = mounts.lines().any(|line| line.split(' ').skip(1).take(2).eq(["/tmp", "tmpfs"]));
+        // A file replaces those of the same name in the folders before it. Then the first rule by the names of the files counts:
+        // `D` empties it, other kinds only take away what is old.
+        let folders = ["/usr/lib/tmpfiles.d", "/usr/local/lib/tmpfiles.d", "/run/tmpfiles.d", "/etc/tmpfiles.d"];
+        let files = folders.iter().flat_map(entries).filter(|path| path.extension().is_some_and(|end| end == "conf"));
+        let files: BTreeMap<_, _> = files.map(|path| (path.file_name().unwrap_or_default().to_owned(), path)).collect();
+        let kind_in = |rules: String| {
+            let mut rules = rules.lines().map(str::split_whitespace).filter_map(|mut words| Some((words.next()?, words.next()?)));
+            rules.find(|(kind, path)| *path == "/tmp" && !kind.starts_with('#')).map(|(kind, _)| kind.to_owned())
+        };
+        in_memory
+            || files
+                .values()
+                .filter_map(|path| text(path.display().to_string()))
+                .find_map(kind_in)
+                .is_some_and(|kind| kind.starts_with('D'))
+    });
+    *EMPTIES
 }
 
 /// When this computer goes to sleep, and what keeps it awake.

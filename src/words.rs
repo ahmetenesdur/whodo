@@ -27,8 +27,8 @@ macro_rules! pattern {
 /// allows.
 pub fn discreet(text: &str) -> Cow<'_, str> {
     pattern!(concat!(
-        r#"(?i)((?:token|secret|passw(?:or)?d|api[_-]?key|access[_-]?key|authorization)["']?\s*[=:]\s*["']?(?:bearer\s+|basic\s+)?"#,
-        r#"|--(?:token|password|secret|api-key)\s+|\bbearer\s+)[^\s"'$][^\s"']{5,}"#,
+        r#"(?i)((?:token|secret|passw(?:or)?d|api[_-]?key|access[_-]?key|authorization)["'`]?(?:\*\*)?\s*[=:](?:\*\*)?\s*["'`]?(?:bearer\s+|basic\s+)?"#,
+        r#"|--(?:token|password|secret|api-key)\s+|\bbearer\s+)[^\s"'`$][^\s"']{5,}"#,
         r"|(\b\w+://[^\s/:@]*:)[^\s/@]+(@)|(\s(?:-u|--user)[ =]?[^\s:'\x22\d-][^\s:]*:)[^\s'\x22]+",
         r"|\b(?:sk-|[sr]k_(?:live|test)_|gh[pousr]_|github_pat_|glpat-|xox[abprs]-|npm_|hf_|AKIA|AIza|eyJ)[\w.-]{12,}"
     ))
@@ -618,6 +618,11 @@ mod tests {
             ("docker run -u 1000:1000 x", "docker run -u 1000:1000 x"),
             ("TOKEN=$TOKEN run", "TOKEN=$TOKEN run"),
             ("npm test tokenizer", "npm test tokenizer"),
+            // As it stands in what agents write.
+            ("UPDATE users SET `password` = 'example123'", "UPDATE users SET `password` = '•••'"),
+            ("**API_KEY**: abcdef123 and **token:** `abcdef123`", "**API_KEY**: ••• and **token:** `•••"),
+            ("the **token** is in the vault", "the **token** is in the vault"),
+            ("PASSWORD=\"\" API_KEY=\"abcdef123\" run", "PASSWORD=\"\" API_KEY=\"•••\" run"),
         ] {
             assert_eq!(discreet(command), shown);
         }

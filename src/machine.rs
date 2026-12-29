@@ -421,11 +421,13 @@ pub struct Machine {
     pub link: Link,
     /// The far end does not send its graphs.
     history: HashMap<String, VecDeque<f64>>,
+    /// When it was seen last without a problem.
+    well: f64,
 }
 
 impl Machine {
     pub fn new(rule: &MachineRule) -> Machine {
-        Machine { name: rule.name.clone(), link: Link::new(&rule.ssh), history: HashMap::new() }
+        Machine { name: rule.name.clone(), link: Link::new(&rule.ssh), history: HashMap::new(), well: 0.0 }
     }
 
     pub fn start(self) -> Machine {
@@ -447,11 +449,19 @@ impl Machine {
         if data.is_some() && problem.is_empty() && now - at > 45.0 {
             problem = tx("no response, trying again").into(); // connected, but it stopped looking
         }
-        let look = data.filter(|_| problem.is_empty() || now - at <= 90.0).map(|s| Arc::new(self.with_history(&s)));
+        let is_well = problem.is_empty();
+        if is_well {
+            if now - self.well > 20.0 {
+                self.history.clear(); // what was before says nothing about the time when it is back
+            }
+            self.well = now;
+        }
+        let look = data.filter(|_| is_well || now - at <= 90.0).map(|s| Arc::new(self.with_history(&s, is_well)));
         MachineLook { name: self.name.clone(), problem, look }
     }
 
-    fn with_history(&mut self, s: &Snapshot) -> Snapshot {
+    /// `is_new`: these loads are of now, not the last ones that were known.
+    fn with_history(&mut self, s: &Snapshot, is_new: bool) -> Snapshot {
         let mut s = s.clone();
         let mut kept = HashMap::new();
         let mut past = |id: &str, cpu: f64| {
@@ -459,7 +469,7 @@ impl Machine {
             if loads.len() == 240 {
                 loads.pop_front();
             }
-            loads.push_back(cpu);
+            loads.extend(is_new.then_some(cpu));
             let all = loads.iter().copied().collect();
             kept.insert(id.to_owned(), loads);
             all

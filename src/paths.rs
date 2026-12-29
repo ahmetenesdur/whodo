@@ -1,7 +1,7 @@
 //! Where things are.
 
 use std::env;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 pub static HOME: LazyLock<PathBuf> = LazyLock::new(|| env::home_dir().filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| "/".into()));
@@ -13,6 +13,8 @@ pub struct Folders {
     pub paseo: PathBuf,
     pub claude: PathBuf,
     pub codex: PathBuf,
+    /// The settings of Paseo's app, which has its daemon in the folder above.
+    pub app: PathBuf,
 }
 
 impl Folders {
@@ -26,6 +28,8 @@ impl Folders {
             paseo: set("PASEO_HOME", ".paseo"),
             claude: set("CLAUDE_CONFIG_DIR", ".claude"),
             codex: set("CODEX_HOME", ".codex"),
+            app: if crate::sys::MAC { HOME.join("Library/Application Support") } else { xdg(&HOME, "XDG_CONFIG_HOME", ".config") }
+                .join("Paseo/desktop-settings.json"),
         }
     }
 
@@ -34,7 +38,7 @@ impl Folders {
         let mut found = vec![self.home.join(".omp/agent")];
         found.extend(entries(self.home.join(".omp/profiles")).into_iter().map(|p| p.join("agent")));
         for (variable, default) in [("XDG_DATA_HOME", ".local/share"), ("XDG_STATE_HOME", ".local/state"), ("XDG_CONFIG_HOME", ".config")] {
-            let base = env::var_os(variable).map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(|| self.home.join(default));
+            let base = xdg(&self.home, variable, default);
             found.push(base.join("omp"));
             found.extend(entries(base.join("omp/profiles")));
         }
@@ -46,10 +50,14 @@ impl Folders {
     }
 }
 
-/// whodo's folder under an XDG base directory; the standard says to ignore relative paths.
+/// An XDG base directory; the standard says to ignore relative paths.
+fn xdg(home: &Path, variable: &str, default: &str) -> PathBuf {
+    env::var_os(variable).map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(|| home.join(default))
+}
+
+/// whodo's folder under such a directory.
 pub fn base(variable: &str, default: &str) -> PathBuf {
-    let path = env::var_os(variable).map(PathBuf::from).filter(|p| p.is_absolute());
-    path.unwrap_or_else(|| HOME.join(default)).join("whodo")
+    xdg(&HOME, variable, default).join("whodo")
 }
 
 /// The files and folders in a folder, by name; nothing if it cannot be read.

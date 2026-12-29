@@ -88,6 +88,11 @@ pub fn cpu_ticks() -> [u64; 4] {
     ticks.map(u64::from)
 }
 
+/// Whether /tmp is emptied when the computer starts: macOS always does that.
+pub fn empties_tmp() -> bool {
+    true
+}
+
 pub fn open_files(pids: &[i32]) -> Vec<(i32, String)> {
     pids.iter().flat_map(|&pid| files_of(pid).into_iter().map(move |path| (pid, path))).collect()
 }

@@ -65,6 +65,17 @@ pub struct Together {
     pub resets: f64,
 }
 
+/// When an agent goes on that may take any account, if each of them has used up a window that `matters` to it: 0 if that is not
+/// known. None if one has room.
+pub fn used_up(provider: &Provider, matters: impl Fn(&str) -> bool) -> Option<f64> {
+    let free_at = |account: &Account| {
+        let full = account.windows.iter().filter(|w| w.used > 99.0 && matters(&w.tier));
+        full.map(|w| if w.resets == 0.0 { f64::INFINITY } else { w.resets }).max_by(f64::total_cmp)
+    };
+    let all: Option<Vec<f64>> = provider.accounts.iter().map(free_at).collect();
+    all?.into_iter().min_by(f64::total_cmp).map(|at| if at.is_finite() { at } else { 0.0 })
+}
+
 /// Short windows first.
 pub fn together(provider: &Provider) -> Vec<Together> {
     let all = || provider.accounts.iter().flat_map(|a| &a.windows);
@@ -83,43 +94,62 @@ pub fn together(provider: &Provider) -> Vec<Together> {
         .collect()
 }
 
-/// Add what another machine tells. The same account shows up on several of them; it is the same if one of its windows is reset
-/// at the same time, unless the names tell otherwise: they are the first letters, as many as omp needs to tell them apart.
+/// Whether two machines tell about the same account: 0 for two accounts, else more for more windows in common. It is the same if
+/// one of its windows is reset at the same time, unless the names tell otherwise: they are the first letters, as many as omp
+/// needs to tell them apart.
+fn fit(a: &Account, b: &Account) -> usize {
+    let (one, two) = (a.name.trim_end_matches('*'), b.name.trim_end_matches('*'));
+    if !one.starts_with(two) && !two.starts_with(one) {
+        return 0;
+    }
+    let twins = a.windows.iter().flat_map(|v| b.windows.iter().map(move |w| (v, w))).filter(|(v, w)| (v.key, &v.tier) == (w.key, &w.tier));
+    let told: Vec<bool> =
+        twins.filter(|(v, w)| v.resets != 0.0 && w.resets != 0.0).map(|(v, w)| (v.resets - w.resets).abs() < 120.0).collect();
+    let named = a.name == b.name;
+    match told.iter().filter(|same| **same).count() {
+        0 if told.is_empty() => usize::from(named && a.plan == b.plan),
+        0 => 0,
+        n => 2 * n + usize::from(named),
+    }
+}
+
+/// Which of the `known` accounts are which of those that a machine tells, as (known, told). It tells every account once, so each of
+/// the known ones is at most one of them; the best fit first.
+fn matches(known: &[Account], told: &[Account]) -> Vec<(usize, usize)> {
+    let mut pairs: Vec<(usize, usize, usize)> = vec![];
+    for (i, a) in known.iter().enumerate() {
+        pairs.extend(told.iter().enumerate().map(|(j, b)| (fit(a, b), i, j)).filter(|(fit, ..)| *fit > 0));
+    }
+    pairs.sort_by_key(|(fit, ..)| std::cmp::Reverse(*fit));
+    let mut same: Vec<(usize, usize)> = vec![];
+    for (_, i, j) in pairs {
+        if !same.iter().any(|(a, b)| *a == i || *b == j) {
+            same.push((i, j));
+        }
+    }
+    same
+}
+
+/// The accounts of one machine, with what `all` of them together know about these.
+pub fn as_known(own: &[Provider], all: &[Provider]) -> Vec<Provider> {
+    let mut own = own.to_vec();
+    for p in &mut own {
+        let Some(known) = all.iter().find(|known| known.name == p.name) else { continue };
+        for (i, j) in matches(&known.accounts, &p.accounts) {
+            p.accounts[j] = known.accounts[i].clone();
+        }
+    }
+    own
+}
+
+/// Add what another machine tells. The same account shows up on several of them.
 pub fn add(all: &mut Vec<Provider>, more: &[Provider]) {
-    // How well two fit: 0 for two accounts, else more for more windows in common.
-    let fit = |a: &Account, b: &Account| {
-        let (one, two) = (a.name.trim_end_matches('*'), b.name.trim_end_matches('*'));
-        if !one.starts_with(two) && !two.starts_with(one) {
-            return 0;
-        }
-        let twins =
-            a.windows.iter().flat_map(|v| b.windows.iter().map(move |w| (v, w))).filter(|(v, w)| (v.key, &v.tier) == (w.key, &w.tier));
-        let told: Vec<bool> =
-            twins.filter(|(v, w)| v.resets != 0.0 && w.resets != 0.0).map(|(v, w)| (v.resets - w.resets).abs() < 120.0).collect();
-        let named = a.name == b.name;
-        match told.iter().filter(|same| **same).count() {
-            0 if told.is_empty() => usize::from(named && a.plan == b.plan),
-            0 => 0,
-            n => 2 * n + usize::from(named),
-        }
-    };
     for p in more {
         let Some(known) = all.iter_mut().find(|known| known.name == p.name) else {
             all.push(p.clone());
             continue;
         };
-        // A machine tells every account once, so each of the known ones is at most one of them; the best fit first.
-        let mut pairs: Vec<(usize, usize, usize)> = vec![];
-        for (i, a) in known.accounts.iter().enumerate() {
-            pairs.extend(p.accounts.iter().enumerate().map(|(j, b)| (fit(a, b), i, j)).filter(|(fit, ..)| *fit > 0));
-        }
-        pairs.sort_by_key(|(fit, ..)| std::cmp::Reverse(*fit));
-        let mut same: Vec<(usize, usize)> = vec![];
-        for (_, i, j) in pairs {
-            if !same.iter().any(|(a, b)| *a == i || *b == j) {
-                same.push((i, j));
-            }
-        }
+        let same = matches(&known.accounts, &p.accounts);
         for (i, j) in &same {
             let windows = &mut known.accounts[*i].windows;
             for w in &p.accounts[*j].windows {

@@ -3,7 +3,7 @@
 use memchr::memmem::find;
 use serde_json::Value;
 
-use super::session::{Command, Session, asked_in, files_of, keep, plan_of, words_of};
+use super::session::{Command, Session, asked_in, files_of, keep, plan_of, reply_in, words_of};
 use crate::json::{is_some, list, parse, stamp, str_of, text};
 
 /// Claude Code's tools by omp's names, which `words::action` knows; others keep their own.
@@ -108,6 +108,8 @@ pub fn add(s: &mut Session, d: &Value) {
                 let detail = keys.iter().map(|key| &args[*key]).find(|v| is_some(v)).map(text).unwrap_or_default();
                 let detail = if tool == "ask" { question(args).unwrap_or(detail) } else { detail };
                 let step = Session::step_of(s.when.clone(), tool, &detail);
+                s.keep_paths(str_of(args, "command"));
+                ["file_path", "notebook_path", "path"].iter().for_each(|key| s.keep_path(str_of(args, key)));
                 s.step(step.clone());
                 s.running.insert(call.clone(), step);
                 match tool {
@@ -135,7 +137,7 @@ pub fn add(s: &mut Session, d: &Value) {
             // It could not get an answer: a login that failed, a limit that is used up, a network that is gone.
             s.error = if is_some(&d["isApiErrorMessage"]) { words_of(&msg["content"]) } else { String::new() };
             keep(&mut s.model, str_of(msg, "model"));
-            keep(&mut s.note, words_of(&msg["content"]));
+            keep(&mut s.note, reply_in(&msg["content"]));
             s.turn(matches!(str_of(msg, "stop_reason"), "end_turn" | "stop_sequence"));
             if s.turn_over && s.error.is_empty() {
                 s.asks = asked_in(&msg["content"]);

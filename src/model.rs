@@ -110,6 +110,12 @@ pub struct Agent {
     /// It runs in an SSH connection and ends with that.
     #[serde(default)]
     pub over_ssh: bool,
+    /// The app that it ends with once that is quit, if that is known; empty: it goes on without any.
+    #[serde(default)]
+    pub ends_with: Option<String>,
+    /// It works in a folder that is emptied when its computer restarts.
+    #[serde(default)]
+    pub in_tmp: bool,
     /// Its machine cannot be reached now; this is the last that was known.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub lost: bool,
@@ -236,6 +242,9 @@ pub struct Snapshot {
     pub disk_total: f64,
     #[serde(default)]
     pub rest: Rest,
+    /// Whether Paseo tells its agents to go on when it starts again.
+    #[serde(default)]
+    pub resumes: bool,
     pub agents: Vec<Agent>,
     pub others: Vec<Other>,
     /// Seconds that its computer's clock is ahead of the one here, if that is more than a few.

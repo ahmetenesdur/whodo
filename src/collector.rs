@@ -117,6 +117,70 @@ impl World for Here {
     }
 }
 
+/// Where the folder for temporary files is; on a Mac its name leads to the second one.
+const TMP: &[&str] = if sys::MAC { &["/tmp", "/private/tmp"] } else { &["/tmp"] };
+
+/// The app that a program in a terminal ends with, by what stands above it: the one that has its window. Empty where a server
+/// keeps the terminal without one, as tmux does. None if nobody knows.
+fn window_of(above: &[i32], procs: &Procs) -> Option<String> {
+    const KEEP: [&str; 9] = ["tmux", "screen", "zellij", "dtach", "abduco", "shpool", "mosh-server", "wezterm-mux-server", "herdr"];
+    // Elsewhere than on a Mac an app is known only by its program.
+    const APPS: [(&str, &str); 22] = [
+        ("alacritty", "Alacritty"),
+        ("code", "VS Code"),
+        ("cosmic-term", "COSMIC Terminal"),
+        ("cursor", "Cursor"),
+        ("foot", "foot"),
+        ("ghostty", "Ghostty"),
+        ("gnome-terminal-server", "GNOME Terminal"),
+        ("kgx", "GNOME Console"),
+        ("kitty", "kitty"),
+        ("konsole", "Konsole"),
+        ("ptyxis", "Ptyxis"),
+        ("ptyxis-agent", "Ptyxis"),
+        ("rio", "Rio"),
+        ("st", "st"),
+        ("terminator", "Terminator"),
+        ("tilix", "Tilix"),
+        ("urxvt", "urxvt"),
+        ("warp-terminal", "Warp"),
+        ("wezterm-gui", "WezTerm"),
+        ("xfce4-terminal", "Xfce Terminal"),
+        ("xterm", "xterm"),
+        ("zed-editor", "Zed"),
+    ];
+    // An app, and what runs in it. The folders may have spaces in their names, and what lies elsewhere in an app is a tool.
+    let app_of = |pid: &i32| {
+        let args = procs[pid].args.as_str();
+        let (before, inside) = args.split_once(".app/Contents/")?;
+        let is_app = ["MacOS/", "Frameworks/", "Helpers/", "Resources/../"].iter().any(|folder| inside.starts_with(folder));
+        let (_, command) = inside.split_once("MacOS/").filter(|_| is_app && !before.contains(".framework/"))?;
+        Some((bundle(args)?, command))
+    };
+    let nearest = above.iter().find_map(|pid| {
+        let (args, app) = (procs[pid].args.as_str(), app_of(pid));
+        let command = app.map_or(args, |(_, command)| command);
+        let name = program_name(command).trim_end_matches(':').to_lowercase();
+        let order = command.split(' ').nth(1);
+        // Interpreters are apps too, but in other folders.
+        let has_window = app.map(|(app, _)| app).filter(|(_, own)| *own && args.contains("/Applications/"));
+        let known = match name.as_str() {
+            name if KEEP.contains(&name) => "",
+            "tern" if order == Some("daemon") => "",
+            "rex" if order == Some("server") => "",
+            _ if args.contains("/iTermServer") => "iTerm2",
+            _ if is_ssh(args) => "", // no window on this computer is about it
+            _ if args.contains("--paseo-terminal") => "Paseo",
+            name => match has_window {
+                Some((app, _)) => return Some(shown(app)),
+                None => APPS.iter().find(|(program, _)| *program == name)?.1,
+            },
+        };
+        Some(Some(known.to_owned()))
+    });
+    nearest.unwrap_or_else(|| above.iter().filter_map(app_of).rfind(|((_, own), _)| *own).and_then(|((name, _), _)| shown(name)))
+}
+
 /// What is known about a session that runs without Paseo.
 #[derive(Clone, Debug, PartialEq)]
 struct Alone {
@@ -255,7 +319,9 @@ pub struct Collector {
     found: HashMap<String, (Option<PathBuf>, f64)>,
     pub costs: Costs,
     /// The loads of the last minutes, and when they were needed last.
-    history: HashMap<String, (VecDeque<f64>, f64)>,
+    /// The loads of agents and other programs, with when and in which look the latest one was added.
+    history: HashMap<String, (VecDeque<f64>, f64, u64)>,
+    looks: u64,
     owners: HashMap<String, i32>,
     held: HashMap<i32, PathBuf>,
     /// Other chats of the same process.
@@ -292,6 +358,8 @@ pub struct Collector {
     rest_of: Vec<(String, Group)>,
     /// What each agent did in the last look.
     doing: Vec<(String, Group)>,
+    /// Which folders in /tmp have a Git repository, and when that was looked up.
+    trees: RefCell<HashMap<PathBuf, (bool, f64)>>,
     /// The user wants to know everything anew.
     again: bool,
     before: Option<Before>,
@@ -323,6 +391,7 @@ impl Collector {
             found: HashMap::new(),
             costs: Costs::default(),
             history: HashMap::new(),
+            looks: 0,
             owners: HashMap::new(),
             held: HashMap::new(),
             chats: HashMap::new(),
@@ -346,6 +415,7 @@ impl Collector {
             resting: None,
             rest_of: vec![],
             doing: vec![],
+            trees: RefCell::default(),
             again: false,
             before: None,
             measured: (0.0, HashMap::new()),
@@ -510,7 +580,10 @@ impl Collector {
                 short: or(text("shortId"), crate::text::first(&text("id"), 7)),
                 status: text("status"),
                 name: text("name"),
-                cwd: text("cwd"),
+                cwd: match text("cwd").strip_prefix("~/") {
+                    Some(rest) => self.folders.home.join(rest).to_string_lossy().into_owned(),
+                    None => text("cwd"),
+                },
                 provider: text("provider"),
                 thinking: Some(text("thinking")).filter(|t| !t.is_empty()),
                 label: json::text(&a["labels"]["project"]),
@@ -871,12 +944,20 @@ impl Collector {
 
     /// The latest loads of an agent or another program, with this one.
     fn past(&mut self, key: &str, value: f64) -> Vec<f64> {
-        let (loads, used) = self.history.entry(key.into()).or_default();
-        *used = clock::mono();
-        if loads.len() == 240 {
+        let now = clock::mono();
+        let (loads, used, look) = self.history.entry(key.into()).or_default();
+        // In some looks it was not there. After a long gap nothing from before counts.
+        let missed = self.looks.saturating_sub(*look + 1) as usize;
+        if now - *used > 20.0 {
+            loads.clear();
+        } else {
+            loads.extend(std::iter::repeat_n(0.0, missed));
+        }
+        (*used, *look) = (now, self.looks);
+        loads.push_back(value);
+        while loads.len() > 240 {
             loads.pop_front();
         }
-        loads.push_back(value);
         loads.iter().copied().collect()
     }
 
@@ -884,11 +965,12 @@ impl Collector {
     fn tidy_up(&mut self) {
         let now = clock::mono();
         self.sessions.retain(|_, (tail, _)| now - tail.used <= 900.0);
-        self.history.retain(|_, (_, used)| now - *used <= 900.0);
+        self.history.retain(|_, (_, used, _)| now - *used <= 900.0);
         self.found.retain(|_, (_, at)| now - *at <= 900.0);
         self.meta.retain(|_, (_, used)| now - *used <= 900.0);
         self.guessed.retain(|_, (_, since)| now - *since <= 86400.0);
         self.children.retain(|_, (.., used)| now - *used <= 900.0);
+        self.trees.get_mut().retain(|_, (_, at)| now - *at <= 900.0);
         self.allowed.retain(|_, calls| self.sessions.values().any(|(_, s)| calls.iter().any(|call| s.running.contains_key(call))));
     }
 
@@ -1150,6 +1232,7 @@ impl Collector {
     }
 
     pub fn snapshot(&mut self) -> Result<Snapshot, Trouble> {
+        self.looks += 1;
         let known: Vec<i32> = self.before.iter().flat_map(|(_, _, procs)| procs.keys().copied()).collect();
         let mut procs = self.world.processes(&known);
         let kids = kids(&procs);
@@ -1185,6 +1268,7 @@ impl Collector {
             _ => {}
         }
         let mut round = Round {
+            paseo: self.paseo_app(&procs),
             server: server_id(&self.folders.paseo),
             midnight: clock::midnight(clock::now() as i64),
             units,
@@ -1245,8 +1329,10 @@ impl Collector {
             names.sort();
             (path, names)
         });
+        let paseo = json::parse(&fs::read(self.folders.paseo.join("config.json")).unwrap_or_default());
         Ok(Snapshot {
             rest: Rest { nap, held, ..self.rest.0.clone() },
+            resumes: paseo.is_some_and(|config| config["agents"]["resumeOnStartup"] == true),
             time: clock::wall(),
             cpu: total,
             history: self.past("total", total),
@@ -1503,6 +1589,8 @@ impl Collector {
         let of = |field: fn(&Session) -> &String| s.map(|s| discreet(field(s)).into_owned()).unwrap_or_default();
         // Its turn is over, even where its subagents or jobs go on. What it asks then holds up nobody but itself.
         let ends = !row.worker && (group == Group::Idle || group != Group::Needs && matches!(state, None | Some(State::Between)));
+        // A session that the server of Codex tells about goes on there without its window.
+        let in_server = row.alone.as_ref().is_some_and(|a| a.kind == Kind::Codex && a.state.is_some() && a.app.is_empty());
         let tool = match &row.alone {
             Some(a) => a.kind.name().to_owned(),
             None => row.provider.split('/').next().unwrap_or("").to_owned(),
@@ -1515,9 +1603,20 @@ impl Collector {
             },
             may_ask: self.may_ask(row, meta, s, pid.map_or("", |pid| &procs[&pid].args)),
             awake: awake.iter().map(|(_, hold)| *hold).max().unwrap_or_default(),
-            // A session that the server of Codex tells about goes on there without its window.
-            over_ssh: above.iter().any(|pid| is_ssh(&procs[pid].args))
-                && !row.alone.as_ref().is_some_and(|a| a.kind == Kind::Codex && a.state.is_some()),
+            over_ssh: above.iter().any(|pid| is_ssh(&procs[pid].args)) && !in_server,
+            ends_with: match &row.alone {
+                None => round.paseo.clone(),
+                Some(_) if in_server => Some(String::new()),
+                Some(a) if !a.app.is_empty() => Some(a.app.clone()).filter(|app| app != tx("another program")),
+                Some(_) => {
+                    let window = pid.and_then(|pid| self.world.terminal(pid)).and_then(|_| window_of(&above, procs));
+                    window.and_then(|app| if app == "Paseo" { round.paseo.clone() } else { Some(app) })
+                }
+            },
+            in_tmp: sys::empties_tmp() && {
+                let within = |folder: &str| TMP.iter().any(|tmp| Path::new(folder).starts_with(tmp));
+                within(&row.cwd) || s.is_some_and(|s| within(&s.cwd) || s.in_tmp.iter().any(|path| self.in_tree(path)))
+            },
             tool,
             id: row.short.clone(),
             full: row.id.clone(),
@@ -1655,6 +1754,39 @@ impl Collector {
         found
     }
 
+    /// The app that Paseo's agents and terminals end with: its own, if that has started the daemon and is not told to leave it
+    /// running; empty without one. None if its note about the daemon does not fit to what runs.
+    fn paseo_app(&self, procs: &Procs) -> Option<String> {
+        let read = |path: PathBuf| json::parse(&fs::read(path).ok()?);
+        let daemon = read(self.folders.paseo.join("paseo.pid"))?;
+        let pid = i32::try_from(daemon["pid"].as_i64()?).ok().filter(|pid| procs.contains_key(pid))?;
+        let app = procs[&pid].ppid;
+        let started = daemon["desktopManaged"] == true && app > 1;
+        let keeps = || read(self.folders.app.clone()).is_some_and(|set| set["settings"]["daemon"]["keepRunningAfterQuit"] == true);
+        match started && !keeps() {
+            true if !procs.contains_key(&app) => None,
+            true => Some("Paseo".into()),
+            false => Some(String::new()),
+        }
+    }
+
+    /// Whether a path in /tmp is in a Git repository there. Each folder is looked at once a minute, and again where none was if
+    /// the user wants to know.
+    fn in_tree(&self, path: &str) -> bool {
+        let Some(tmp) = TMP.iter().map(Path::new).find(|tmp| Path::new(path).starts_with(tmp)) else { return false };
+        let (now, mut trees) = (clock::mono(), self.trees.borrow_mut());
+        let mut folders = Path::new(path).ancestors().take_while(|folder| *folder != tmp);
+        folders.any(|folder| {
+            let known = trees.get(folder).filter(|(is_tree, at)| now - at < 60.0 && (*is_tree || !self.again));
+            if let Some((is_tree, _)) = known {
+                return *is_tree;
+            }
+            let is_tree = folder.join(".git").exists();
+            trees.insert(folder.into(), (is_tree, now));
+            is_tree
+        })
+    }
+
     /// Which programs run without telling about their sessions.
     fn mute(&self, procs: &Procs) -> Vec<String> {
         let mute = self.sources.iter().filter(|source| source.is_mute()).map(|source| words::program(source.kind.name()));
@@ -1677,6 +1809,14 @@ impl Collector {
         let big = rest.values().take(6).take_while(|(cpu, _)| *cpu >= 2.0).count();
         let small = load - sum(rest.values().take(big).map(|(cpu, _)| *cpu));
         let small_pids: Vec<i32> = rest.values().skip(big).flat_map(|(_, pids)| pids).copied().collect();
+        // What was listed a moment ago goes on being measured.
+        let known = self.history.iter().filter(|(_, (_, used, _))| clock::mono() - used <= 20.0).filter_map(|(key, _)| {
+            let (place, _, (cpu, _)) = rest.get_full(key.strip_prefix("other ")?)?;
+            (place >= big).then(|| (key.clone(), *cpu))
+        });
+        for (key, cpu) in known.collect::<Vec<_>>() {
+            self.past(&key, cpu);
+        }
         let mut rows: Vec<(String, f64, Vec<i32>)> = rest.into_iter().take(big).map(|(name, (cpu, pids))| (name, cpu, pids)).collect();
         if small >= 1.0 {
             rows.push((tx("Kernel and small jobs").into(), small, small_pids));
@@ -1700,6 +1840,8 @@ impl Collector {
 /// What one look keeps while it goes from agent to agent.
 struct Round {
     server: String,
+    /// The app that Paseo's agents end with, see `paseo_app`.
+    paseo: Option<String>,
     midnight: i64,
     units: Vec<(String, i32, String)>,
     /// Processes that belong to an agent.
@@ -1772,8 +1914,13 @@ fn app_around(pid: i32, procs: &Procs) -> String {
     // What lies in a Library folder was brought by an app and has no window.
     let bundles = || above.iter().filter_map(|args| bundle(args));
     let name = bundles().find(|(_, own)| *own).or_else(|| bundles().next()).map(|(name, _)| name).or_else(parent).unwrap_or_default();
+    shown(name).unwrap_or_else(|| tx("another program").into())
+}
+
+/// The name of an app, if it is one that can be shown.
+fn shown(name: &str) -> Option<String> {
     let fine = !name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || " .-_".contains(c)) && discreet(name) == name;
-    if fine { clip(name, 20).into() } else { tx("another program").into() }
+    fine.then(|| clip(name, 20).into())
 }
 
 /// Whether a process was started with a command, whatever a shell made of its quotes.
