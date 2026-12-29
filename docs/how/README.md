@@ -34,8 +34,7 @@ The plan stands at the top of `moving.py`. Change it there: keys, seconds, words
 | 15.5 | `w` | the same page again: you can go; the cat dozes off | Now I can. |
 | 18.6 | | from the beginning | |
 
-**Narrow** (`whodo-narrow.webp`): 44 columns, 37 lines, 13.2 seconds, 328 px wide, three times as sharp. The same without the overview: `a` at 2.2, `y` at 4.0,
-`w` at 6.0, `Esc` at 9.4 and `w` at 10.4.
+**Narrow** (`whodo-narrow.webp`): 44 columns, 37 lines, 16.8 seconds, 328 px wide, three times as sharp. The same keys at 2.2, 3.9, 5.5, 8.2, 9.9, 13.0 and 14.1.
 
 In the demo the page before leaving says at first that nothing keeps the Mac awake, and from the second time on that `caffeinate` does.
 

@@ -27,14 +27,15 @@ WIDE = {
 NARROW = {
     "view": "phone",
     "size": (44, 37),           # the view of a phone
-    "seconds": 13.2,
-    "keys": [(2.2, "a"), (4.0, "y"), (6.0, "w"), (9.4, "Escape"), (10.4, "w")],  # the same without the overview
-    "words": [(0, "Who is waiting for me?"), (4.6, "Nobody."), (6.0, "Can I go?"), (9.4, "$ caffeinate -i"), (10.4, "Now I can.")],
+    "seconds": 16.8,
+    "keys": [(2.2, "a"), (3.9, "y"), (5.5, "o"), (8.2, "o"), (9.9, "w"), (13.0, "Escape"), (14.1, "w")],  # the same
+    "words": [(0, "Who is waiting for me?"), (5.5, "What is finished?"), (8.2, "Nobody is waiting."), (9.9, "Can I go?"),
+              (13.0, "$ caffeinate -i"), (14.1, "Now I can.")],
     "caps": False,
     "width": 328, "strip": 78, "scale": 3,
     "letters": 22, "left": 14, "under": 18,
-    "cat": {"x": 284, "tail": 1.6, "down": 1.8, "lower": None, "out": 4.0, "up": 4.9,
-            "half": [], "shut": [(6.9, 7.03), (11.8, 13.2)]},
+    "cat": {"x": 284, "tail": 1.6, "down": 1.8, "lower": None, "out": 3.9, "up": 4.8,
+            "half": [], "shut": [(6.9, 7.03), (11.3, 11.43), (15.5, 16.8)]},
 }
 STEP = .06    # seconds for each picture while the cat turns its head
 PRESSED = .18  # seconds that a key cap is amber
