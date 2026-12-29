@@ -1925,6 +1925,13 @@ fn whether_the_user_can_go() {
     // A limit that is not known is not far away, and one for other models is none.
     without(&|d| d.now.limits = vec![limit("Codex", "", 2.0)], "no usage limit");
     without(&|d| d.now.limits = vec![limit("Claude", "opus", 100.0)], "used up");
+    // In a wide window two ways stand side by side, and what comes third below them.
+    let mut d = leaving();
+    d.size = (48, 142);
+    d.leaves(|d| d.agents[0].over_ssh = true);
+    let (page, line) = (d.draw(), |page: &str, words: &str| page.lines().position(|line| line.contains(words)).unwrap());
+    assert_eq!(line(&page, "IF YOU WALK AWAY"), line(&page, "IF YOU CLOSE THE LID"), "{page}");
+    assert!(line(&page, "IF THE SSH CONNECTION ENDS") > line(&page, "✓ no agent waits for you"), "{page}");
     // What was known some time ago is no answer.
     let mut d = leaving();
     d.screen.at -= 30.0;

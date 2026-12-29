@@ -3,7 +3,7 @@
 
 use super::street::{ASLEEP, Light, PROMPT, TALLEST, WIDTH, awake, drawing, window};
 use super::{Group, PHONE, Screen, Section, wrapped, wrapped_in};
-use crate::canvas::{Canvas, Color, Parts, bold, part, wide};
+use crate::canvas::{Canvas, Color, Part, Parts, bold, part, wide};
 use crate::lang::{lasted, percent, span, tx};
 use crate::limits::together;
 use crate::model::{Agent, Awake, Lid, MachineLook, Nap, Off, Rest, View};
@@ -244,10 +244,18 @@ impl Screen {
         if w >= PHONE && 4 + wide(&text) + wide(title) < w {
             lines[0].push(part(w - 2 - wide(title), title, Color::Dim));
         }
-        // What was known some time ago is no answer.
-        for way in if self.stale() { vec![] } else { self.ways(view, &crew) } {
+        // What was known some time ago is no answer. With room for it, two ways stand side by side.
+        let mut ways = if self.stale() { vec![] } else { self.ways(view, &crew) }.into_iter();
+        let half = if w >= 130 { w / 2 } else { w };
+        while let Some(way) = ways.next() {
+            let mut left = way.lines(half, w < PHONE);
+            let right = if half < w { ways.next().map_or(vec![], |way| way.lines(half, w < PHONE)) } else { vec![] };
+            left.resize(left.len().max(right.len()), vec![]);
+            for (line, more) in left.iter_mut().zip(right) {
+                line.extend(more.into_iter().map(|p| Part { x: p.x + half, ..p }));
+            }
             lines.push(vec![]);
-            lines.extend(way.lines(w));
+            lines.extend(left);
         }
         lines.push(vec![]);
         let seen = tx(
@@ -553,12 +561,11 @@ impl Note {
 
 impl Way {
     /// The window, and beside it what it is about; on a phone the notes stand below.
-    fn lines(self, w: i32) -> Vec<Parts> {
+    fn lines(self, w: i32, phone: bool) -> Vec<Parts> {
         let x = 4 + WIDTH;
         let says = [(self.title, Color::Plain), (self.outcome.0.as_str(), self.outcome.1)];
         let lines = |(text, color)| wrapped_in(x, text, usize::MAX, w).into_iter().map(move |line| vec![bold(x, line, color)]);
         let mut side: Vec<Parts> = says.into_iter().flat_map(lines).collect();
-        let phone = w < PHONE;
         let notes: Vec<Parts> = self.notes.into_iter().flat_map(|note| note.lines(if phone { 2 } else { x }, w)).collect();
         let below = if phone {
             notes
