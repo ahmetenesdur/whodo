@@ -29,6 +29,15 @@ jobs:
       - run: curl -fsSL https://omp.sh/install | sh -s -- --binary && echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - run: which tmux || brew install tmux || (sudo apt-get update && sudo apt-get install -y tmux)
       - run: cargo build --release --locked
+      # In the words that src/sys/rest.rs has to understand.
+      - name: What Linux says about sleep
+        if: runner.os == 'Linux'
+        run: |
+          systemd-inhibit --what=idle:sleep --who="whodo test" --why="a try" --mode=block sleep 20 &
+          sleep 1
+          loginctl show-session | grep -E "Idle|Lid|Docked|Power"
+          systemd-inhibit --list --no-pager --no-legend
+          systemd-detect-virt || true
       - run: python3 tests/live/run.py target/release/whodo
       - name: The same over SSH
         if: runner.os == 'Linux'
