@@ -1,12 +1,17 @@
 //! The list as a table, with the details of the selected row beside or below it.
 
-use super::{Group, Key, Row, SPLIT, Screen, Section, TALL, lately, wrapped};
+use super::{Group, Key, Row, SPLIT, Screen, Section, TALL, header, lately, street, wrapped};
 use crate::canvas::{Canvas, Color, Parts, Style, heading, load, part, wide};
 use crate::lang::{ago, gigabytes, money, tx};
 use crate::model::View;
 use crate::text::{first, fold, shorten};
 use crate::words::{alarms, split_time};
 use crate::{clock, tf};
+
+/// How wide the list is in a window of `w` columns with the details beside it.
+pub(super) fn width(w: i32) -> i32 {
+    (w.min(240) * 3 / 5).clamp(84, 140)
+}
 
 /// A line of the table.
 enum Line<'a> {
@@ -50,7 +55,8 @@ impl Table {
         let load = memory_end - if memory { 9 } else { 0 } - 15;
         let until = if wide_one { load } else { load + 10 };
         let project_w = if projects && if several { all } else { wide_one } {
-            shown.iter().map(|a| wide(&a.project)).chain([wide(tx("Project"))]).max().unwrap_or(0).min(16) + 2
+            let most = if w >= 120 { 22 } else { 16 };
+            shown.iter().map(|a| wide(&a.project)).chain([wide(tx("Project"))]).max().unwrap_or(0).min(most) + 2
         } else {
             0
         };
@@ -109,8 +115,29 @@ impl Screen {
         let full = c.grid.w.min(240);
         let split = full >= SPLIT && h >= 20;
         // The list keeps the room it needs, the rest shows the selected row.
-        let w = if split { (full * 11 / 20).clamp(84, 120) } else { full };
-        let start = self.header(c, view, full, split.then_some(w)) + i32::from(h >= 14); // a very low window has no line to spare
+        let w = if split { width(full) } else { full };
+        self.first_line(c, view, full);
+        // At the bottom are the keys, and above them the computers, unless they have a place beside the list. The windows of
+        // the agents stand on that, and also on a question. A very low window has no line to spare for them.
+        let mut high = street::high(h);
+        let status = if split { vec![] } else { header::status_lines(view, full, if h >= TALL { h / 4 } else { 1 }) };
+        let mut start = if h >= 20 { 2 } else { 1 };
+        let mut ground = (h - 1 - (status.len() as i32).max(1)).min(h - self.ask_lines(h, c.grid.w));
+        if high == 0 {
+            ground = h - 1;
+            c.parts(start, &status.first().cloned().unwrap_or_default());
+            self.key_on_tap(start, w, Key::Char('o'));
+            start += 1;
+        } else if self.ask.is_none() {
+            for (y, line) in (ground..).zip(&status) {
+                c.parts(y, line);
+                self.key_on_tap(y, w, Key::Char('o'));
+            }
+        }
+        if ground - high - start < 8 {
+            high = 0; // a long question needs the room
+        }
+        let floor = ground - high - 1; // tells how much of the list is below
         if split {
             c.edge = Some(w);
         }
@@ -140,17 +167,17 @@ impl Screen {
                 lines.push(Line::Parts(vec![]));
             }
         }
-        let others = &view.now.others;
+        let others = Self::others(view);
         if !others.is_empty() && self.query.is_empty() {
             lines.push(Line::Parts(heading(tx("OTHER LOAD"), Color::Dim, "", w)));
-            lines.extend(others.iter().map(|o| Line::Row(Row::Other(o))));
+            lines.extend(others.iter().map(|row| Line::Row(*row)));
         }
         lines.pop_if(|line| matches!(line, Line::Parts(parts) if parts.is_empty()));
         // One scale for all rows.
-        let loads = shown.iter().map(|a| &a.history).chain(others.iter().map(|o| &o.history));
-        let peak = loads.flat_map(|history| lately(history, 10)).copied().fold(25.0, f64::max);
+        let loads = shown.iter().map(|a| Row::Agent(a)).chain(others.iter().copied());
+        let peak = loads.flat_map(|row| lately(row.history(), 10)).copied().fold(25.0, f64::max);
 
-        let (room, count) = ((h - y - 2).max(1), lines.len() as i32);
+        let (room, count) = ((floor - y).max(1), lines.len() as i32);
         let is_row = |line: &Line| matches!(line, Line::Row(_));
         let first_row = lines.iter().position(is_row);
         let chosen = lines.iter().position(|line| matches!(line, Line::Row(row) if Some(row.id()) == self.selected.as_deref()));
@@ -181,19 +208,23 @@ impl Screen {
         // How many rows follow, not how many lines.
         let after = lines.iter().skip((self.top + room) as usize).filter(|line| is_row(line)).count() as i32;
         let below = if count > room { super::below(after) } else { String::new() };
-        c.put_right(h - 2, w - 2, &below, Color::Dim);
-        self.last_note(c, view, h - 2, w - 2 - wide(&below), w);
+        c.put_right(floor, w - 2, &below, Color::Dim);
+        // A low window has a line for the notes below the first one, a very low one only there.
+        let (y, end) = if h >= 20 { (1, w - 2) } else { (floor, w - 2 - wide(&below)) };
+        self.last_note(c, view, y, end, w);
         let chosen = chosen.map(|i| match &lines[i] {
             Line::Row(row) => *row,
             _ => unreachable!("only rows are chosen"),
         });
+        if high > 0 {
+            self.street(c, Some(view), ground, w - 2, high);
+        }
         c.edge = None;
-        if let Some(row) = chosen {
-            if split {
-                self.pane(c, view, row, start, w, full);
-            } else {
-                self.peek(c, row, w, room - count, 8, h);
-            }
+        if split {
+            let below = self.computers(c, view, start, w + 3, full - 2) + 1;
+            self.pane(c, view, chosen, (start, below), w, full);
+        } else if let Some(row) = chosen {
+            self.peek(c, row, w, room - count, 8, floor + 2);
         }
         let agent = chosen.and_then(Row::agent);
         if self.typing {
@@ -254,7 +285,7 @@ impl Screen {
         y + i32::from(y > start && h >= 20)
     }
 
-    /// In a low window the rest of the notes has one line below the list, up to column `end`; the overview tells more.
+    /// In a low window the rest of the notes has one line, up to column `end`; the overview tells more.
     pub(super) fn last_note(&mut self, c: &mut Canvas, view: &View, y: i32, end: i32, w: i32) {
         if c.grid.h >= TALL {
             return;
@@ -359,7 +390,7 @@ impl Screen {
             c.put_right(y, t.load + 15, "–", Color::Dim); // nobody knows all of its processes
         } else {
             let history = if t.wide { lately(row.history(), 10) } else { &[] };
-            c.parts(y, &load(t.load, row.cpu(), history, peak));
+            c.parts(y, &load(t.load, row.load(), history, peak));
         }
         if t.memory {
             c.put_right(y, t.memory_end, &gigabytes(row.mem()), Color::Dim);
@@ -367,15 +398,17 @@ impl Screen {
         c.lit = false;
     }
 
-    /// The details of the selected row beside the list, as far as they fit.
-    fn pane(&self, c: &mut Canvas, view: &View, row: Row, top: i32, left: i32, w: i32) {
+    /// The details of the selected row beside the list, as far as they fit. `lines`: where the list begins, and these.
+    fn pane(&self, c: &mut Canvas, view: &View, row: Option<Row>, lines: (i32, i32), left: i32, w: i32) {
         let h = c.grid.h;
+        let (start, top) = lines;
         let room = h - 2 - top;
-        for y in top..h - 2 {
+        for y in start..h - 2 {
             c.put(y, left, "│", Color::Line);
         }
+        let Some(row) = row else { return };
         c.left = left + 1;
-        let (lines, _) = self.detail_lines(view, row, w - left - 1, true, h);
+        let (lines, _) = self.detail_lines(view, row, w - left - 1, true, h, room);
         for (y, parts) in lines.iter().take(room.max(0) as usize).enumerate() {
             c.parts(top + y as i32, parts);
         }

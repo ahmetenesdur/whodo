@@ -249,20 +249,21 @@ impl Screen {
     /// What else the computer does, and how it is: only where there is room.
     fn computer_lines(&self, view: &View, w: i32, mut free: i32) -> Vec<Line> {
         let mut lines = vec![];
-        let others = &view.now.others;
+        let others = Self::others(view);
         if !self.query.is_empty() {
             return lines;
         }
         let mine = |id: &str| self.moved && self.selected.as_deref() == Some(id);
-        let held = others.iter().any(|o| mine(&o.id));
+        let held = others.iter().any(|row| mine(row.id()));
         if !others.is_empty() && (held || others.len() as i32 + 2 <= free) {
             let mut title = heading(tx("OTHER LOAD"), Color::Dim, "", w - 2);
             title.push(bold(w - 3, "›", Color::Head));
             let open = Some(Hit::Folder(Folder::Others));
             lines.push(line(open.clone(), title));
-            for o in others {
+            for row in &others {
+                let Row::Other(o) = row else { continue };
                 let mut parts = vec![part(4, clip(&(o.name.clone() + &o.at_machine()), (w - 11).max(1) as usize), Color::Plain)];
-                parts.extend(load(w - 17, o.cpu, &[], 25.0));
+                parts.extend(load(w - 17, row.load(), &[], 25.0));
                 lines.push(Line { hit: open.clone(), parts, lit: mine(&o.id) });
             }
             lines.push(Line::default());
@@ -316,7 +317,9 @@ impl Screen {
             side.push(vec![part(x, clip(&from, room as usize), Color::Dim)]);
             side.push(vec![part(x, clip(doing, room as usize), color)]);
             side.push(vec![part(x, since, Color::Dim)]);
-            for (window, beside) in street::window(2, self.light(a)).into_iter().zip(side.into_iter().chain(std::iter::repeat(vec![]))) {
+            for (window, beside) in
+                street::painted(2, street::window(self.light(a))).into_iter().zip(side.into_iter().chain(std::iter::repeat(vec![])))
+            {
                 lines.push(Line { hit: Some(row.clone()), parts: window.into_iter().chain(beside).collect(), lit: mine });
             }
         } else {
@@ -378,7 +381,7 @@ impl Screen {
         if let Some(text) = self.nobody(view, shown) {
             let mut lines: Vec<Line> = vec![];
             if tall && self.query.is_empty() {
-                lines.extend(street::window(2, Light::Eyes).map(|parts| line(None, parts)));
+                lines.extend(street::painted(2, street::window(Light::Eyes)).into_iter().map(|parts| line(None, parts)));
                 lines.push(Line::default());
             }
             lines.extend(text_lines(2, wrapped(2, &text, 6, w), Color::Plain).map(|parts| line(None, parts)));
@@ -407,7 +410,7 @@ impl Screen {
             return side.into_iter().map(|parts| line(hit.clone(), parts)).chain([Line::default()]).collect();
         }
         let beside = side.into_iter().chain(std::iter::repeat(vec![]));
-        let lines = street::window(2, if nobody { Light::Eyes } else { Light::Off }).into_iter().zip(beside);
+        let lines = street::painted(2, street::window(if nobody { Light::Eyes } else { Light::Off })).into_iter().zip(beside);
         lines.map(|(window, beside)| line(hit.clone(), window.into_iter().chain(beside).collect())).chain([Line::default()]).collect()
     }
 
@@ -441,7 +444,7 @@ impl Screen {
                 let fits = since.is_empty() || wide(&a.name) + wide(&all) <= w - 8;
                 (if fits { all } else { since.to_owned() }, Color::Wait)
             }
-            1 if a.found => (percent(a.cpu), Color::Dim),
+            1 if a.found => (percent(Row::Agent(a).load()), Color::Dim),
             2 => (if a.priced { money(a.usd) } else { "–".into() }, Color::Dim),
             _ if a.group == Group::Idle && !since.is_empty() => (since.to_owned(), Color::Dim),
             // The section says already that it waits.
@@ -475,7 +478,7 @@ impl Screen {
                     let says = says.into_iter().filter(|text| !text.is_empty()).collect::<Vec<_>>().join(" · ");
                     (place, says, if a.stuck { Color::Wait } else { Color::Dim })
                 }
-                Row::Other(o) => (percent(o.cpu), gigabytes(o.mem) + &o.at_machine(), Color::Dim),
+                Row::Other(o) => (percent(row.load()), gigabytes(o.mem) + &o.at_machine(), Color::Dim),
             };
             let place = clip(&place, (w / 3) as usize).into_owned();
             let name = shorten(row.name(), (w - 8 - wide(&place)).max(1) as usize).into_owned();
@@ -886,7 +889,7 @@ impl Screen {
         let (h, w) = (c.grid.h, c.grid.w);
         let mut y = 2;
         if h >= TALL - 12 {
-            for (i, parts) in street::window(2, Light::Off).iter().enumerate() {
+            for (i, parts) in street::painted(2, street::window(Light::Off)).iter().enumerate() {
                 c.parts(y + i as i32, parts);
             }
             y += street::TALLEST + 1;

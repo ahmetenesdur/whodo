@@ -1,12 +1,15 @@
-//! Before the user goes: what becomes of the agents with nobody at the computer, with its lid closed, and without the SSH
-//! connection that they run in. Each way to leave has a window, and as everywhere a light is on where somebody would stop.
+//! Before the user goes: what becomes of the agents with nobody at the computer, with its lid closed, without the SSH
+//! connection or the app that they run in, and when it restarts. Each way to leave has a window; a light is on in the first
+//! one if somebody stops without the user.
 
-use super::street::{ASLEEP, Light, PROMPT, TALLEST, WIDTH, awake, drawing, window};
+use indexmap::IndexMap;
+
+use super::street::{ASLEEP, AWAKE, BLIND, Drawing, Light, PROMPT, ROUND, WIDTH, painted, painted_large, window};
 use super::{Group, PHONE, Screen, Section, wrapped, wrapped_in};
 use crate::canvas::{Canvas, Color, Part, Parts, bold, part, wide};
 use crate::lang::{lasted, percent, span, tx};
-use crate::limits::together;
-use crate::model::{Agent, Awake, Lid, MachineLook, Nap, Off, Rest, View};
+use crate::limits::{as_known, together, used_up};
+use crate::model::{Account, Agent, Awake, Lid, MachineLook, Nap, Off, Provider, Rest, View};
 use crate::text::{clip, shorten, titled};
 use crate::{clock, tf, words};
 
@@ -26,12 +29,35 @@ struct Note {
     cut: bool,
 }
 
+impl Note {
+    fn of(mark: &'static str, color: Color, who: impl Into<String>, what: impl Into<String>) -> Note {
+        Note { mark, color, who: who.into(), what: what.into(), cut: false }
+    }
+
+    fn plain(what: impl Into<String>) -> Note {
+        Note::of("", Color::Dim, "", what)
+    }
+}
+
 /// A way to leave, and what comes of it.
 struct Way {
-    window: [Parts; TALLEST as usize],
-    title: &'static str,
+    window: Drawing<'static>,
+    title: String,
     outcome: (String, Color),
     notes: Vec<Note>,
+    /// It happens only if the user does it: where there is little room, a line has to be enough.
+    aside: bool,
+}
+
+/// How much room the ways have.
+#[derive(Clone, Copy, PartialEq)]
+enum Size {
+    Large,
+    Small,
+    /// Those aside in a line.
+    Brief,
+    /// The same, and the notes below the window.
+    Phone,
 }
 
 /// A computer that goes to sleep while agents work on it, or over an SSH connection that may come from it.
@@ -91,6 +117,8 @@ struct Crew<'a> {
     needs: Vec<&'a Agent>,
     /// Those that may wait for the user already, also if they have finished, with a question.
     maybe: Vec<&'a Agent>,
+    /// Those whose question the user has read, but not answered.
+    open: Vec<&'a Agent>,
     stuck: Vec<&'a Agent>,
     /// Those that may stop to ask for a permission, and those of which nobody knows.
     asks: Vec<&'a Agent>,
@@ -160,6 +188,92 @@ fn uses(a: &Agent, provider: &str, tier: &str) -> bool {
     a.limited_by == provider && (tier.is_empty() || a.model.to_lowercase().contains(&tier.to_lowercase()))
 }
 
+/// Agents, and the limits that matter to them.
+struct Shares<'a> {
+    limits: Vec<Provider>,
+    /// ` · name` of their computer.
+    place: String,
+    agents: Vec<&'a Agent>,
+    /// The limits are of the accounts on their own computer.
+    own: bool,
+}
+
+/// Each computer knows its own accounts. Where one knows nothing about the provider of an agent, what the others know of it may
+/// still be a warning, but it is no comfort.
+fn shares<'a>(view: &View, all: &[&'a Agent]) -> Vec<Shares<'a>> {
+    let mut rest = all.to_vec();
+    let mut shares = vec![];
+    for (s, place) in view.computers() {
+        let is_its = |a: &Agent| (place.is_empty() || a.at_machine() == place) && s.limits.iter().any(|p| p.name == a.limited_by);
+        let agents;
+        (agents, rest) = rest.into_iter().partition(|a| is_its(a));
+        let limits = if view.machines.is_empty() { s.limits.clone() } else { as_known(&s.limits, &view.now.limits) };
+        shares.push(Shares { limits, place, agents, own: true });
+    }
+    shares.push(Shares { limits: view.now.limits.clone(), place: String::new(), agents: rest, own: false });
+    shares
+}
+
+/// The limits that are used up, or nearly so. What is true on several computers is told once.
+fn limits_near<'a>(view: &View, all: &[&'a Agent]) -> Vec<Risk<'a>> {
+    let mut near: Vec<(Risk, Vec<String>)> = vec![];
+    for share in shares(view, all) {
+        let mut tell = |name: &str, used: f64, resets: f64, who: &[&'a Agent]| {
+            let limit = tf!("%s limit", name);
+            let reset = lasted(((resets - clock::now()) as i64).max(60));
+            let is_over = used > 99.0;
+            let what = match is_over {
+                true if resets == 0.0 => tx("used up").into(),
+                true => tf!("used up, next reset in %s", reset),
+                false if resets == 0.0 => tf!("%s used", percent(used)),
+                false => tf!("%s used, next reset in %s", percent(used), reset),
+            };
+            let stop = if is_over { who } else { &[] };
+            if let Some((risk, places)) = near.iter_mut().find(|(risk, _)| (&risk.note.who, &risk.note.what) == (&limit, &what)) {
+                risk.stop.extend(stop);
+                places.extend(Some(share.place.clone()).filter(|place| !places.contains(place)));
+                return;
+            }
+            let (note, answer) = if is_over {
+                (Note::of("▲", Color::Bad, limit, what), tf!("You can go, but the %s limit is used up.", name))
+            } else {
+                (Note::of("!", Color::Wait, limit, what), tf!("You can go, but the %s limit is near.", name))
+            };
+            near.push((Risk { answer: (answer, Color::Wait), note, stop: stop.to_vec(), limit: true }, vec![share.place.clone()]));
+        };
+        for p in &share.limits {
+            let mut stopped: Vec<&Agent> = vec![];
+            for t in together(p) {
+                let who: Vec<&Agent> = share.agents.iter().copied().filter(|a| uses(a, &p.name, &t.tier)).collect();
+                // omp goes on with another account; of the others nobody knows which one they use.
+                let used = if who.iter().all(|a| a.tool == "omp") { t.used } else { t.most };
+                if who.is_empty() || used < if t.key < 86400 { NEAR.0 } else { NEAR.1 } {
+                    continue;
+                }
+                let tier = if t.tier.is_empty() { String::new() } else { format!(" {}", titled(&t.tier)) };
+                tell(&format!("{}{tier} {}", p.name, span(t.key)), used, t.resets, &who);
+                if used > 99.0 {
+                    stopped.extend(&who);
+                }
+            }
+            // omp has none left either if each account has used up another window.
+            let free_at = |a: &Agent| used_up(p, |tier| uses(a, &p.name, tier));
+            let who = share.agents.iter().copied().filter(|a| a.limited_by == p.name && a.tool == "omp" && !is_in(a, &stopped));
+            let (who, at): (Vec<&Agent>, Vec<f64>) = who.filter_map(|a| Some((a, free_at(a)?))).unzip();
+            if let Some(at) = at.into_iter().min_by(f64::total_cmp) {
+                tell(&p.name, 100.0, at, &who);
+            }
+        }
+    }
+    let placed = |(mut risk, places): (Risk<'a>, Vec<String>)| {
+        for (i, place) in places.iter().filter(|place| !place.is_empty()).enumerate() {
+            risk.note.who += &if i == 0 { place.clone() } else { place.replacen(" · ", ", ", 1) };
+        }
+        risk
+    };
+    near.into_iter().map(placed).collect()
+}
+
 /// The disk, the memory, the limits and the batteries of those at work.
 fn risks<'a>(view: &View, all: &[&'a Agent], at_work: &[&'a Agent]) -> Vec<Risk<'a>> {
     let note = |mark, color, who, what| Note { mark, color, who, what, cut: false };
@@ -172,30 +286,7 @@ fn risks<'a>(view: &View, all: &[&'a Agent], at_work: &[&'a Agent]) -> Vec<Risk<
         let note = note("!", Color::Wait, notice.what, notice.text);
         risks.push(Risk { answer: (answer.into(), Color::Wait), note, stop: vec![], limit: false });
     }
-    for p in &view.now.limits {
-        for t in together(p) {
-            let who: Vec<&Agent> = all.iter().copied().filter(|a| uses(a, &p.name, &t.tier)).collect();
-            // omp goes on with another account; of the others nobody knows which one they use.
-            let used = if who.iter().all(|a| a.tool == "omp") { t.used } else { t.most };
-            if who.is_empty() || used < if t.key < 86400 { NEAR.0 } else { NEAR.1 } {
-                continue;
-            }
-            let tier = if t.tier.is_empty() { String::new() } else { format!(" {}", titled(&t.tier)) };
-            let name = format!("{}{tier} {}", p.name, span(t.key));
-            let reset = lasted(((t.resets - clock::now()) as i64).max(60));
-            let limit = tf!("%s limit", &name);
-            risks.push(if used > 99.0 {
-                let what = if t.resets == 0.0 { tx("used up").into() } else { tf!("used up, next reset in %s", reset) };
-                let answer = (tf!("You can go, but the %s limit is used up.", &name), Color::Wait);
-                Risk { answer, note: note("▲", Color::Bad, limit, what), stop: who, limit: true }
-            } else {
-                let used = percent(used);
-                let what = if t.resets == 0.0 { tf!("%s used", used) } else { tf!("%s used, next reset in %s", used, reset) };
-                let answer = (tf!("You can go, but the %s limit is near.", &name), Color::Wait);
-                Risk { answer, note: note("!", Color::Wait, limit, what), stop: vec![], limit: true }
-            });
-        }
-    }
+    risks.extend(limits_near(view, all));
     for (name, in_words, rest) in computers(view) {
         // Those that run on it, or over a connection that may come from it.
         let is_here = name.is_none_or(|name| name == tx("here"));
@@ -212,6 +303,22 @@ fn risks<'a>(view: &View, all: &[&'a Agent], at_work: &[&'a Agent]) -> Vec<Risk<
         });
     }
     risks
+}
+
+/// That no limit is near. omp goes on with another account where one is used up, which the overview shows in red.
+fn far_from_limits(view: &View, all: &[&Agent]) -> String {
+    let some_used_up = |share: Shares| {
+        let count = |p: &Provider| {
+            let matters = |tier: &str| share.agents.iter().any(|a| uses(a, &p.name, tier));
+            let is_used_up = |a: &&Account| a.windows.iter().any(|w| w.used > 99.0 && matters(&w.tier));
+            p.accounts.iter().filter(is_used_up).count()
+        };
+        // If each of them has used up something, that is about different models.
+        let (count, p) = share.limits.iter().map(|p| (count(p), p)).find(|(count, p)| (1..p.accounts.len()).contains(count))?;
+        let text = tf!("no usage limit is near: %d of %d %s accounts used up, omp takes another", count, p.accounts.len(), &p.name);
+        Some(text + &share.place)
+    };
+    shares(view, all).into_iter().find_map(some_used_up).unwrap_or_else(|| tx("no usage limit is near").into())
 }
 
 /// Done, though something of it goes on.
@@ -235,34 +342,25 @@ impl Crew<'_> {
 
 impl Screen {
     pub(super) fn leave_view(&mut self, c: &mut Canvas, view: &View) {
-        let w = c.grid.w.min(150);
+        let (h, full) = (c.grid.h, c.grid.w.min(240));
         let crew = self.crew(view);
-        let (text, color) = self.may_go(view, &crew);
-        let title = tx("BEFORE YOU GO");
-        let mut lines: Vec<Parts> = if w < PHONE { vec![vec![bold(2, title, Color::Head)], vec![]] } else { vec![] };
-        lines.extend(wrapped(2, &text, usize::MAX, w).into_iter().map(|line| vec![bold(2, line, color)]));
-        if w >= PHONE && 4 + wide(&text) + wide(title) < w {
-            lines[0].push(part(w - 2 - wide(title), title, Color::Dim));
-        }
-        // What was known some time ago is no answer. With room for it, two ways stand side by side.
-        let mut ways = if self.stale() { vec![] } else { self.ways(view, &crew) }.into_iter();
-        let half = if w >= 130 { w / 2 } else { w };
-        while let Some(way) = ways.next() {
-            let mut left = way.lines(half, w < PHONE);
-            let right = if half < w { ways.next().map_or(vec![], |way| way.lines(half, w < PHONE)) } else { vec![] };
-            left.resize(left.len().max(right.len()), vec![]);
-            for (line, more) in left.iter_mut().zip(right) {
-                line.extend(more.into_iter().map(|p| Part { x: p.x + half, ..p }));
+        let says = self.may_go(view, &crew);
+        // What was known some time ago is no answer.
+        let ways = if self.stale() { vec![] } else { self.ways(view, &crew) };
+        // The largest that fits: as (how many ways side by side, how large, the columns that this takes).
+        let layouts =
+            [(2, Size::Large, 170), (1, Size::Large, 90), (2, Size::Small, 130), (1, Size::Small, PHONE), (1, Size::Brief, PHONE)];
+        let layouts = layouts.into_iter().filter(|(.., least)| full >= *least).map(|(beside, size, _)| (beside, size));
+        let layouts = layouts.chain((full < PHONE).then_some((1, Size::Phone)));
+        let mut page = (vec![], full);
+        for (beside, size) in layouts {
+            let w = if beside == 1 { full.min(150) } else { full };
+            page = (leave_lines(&says, &ways, w, beside, size), w);
+            if page.0.len() as i32 <= h - 2 {
+                break;
             }
-            lines.push(vec![]);
-            lines.extend(left);
         }
-        lines.push(vec![]);
-        let seen = tx(
-            "This is what whodo sees now. An agent can still end with a question, and a crash, an update or a lost network can stop it.",
-        );
-        lines.extend(wrapped(2, seen, usize::MAX, w).into_iter().map(|line| vec![part(2, line, Color::Dim)]));
-        self.page(c, lines, &[], vec![("Esc", tx("back").into())]);
+        self.page(c, page.0, &[], vec![("Esc", tx("back").into())], page.1);
     }
 
     fn crew<'a>(&self, view: &'a View) -> Crew<'a> {
@@ -304,13 +402,14 @@ impl Screen {
         Crew {
             needs: of(Section::Needs),
             maybe: of(Section::Maybe),
+            open: agents().filter(|a| self.is_open(a) && self.section(a) > Section::Maybe).collect(),
             stuck: self.stuck(view).into_iter().filter(|a| !a.lost && self.section(a) > Section::Maybe).collect(),
             asks: at_work.iter().copied().filter(|a| a.may_ask == Some(true) && !is_over(a)).collect(),
             unknown: at_work.iter().copied().filter(|a| a.may_ask.is_none() && !is_over(a)).collect(),
             sleeps,
             risks: risks(view, &all, &at_work),
             at_work: at_work.len(),
-            limits: all.iter().all(|a| view.now.limits.iter().any(|p| uses(a, &p.name, ""))),
+            limits: shares(view, &all).iter().all(|share| share.own || share.agents.is_empty()),
             sure: view.computers().iter().all(|(s, _)| s.mute.is_empty() && s.off != Off::Broken) && !odd.iter().any(|m| is_near(m)),
             away: odd.into_iter().filter(|m| !is_near(m)).collect(),
             all,
@@ -366,6 +465,11 @@ impl Screen {
             [m] => return (tf!("You can go, but %s cannot be reached.", &m.name), Color::Wait),
             some => return (tf!("You can go, but %d computers cannot be reached.", some.len()), Color::Wait),
         }
+        match &crew.open[..] {
+            [] => {}
+            [a] => return (named(a, |name| tf!("You can go, but %s waits for your answer.", name)), Color::Wait),
+            some => return (tf!("You can go, but %d agents wait for your answer.", some.len()), Color::Wait),
+        }
         if crew.all.is_empty() {
             return (tx("You can go. Nobody is working.").into(), Color::Ok);
         }
@@ -382,48 +486,46 @@ impl Screen {
     fn ways(&self, view: &View, crew: &Crew) -> Vec<Way> {
         let mut ways = vec![self.walk_away(view, crew)];
         let goes_on = |some: &[&Agent]| crew.all.iter().filter(|a| !is_in(a, some) && !crew.may_stop(a)).count();
-        let note = |what: &str| vec![Note { mark: "", color: Color::Dim, who: String::new(), what: what.into(), cut: false }];
-        let here = crew.all.iter().filter(|a| is_here(a)).count();
-        let title = tx("IF YOU CLOSE THE LID");
+        let here: Vec<&Agent> = crew.all.iter().copied().filter(|a| is_here(a)).collect();
+        let title = tx("IF YOU CLOSE THE LID").to_owned();
         let connected: Vec<&Agent> = crew.all.iter().copied().filter(|a| a.over_ssh).collect();
         let ends: Vec<&Agent> = connected.iter().copied().filter(|a| !is_here(a)).collect();
         ways.extend(match rest_here(view).map_or(Lid::None, |rest| rest.lid) {
-            _ if here + ends.len() == 0 => None,
+            _ if here.len() + ends.len() == 0 => None,
             Lid::None => None,
             Lid::Sleeps => {
-                let why = if crate::sys::MAC {
-                    tx("It sleeps when you close it, unless a display and power are connected.")
+                let mut notes = vec![Note::plain(if crate::sys::MAC {
+                    tx("It stays awake if a display and power are connected.")
                 } else {
                     tx("As it is set now, it sleeps when you close it.")
-                };
-                let mut notes = note(why);
-                if !ends.is_empty() {
-                    let what = tx("may lose the SSH connection").to_owned();
-                    notes.push(Note { mark: "?", color: Color::Wait, who: names(of(&ends), 60), what, cut: false });
-                }
-                let there: Vec<&Agent> = crew.all.iter().copied().filter(|a| is_here(a) || is_in(a, &ends)).collect();
-                let outcome = (pauses(here, ends.len(), goes_on(&there), crew.all.len()), Color::Wait);
-                Some(Way { window: drawing(2, &ASLEEP), title, outcome, notes })
+                })];
+                notes.extend(may_lose(&ends));
+                let outcome = (outcome(true, here.len(), ends.len(), goes_on(&[&here[..], &ends].concat()), crew.all.len()), Color::Wait);
+                Some(Way { window: &ASLEEP, title, outcome, notes, aside: false })
             }
             Lid::Stays => {
                 let color = ways[0].outcome.1;
-                let window = if color == Color::Ok { awake(2) } else { ways[0].window.clone() };
-                let notes = note(tx("As it is now, it stays awake with its lid closed."));
-                Some(Way { window, title, outcome: (tx("The same as with the lid open.").into(), color), notes })
+                let window = if color == Color::Ok { &AWAKE } else { ways[0].window };
+                let notes = vec![Note::plain(tx("As it is now, it stays awake with its lid closed."))];
+                Some(Way { window, title, outcome: (tx("The same as with the lid open.").into(), color), notes, aside: false })
             }
             Lid::Unknown => {
                 let outcome = (tx("whodo cannot tell what happens then.").into(), Color::Wait);
-                Some(Way { window: window(2, Light::Maybe), title, outcome, notes: vec![] })
+                Some(Way { window: window(Light::Maybe), title, outcome, notes: vec![], aside: false })
             }
         });
         if !connected.is_empty() {
-            let what = tx("would go on in tmux").to_owned();
             ways.push(Way {
-                window: drawing(2, &PROMPT),
-                title: tx("IF THE SSH CONNECTION ENDS"),
-                outcome: (stops(connected.len(), goes_on(&connected), crew.all.len()), Color::Bad),
-                notes: vec![Note { mark: "▲", color: Color::Bad, who: names(of(&connected), 60), what, cut: false }],
+                window: &PROMPT,
+                title: tx("IF THE SSH CONNECTION ENDS").into(),
+                outcome: (outcome(false, connected.len(), 0, goes_on(&connected), crew.all.len()), Color::Bad),
+                notes: vec![Note::of("▲", Color::Bad, names(of(&connected), 60), tx("would go on in tmux"))],
+                aside: false,
             });
+        }
+        ways.extend(quit(&here, &ends, crew, &goes_on));
+        if here.len() + ends.len() > 0 {
+            ways.push(restart(view, &here, &ends, crew, &goes_on));
         }
         ways
     }
@@ -434,9 +536,10 @@ impl Screen {
         let says = |a: &Agent| match () {
             () if !a.question.is_empty() => format!("{}: {}", a.doing, a.question),
             () if self.asks(a) => tf!("has finished and asks: %s", &a.asks),
+            () if self.is_open(a) => tf!("waits for your answer: %s", &a.asks),
             () => a.doing.clone(),
         };
-        for (mark, color, some) in [("▲", Color::Bad, &crew.needs), ("?", Color::Wait, &crew.maybe)] {
+        for (mark, color, some) in [("▲", Color::Bad, &crew.needs), ("?", Color::Wait, &crew.maybe), ("?", Color::Wait, &crew.open)] {
             // Of many the first ones; the list has the others.
             let (first, others) = some.split_at(if some.len() > 4 { 3 } else { some.len() });
             notes.extend(first.iter().map(|a| Note { mark, color, who: shorten(&a.name, 40).into(), what: says(a), cut: true }));
@@ -506,12 +609,13 @@ impl Screen {
                     notes.push(Note { mark: "✓", color: Color::Ok, who: String::new(), what, cut: false });
                 }
             };
-            well(crew.needs.is_empty() && crew.maybe.is_empty() && crew.stuck.is_empty(), tx("no agent waits for you").into());
+            let waiting = [&crew.needs, &crew.maybe, &crew.stuck, &crew.open];
+            well(waiting.iter().all(|some| some.is_empty()), tx("no agent waits for you").into());
             let any = crew.at_work > 0;
             well(any && crew.all.iter().all(|a| a.may_ask == Some(false)), tx("no agent is set to ask for permissions").into());
             well(any && crew.sleeps.is_empty(), stays_awake(view));
             let near = crew.risks.iter().any(|risk| risk.limit);
-            well(any && crew.limits && !near, tx("no usage limit is near").into());
+            well(any && crew.limits && !near, far_from_limits(view, &crew.all));
             if !crew.limits {
                 notes.push(Note {
                     mark: "–",
@@ -522,8 +626,122 @@ impl Screen {
                 });
             }
         }
-        Way { window: window(2, light), title: tx("IF YOU WALK AWAY"), outcome, notes }
+        Way { window: window(light), title: tx("IF YOU WALK AWAY").into(), outcome, notes, aside: false }
     }
+}
+
+/// Those on other computers that run in a connection from here.
+fn may_lose(ends: &[&Agent]) -> Option<Note> {
+    (!ends.is_empty()).then(|| Note::of("?", Color::Wait, names(of(ends), 60), tx("may lose the SSH connection")))
+}
+
+/// The apps that the agents on this computer run in are quit. `ends`: those elsewhere in a connection from here, maybe in one of
+/// these apps.
+fn quit(here: &[&Agent], ends: &[&Agent], crew: &Crew, goes_on: &dyn Fn(&[&Agent]) -> usize) -> Option<Way> {
+    let mut apps: IndexMap<&str, Vec<&Agent>> = IndexMap::new();
+    for a in here {
+        if let Some(app) = a.ends_with.as_deref().filter(|app| !app.is_empty()) {
+            apps.entry(app).or_default().push(a);
+        }
+    }
+    apps.sort_by(|one, some, other, others| others.len().cmp(&some.len()).then(one.cmp(other)));
+    let unknown: Vec<&Agent> = here.iter().copied().filter(|a| a.ends_with.is_none()).collect();
+    let ending: Vec<&Agent> = apps.values().flatten().copied().collect();
+    let title = match apps.keys().map(|app| app.to_uppercase()).collect::<Vec<_>>().as_slice() {
+        [] if here.is_empty() || unknown.len() + ends.len() > 0 => return None, // nothing is known
+        [] => tx("IF YOU CLOSE THEIR WINDOWS").into(),
+        [app] => tf!("IF YOU QUIT %s", app),
+        [one, other] => tf!("IF YOU QUIT %s AND %s", one, other),
+        _ => tx("IF YOU QUIT THEIR APPS").into(),
+    };
+    let mut notes: Vec<Note> = vec![];
+    if apps.len() > 1 || ending.len() < here.len() && !ending.is_empty() {
+        notes.extend(apps.iter().map(|(app, some)| Note::of("▲", Color::Wait, *app, names(of(some), 60))));
+    }
+    if !unknown.is_empty() {
+        notes.push(Note::of("?", Color::Wait, names(of(&unknown), 60), tx("whodo cannot tell")));
+    }
+    notes.extend(may_lose(ends));
+    if apps.contains_key("Paseo") {
+        notes.push(Note::plain(tx("With Paseo's setting \"Keep daemon running after quit\" they would go on.")));
+    }
+    if ending.iter().any(|a| a.alone && a.app.is_empty() && a.ends_with.as_deref() != Some("Paseo")) {
+        notes.push(Note::plain(tx("In a terminal, closing the window is enough; in tmux they would go on.")));
+    }
+    if ending.is_empty() {
+        notes.push(Note::plain(tx("They run without a window.")));
+    }
+    let outcome = match ending.len() {
+        0 => (tx("That stops nobody.").into(), Color::Ok),
+        count => {
+            let others = goes_on(&[&ending[..], &unknown, ends].concat());
+            (outcome(false, count, unknown.len() + ends.len(), others, crew.all.len()), Color::Wait)
+        }
+    };
+    Some(Way { window: if ending.is_empty() { window(Light::Eyes) } else { &BLIND }, title, outcome, notes, aside: true })
+}
+
+/// This computer restarts.
+fn restart(view: &View, here: &[&Agent], ends: &[&Agent], crew: &Crew, goes_on: &dyn Fn(&[&Agent]) -> usize) -> Way {
+    let title = if crate::sys::MAC { tx("IF YOU RESTART THIS MAC") } else { tx("IF YOU RESTART THIS COMPUTER") };
+    let mut notes = vec![];
+    let lost: Vec<&Agent> = here.iter().copied().filter(|a| a.in_tmp).collect();
+    if !lost.is_empty() {
+        let what = if lost.len() == 1 { tx("works in /tmp, which a restart empties") } else { tx("work in /tmp, which a restart empties") };
+        notes.push(Note::of("▲", Color::Bad, names(of(&lost), 60), what));
+    }
+    notes.extend(may_lose(ends));
+    if here.iter().any(|a| !a.alone) {
+        let look = view.machines.iter().find(|m| m.name == tx("here")).and_then(|m| m.look.as_deref()).unwrap_or(&view.now);
+        notes.push(Note::plain(if look.resumes {
+            tx("Paseo tells its agents to go on once it runs again.")
+        } else {
+            tx("Those in Paseo go on after your message, or by themselves with agents.resumeOnStartup.")
+        }));
+    }
+    // How each program opens a session again.
+    let again = [("claude", "claude --resume"), ("codex", "codex resume"), ("omp", "omp --restore")];
+    let is_used = |tool: &str| here.iter().any(|a| a.alone && a.app.is_empty() && a.tool == tool);
+    let again: Vec<&str> = again.into_iter().filter(|(tool, _)| is_used(tool)).map(|(_, command)| command).collect();
+    if !again.is_empty() {
+        notes.push(Note::plain(tf!("Those in a terminal can be opened again: %s", again.join(", "))));
+    }
+    let outcome = (outcome(false, here.len(), ends.len(), goes_on(&[here, ends].concat()), crew.all.len()), Color::Wait);
+    Way { window: &ROUND, title: title.into(), outcome, notes, aside: true }
+}
+
+/// The page: the answer, the ways, so many side by side, and what nobody can know.
+fn leave_lines(says: &(String, Color), ways: &[Way], w: i32, beside: usize, size: Size) -> Vec<Parts> {
+    let title = tx("BEFORE YOU GO");
+    let mut lines: Vec<Parts> = if size == Size::Phone { vec![vec![bold(2, title, Color::Head)], vec![]] } else { vec![] };
+    lines.extend(wrapped(2, &says.0, usize::MAX, w).into_iter().map(|line| vec![bold(2, line, says.1)]));
+    if size != Size::Phone && 4 + wide(&says.0) + wide(title) < w {
+        lines[0].push(part(w - 2 - wide(title), title, Color::Dim));
+    }
+    let room = w / beside as i32;
+    let mut aside = false;
+    for row in ways.chunks(beside) {
+        let mut row_lines: Vec<Parts> = vec![];
+        for (i, way) in row.iter().enumerate() {
+            let more = way.lines(room, size);
+            row_lines.resize(row_lines.len().max(more.len()), vec![]);
+            for (line, more) in row_lines.iter_mut().zip(more) {
+                line.extend(more.into_iter().map(|p| Part { x: p.x + i as i32 * room, ..p }));
+            }
+        }
+        // Lines that follow each other need no gap.
+        let is_brief = |way: &Way| way.aside && size == Size::Brief;
+        if !(aside && row.iter().all(is_brief)) {
+            lines.push(vec![]);
+        }
+        aside = row.iter().all(is_brief);
+        lines.extend(row_lines);
+    }
+    lines.push(vec![]);
+    let seen =
+        tx("This is what whodo sees now. An agent can still end with a question, and a crash, an update or a lost network can stop it.");
+    lines.extend(wrapped(2, seen, usize::MAX, w).into_iter().map(|line| vec![part(2, line, Color::Dim)]));
+    lines
 }
 
 /// Why no computer goes to sleep while agents work on it.
@@ -536,40 +754,37 @@ fn stays_awake(view: &View) -> String {
     }
 }
 
-/// So many agents of `all` are on a computer that sleeps until it is opened, so many others may stop, and so many keep working.
-fn pauses(here: usize, may: usize, others: usize, all: usize) -> String {
-    match (here, may, others) {
-        (1, ..) if all == 1 => tx("Your agent pauses until you open it.").into(),
-        (_, 1, _) if all == 1 => tx("Your agent may stop.").into(),
-        (here, ..) if here == all => tf!("All %d pause until you open it.", all),
-        (_, may, _) if may == all => tf!("All %d may stop.", all),
+/// So many agents of `all` stop, or pause where their computer `sleeps` until it is opened; so many others may stop, and so many
+/// keep working.
+fn outcome(sleeps: bool, ended: usize, may: usize, others: usize, all: usize) -> String {
+    match (ended, may, others) {
+        (0, 1, _) if all == 1 => tx("Your agent may stop.").into(),
+        (0, may, _) if may == all => tf!("All %d may stop.", all),
         (0, may, 0) => tf!("%d of %d may stop.", may, all),
         (0, may, others) => tf!("%d may stop, %d will keep working.", may, others),
-        (here, 0, 0) => tf!("%d of %d will pause.", here, all),
-        (here, 0, others) => tf!("%d will pause, %d will keep working.", here, others),
-        (here, may, 0) => tf!("%d will pause, %d may stop.", here, may),
-        (here, may, others) => tf!("%d will pause, %d may stop, %d will keep working.", here, may, others),
-    }
-}
-
-/// So many of `all` end with their connection, and so many keep working.
-fn stops(ended: usize, others: usize, all: usize) -> String {
-    match (ended, others) {
-        (1, _) if all == 1 => tx("Your agent stops.").into(),
-        (ended, _) if ended == all => tf!("All %d stop.", all),
-        (ended, 0) => tf!("%d of %d will stop.", ended, all),
-        (ended, others) => tf!("%d will stop, %d will keep working.", ended, others),
+        (1, ..) if sleeps && all == 1 => tx("Your agent pauses until you open it.").into(),
+        (ended, ..) if sleeps && ended == all => tf!("All %d pause until you open it.", all),
+        (ended, 0, 0) if sleeps => tf!("%d of %d will pause.", ended, all),
+        (ended, 0, others) if sleeps => tf!("%d will pause, %d will keep working.", ended, others),
+        (ended, may, 0) if sleeps => tf!("%d will pause, %d may stop.", ended, may),
+        (ended, may, others) if sleeps => tf!("%d will pause, %d may stop, %d will keep working.", ended, may, others),
+        (1, ..) if all == 1 => tx("Your agent stops.").into(),
+        (ended, ..) if ended == all => tf!("All %d stop.", all),
+        (ended, 0, 0) => tf!("%d of %d will stop.", ended, all),
+        (ended, 0, others) => tf!("%d will stop, %d will keep working.", ended, others),
+        (ended, may, 0) => tf!("%d will stop, %d may stop.", ended, may),
+        (ended, may, others) => tf!("%d will stop, %d may stop, %d will keep working.", ended, may, others),
     }
 }
 
 impl Note {
     /// Who and what in one line, where that says enough, from column x.
-    fn lines(self, x: i32, w: i32) -> Vec<Parts> {
+    fn lines(&self, x: i32, w: i32) -> Vec<Parts> {
         let at = if self.mark.is_empty() { x } else { x + 2 };
         let after = if self.who.is_empty() { at } else { at + wide(&self.who) + 2 };
         let room = w - 2 - after;
         let mut lines: Vec<Parts> = if !self.who.is_empty() && (wide(&self.what) <= room || self.cut && room >= 30) {
-            vec![vec![bold(at, self.who, Color::Plain), part(after, clip(&self.what, room.max(1) as usize), Color::Dim)]]
+            vec![vec![bold(at, self.who.as_str(), Color::Plain), part(after, clip(&self.what, room.max(1) as usize), Color::Dim)]]
         } else {
             let who = wrapped_in(at, &self.who, usize::MAX, w).into_iter().map(|line| vec![bold(at, line, Color::Plain)]);
             let what = wrapped_in(at, &self.what, if self.cut { 3 } else { usize::MAX }, w);
@@ -583,22 +798,41 @@ impl Note {
 }
 
 impl Way {
-    /// The window, and beside it what it is about; on a phone the notes stand below.
-    fn lines(self, w: i32, phone: bool) -> Vec<Parts> {
-        let x = 4 + WIDTH;
-        let says = [(self.title, Color::Plain), (self.outcome.0.as_str(), self.outcome.1)];
+    /// The window, and beside it what it is about, in `w` columns.
+    fn lines(&self, w: i32, size: Size) -> Vec<Parts> {
+        let (title, outcome) = (self.title.as_str(), self.outcome.0.as_str());
+        let phone = size == Size::Phone;
+        if self.aside && (phone || size == Size::Brief) {
+            let at = 4 + wide(title);
+            let mut lines = if at + wide(outcome) + 2 <= w {
+                vec![vec![bold(2, title, Color::Plain), bold(at, outcome, self.outcome.1)]]
+            } else {
+                [(title, Color::Plain), (outcome, self.outcome.1)]
+                    .into_iter()
+                    .flat_map(|(text, color)| wrapped_in(2, text, usize::MAX, w).into_iter().map(move |line| vec![bold(2, line, color)]))
+                    .collect()
+            };
+            // What would be lost has to be told, and what is not known.
+            let matters = |note: &&Note| note.color == Color::Bad || note.mark == "?";
+            lines.extend(self.notes.iter().filter(matters).flat_map(|note| note.lines(2, w)));
+            return lines;
+        }
+        let large = size == Size::Large;
+        let window = if large { painted_large(2, self.window) } else { painted(2, self.window) };
+        let x = 4 + if large { 2 * WIDTH } else { WIDTH };
+        let says = [(title, Color::Plain), (outcome, self.outcome.1)];
         let lines = |(text, color)| wrapped_in(x, text, usize::MAX, w).into_iter().map(move |line| vec![bold(x, line, color)]);
         let mut side: Vec<Parts> = says.into_iter().flat_map(lines).collect();
-        let notes: Vec<Parts> = self.notes.into_iter().flat_map(|note| note.lines(if phone { 2 } else { x }, w)).collect();
+        let notes: Vec<Parts> = self.notes.iter().flat_map(|note| note.lines(if phone { 2 } else { x }, w)).collect();
         let below = if phone {
             notes
         } else {
             side.extend(notes);
             vec![]
         };
-        let high = side.len().max(self.window.len());
+        let high = side.len().max(window.len());
         let pad = |lines: Vec<Parts>| lines.into_iter().chain(std::iter::repeat(vec![]));
-        let both = pad(self.window.into()).zip(pad(side)).take(high).map(|(window, beside)| [window, beside].concat());
+        let both = pad(window).zip(pad(side)).take(high).map(|(window, beside)| [window, beside].concat());
         both.chain(below).collect()
     }
 }

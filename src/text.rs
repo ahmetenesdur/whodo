@@ -105,18 +105,30 @@ pub fn first(text: &str, n: usize) -> &str {
     text.char_indices().nth(n).map_or(text, |(i, _)| &text[..i])
 }
 
-/// A name cut in the middle: its end, often a number, tells similar ones apart.
+/// A name cut in the middle: its end, often a number, tells similar ones apart. Words stay whole where that costs little.
 pub fn shorten(name: &str, room: usize) -> Cow<'_, str> {
     if cells(name) <= room || room < 12 {
         return clip(name, room);
     }
-    let count = name.chars().count();
-    let tail = &name[name.char_indices().nth(count.saturating_sub(room / 3)).map_or(0, |(i, _)| i)..];
+    let is_little = |part: &str| part.chars().count() <= room / 6;
+    let tail = name.char_indices().nth(name.chars().count().saturating_sub(room / 3)).map_or(0, |(i, _)| i);
     let end = match name.rfind(',') {
         Some(at) if name[at..].chars().count() <= room / 3 => &name[at..],
-        _ => tail,
+        _ if name[..tail].ends_with(' ') => &name[tail..],
+        _ => match name[tail..].split_once(' ') {
+            Some((part, rest)) if is_little(part) && !rest.trim().is_empty() => rest,
+            _ => &name[tail..],
+        },
     };
-    Cow::Owned(format!("{}{end}", clip(name, room.saturating_sub(cells(end)))))
+    let start = clip(name, room.saturating_sub(cells(end)));
+    let start = start.strip_suffix('…').unwrap_or(&start);
+    let start = match start.rsplit_once(' ') {
+        Some((words, part)) if !name[start.len()..].starts_with(' ') && is_little(part) && !words.is_empty() => words,
+        _ => start,
+    };
+    let start = start.trim_end();
+    let is_word = name[..name.len() - end.len()].ends_with(' ') && cells(start) + 2 + cells(end) <= room;
+    Cow::Owned(format!("{start}…{}{end}", if is_word { " " } else { "" }))
 }
 
 /// Text on one line, with single spaces.
@@ -276,7 +288,20 @@ mod tests {
         assert_eq!(clip("店舗店舗", 5), "店舗…");
         assert_eq!(clip("abc", 3), "abc");
         assert_eq!(clip("abc", 0), "…");
-        assert_eq!(shorten("Fix the checkout page, part 12", 20), "Fix the check…art 12");
+        assert_eq!(shorten("Fix the checkout page, part 12", 20), "Fix the checkout… 12");
+        assert_eq!(shorten("KP17 · Bekleyen plan: birleşme kapısı ve son iki", 37), "KP17 · Bekleyen plan:… ve son iki");
+        assert_eq!(shorten("review/pull-request-for-the-checkout", 20), "review/pull-r…eckout");
+        for name in [
+            "Fix the checkout page, part 12",
+            "名前 with 全角 letters and a long end",
+            "a b c d e f g h i j k l m n o p q",
+            &"x".repeat(80),
+        ] {
+            for room in 1..50 {
+                let short = shorten(name, room);
+                assert!(cells(&short) <= room && (cells(name) <= room || short.contains('…')), "{room} {short}");
+            }
+        }
         assert_eq!(shorten("Fix the checkout page, 12", 20), "Fix the checkou…, 12");
         assert_eq!(first("çığ", 2), "çı");
         assert_eq!(titled("openai CODEX-x"), "Openai Codex-X");

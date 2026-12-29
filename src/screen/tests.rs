@@ -1062,7 +1062,7 @@ fn projects_are_named_where_there_is_room_and_several() {
     d.size = (34, 120);
     d.agents[0].project = "p".repeat(90); // a long name leaves room for what the agent does
     d.look();
-    assert!(d.shows("Project") && d.shows("Doing") && !d.shows(&"p".repeat(20)));
+    assert!(d.shows("Project") && d.shows("Doing") && !d.shows(&"p".repeat(25)));
 }
 
 #[test]
@@ -1160,7 +1160,7 @@ fn machines_with_problems_are_never_silently_left_out() {
     d.size = (40, 100); // room for more, but not for all
     let machines = (1..=14).map(|i| machine(i, if i < 11 { Off::Broken } else { Off::No })).collect();
     d.screen.looked(Ok(View { now: Snapshot::default(), machines }));
-    assert!(d.shows("not shown: 5, problems: 1"));
+    assert!(d.shows("not shown: 6, problems: 2"), "{}", d.draw());
 }
 
 #[test]
@@ -1300,15 +1300,19 @@ fn a_tap_while_searching_is_no_letter() {
 fn a_light_is_on_where_somebody_needs_the_user() {
     let mut d = Desk::new();
     let (first, second) = (d.agents[0].name.clone(), d.agents[1].name.clone());
-    // A line of the cat before the light, its eyes, a question mark.
+    // Where the cat is, and how many others may need the user too.
     let seen = |d: &mut Desk| {
         let grid = d.grid();
-        let count = |color, signs: &[char]| {
-            grid.cells.iter().filter(|cell| cell.style.color == color && (signs.is_empty() || signs.contains(&cell.sign[0]))).count()
+        let has = |color, sign| grid.cells.iter().filter(|cell| cell.style.color == color && cell.sign[0] == sign).count();
+        let cat = match () {
+            () if has(Color::Cat, ' ') > 0 => "in the light",
+            () if has(Color::Dusk, ' ') > 0 => "wonders",
+            () if has(Color::Eyes, '▄') + has(Color::Eyes, '▀') == 2 => "only its eyes",
+            () => "",
         };
-        (count(Color::Cat, &[]) > 0, count(Color::Eyes, &['▄', '▀']), count(Color::Eyes, &['?']))
+        (cat, has(Color::Eyes, '?'))
     };
-    for size in [(60, 150), (40, 100), (30, 100), (24, 80), (14, 76), (9, 40), (4, 60)] {
+    for size in [(60, 220), (60, 150), (40, 100), (30, 100), (24, 80), (14, 76), (9, 40), (4, 60)] {
         (d.size, d.agents) = (size, vec![agent("a", "working"), agent("b", "working"), agent("c", "idle")]);
         let is = |d: &mut Desk, text: &str, windows| {
             d.look();
@@ -1316,35 +1320,35 @@ fn a_light_is_on_where_somebody_needs_the_user() {
             assert!(screen.contains(text), "{size:?} {text}\n{}", d.draw());
             assert_eq!(seen(d), windows, "{size:?} {text}\n{}", d.draw());
         };
-        is(&mut d, "All dark. Nobody needs you.", (false, 2, 0));
+        is(&mut d, "All dark. Nobody needs you.", ("only its eyes", 0));
         d.agents[0].stuck = true;
-        is(&mut d, &format!("All dark, but have a look at {first}."), (false, 0, 0));
+        is(&mut d, &format!("All dark, but have a look at {first}."), ("", 0));
         (d.agents[1].group, d.agents[1].doing) = (Group::Waiting, "State unknown".into());
-        is(&mut d, &format!("{second} may need you."), (false, 0, 1));
+        is(&mut d, &format!("{second} may need you."), ("wonders", 0));
         d.agents[2].asks = "Shall I push it?".into();
         d.agents[2].new = true;
-        is(&mut d, "2 agents may need you.", (false, 0, 2));
+        is(&mut d, "2 agents may need you.", ("wonders", 1));
         d.agents[1].group = Group::Working;
-        is(&mut d, "Agent c has a question for you.", (false, 0, 1));
+        is(&mut d, "Agent c has a question for you.", ("wonders", 0));
         d.agents[0].group = Group::Needs;
-        is(&mut d, &format!("{first} needs you."), (true, 0, 1));
+        is(&mut d, &format!("{first} needs you."), ("in the light", 1));
         d.agents[1].group = Group::Needs;
-        is(&mut d, "2 agents need you.", (true, 0, 1));
+        is(&mut d, "2 agents need you.", ("in the light", 1));
         d.agents[1].lost = true; // nobody knows whether it still does
-        is(&mut d, &format!("{first} needs you."), (true, 0, 2));
+        is(&mut d, &format!("{first} needs you."), ("in the light", 2));
         d.agents[0].lost = true;
         d.agents[2].asks.clear();
-        is(&mut d, "2 agents may need you.", (false, 0, 2));
+        is(&mut d, "2 agents may need you.", ("wonders", 1));
         d.agents[0].group = Group::Working;
         d.agents[1].group = Group::Working;
-        is(&mut d, "Not everything is known right now.", (false, 0, 0));
+        is(&mut d, "Not everything is known right now.", ("", 0));
         d.agents.clear();
-        is(&mut d, "All dark. Nobody needs you.", (false, 2, 0));
+        is(&mut d, "All dark. Nobody needs you.", ("only its eyes", 0));
     }
     d.agents = vec![agent("a", "needs")];
     d.size = (12, 100); // no room for windows, but for the words
     d.look();
-    assert!(d.shows("Agent a needs you.") && seen(&mut d) == (false, 0, 0));
+    assert!(d.shows("Agent a needs you.") && seen(&mut d) == ("", 0));
 }
 
 /// The third one, in a terminal, ended with a question so many minutes ago.
@@ -1579,47 +1583,56 @@ fn only_the_light_moves() {
     use super::street::{LOW, Light, TALLEST, places};
     for high in [TALLEST, LOW] {
         for count in [1, 2, 3, 5, 8, 13, 21, 40, 90] {
-            for end in [30, 50, 64, 82, 106, 120] {
-                let ids: Vec<String> = (0..count).map(|i| format!("agent-{i}")).collect();
-                let street = |on: usize, marked: usize| {
+            for end in [20, 30, 50, 64, 82, 106, 131, 140] {
+                // The first of them have a light. Whoever that is, the others keep their windows.
+                let street = |first: usize, on: usize, marked: usize, calm: bool| {
+                    let ids: Vec<String> =
+                        [first].into_iter().chain((0..count).filter(|i| *i != first)).map(|i| format!("agent-{i}")).collect();
                     let light = |i: usize| match i {
                         _ if i < on => Light::On,
                         _ if i < on + marked => Light::Maybe,
                         _ => Light::Off,
                     };
                     let agents: Vec<_> = ids.iter().enumerate().map(|(i, id)| (id.as_str(), id.as_str(), light(i))).collect();
-                    let windows = places(&agents, end, high);
-                    for (i, a) in windows.iter().enumerate() {
-                        assert!(a.x >= 2 && a.w >= 2 && a.x + a.w <= end && a.top >= 0 && a.top + a.h <= 2 * high, "{high} {count} {end}");
-                        let apart = |b: &super::street::Window| {
-                            a.x + a.w <= b.x || b.x + b.w <= a.x || a.top + a.h <= b.top || b.top + b.h <= a.top
-                        };
-                        assert!(windows[i + 1..].iter().all(apart), "{high} {count} {end}");
-                    }
+                    let windows = places(&agents, end, high, calm);
+                    let place = format!("{high} {count} {end} {on} {marked} {calm}");
+                    // They stand side by side, and none is outside.
+                    assert!(windows.iter().all(|a| a.x >= 2 && a.w >= 2 && a.x + a.w <= end && (2..=high).contains(&a.h)), "{place}");
+                    assert!(windows.windows(2).all(|two| two[0].x + two[0].w < two[1].x), "{place}");
                     // Nobody who needs the user is left out for one who does not.
                     let count_of = |light| windows.iter().filter(|a| a.light == light).count();
                     let (lit, marks) = (count_of(Light::On), count_of(Light::Maybe));
-                    assert!(lit == on.min(count) || lit == windows.len(), "{high} {count} {end}");
-                    assert!(marks == marked.min(count - lit) || lit + marks == windows.len(), "{high} {count} {end}");
-                    windows.into_iter().map(|a| (a.id.to_owned(), a.light, a.h)).collect::<Vec<_>>()
+                    assert!(lit == on.min(count) || lit == windows.len(), "{place}");
+                    assert!(marks == marked.min(count - lit) || lit + marks == windows.len(), "{place}");
+                    // The cat is behind every light, or with the first of those who may need the user, or its eyes are seen.
+                    let cats = if on > 0 { lit } else { usize::from(marked > 0) };
+                    assert_eq!(windows.iter().filter(|a| a.cat).count(), cats, "{place}");
+                    assert_eq!(count_of(Light::Eyes), usize::from(calm), "{place}");
+                    windows.into_iter().map(|a| (a.id.to_owned(), a.w, a.h)).collect::<Vec<_>>()
                 };
-                let (dark, one) = (street(0, 0), street(1, 0));
+                let dark = street(0, 0, 0, false);
                 assert!(!dark.is_empty());
-                let rest = |windows: &[(String, Light, i32)]| {
-                    windows
-                        .iter()
-                        .filter(|(id, ..)| id != "agent-0")
-                        .map(|(id, _, h)| (id.clone(), high == LOW || *h > 6))
-                        .collect::<Vec<_>>()
-                };
-                if dark.len() == count && one.len() == count {
-                    assert_eq!(rest(&dark).len(), rest(&one).len());
-                    assert!(rest(&dark).iter().map(|(id, _)| id).eq(rest(&one).iter().map(|(id, _)| id)), "{high} {count} {end}");
+                for first in 0..count {
+                    let (lit, faint) = (street(first, 1, 0, false), street(first, 0, 1, false));
+                    assert_eq!(lit, faint, "{high} {count} {end}");
+                    let name = format!("agent-{first}");
+                    let others = |windows: &[(String, i32, i32)]| windows.iter().filter(|a| a.0 != name).cloned().collect::<Vec<_>>();
+                    if [&dark, &lit].iter().all(|windows| windows.len() == count) {
+                        assert_eq!(others(&dark), others(&lit), "{high} {count} {end} {first}");
+                    }
                 }
-                for (on, marked) in [(3, 0), (0, 1), (1, 1), (2, 4), (0, 40)] {
-                    let marks = street(on, marked);
-                    // A mark never costs anybody a window.
-                    assert!(marks.len() >= street(on, 0).len(), "{high} {count} {end} {on} {marked}");
+                street(0, 0, 0, true);
+                // Copies of a computer share the ids of their agents.
+                let ids: Vec<String> = (0..count).map(|i| format!("{}/agent-{}", if i % 2 == 0 { "one" } else { "two" }, i / 2)).collect();
+                let twins = ids.iter().map(|id| (id.as_str(), id.split_once('/').unwrap().1, Light::Off));
+                let twins = twins.chain([("one/lit", "lit", Light::On)]).rev().collect::<Vec<_>>();
+                let windows = places(&twins, end, high, false);
+                assert!(
+                    windows.iter().all(|a| a.x + a.w <= end) && (windows.len() == count + 1 || dark.len() < count + 1),
+                    "{high} {count} {end}"
+                );
+                for (on, marked) in [(3, 0), (1, 1), (2, 4), (0, 40)] {
+                    street(0, on, marked, false);
                 }
             }
         }
@@ -1803,6 +1816,18 @@ fn whether_the_user_can_go() {
             &|d| (d.agents[2].new, d.agents[2].asks) = (true, "Shall I?".into()),
             &["Agent c may need you before you go.", "? Agent c has finished and asks: Shall I?", "All 2 keep working"],
         ),
+        // A question that was read is still open.
+        (
+            &|d| d.agents[2].asks = "Shall I?".into(),
+            &["You can go, but Agent c waits for your answer.", "? Agent c waits for your answer: Shall I?", "All 2 keep working"],
+        ),
+        (
+            &|d| {
+                d.agents.push(agent("d", "idle"));
+                d.agents[2..].iter_mut().for_each(|a| a.asks = "Shall I?".into())
+            },
+            &["You can go, but 2 agents wait for your answer."],
+        ),
         (&|d| d.agents[0].may_ask = Some(true), &["You can go, but Agent a may stop.", "? Agent a may stop to ask for a permission"]),
         (&|d| d.agents[1].may_ask = None, &["You can go, but Agent b may stop.", "whodo cannot tell"]),
         // It sleeps for sure, once somebody is done, or once another program lets it.
@@ -1904,6 +1929,7 @@ fn whether_the_user_can_go() {
     }
     let without = |change: &dyn Fn(&mut Desk), words: &str| assert!(!leaving().leaves(change).contains(words), "{words}");
     without(&|d| d.now.rest.lid = Lid::None, "CLOSE THE LID");
+    without(&|d| d.agents[2].asks = "Shall I?".into(), "no agent waits for you");
     // Of a week there is a lot left at 85%.
     let week = |used: f64| {
         leaving().leaves(|d| {
@@ -1921,7 +1947,9 @@ fn whether_the_user_can_go() {
             d.now.limits[0].accounts.extend(more);
         })
     };
-    assert!(two("omp").contains("✓ no usage limit is near") && two("claude").contains("limit is used up."));
+    let page = two("omp");
+    assert!(page.contains("✓ no usage limit is near: 1 of 2 Claude accounts used up, omp takes another"), "{page}");
+    assert!(two("claude").contains("limit is used up."));
     // A limit that is not known is not far away, and one for other models is none.
     without(&|d| d.now.limits = vec![limit("Codex", "", 2.0)], "no usage limit");
     without(&|d| d.now.limits = vec![limit("Claude", "opus", 100.0)], "used up");
@@ -1943,22 +1971,23 @@ fn nobody_goes_in_false_comfort() {
     let mut d = leaving();
     let (working, idle) = ([Group::Working, Group::Waiting], [Group::Needs, Group::Idle]);
     let naps = [Nap::Never, Nap::Kept, Nap::Unknown, Nap::Dark, Nap::After(3)];
-    // One battery, limit, doubt or question at a time.
+    // One battery, limit, doubt or question at a time, also one that was read.
     let odd = [
-        (None, 0.0, false, ""),
-        (Some((90, None)), 0.0, false, ""),
-        (None, 99.0, false, ""),
-        (None, 0.0, true, ""),
-        (None, 0.0, false, "Shall I?"),
+        (None, 0.0, false, "", true),
+        (Some((90, None)), 0.0, false, "", true),
+        (None, 99.0, false, "", true),
+        (None, 0.0, true, "", true),
+        (None, 0.0, false, "Shall I?", true),
+        (None, 0.0, false, "Shall I?", false),
     ];
     for group in working.into_iter().chain(idle) {
         for may_ask in [None, Some(false), Some(true)] {
             for awake in [Awake::No, Awake::Barely, Awake::Yes] {
-                for (nap, (battery, used, stuck, asks)) in naps.into_iter().flat_map(|nap| odd.map(|odd| (nap, odd))) {
+                for (nap, (battery, used, stuck, asks, new)) in naps.into_iter().flat_map(|nap| odd.map(|odd| (nap, odd))) {
                     let (stuck, asks) = (stuck && group == Group::Waiting, if group == Group::Idle { asks } else { "" });
                     let page = d.leaves(|d| {
                         let a = &mut d.agents[0];
-                        (a.group, a.may_ask, a.awake, a.stuck, a.new, a.asks) = (group, may_ask, awake, stuck, true, asks.into());
+                        (a.group, a.may_ask, a.awake, a.stuck, a.new, a.asks) = (group, may_ask, awake, stuck, new, asks.into());
                         (d.now.rest.nap, d.now.rest.battery, d.now.limits) = (nap, battery, vec![limit("Claude", "", used)]);
                     });
                     // The other one is at work, asks for nothing and keeps the computer awake.
@@ -2054,6 +2083,333 @@ fn leaving_agents_on_several_computers() {
         "{page}"
     );
     assert!(page.contains("Your agent keeps working, for now.") && !page.contains("✓"), "{page}");
+}
+
+#[test]
+fn what_ends_with_an_app_and_with_a_restart() {
+    let page = |ends: [Option<&str>; 2], change: &dyn Fn(&mut Desk)| {
+        let mut d = leaving();
+        d.size = (90, 100);
+        d.leaves(|d| {
+            for (a, app) in d.agents.iter_mut().zip(ends) {
+                (a.ends_with, a.tool) = (app.map(str::to_owned), "codex".into());
+            }
+            change(d);
+        })
+    };
+    let quit = "IF YOU QUIT";
+    for (ends, says) in [
+        ([Some("Paseo"), Some("Paseo")], &["IF YOU QUIT PASEO All 2 stop. With Paseo's setting"][..]),
+        (
+            [Some("Paseo"), Some("Terminal")],
+            &["IF YOU QUIT PASEO AND TERMINAL All 2 stop. ▲ Paseo Agent a ▲ Terminal Agent b With Paseo's"],
+        ),
+        ([Some(""), Some("Terminal")], &["IF YOU QUIT TERMINAL 1 will stop, 1 will keep working. ▲ Terminal Agent b In a terminal,"]),
+        ([Some(""), Some("")], &["IF YOU CLOSE THEIR WINDOWS That stops nobody. They run without a window."]),
+        // Where one of them runs is not known, so nobody can tell that it goes on.
+        ([None, Some("Terminal")], &["IF YOU QUIT TERMINAL 1 will stop, 1 may stop. ▲ Terminal Agent b ? Agent a whodo cannot tell"]),
+    ] {
+        let page = page(ends, &|d| (d.agents[0].alone, d.agents[1].alone) = (ends[0] != Some("Paseo"), ends[1] != Some("Paseo")));
+        assert!(says.iter().all(|words| page.contains(words)), "{ends:?} {page}");
+        assert!(page.contains("RESTART THIS"), "{page}");
+    }
+    let nothing = page([None, None], &|_| {});
+    assert!(!nothing.contains(quit) && !nothing.contains("THEIR WINDOWS"), "{nothing}");
+    let three = page([Some("Ghostty"), Some("Terminal")], &|d| {
+        let more = Agent { ends_with: Some("kitty".into()), ..agent("d", "working") };
+        d.agents.push(more);
+    });
+    assert!(three.contains("IF YOU QUIT THEIR APPS All 3 stop. ▲ Ghostty Agent a ▲ Terminal Agent b ▲ kitty Agent d"), "{three}");
+
+    // A restart ends all that runs here, and with it the work in /tmp.
+    let some = [Some("Paseo"), Some("Terminal")];
+    let restart = page(some, &|d| (d.agents[0].in_tmp, d.agents[1].alone) = (true, true));
+    let told = [
+        "All 2 stop. ▲ Agent a works in /tmp, which a restart empties",
+        "Those in Paseo go on after your message",
+        "Those in a terminal can be opened again: codex resume",
+    ];
+    assert!(told.iter().all(|words| restart.contains(words)), "{restart}");
+    let restart = page(some, &|d| d.now.resumes = true);
+    assert!(restart.contains("Paseo tells its agents to go on once it runs again.") && !restart.contains("in /tmp"), "{restart}");
+    // What runs on another computer goes on, unless it does so in a connection from here.
+    let far = page(some, &|d| d.agents[0].machine = Some("studio".into()));
+    assert!(far.contains("IF YOU QUIT TERMINAL 1 will stop, 1 will keep working.") && !far.contains("PASEO"), "{far}");
+    let far = page(some, &|d| (d.agents[0].machine, d.agents[0].over_ssh) = (Some("studio".into()), true));
+    for way in ["IF YOU QUIT TERMINAL", "RESTART THIS"] {
+        let rest = far.split(way).nth(1).unwrap();
+        let end = rest.find("1 will stop, 1 may stop.").zip(rest.find("? Agent a may lose the SSH connection"));
+        assert!(end.is_some_and(|(count, why)| count < 20 && why < 200), "{way} {far}");
+    }
+    let only_far = page(some, &|d| {
+        d.agents.remove(1);
+        (d.agents[0].machine, d.agents[0].over_ssh) = (Some("studio".into()), true);
+    });
+    assert!(only_far.contains("Your agent may stop. ? Agent a may lose the SSH connection") && !only_far.contains(quit), "{only_far}");
+    let nobody = page(some, &|d| d.agents.retain(|a| a.id == "c"));
+    assert!(!nobody.contains(quit) && !nobody.contains("RESTART"), "{nobody}");
+    // Where there is little room a line has to do, but what would be lost is told.
+    let mut d = leaving();
+    for (size, whole) in [((24, 80), false), ((60, 80), true), ((60, 46), false)] {
+        d.size = size;
+        let page = d.leaves(|d| {
+            for a in &mut d.agents {
+                (a.ends_with, a.in_tmp) = (Some("Paseo".into()), true);
+            }
+        });
+        let short = page.contains("IF YOU QUIT PASEO All 2 stop.") && page.contains("Agent a, Agent b work in /tmp");
+        assert!(short && page.contains("With Paseo's setting") == whole, "{size:?} {}", d.draw());
+    }
+    d.size = (60, 46);
+    let page = d.leaves(|d| d.agents[0].ends_with = None);
+    assert!(page.contains("1 will stop, 1 may stop. ? Agent a whodo cannot tell"), "{page}");
+}
+
+/// omp goes on with another account, but only with one that has room, and only on the computer that has it.
+#[test]
+fn which_account_has_room() {
+    let account = |name: &str, used: [f64; 2]| {
+        let windows = [18000, 7 * 86400].into_iter().zip(used);
+        let window = |(key, used)| Window { key, tier: String::new(), used, resets: clock::now() + key as f64 + 60.0 };
+        Account { name: name.into(), plan: String::new(), windows: windows.map(window).collect() }
+    };
+    let claude = |accounts: &[Account]| vec![Provider { name: "Claude".into(), accounts: accounts.to_vec() }];
+    let page = |tool: &str, accounts: &[Account]| {
+        leaving().leaves(|d| {
+            d.agents.iter_mut().for_each(|a| a.tool = tool.into());
+            d.now.limits = claude(accounts);
+        })
+    };
+    // Each of them has used up another window: on average there is half of both left.
+    let none = page("omp", &[account("a", [100.0, 20.0]), account("b", [0.0, 100.0])]);
+    assert!(none.starts_with("You can go, but the Claude limit is used up."), "{none}");
+    assert!(none.contains("Of 2 agents, none") && none.contains("▲ Claude limit used up, next reset in 5 h"), "{none}");
+    let one = page("omp", &[account("a", [100.0, 20.0]), account("b", [0.0, 90.0])]);
+    assert!(one.starts_with("You can go. Leave the lid open.") && one.contains("1 of 2 Claude accounts used up"), "{one}");
+
+    // The account that another computer has does not help here, and one that both have is told once.
+    let far = |here: &[Account], studio: &[Account]| {
+        let mut d = leaving();
+        for (a, name) in d.agents.iter_mut().zip(["here", "studio", "here"]) {
+            (a.machine, a.tool) = (Some(name.into()), "omp".into());
+        }
+        let look = |limits: &[Account]| {
+            let limits = if limits.is_empty() { vec![] } else { claude(limits) };
+            let rest = Rest { nap: Nap::Never, ..Rest::default() };
+            Some(std::sync::Arc::new(Snapshot { limits, rest, ..Snapshot::default() }))
+        };
+        let machine = |name: &str, look| crate::model::MachineLook { name: name.into(), problem: String::new(), look };
+        let machines = vec![machine("here", look(here)), machine("studio", look(studio))];
+        let mut limits = vec![];
+        [here, studio].iter().filter(|own| !own.is_empty()).for_each(|own| crate::limits::add(&mut limits, &claude(own)));
+        d.screen.looked(Ok(View { now: Snapshot { agents: d.agents.clone(), limits, ..Snapshot::default() }, machines }));
+        d.words()
+    };
+    let (full, free) = ([account("a", [100.0, 20.0])], [account("b", [10.0, 10.0])]);
+    let page = far(&full, &free);
+    assert!(page.starts_with("You can go, but the Claude 5 h limit is used up."), "{page}");
+    assert!(page.contains("▲ Claude 5 h limit · here used up") && page.contains("Of 2 agents, 1 will keep"), "{page}");
+    let page = far(&full, &full);
+    assert!(page.contains("▲ Claude 5 h limit · here, studio used up") && page.matches("used up,").count() == 1, "{page}");
+    // What nobody on its own computer knows is no comfort, but what others know is still a warning.
+    let page = far(&free, &[]);
+    assert!(page.contains("– usage limits are not known") && !page.contains("no usage limit is near"), "{page}");
+    assert!(far(&[], &full).contains("Of 2 agents, none"));
+    // Another computer may have heard of the same account later.
+    let (late, early) = ([account("a", [100.0, 20.0])], [account("a", [20.0, 20.0])]);
+    let page = far(&early, &late);
+    assert!(page.starts_with("You can go, but the Claude 5 h limit is used up.") && page.contains("Of 2 agents, none"), "{page}");
+
+    // Two accounts may look alike; each of them is one, however many computers there are.
+    let alike = [account("a", [10.0, 20.0]), account("a", [100.0, 20.0])];
+    let page = far(&alike, &free);
+    assert!(page.contains("1 of 2 Claude accounts used up, omp takes another · here"), "{page}");
+
+    // Two models, and each account has room for one of them.
+    let page = leaving().leaves(|d| {
+        for (a, model) in d.agents.iter_mut().zip(["claude-opus-5-6", "claude-sonnet-5-6"]) {
+            (a.tool, a.model) = ("omp".into(), model.into());
+        }
+        let window = |tier: &str, used| Window { key: 604_800, tier: tier.into(), used, resets: clock::now() + 9e4 };
+        let account =
+            |opus, sonnet| Account { name: "a".into(), plan: String::new(), windows: vec![window("opus", opus), window("sonnet", sonnet)] };
+        d.now.limits = claude(&[account(100.0, 0.0), account(0.0, 100.0)]);
+    });
+    assert!(page.contains("✓ no usage limit is near") && !page.contains("accounts used up"), "{page}");
+}
+
+#[test]
+fn a_wide_window_shows_more() {
+    let mut d = Desk::new();
+    let reply = "Done, in three steps:\n· the cart\n· the bill, which took longer than the others because of the rounding of each of its parts\n· the rest";
+    let old = agent("d", "idle");
+    d.agents.push(old);
+    d.agents[1].note = reply.into();
+    d.agents[1].task = "Fix the cart. ".repeat(60);
+    (d.agents[3].note, d.agents[3].ended) = (reply.into(), Some(clock::stamp_of(clock::now() as i64 - 60)));
+    d.now.hourly = (0..24).map(f64::from).collect();
+    d.now.today = Some(276.0);
+    let line = |page: &str, words: &str| page.lines().position(|line| line.contains(words)).unwrap_or_else(|| panic!("{words}: {page}"));
+    // The list has both, and what the agent said keeps its lines where these fit.
+    d.size = (55, 222);
+    d.look();
+    let page = d.draw();
+    assert_eq!(line(&page, "· the bill"), line(&page, "· the cart") + 1, "{page}");
+    // The page of an agent: its words on the left, what it uses on the right.
+    d.letters("\n");
+    let page = d.draw();
+    assert_eq!(line(&page, "LATEST REPLY"), line(&page, "RESOURCES"), "{page}");
+    assert_eq!(line(&page, "· the bill"), line(&page, "· the cart") + 1, "{page}");
+    // All of its task is there, and in a narrow window it begins there.
+    assert_eq!(page.matches("cart.").count(), 60, "{page}");
+    d.size = (24, 100);
+    let page = d.draw();
+    assert!(line(&page, "LATEST REPLY") < line(&page, "RESOURCES") && page.matches("cart.").count() < 60, "{page}");
+    d.keys([Key::Esc]);
+    // However long its reply is, some of its steps are in sight.
+    d.agents[1].steps = vec![(None, "bash".into(), "npm test".into())];
+    (d.agents[1].note, d.agents[1].task) = ("A long reply. ".repeat(70), String::new());
+    d.size = (15, 190);
+    d.look();
+    d.letters("\n");
+    assert!(d.shows("LATEST STEPS") && d.shows("npm test"), "{}", d.draw());
+    d.keys([Key::Esc]);
+    d.agents[1].note = reply.into();
+    d.look();
+    // The overview: who finished on the left, and what it cost on the right.
+    d.letters("o");
+    d.size = (55, 222);
+    let page = d.draw();
+    assert_eq!(line(&page, "FINISHED"), line(&page, "COST TODAY"), "{page}");
+    assert_eq!(line(&page, "· the bill"), line(&page, "· the cart") + 1, "{page}");
+    d.size = (55, 150);
+    let page = d.draw();
+    assert!(line(&page, "COST TODAY") < line(&page, "FINISHED"), "{page}");
+}
+
+#[test]
+fn nothing_in_the_overview_hides_another_thing() {
+    // All that happened, at the narrowest width with two columns: a warning, an empty list, and as many limits as there are.
+    let mut d = Desk::new();
+    d.size = (20, 190);
+    (d.now.disk_free, d.now.disk_total) = (1.0, 100.0);
+    let window = |key, tier: &str| Window { key, tier: tier.into(), used: 100.0, resets: clock::now() + 1300.0 };
+    let windows = vec![window(18000, ""), window(604_800, ""), window(604_800, "opus"), window(604_800, "sonnet")];
+    d.now.limits = vec![Provider { name: "Claude".into(), accounts: vec![Account { name: "me".into(), plan: "Max 20x".into(), windows }] }];
+    (d.now.hourly, d.now.today) = ((0..24).map(f64::from).collect(), Some(276.0));
+    d.look();
+    d.letters("o");
+    let page = d.draw();
+    let is_alone = |text: &str| page.lines().any(|line| line.trim() == text);
+    assert!(page.contains("! Disk space is low: 1 GB left  ") && is_alone("No agent has finished, and none seems stuck."), "{page}");
+    assert!(page.contains("7 d Sonnet") && page.matches("100%  21 min").count() == 4, "{page}");
+    // Long names end where the next column begins, and the computer is still told.
+    let mut ended = agent("d", "idle");
+    (ended.project, ended.ended) = ("p".repeat(120), Some(clock::stamp_of(clock::now() as i64 - 60)));
+    ended.machine = Some("studio".into());
+    d.agents.push(ended);
+    for (size, name) in [((55, 190), "Agent d"), ((55, 100), "Agent d"), ((55, 190), "A very long name ")] {
+        d.size = size;
+        d.agents.last_mut().unwrap().name = name.repeat(if name.len() > 9 { 12 } else { 1 });
+        d.look();
+        let page = d.draw();
+        let line = page.lines().find(|line| line.contains(name.trim())).unwrap();
+        let place = line.find("… · studio").or(line.find("  · studio")).unwrap_or_else(|| panic!("{size:?} {page}"));
+        assert!(line[..place].chars().count() < 100, "{size:?} {line}");
+    }
+}
+
+#[test]
+fn as_many_limits_as_there_are_have_room() {
+    for kinds in 1..=7 {
+        let mut d = Desk::new();
+        let window = |i: i64| Window { key: 3600 * i, tier: String::new(), used: 100.0, resets: clock::now() + 1300.0 };
+        let account = Account { name: "me".into(), plan: String::new(), windows: (1..=kinds).map(window).collect() };
+        d.now.limits = vec![Provider { name: "Claude".into(), accounts: vec![account] }];
+        d.size = (60, 190);
+        d.look();
+        d.letters("o");
+        let page = d.draw();
+        assert_eq!(page.matches("100%  21 min").count() as i64, kinds, "{page}");
+    }
+}
+
+#[test]
+fn a_question_with_a_long_number_is_read_only_whole() {
+    let mut d = asked(1);
+    d.agents[2].asks = "1234567890123456789012. Shall I push?".into();
+    d.size = (20, 32);
+    d.look();
+    d.letters("o");
+    assert!(d.draw().split_whitespace().collect::<String>().contains("1234567890123456789012.ShallIpush?"), "{}", d.draw());
+}
+
+#[test]
+fn a_tap_on_the_computer_opens_the_overview() {
+    for h in [11, 12, 20, 40] {
+        let mut d = Desk::new();
+        d.size = (h, 100);
+        d.now.limits = vec![limit("Claude", "", 40.0)];
+        d.look();
+        let line = d.draw().lines().position(|line| line.contains("Claude 40%")).unwrap_or_else(|| panic!("{h} {}", d.draw()));
+        d.screen.before = None; // it has stood there for a while
+        d.keys([Key::Tap(5, line as i32)]);
+        assert!(d.shows("OVERVIEW"), "{h} {}", d.draw());
+    }
+}
+
+#[test]
+fn a_question_counts_as_read_in_a_wide_window_too() {
+    for (keys, size) in [("o", (55, 222)), ("\n", (55, 222)), ("o", (55, 120)), ("\n", (55, 120))] {
+        let mut d = asked(1);
+        d.size = size;
+        d.look();
+        d.screen.selected = Some("c".into());
+        d.letters(keys);
+        assert!(d.shows("Shall I push it?"));
+        assert_eq!(d.screen.section(&d.agents[2]), Section::Maybe);
+        d.keys([Key::Esc]);
+        assert!(d.screen.section(&d.agents[2]) != Section::Maybe, "{keys:?} {size:?}");
+    }
+}
+
+#[test]
+fn the_list_shows_the_load_that_it_is_sorted_by() {
+    let mut d = Desk::new();
+    d.agents = vec![agent("a", "working"), agent("b", "working")];
+    // One was busy for half a minute and rests just now, the other one has just begun.
+    (d.agents[0].cpu, d.agents[0].history) = (0.0, vec![30.0; 10]);
+    (d.agents[1].cpu, d.agents[1].history) = (50.0, [vec![0.0; 9], vec![50.0]].concat());
+    d.screen.kept.sort = 1;
+    d.size = (40, 120);
+    d.look();
+    let page = d.draw();
+    let line = |name: &str| page.lines().enumerate().find(|(_, line)| line.contains(name)).unwrap();
+    assert!(line("Agent a").0 < line("Agent b").0, "{page}");
+    assert!(line("Agent a").1.contains(" 30%") && line("Agent b").1.contains(" 5%"), "{page}");
+}
+
+#[test]
+fn whoever_waits_is_named_in_the_first_line() {
+    let mut d = Desk::new();
+    (d.agents[2].name, d.agents[2].new, d.agents[2].asks) = ("Tax rules for 2027".into(), true, "Shall I?".into());
+    for w in [76, 80, 86, 110, 222] {
+        d.size = (30, w);
+        d.look();
+        assert!(d.draw().starts_with("  Tax rules for 2027 has a question for you.   2 working"), "{}", d.draw());
+    }
+    d.agents[2].name = "a long name of an agent ".repeat(4);
+    d.now.off = crate::model::Off::Broken;
+    for w in [76, 90, 222] {
+        d.size = (30, w);
+        d.look();
+        let page = d.draw();
+        let first = page.lines().next().unwrap();
+        assert!(
+            first.contains("…") && first.contains(" has a question for you. ") && first.ends_with("! Paseo is not responding"),
+            "{page}"
+        );
+    }
 }
 
 #[test]

@@ -1,6 +1,6 @@
-//! The top of the screen: the windows of the agents, and beside them the computers and the subscriptions.
+//! The first line of the screen, and what is told about the computers and the subscriptions.
 
-use super::street::{self, About};
+use super::street::About;
 use super::{EVERY, Hit, Key, PHONE, Screen, Section, TALL};
 use crate::canvas::{Canvas, Color, Part, Parts, Style, alarm, bold, curve, heading, part, trail, wide};
 use crate::lang::{lasted, money, percent, span, tx};
@@ -23,52 +23,17 @@ fn memory_color(used: i64, fine: Color) -> Color {
 }
 
 /// Today's cost, as far as it can be known.
-fn today(s: &Snapshot, counting: &str) -> String {
+fn today(s: &Snapshot) -> String {
     match s.today {
         _ if !s.omp => "–".into(),
-        None => counting.into(),
+        None => "…".into(), // omp is still counting
         today => money(today),
     }
 }
 
-/// Where the windows of the agents are in a window of `h` lines, and the computer beside them: (their first line, how many
-/// they have). A very low one has none for them.
-fn lines_for(h: i32) -> (i32, i32) {
-    match h {
-        TALL.. => (2, street::TALLEST),
-        28.. => (2, street::LOW),
-        14.. => (1, street::LOW),
-        _ => (1, 0),
-    }
-}
-
 impl Screen {
-    /// Draw the top of the screen: the windows of the agents, beside them the computers and the subscriptions. `list`: how
-    /// wide the list is, if something stands beside it. Returns the line after it.
-    pub(super) fn header(&mut self, c: &mut Canvas, view: &View, w: i32, list: Option<i32>) -> i32 {
-        self.first_line(c, view, w);
-        let (y, high) = lines_for(c.grid.h);
-        if high == 0 {
-            return self.strip(c, view, w);
-        }
-        let x = match list {
-            Some(list) => list + 3, // in line with what stands below
-            None if w >= 112 => w - w * 9 / 20,
-            None if w >= 96 => w - 46,
-            None => w - if view.machines.is_empty() { 26 } else { 32 },
-        };
-        let below = self.street(c, Some(view), y, x - 2, high);
-        self.computers(c, view, y, x, w - 2, high).max(below)
-    }
-
-    /// The windows before anybody looked; returns the line after them.
-    pub(super) fn no_street(&mut self, c: &mut Canvas) -> i32 {
-        let (y, high) = lines_for(c.grid.h);
-        if high == 0 { y } else { self.street(c, None, y, c.grid.w, high) }
-    }
-
     /// Who needs the user, and how many do what.
-    fn first_line(&self, c: &mut Canvas, view: &View, w: i32) {
+    pub(super) fn first_line(&self, c: &mut Canvas, view: &View, w: i32) {
         let s = &view.now;
         if self.stale() {
             // The agents are still listed, but nobody knows how they are now.
@@ -79,35 +44,25 @@ impl Screen {
             };
             return c.put_bold(0, 2, &text, color);
         }
-        let says = self.verdict(view, (w / 2 - 4).min(72));
-        c.put_bold(0, 2, &says.text, says.color);
         let broken = format!("! {}", tx("Paseo is not responding"));
         let (text, color) = if s.off == Off::Broken { (broken.as_str(), Color::Bad) } else { (s.time.as_str(), Color::Dim) };
+        // Who it is matters more than how many others there are.
+        let says = self.verdict(view, (w / 2 - 4).clamp(50, 72).min(w - 6 - wide(text)));
+        c.put_bold(0, 2, &says.text, says.color);
         c.put_right(0, w - 2, text, color);
         self.counts(c, view, says.about, 0, 5 + wide(&says.text), w - 6 - wide(text));
     }
 
-    /// All about the computers in one line; returns the one after it.
-    fn strip(&mut self, c: &mut Canvas, view: &View, w: i32) -> i32 {
-        let lines = if view.machines.is_empty() { flow(figures(&view.now), 2, w - 1, 3) } else { machines(view, 2, w - 1, 1) };
-        let line = lines.into_iter().next().unwrap_or_default();
-        let x = line.last().map_or(2, |last| last.x + wide(&last.text) + 3);
-        c.parts(1, &line);
-        let limits = flow(limits(view, w - 1 - x), x, w - 1, 3).into_iter().take(1).collect();
-        self.with_limits(c, vec![], limits, 1, 1)
-    }
-
-    /// The computers and the subscriptions in columns x to `end` and `high` lines from y, or more if they need them and there
-    /// is room; returns the line after them.
-    fn computers(&mut self, c: &mut Canvas, view: &View, mut y: i32, x: i32, end: i32, high: i32) -> i32 {
-        let (s, room, tall) = (&view.now, end - x, high == street::TALLEST);
-        let mut left = if tall { (c.grid.h / 4).max(high) } else { high };
+    /// The computers and the subscriptions beside the list, in columns x to `end` from line y; returns the line after them.
+    pub(super) fn computers(&mut self, c: &mut Canvas, view: &View, mut y: i32, x: i32, end: i32) -> i32 {
+        let (s, room, tall) = (&view.now, end - x, c.grid.h >= TALL);
+        let mut left = if tall { c.grid.h / 4 } else { 3 };
         let sum = (!view.machines.is_empty()).then(|| figures(s).swap_remove(2)); // what all of them cost today
         let mut all = flow(sum.into_iter().chain(limits(view, room)).collect(), x, end, 3);
         let mut lines: Vec<Parts>;
         if !view.machines.is_empty() {
             lines = if tall { machine_lines(view, x, end, left) } else { machines(view, x, end, left) };
-        } else if tall && room >= 46 {
+        } else if tall {
             load(c, s, y, x, end);
             (y, left) = (y + 4, left - 4);
             lines = flow(figures(s).split_off(1).into_iter().chain([disk(s)]).collect(), x, end, 3);
@@ -115,9 +70,6 @@ impl Screen {
             if named.len() == all.len() {
                 all = named;
             }
-        } else if tall {
-            // One below the other, in columns.
-            lines = facts(s).into_iter().map(|(label, value, color)| vec![part(x, label, Color::Dim), bold(x + 8, value, color)]).collect();
         } else if room >= 80 {
             load(c, s, y, x, end - 28);
             lines = flow(figures(s).split_off(1), end - 25, end, 3);
@@ -199,21 +151,6 @@ fn load(c: &mut Canvas, s: &Snapshot, y: i32, x: i32, end: i32) {
     c.put(y + 2, at, &tf!("last %s", lasted(seconds as i64)), Color::Dim);
 }
 
-/// What is to know about a computer: (label, value, its color).
-fn facts(s: &Snapshot) -> [(&'static str, String, Color); 4] {
-    let used = s.mem_free.map(|free| 100 - free);
-    [
-        (tx("CPU"), format!("{} {}", percent(s.cpu), busy(s.cpu).0), busy(s.cpu).1),
-        (
-            tx("Memory"),
-            used.map_or("?".into(), |used| tf!("%d%% used", used)),
-            used.map_or(Color::Plain, |used| memory_color(used, Color::Plain)),
-        ),
-        (tx("Today ").trim(), today(s, tx("counting")), Color::Plain),
-        ("Disk", tf!("%.0f GB free", s.disk_free), Color::Plain),
-    ]
-}
-
 /// A label and its value.
 fn piece(label: &str, value: String, color: Color) -> Parts {
     vec![part(0, label, Color::Dim), bold(wide(label) + 1, value, color)]
@@ -229,7 +166,7 @@ fn figures(s: &Snapshot) -> Vec<Parts> {
             used.map_or("?".into(), |used| percent(used as f64)),
             used.map_or(Color::Plain, |used| memory_color(used, Color::Plain)),
         ),
-        piece(tx("Today ").trim(), today(s, "…"), Color::Plain),
+        piece(tx("Today ").trim(), today(s), Color::Plain),
     ]
 }
 
@@ -240,6 +177,38 @@ fn disk(s: &Snapshot) -> Parts {
 /// The same in one line from column x, as much as fits in a window of `w` columns.
 pub(super) fn figures_line(s: &Snapshot, x: i32, w: i32) -> Parts {
     flow(figures(s), x, w - 1, 2).into_iter().next().unwrap_or_default()
+}
+
+/// How many columns the limits have.
+fn kinds_of_limits(view: &View) -> i32 {
+    view.now.limits.iter().map(|p| together(p).len()).max().unwrap_or(0) as i32
+}
+
+/// How wide a part with the limits has to be.
+pub(super) fn width_of_limits(view: &View) -> i32 {
+    28 + 14 * kinds_of_limits(view)
+}
+
+/// The computers and the subscriptions in `most` lines at most, for a window of `w` columns with no place beside the list.
+pub(super) fn status_lines(view: &View, w: i32, most: i32) -> Vec<Parts> {
+    let (s, x, end) = (&view.now, 2, w - 1);
+    if !view.machines.is_empty() {
+        let sum = || [figures(s).swap_remove(2)].into_iter(); // what all of them cost today
+        let mut lines = if most > 1 { machine_lines(view, x, end, most - 1) } else { machines(view, x, end, 1) };
+        let at = lines.last().filter(|_| most == 1).map_or(x, |line| width_of(line) + 3);
+        let more = if most > 1 { sum().chain(limits(view, end - x)).collect() } else { limits(view, end - at) };
+        let more = flow(more, at, end, 3).into_iter().next().unwrap_or_default();
+        match lines.last_mut().filter(|_| most == 1) {
+            Some(line) => line.extend(more),
+            None => lines.push(more),
+        }
+        return lines;
+    }
+    let pieces = |more: Option<Parts>| figures(s).into_iter().chain(limits(view, end - x)).chain(more).collect();
+    // How much room the disk has matters least.
+    let (lines, more) = (flow(pieces(None), x, end, 3), flow(pieces(Some(disk(s))), x, end, 3));
+    let lines = if more.len() == lines.len() { more } else { lines };
+    lines.into_iter().take(most as usize).collect()
 }
 
 /// Whether something is wrong with a machine.
@@ -312,7 +281,7 @@ fn machine_lines(view: &View, x: i32, end: i32, most: i32) -> Vec<Parts> {
                         piece(tx("Memory"), memory, used.map_or(Color::Plain, |used| memory_color(used, Color::Plain))),
                         wide(tx("Memory")) + 5,
                     ),
-                    (piece(tx("Today ").trim(), today(s, "…"), Color::Plain), wide(tx("Today ")) + 7),
+                    (piece(tx("Today ").trim(), today(s), Color::Plain), wide(tx("Today ")) + 7),
                     (disk(s), width_of(&disk(s))),
                 ] {
                     if at + width > end {
@@ -386,7 +355,8 @@ fn agents_share(s: &Snapshot) -> String {
 /// The overview's table of subscriptions: one line per account.
 pub(super) fn limit_lines(view: &View, w: i32) -> Vec<Parts> {
     let phone = w < PHONE;
-    let (first, column) = if phone { (9, 13) } else { (26, 18) };
+    // The columns get closer where there are many of them.
+    let (first, column) = if phone { (9, 13) } else { (26, ((w - 28) / kinds_of_limits(view).max(1)).clamp(14, 18)) };
     let mut lines = vec![];
     for p in &view.now.limits {
         let kinds = together(p);

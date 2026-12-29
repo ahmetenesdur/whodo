@@ -1,86 +1,113 @@
 //! The overview, the help, and the question before anything is sent.
 
-use super::{Ask, Kind, PHONE, Screen, Section, header, text_lines, whole, whose, wrapped, wrapped_in, written};
-use crate::canvas::{Canvas, Color, Parts, bold, columns, heading, part, wide};
+use super::{Ask, Kind, PHONE, Screen, Section, Who, beside, header, text_lines, told, whole, whose, wrapped, wrapped_in, written};
+use crate::canvas::{Canvas, Color, Part, Parts, bold, columns, heading, part, wide};
 use crate::lang::{lasted, money, tx};
 use crate::model::{Agent, View};
-use crate::text::shorten;
+use crate::text::{clip, shorten};
 use crate::words::alarms;
 use crate::{clock, tf};
+
+/// What stopping an agent means.
+fn stopping() -> &'static str {
+    tx("This interrupts its current work. The agent is not deleted; a message resumes it.")
+}
+
+impl Ask {
+    fn title(&self) -> (&'static str, Color) {
+        match self.kind {
+            Kind::Stop => (tx("STOP: "), Color::Bad),
+            Kind::Permit => (tx("PERMISSION: "), Color::Wait),
+            Kind::Message => (tx("MESSAGE: "), Color::Head),
+        }
+    }
+
+    fn question(&self) -> &'static str {
+        match self.kind {
+            Kind::Stop => tx("Stop this agent?"),
+            Kind::Message => tx("Send this message?"),
+            Kind::Permit if self.request.as_ref().is_none_or(|r| r.complete) => tx("Allow this?"),
+            Kind::Permit => self.unsure(),
+        }
+    }
+
+    /// The message as it is shown, with a cursor while it is written.
+    fn words(&self) -> String {
+        if self.sure { self.text.trim().to_owned() } else { format!("{}▏", self.text) }
+    }
+
+    /// Which machine it is must never be cut: without room behind the name, it gets lines of its own.
+    fn own_lines(&self, w: i32) -> Vec<String> {
+        let own = self.agent.machine.as_ref().filter(|_| wide(self.title().0) + wide(&self.agent.at_machine()) + 14 > w);
+        own.map_or(vec![], |name| crate::text::broken(name, (w - 4).max(1) as usize))
+    }
+}
 
 impl Screen {
     /// Who needs the user, what it cost, and who finished since then.
     pub(super) fn summary_view(&mut self, c: &mut Canvas, view: &View, since: f64) {
-        let w = c.grid.w.min(150);
+        let (h, full) = (c.grid.h, c.grid.w.min(240));
+        let two = beside(full).filter(|(_, right)| header::width_of_limits(view) <= *right);
+        let w = if two.is_some() { full } else { full.min(150) };
+        // The replies get the lines that nothing else needs.
+        let most = if w < PHONE { 2 } else { 8 };
+        let fits = |news: &News| news.lines.len() as i32 <= h - 2;
+        let news = (2..=most).rev().map(|said| self.summary_of(view, since, w, two, said)).find(fits);
+        let news = news.unwrap_or_else(|| self.summary_of(view, since, w, two, 2));
+        let seen = self.page(c, news.lines, &news.links, vec![("Esc", tx("back").into())], w);
+        self.saw(seen, news.asked);
+    }
+
+    /// The overview in `w` columns, or in `two` beside each other. `said`: how many lines a reply may have.
+    fn summary_of(&self, view: &View, since: f64, w: i32, two: Option<(i32, i32)>, said: usize) -> News {
+        // With two columns the agents are on the left, and on the right is what they cost.
+        let left = two.map_or(w, |(left, _)| left);
         let of = |section| -> Vec<&Agent> { view.now.agents.iter().filter(|a| self.section(a) == section).collect() };
         let (needs, maybe) = (of(Section::Needs), of(Section::Maybe));
         let (ended, stuck) = (Self::ended(view, since), self.stuck(view));
         let time = tf!("since %s (%s)", clock::hour_minute(since as i64), lasted((clock::now() - since) as i64));
         let title = tx("OVERVIEW");
-        let mut lines = vec![vec![bold(2, title, Color::Head), part(4 + wide(title), time, Color::Dim)]];
-        for note in alarms(view) {
-            let color = if note.urgent { Color::Bad } else { Color::Wait };
-            let text = wrapped(4, &format!("{}: {}", note.what, note.text), 3, w);
+        let mut news =
+            News { lines: vec![vec![bold(2, title, Color::Head), part(4 + wide(title), time, Color::Dim)]], links: vec![], asked: vec![] };
+        let warn = |lines: &mut Vec<Parts>, text: String, color| {
             lines.push(vec![]);
-            lines.extend(
-                text.into_iter().enumerate().map(|(i, line)| vec![bold(2, if i == 0 { "!" } else { "" }, color), part(4, line, color)]),
-            );
+            let text = wrapped(4, &text, 3, left).into_iter().enumerate();
+            lines.extend(text.map(|(i, line)| vec![bold(2, if i == 0 { "!" } else { "" }, color), part(4, line, color)]));
+        };
+        for note in alarms(view) {
+            warn(&mut news.lines, format!("{}: {}", note.what, note.text), if note.urgent { Color::Bad } else { Color::Wait });
         }
         for m in view.machines.iter().filter(|m| !m.problem.is_empty() && m.problem != tx("connecting…")) {
-            let text = wrapped(4, &format!("{}: {}", m.name, m.problem), 4, w);
-            lines.push(vec![]);
-            lines.extend(
-                text.into_iter()
-                    .enumerate()
-                    .map(|(i, line)| vec![bold(2, if i == 0 { "!" } else { "" }, Color::Wait), part(4, line, Color::Wait)]),
-            );
+            warn(&mut news.lines, format!("{}: {}", m.name, m.problem), Color::Wait);
         }
         let nothing = maybe.is_empty() && needs.is_empty() && stuck.is_empty() && ended.is_empty();
-        let mut links = vec![];
-        let mut asked = vec![]; // which question stands in which lines
-        let mut rows = |lines: &mut Vec<Parts>, title: &str, color, agents: &[&Agent], says: &dyn Fn(&Agent) -> String| {
-            if agents.is_empty() {
-                return;
-            }
-            lines.extend([vec![], heading(title, color, &agents.len().to_string(), w)]);
-            for a in agents {
-                let at = a.ended.as_deref().map(|at| clock::hour_minute(clock::moment(at))).unwrap_or_default();
-                let first = lines.len();
-                let from = part(11 + wide(&a.name), a.project.clone() + &a.at_machine(), Color::Dim);
-                lines.push(vec![part(2, at, Color::Dim), bold(9, a.name.as_str(), Color::Plain), from]);
-                let says = says(a);
-                // A question is shown whole, for then it counts as read.
-                let whole = !a.asks.is_empty() && says == a.asks;
-                lines.extend(text_lines(9, wrapped(9, &says, if whole { usize::MAX } else { 2 }, w), Color::Dim));
-                if whole {
-                    asked.push((first..lines.len(), whose(a), says));
-                }
-                if w < PHONE {
-                    lines.push(vec![]); // room for a finger
-                }
-                links.extend((first..lines.len()).map(|line| (line, a.id.clone())));
-            }
-            lines.pop_if(|last| last.is_empty()); // what follows brings its own
-        };
         let wants = |a: &Agent| if a.question.is_empty() { a.doing.clone() } else { a.question.clone() };
         let odd = |a: &Agent| if a.failing { tx("Failing repeatedly").into() } else { a.doing.clone() };
-        let said = |a: &Agent| if a.note.is_empty() { tx("No final message").into() } else { a.note.clone() };
+        let last_words = |a: &Agent| if a.note.is_empty() { tx("No final message").into() } else { a.note.clone() };
         let maybe_wants = |a: &Agent| if self.asks(a) { a.asks.clone() } else { wants(a) };
-        rows(&mut lines, &Section::Needs.title(), Section::Needs.color(), &needs, &wants);
-        rows(&mut lines, &Section::Maybe.title(), Section::Maybe.color(), &maybe, &maybe_wants);
-        rows(&mut lines, tx("! MAY BE STUCK"), Color::Wait, &stuck, &odd);
+        news.agents(&Section::Needs.title(), Section::Needs.color(), &needs, &wants, 2, left);
+        news.agents(&Section::Maybe.title(), Section::Maybe.color(), &maybe, &maybe_wants, 2, left);
+        news.agents(tx("! MAY BE STUCK"), Color::Wait, &stuck, &odd, 2, left);
         if w < PHONE && view.machines.is_empty() {
-            lines.extend([vec![], header::figures_line(&view.now, 2, w)]);
+            news.lines.extend([vec![], header::figures_line(&view.now, 2, w)]);
         }
         // What does not need the user comes after those who do.
-        lines.extend(cost_lines(view, w));
-        lines.extend(header::limit_lines(view, w));
-        rows(&mut lines, tx("○ FINISHED"), Color::Ok, &ended, &said);
-        if nothing {
-            lines.extend([vec![], vec![part(2, tx("No agent has finished, and none seems stuck."), Color::Plain)]]);
+        let costs = |w| cost_lines(view, w).into_iter().chain(header::limit_lines(view, w));
+        if two.is_none() {
+            news.lines.extend(costs(w));
         }
-        let seen = self.page(c, lines, &links, vec![("Esc", tx("back").into())]);
-        self.saw(seen, asked);
+        news.agents(tx("○ FINISHED"), Color::Ok, &ended, &last_words, said, left);
+        if nothing {
+            news.lines.extend([vec![], vec![part(2, tx("No agent has finished, and none seems stuck."), Color::Plain)]]);
+        }
+        if let Some((_, right)) = two {
+            let costs: Vec<Parts> = costs(right).collect();
+            news.lines.resize(news.lines.len().max(1 + costs.len()), vec![]);
+            for (line, more) in news.lines[1..].iter_mut().zip(costs) {
+                line.extend(more.into_iter().map(|p| Part { x: p.x + w - right, ..p }));
+            }
+        }
+        news
     }
 
     /// The lines of a permission request that fit on the screen. A complete one can be allowed once its end was shown.
@@ -100,28 +127,29 @@ impl Screen {
         lines.into_iter().skip(ask.top as usize).take(room as usize).collect()
     }
 
+    /// How many lines the question at the bottom of the screen takes, with its keys.
+    pub(super) fn ask_lines(&self, h: i32, w: i32) -> i32 {
+        let Some(ask) = &self.ask else { return 0 };
+        let text = match ask.kind {
+            Kind::Stop => wrapped(2, stopping(), 3, w).len(),
+            Kind::Permit => ask.request.as_ref().map_or(0, |r| whole(&r.text, w).len()),
+            Kind::Message => written(&ask.words(), w).len(),
+        };
+        let text = (text as i32).min((h - 10).max(1));
+        (ask.own_lines(w).len() + wrapped(2, ask.question(), 5, w).len()) as i32 + text + 4
+    }
+
     /// The message, stop or permission being prepared, over the bottom of the screen.
     pub(super) fn ask_view(&mut self, c: &mut Canvas) {
         let (h, w) = (c.grid.h, c.grid.w);
+        let top = h - self.ask_lines(h, w);
         let Some(mut ask) = self.ask.take() else { return };
         let complete = ask.request.as_ref().is_none_or(|r| r.complete);
-        let question = match ask.kind {
-            Kind::Stop => tx("Stop this agent?"),
-            Kind::Message => tx("Send this message?"),
-            Kind::Permit if complete => tx("Allow this?"),
-            Kind::Permit => ask.unsure(),
-        };
-        let question = wrapped(2, question, 5, w);
-        let (title, color) = match ask.kind {
-            Kind::Stop => (tx("STOP: "), Color::Bad),
-            Kind::Permit => (tx("PERMISSION: "), Color::Wait),
-            Kind::Message => (tx("MESSAGE: "), Color::Head),
-        };
+        let question = wrapped(2, ask.question(), 5, w);
+        let (title, color) = ask.title();
         let mut more = 0; // lines of a message that do not fit
         let (text, hint) = match ask.kind {
-            Kind::Stop => {
-                (wrapped(2, tx("This interrupts its current work. The agent is not deleted; a message resumes it."), 3, w), String::new())
-            }
+            Kind::Stop => (wrapped(2, stopping(), 3, w), String::new()),
             Kind::Permit => {
                 let page = Self::request_page(&mut ask, (h - 10).max(1), w);
                 (page, ask.request.as_ref().map(|r| r.tool.clone()).unwrap_or_default() + &ask.place)
@@ -129,8 +157,7 @@ impl Screen {
             Kind::Message => {
                 let room = (h - 10).max(1) as usize;
                 ask.room = room as i32;
-                let words = if ask.sure { ask.text.trim().to_owned() } else { format!("{}▏", ask.text) };
-                let text = written(&words, w);
+                let text = written(&ask.words(), w);
                 let hidden = text.len().saturating_sub(room);
                 // While it is written its end is shown; before it is sent, all of it can be read.
                 ask.top = if ask.sure { ask.top.clamp(0, hidden as i32) } else { hidden as i32 };
@@ -139,12 +166,8 @@ impl Screen {
                 (text, ask.arrives().into())
             }
         };
-        let place = ask.agent.at_machine();
-        // Which machine it is must never be cut: without room behind the name, it gets lines of its own.
-        let own = ask.agent.machine.as_ref().filter(|_| wide(title) + wide(&place) + 14 > w);
-        let own = own.map_or(vec![], |name| crate::text::broken(name, (w - 4).max(1) as usize));
-        let place = if own.is_empty() { place } else { String::new() };
-        let top = h - (own.len() + text.len()) as i32 - 4 - question.len() as i32;
+        let own = ask.own_lines(w);
+        let place = if own.is_empty() { ask.agent.at_machine() } else { String::new() };
         self.zones.clear(); // what is under the question does not react
         for y in top.max(0)..c.grid.h {
             c.grid.clear_row(y);
@@ -226,7 +249,49 @@ impl Screen {
         for (line, more) in left.iter_mut().zip(right) {
             line.extend(more.into_iter().map(|p| crate::canvas::Part { x: p.x + w, ..p }));
         }
-        self.page(c, left, &[], vec![("Esc", tx("back").into())]);
+        self.page(c, left, &[], vec![("Esc", tx("back").into())], if two { 2 * w } else { w });
+    }
+}
+
+/// The lines of the overview, which of them lead to an agent, and which question stands in which.
+struct News {
+    lines: Vec<Parts>,
+    links: Vec<(usize, String)>,
+    asked: Vec<(std::ops::Range<usize>, Who, String)>,
+}
+
+impl News {
+    /// Add a part about some agents, with what each of them `says` in `most` lines.
+    fn agents(&mut self, title: &str, color: Color, agents: &[&Agent], says: &dyn Fn(&Agent) -> String, most: usize, w: i32) {
+        if agents.is_empty() {
+            return;
+        }
+        let lines = &mut self.lines;
+        lines.extend([vec![], heading(title, color, &agents.len().to_string(), w)]);
+        for a in agents {
+            let at = a.ended.as_deref().map(|at| clock::hour_minute(clock::moment(at))).unwrap_or_default();
+            let first = lines.len();
+            // A long name leaves room for the computer, and in a wide window for the project.
+            let (room, machine) = (w - 11, a.at_machine());
+            let kept = wide(&machine) + if w < PHONE { 0 } else { wide(&a.project).min(24) + 2 };
+            let name = shorten(&a.name, (room - kept).max(8) as usize);
+            let left = room - wide(&name) - 2 - wide(&machine);
+            let project = if left < 4 { "".into() } else { clip(&a.project, left as usize) };
+            let from = part(11 + wide(&name), format!("{project}{machine}"), Color::Dim);
+            lines.push(vec![part(2, at, Color::Dim), bold(9, name, Color::Plain), from]);
+            let says = says(a);
+            // A question is shown whole, for then it counts as read.
+            let whole = !a.asks.is_empty() && says == a.asks;
+            lines.extend(text_lines(9, told(9, &says, if whole { usize::MAX } else { most }, w), Color::Dim));
+            if whole {
+                self.asked.push((first..lines.len(), whose(a), says));
+            }
+            if w < PHONE {
+                lines.push(vec![]); // room for a finger
+            }
+            self.links.extend((first..lines.len()).map(|line| (line, a.id.clone())));
+        }
+        lines.pop_if(|last| last.is_empty()); // what follows brings its own
     }
 }
 
@@ -280,7 +345,7 @@ fn help() -> Vec<(&'static str, &'static str)> {
         ("s", tx("Sort by project and name, by load or by cost")),
         (tx("i"), tx("Show all idle agents, or hide older ones")),
         ("o", tx("Overview: who finished while you were away or in the last hour, who may be stuck, today's cost and your limits")),
-        ("w", tx("Before you go: who would stop once you walk away or close the lid, and why")),
+        ("w", tx("Before you go: who would stop once you walk away, close the lid, quit an app or restart, and why")),
         ("", ""),
         (tx("AGENT ACTIONS"), ""),
         ("a m x", tx("Only for agents in Paseo. Others are answered in their terminals; p goes there.")),
@@ -319,7 +384,7 @@ fn help() -> Vec<(&'static str, &'static str)> {
         ("✓", tx("Has just finished")),
         ("3/5", tx("How much of its own to-do list is done")),
         ("–", tx("Not known")),
-        ("■", tx("The windows at the top: one for each agent. A light is on where one needs you, and a ? stands where one may")),
+        ("■", tx("The windows at the bottom: one for each agent. The light is on where one needs you, and faint where one may")),
         ("", ""),
         (tx("COLUMNS"), ""),
         (tx("Load"), tx("Share of its computer's total CPU. The small graph shows the last 30 seconds.")),

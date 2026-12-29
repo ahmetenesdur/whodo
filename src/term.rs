@@ -57,7 +57,8 @@ impl Colors {
         let light = match self {
             Colors::Many(light) => light == Some(true),
             Colors::Few => {
-                return [";34", ";34;44", ";33", ";30;43", ";33;44", ";36", ";30;46"][color as usize - Color::Window as usize].into();
+                let codes = [";34", ";34;44", ";33", ";30;43", ";33;44", ";36", ";30;46", ";30;44", ";33;44", ";33;40"];
+                return codes[color as usize - Color::Window as usize].into();
             }
             Colors::None => {
                 return match color {
@@ -70,6 +71,7 @@ impl Colors {
         };
         let window = if light { ("2;52;80;143", "5;60") } else { ("2;27;40;82", "5;236") };
         let edge = if light { ("2;120;144;200", "5;103") } else { ("2;52;80;143", "5;60") };
+        let dusk = if light { ("2;83;109;169", "5;61") } else { ("2;38;58;109", "5;239") };
         let words = if light { ("2;135;95;0", "5;94") } else { LAMP };
         let button = if light { ("2;0;95;135", "5;24") } else { ("2;108;195;204", "5;80") };
         let label = if light { ("2;255;255;255", "5;231") } else { CAT };
@@ -80,6 +82,9 @@ impl Colors {
             Color::Eyes => (LAMP, Some(window)),
             Color::Rim => (button, None),
             Color::Button => (label, Some(button)),
+            Color::Dusk => (CAT, Some(dusk)),
+            Color::Glow => (LAMP, Some(dusk)),
+            Color::Glint => (LAMP, Some(CAT)),
             _ => (window, None),
         };
         let code = |(exact, near): (&'static str, &'static str)| if *EXACT { exact } else { near };

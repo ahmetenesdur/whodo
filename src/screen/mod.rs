@@ -280,6 +280,12 @@ impl<'a> Row<'a> {
             Row::Other(o) => o.cpu,
         }
     }
+    /// The load in the last half minute, in percent. The list tells it and is sorted by it, so that rows do not trade places
+    /// at every look.
+    fn load(self) -> f64 {
+        let lately = lately(self.history(), 10);
+        if lately.is_empty() { self.cpu() } else { (sum(lately.iter().copied()) / lately.len() as f64).round_ties_even() }
+    }
     fn mem(self) -> f64 {
         match self {
             Row::Agent(a) => a.mem,
@@ -791,17 +797,12 @@ impl Screen {
         };
         let found = view.now.agents.iter().filter(shown).filter(matches);
         let mut found: Vec<(Section, &Agent)> = found.map(|a| (self.section(a), a)).collect();
-        // Load is averaged over half a minute, so rows do not trade places at every refresh.
-        let mean = |a: &Agent| {
-            let lately = lately(&a.history, 10);
-            (sum(lately.iter().copied()) / lately.len().max(1) as f64).round_ties_even()
-        };
         found.sort_by(|(section, a), (other, b)| {
             let order = match self.kept.sort {
                 // Sorted by name, idle ones still start with the latest to finish.
                 0 if a.group == Group::Idle && b.group == Group::Idle => last(a).cmp(&last(b)),
                 0 => (&a.project, &a.name).cmp(&(&b.project, &b.name)),
-                1 => mean(b).total_cmp(&mean(a)),
+                1 => Row::Agent(b).load().total_cmp(&Row::Agent(a).load()),
                 _ => b.usd.unwrap_or(0.0).total_cmp(&a.usd.unwrap_or(0.0)),
             };
             // Those on a lost machine cannot be helped now.
@@ -813,9 +814,17 @@ impl Screen {
     fn rows<'a>(&self, view: &'a View) -> Vec<Row<'a>> {
         let mut rows: Vec<Row> = self.agents(view).into_iter().map(Row::Agent).collect();
         if self.query.is_empty() {
-            rows.extend(view.now.others.iter().map(Row::Other));
+            rows.extend(Self::others(view));
         }
         rows
+    }
+
+    /// What else uses the computers, the most first; what is too small to be listed is told last.
+    fn others(view: &View) -> Vec<Row<'_>> {
+        let mut others: Vec<Row> = view.now.others.iter().map(Row::Other).collect();
+        let is_rest = |row: &Row| row.name() == tx("Kernel and small jobs");
+        others.sort_by(|a, b| is_rest(a).cmp(&is_rest(b)).then(b.load().total_cmp(&a.load())));
+        others
     }
 
     /// The rows of the opened section, or all.
@@ -873,12 +882,14 @@ impl Screen {
     }
 
     /// Whether it ended with a question that the user may not have read, here or in Paseo, which tells whether a result was
-    /// opened. After an hour with the user nobody will answer it.
+    /// opened.
     fn asks(&self, a: &Agent) -> bool {
-        if a.asks.is_empty() || a.lost || !a.alone && a.group == Group::Idle && !a.new {
-            return false;
-        }
-        self.here_since(clock::now() - a.quiet as f64) < 3600.0 && self.read.get(&whose(a)) != Some(&a.asks)
+        (a.alone || a.group != Group::Idle || a.new) && self.read.get(&whose(a)) != Some(&a.asks) && self.is_open(a)
+    }
+
+    /// Whether it ended with a question that nobody has answered. After an hour with the user nobody will.
+    fn is_open(&self, a: &Agent) -> bool {
+        !a.asks.is_empty() && !a.lost && self.here_since(clock::now() - a.quiet as f64) < 3600.0
     }
 
     /// How many seconds the user was at whodo since then.
@@ -961,14 +972,18 @@ impl Screen {
     /// Before the first look has ended.
     fn first_view(&mut self, c: &mut Canvas) {
         let w = c.grid.w;
+        let high = if self.phone { 0 } else { street::high(c.grid.h) };
+        if high > 0 {
+            // The windows are where they will be, still dark.
+            let end = if w >= SPLIT { list::width(w) } else { w } - 2;
+            self.street(c, None, c.grid.h - 2, end, high);
+        }
         if self.error.is_none() && !self.phone {
-            // Everything is where it will be, still dark.
             c.put_bold(0, 2, &self.first_words(true).0, Color::Plain);
-            self.no_street(c);
             return self.footer(c, vec![("q", tx("quit").into())]);
         }
         c.put_bold(0, 2, tx("MY AGENTS"), Color::Head);
-        let mut y = if self.phone { 2 } else { self.no_street(c) + 1 };
+        let mut y = 2;
         if self.error == Some(Trouble::Closed) && !self.phone {
             c.put(y, 2, Section::Idle.mark(), Color::Dim);
             c.put_bold(y, 4, tx("Paseo is not running"), Color::Plain);
@@ -1058,19 +1073,20 @@ impl Screen {
         }
     }
 
-    /// Draw lines, scrolled to fit; returns which ones are in sight. `links`: lines that lead to an agent.
+    /// Draw lines `w` columns wide, scrolled to fit; returns which ones are in sight. `links`: lines that lead to an agent.
     fn page(
         &mut self,
         c: &mut Canvas,
         lines: Vec<Parts>,
         links: &[(usize, String)],
         mut keys: Vec<(&'static str, String)>,
+        w: i32,
     ) -> std::ops::Range<usize> {
         if self.phone {
             let view = self.view.clone();
             return self.phone_page(c, view.as_deref(), lines, links);
         }
-        let (h, w) = (c.grid.h, c.grid.w);
+        let h = c.grid.h;
         let (room, count) = (h - 2, lines.len() as i32);
         self.scroll = self.scroll.min(count - room).max(0);
         for (y, parts) in lines.iter().skip(self.scroll as usize).take(room as usize).enumerate() {
@@ -1209,6 +1225,30 @@ fn wrapped(x: i32, text: &str, limit: usize, width: i32) -> Vec<String> {
 
 fn wrapped_in(x: i32, text: &str, limit: usize, width: i32) -> Vec<String> {
     wrap(text, (width - x - 2).max(10) as usize, Some(limit))
+}
+
+/// In a window of `w` columns with room for two columns of a page: how wide each of them is.
+fn beside(w: i32) -> Option<(i32, i32)> {
+    const RIGHT: i32 = 84;
+    (w >= 190).then_some((w - RIGHT - 3, RIGHT))
+}
+
+/// What was said, in `limit` lines right of x: in the lines that it has itself, if they fit, else one behind the other. The last
+/// one says that there is more.
+fn told(x: i32, text: &str, limit: usize, width: i32) -> Vec<String> {
+    let mut lines = vec![];
+    for line in text.lines() {
+        // What follows an item stands behind its sign.
+        let sign = line.split_once(' ').map_or("", |(sign, _)| sign);
+        let digits = sign.strip_suffix(['.', ')']).unwrap_or("");
+        let number = (1..=3).contains(&digits.len()) && digits.bytes().all(|b| b.is_ascii_digit());
+        let indent = if sign == "·" || number { sign.chars().count() + 1 } else { 0 };
+        let rest = &line[line.char_indices().nth(indent).map_or(0, |(i, _)| i)..];
+        for (i, part) in wrapped_in(x + indent as i32, rest, usize::MAX, width).into_iter().enumerate() {
+            lines.push(if i == 0 && indent > 0 { format!("{sign} {part}") } else { " ".repeat(indent) + &part });
+        }
+    }
+    if lines.len() <= limit { lines } else { wrapped_in(x, text, limit, width) }
 }
 
 /// All of a request, line by line as it was written. Nothing is left out, and no line is wider than the screen. A line that
