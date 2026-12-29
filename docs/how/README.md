@@ -20,21 +20,24 @@ It needs tmux, Google Chrome (or `CHROME=path`) and Python 3.9 or later. Put thi
 
 The plan stands at the top of `moving.py`. Change it there: keys, seconds, words, sizes.
 
-**Wide** (`whodo-dark.webp`, `whodo-light.webp`): 110 columns, 38 lines, 18.6 seconds, 838 px wide, twice as sharp.
+**Wide** (`whodo-dark.webp`, `whodo-light.webp`): 110 columns, 38 lines, 20.4 seconds, 838 px wide, twice as sharp.
 
 | Second | Key | What happens | The words above |
 |---|---|---|---|
 | 0 | | nothing for a moment; the cat's tail moves once | Who is waiting for me? |
 | 2.6 | `a` | whodo shows the command and asks | |
 | 4.2 | `y` | allowed: the light goes out, in the program and on the cat | |
-| 5.9 | `o` | the overview, where the last question is read | What is finished? |
-| 9.0 | `o` | back to the list: all dark | Nobody is waiting. |
-| 11.0 | `w` | before you go: nothing keeps this Mac awake | Can I go? |
-| 14.3 | `Esc` | the user does what the page says | $ caffeinate -i |
-| 15.5 | `w` | the same page again: you can go; the cat dozes off | Now I can. |
-| 18.6 | | from the beginning | |
+| 5.2 | | another agent has ended with a question: a faint light | One has a question. |
+| 6.6 | `m` | a message to it; from 7.4 on, "Once." is typed | |
+| 9.0 | `Enter` | whodo asks whether to send it | |
+| 10.4 | `y` | sent: all dark | Nobody is waiting. |
+| 12.4 | `w` | before you go: nothing keeps this Mac awake | Can I go? |
+| 16.1 | `Esc` | the user does what the page says | $ caffeinate -i |
+| 17.3 | `w` | the same page again: you can go; the cat dozes off | Now I can. |
+| 20.4 | | from the beginning | |
 
-**Narrow** (`whodo-narrow.webp`): 44 columns, 37 lines, 16.8 seconds, 328 px wide, three times as sharp. The same keys at 2.2, 3.9, 5.5, 8.2, 9.9, 13.0 and 14.1.
+**Narrow** (`whodo-narrow.webp`): 44 columns, 37 lines, 18.8 seconds, 328 px wide, three times as sharp. The same keys at 2.2, 3.9, 6.1, 8.4, 9.7, 11.5, 15.0 and
+16.1, and the typing from 6.8 on.
 
 In the demo the page before leaving says at first that nothing keeps the Mac awake, and from the second time on that `caffeinate` does.
 
@@ -46,17 +49,19 @@ In the demo the page before leaving says at first that nothing keeps the Mac awa
 
 | Picture | Screen | Keys | Lines |
 |---|---|---|---|
-| `nobody` | 142 × 48 | `o` `o` `a` `y` | the row of windows, to "All dark. Nobody needs you." |
-| `needs-you` | 142 × 48 | | the row of windows, to "… needs you." |
-| `away` | 84 × 26 | `o` `o` `a` `y` `w` | from "Not yet: …" to the end of IF YOU CLOSE THE LID |
+| `nobody` | 86 × 9 | the answers | "All dark. Nobody needs you." and the row of windows |
+| `needs-you` | 86 × 9 | | "… needs you." and the row of windows |
+| `away` | 84 × 26 | the answers, `w` | from "Not yet: …" to the last way to leave |
 | `finished` | 96 × 46 | `o` | from FINISHED to the end |
 | `trouble` | 96 × 46 | `o` | "Same file", and MAY BE STUCK |
 | `cost` | 96 × 46 | `o` | from COST TODAY to the end of LIMITS |
 | `busy` | 104 × 46 | `s` | from WORKING to the end of OTHER LOAD |
-| `servers` | 104 × 46, `--machines` | | from the top to the end of WORKING |
-| `phones` | 44 × 36 | none; `o` `o` `a` `y` | the whole screen, twice |
+| `servers` | 104 × 46, `--machines` | | the list to the end of WORKING, and the computers below it |
+| `phones` | 44 × 36 | none; the answers | the whole screen, twice |
 | `plugins` | | | cut out of `docs/paseo-dark.png`, `paseo-light.png`, `paseo-phone.png` and `docs/tern-dark.png`, `tern-light.png` |
 
+- **The answers:** `a` `y` allows what the first agent asks for, and `m` `Once.` `Enter` `y` answers the question of the other one. A small window takes no keys:
+  for `nobody` and `needs-you` they are pressed in a large one, which then becomes small.
 - **dark, light:** nothing is behind the words, so that they stand on the page itself. The widths are chosen so that the letters are 14 to 17 px on the page.
 - **narrow:** the same parts from the program's own narrow view (44 columns), on a dark ground of their own. One version is enough for light and dark pages.
 - **The time** is the same everywhere: every recording begins at 17:20:12. `CLOCK` in `program.py` sets it; it only changes the time zone of the demo.

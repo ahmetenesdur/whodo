@@ -12,35 +12,37 @@ from program import sitting
 WIDE = {
     "view": "window",
     "size": (110, 38),          # columns and lines: with these, whodo shows every agent and the row of windows, in letters that can be read
-    "seconds": 18.6,
+    "seconds": 20.4,
     "keys": [(2.6, "a"), (4.2, "y"),                       # what it asks for; allow, yes: the light goes out
-             (5.9, "o"), (9.0, "o"),                       # the overview, where the last question is read, and back
-             (11.0, "w"), (14.3, "Escape"), (15.5, "w")],  # before leaving; the user does what the page says, and looks again
-    "words": [(0, "Who is waiting for me?"), (5.9, "What is finished?"), (9.0, "Nobody is waiting."), (11.0, "Can I go?"),
-              (14.3, "$ caffeinate -i"), (15.5, "Now I can.")],
+             (6.6, "m"), (9.0, "Enter"), (10.4, "y"),      # the question of another one is answered
+             (12.4, "w"), (16.1, "Escape"), (17.3, "w")],  # before leaving; the user does what the page says, and looks again
+    "types": (7.4, "Once."),
+    "words": [(0, "Who is waiting for me?"), (5.2, "One has a question."), (10.4, "Nobody is waiting."), (12.4, "Can I go?"),
+              (16.1, "$ caffeinate -i"), (17.3, "Now I can.")],
     "caps": True,               # show the pressed key beside the words
     "width": 838, "strip": 88, "scale": 2,  # as shown on GitHub; the strip is the space above the window; twice as sharp
     "letters": 27, "left": 1, "under": 23,  # size of the words, their distance from the left and from the window
     "cat": {"x": 752, "tail": 1.6, "down": 1.7, "lower": 2.6, "out": 4.2, "up": 5.1,
-            "half": [(17.2, 17.26)], "shut": [(7.6, 7.73), (12.3, 12.43), (17.26, 18.6)]},  # at the end it dozes off
+            "half": [(19.0, 19.06)], "shut": [(7.6, 7.73), (13.7, 13.83), (19.06, 20.4)]},  # at the end it dozes off
 }
 NARROW = {
     "view": "phone",
     "size": (44, 37),           # the view of a phone
-    "seconds": 16.8,
-    "keys": [(2.2, "a"), (3.9, "y"), (5.5, "o"), (8.2, "o"), (9.9, "w"), (13.0, "Escape"), (14.1, "w")],  # the same
-    "words": [(0, "Who is waiting for me?"), (5.5, "What is finished?"), (8.2, "Nobody is waiting."), (9.9, "Can I go?"),
-              (13.0, "$ caffeinate -i"), (14.1, "Now I can.")],
+    "seconds": 18.8,
+    "keys": [(2.2, "a"), (3.9, "y"), (6.1, "m"), (8.4, "Enter"), (9.7, "y"), (11.5, "w"), (15.0, "Escape"), (16.1, "w")],  # the same
+    "types": (6.8, "Once."),
+    "words": [(0, "Who is waiting for me?"), (4.9, "One has a question."), (9.7, "Nobody is waiting."), (11.5, "Can I go?"),
+              (15.0, "$ caffeinate -i"), (16.1, "Now I can.")],
     "caps": False,
     "width": 328, "strip": 78, "scale": 3,
     "letters": 22, "left": 14, "under": 18,
     "cat": {"x": 284, "tail": 1.6, "down": 1.8, "lower": None, "out": 3.9, "up": 4.8,
-            "half": [], "shut": [(6.9, 7.03), (11.3, 11.43), (15.5, 16.8)]},
+            "half": [], "shut": [(6.9, 7.03), (12.8, 12.93), (17.5, 18.8)]},
 }
 STEP = .06    # seconds for each picture while the cat turns its head
 PRESSED = .18  # seconds that a key cap is amber
 FADE = [(.04, .45), (.08, .75), (.12, .92)]  # how new words appear
-ARROWS = {"Up": "↑", "Down": "↓"}
+SILENT = ("Escape", "Enter")  # keys without a cap; what is typed has none either
 
 
 def the_cat(second, plan):
@@ -82,8 +84,8 @@ class Cat:
 def the_words(second, plan):
     """(words, key cap, whether it is pressed, how visible they are)"""
     since, words = [w for w in plan["words"] if w[0] <= second + 1e-6][-1]
-    pressed = [k for k in plan["keys"] if since - 1e-6 <= k[0] <= second + 1e-6 and k[1] != "Escape"] if plan["caps"] else []
-    cap = ARROWS.get(pressed[-1][1], pressed[-1][1]) if pressed else ""
+    pressed = [k for k in plan["keys"] if since - 1e-6 <= k[0] <= second + 1e-6 and k[1] not in SILENT] if plan["caps"] else []
+    cap = pressed[-1][1] if pressed else ""
     down = bool(cap) and second - pressed[-1][0] < PRESSED - 1e-6
     seen = next((much for until, much in FADE if since and second - since < until - 1e-6), 1.)
     left = plan["seconds"] - second
@@ -141,7 +143,9 @@ def frames(binary, plan, mode, only=None, ground=None):
     """[(second, picture), ...]"""
     S, x = drawing.S, plan["scale"]
     theme = S.DARK if mode == "dark" else S.LIGHT
-    screens = sitting(binary, plan["size"], theme, plan["keys"], plan["seconds"] + .6)
+    start, typed = plan["types"]
+    keys = sorted(plan["keys"] + [(round(start + .18 * i, 2), letter) for i, letter in enumerate(typed)])
+    screens = sitting(binary, plan["size"], theme, keys, plan["seconds"] + .6)
     cat = Cat("narrow" if plan["view"] == "phone" else mode)
     out, before = [], None
     for second in only or moments(screens, plan):
@@ -172,5 +176,5 @@ def film(binary, plan, mode, file, ground=None):
 
 def still(binary, plan, mode, file, ground=None):
     """Its first moment, for everybody who has switched movement off."""
-    plan = dict(plan, seconds=1., keys=[], left=14, strip=max(plan["strip"], 96) if plan["view"] == "window" else plan["strip"])
+    plan = dict(plan, seconds=1., keys=[], types=(0, ""), left=14, strip=max(plan["strip"], 96) if plan["view"] == "window" else plan["strip"])
     return save(frames(binary, plan, mode, only=[0.], ground=ground)[0][1], file)

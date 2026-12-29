@@ -32,8 +32,8 @@ The demo shows made-up agents and touches none of yours; <kbd>q</kbd> quits. The
 
 ### Who needs you?
 
-The first line tells you. Below it are the windows of your agents. A dark one is good news: its agent runs by itself. When all is well, only two eyes
-look out.
+The first line tells you. At the bottom are the windows of your agents. A dark one is good news: its agent runs by itself. When all is well, only two
+eyes look out.
 
 <p>
 <picture>
@@ -58,13 +58,13 @@ whodo cannot be sure. In a terminal whodo only watches, and you answer there. Ag
 ### Can you walk away?
 
 Press <kbd>w</kbd> before you go. whodo names the agents that need you or may stop to ask for a permission, and warns you if the computer will go to
-sleep, runs on battery or a usage limit is near.
+sleep, runs on battery or a usage limit is near. It also tells who stops if you close the lid, quit an app or restart.
 
 <p>
 <picture>
   <source media="(max-width: 600px)" srcset="docs/readme/away-narrow.webp">
   <source media="(prefers-color-scheme: light)" srcset="docs/readme/away-light.webp">
-  <img src="docs/readme/away-dark.webp" width="838" alt="Not yet: this Mac goes to sleep within 10 min. If you walk away, all 9 agents pause until you are back: nothing keeps this Mac awake, and caffeinate -i in a terminal does. No agent waits for you, none is set to ask for permissions, and no usage limit is near. If you close the lid, all 9 pause until you open it.">
+  <img src="docs/readme/away-dark.webp" width="838" alt="Not yet: this Mac goes to sleep within 10 min. If you walk away, all 10 agents pause until you are back: nothing keeps this Mac awake, and caffeinate -i in a terminal does. No agent waits for you, none is set to ask for permissions, and no usage limit is near. If you close the lid, all 10 pause until you open it. If you quit Paseo and Terminal, 9 of 10 will stop. If you restart this Mac, all 10 stop, and Crash on rotation works in /tmp, which a restart empties.">
 </picture>
 </p>
 
@@ -93,7 +93,7 @@ Press <kbd>s</kbd> to change the order, here by load. An agent's load includes t
 <picture>
   <source media="(max-width: 600px)" srcset="docs/readme/busy-narrow.webp">
   <source media="(prefers-color-scheme: light)" srcset="docs/readme/busy-light.webp">
-  <img src="docs/readme/busy-dark.webp" width="838" alt="The agents sorted by load, each with what it is doing. Offline checkout, running tests, leads the six that are working with 10%. Other load: macOS file indexing (Spotlight) 11%, Xcode 6%, kernel and small jobs 7%.">
+  <img src="docs/readme/busy-dark.webp" width="838" alt="The agents sorted by load, each with what it is doing. Offline checkout, running tests, leads the six that are working with 16%. Other load: macOS file indexing (Spotlight) 9%, Xcode 5%, kernel and small jobs 6%.">
 </picture>
 </p>
 
@@ -224,7 +224,7 @@ https://github.com/user-attachments/assets/a3940753-d0c1-42a0-a3fe-77980f2d0dce
   changed it, that change is left out; decide in Paseo if you rely on such a hook. Other requests, including all of Codex, do not reach whodo in full. You can
   deny those, or decide in Paseo. This needs only the `paseo` command, not the plugin. Questions with several options are answered in Paseo or in the terminal.
 - **If whodo is not sure, it says so.** A Codex that runs by itself, as with `codex --no-daemon`, does not always tell whether it waits for you.
-  Then it is listed under *May need you*, and its light stays off.
+  Then it is listed under *May need you*, with a `?` in its window.
 - **Costs and usage limits** come mainly from omp. Costs are estimates at API prices; subscriptions are billed differently.
   [More about it](docs/guide.md#what-whodo-knows)
 

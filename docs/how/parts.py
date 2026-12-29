@@ -14,6 +14,8 @@ from program import still
 PAGE = 838    # as wide as GitHub shows a README
 PHONE = 328   # the same on a phone of 360
 NARROW = (44, 60)  # a narrow terminal, high enough for everything
+ALLOW = ("a", "y")                                               # what the first one asks for
+ANSWER = (*ALLOW, "m", "O", "n", "c", "e", ".", "Enter", "y")    # and then the question of the other one
 
 
 def plain(screen):
@@ -54,11 +56,11 @@ class Parts:
     def __init__(self, binary, repository, out):
         self.binary, self.repository, self.out, self.taken = binary, repository, out, {}
 
-    def screen(self, mode, size, keys=(), options=()):
+    def screen(self, mode, size, keys=(), options=(), then=None):
         theme = drawing.S.DARK if mode == "dark" else drawing.S.LIGHT
-        key = (mode, size, keys, options)
+        key = (mode, size, keys, options, then)
         if key not in self.taken:
-            self.taken[key] = still(self.binary, size, theme, keys, options)
+            self.taken[key] = still(self.binary, size, theme, keys, options, then)
         return self.taken[key], theme
 
     def file(self, name):
@@ -75,37 +77,29 @@ class Parts:
         svg, height = part(screen, theme, pieces, columns, PHONE, 14, 16, 12, gap, COLORS["dark"]["page"])
         return save(picture(svg, PHONE, height, 3), self.file(name + "-narrow"))
 
-    # Who needs you? The first line and the windows, all dark and with a light
+    # Who needs you? What a small window still shows, all dark and with a light: the first line and the windows
 
     def windows(self, name, mode, keys, words):
-        screen, theme = self.screen("dark" if mode == "narrow" else mode, (142, 48), keys)
+        columns = 44 if mode == "narrow" else 86
+        screen, theme = self.screen("dark" if mode == "narrow" else mode, (110, 38), keys, then=(columns, 9))
         rows, lines = plain(screen), screen.split("\n")
         first = line(rows, words)
-        end = rows[first].index(words) + len(words)
-        lines[first] = cut(lines[first], end)  # without the numbers behind it
-        last = first + 2
-        while re.search("[▀▄█]", rows[last][:84]):
-            last += 1
-        # As far as the windows go, and not beyond the computer beside them.
-        edge = max(end, *(len(row[:86].rstrip()) for row in rows[first + 2:last]))
-        screen, pieces = "\n".join(lines), [(first, last - first)]
-        if mode != "narrow":
-            return self.bare(name, mode, screen, theme, pieces, (2, max(edge + 1, 76)), above=16, below=40 if keys == () else 14)
-        # Cut between two windows, where the words still fit.
-        edge = max(c for c in range(end + 1, 46) if not any(row[c:c + 1].strip() for row in rows[first + 2:last]))
-        return self.card(name, screen, pieces, (2, edge))
+        street = [number for number, row in enumerate(rows) if re.search("[▀▄█]", row)]
+        pieces, screen = [(first, 1), (street[0], street[-1] - street[0] + 1)], "\n".join(lines)
+        if mode == "narrow":
+            return self.card(name, screen, pieces, (2, columns - 2), gap=12)
+        return self.bare(name, mode, screen, theme, pieces, (2, columns - 2), above=16, below=40 if keys == () else 14, gap=18)
 
     def nobody(self, mode):
-        # The overview tells what one asks at the end; then it is read.
-        return self.windows("nobody", mode, ("o", "o", "a", "y"), "All dark. Nobody needs you.")
+        return self.windows("nobody", mode, ANSWER, "All dark. Nobody needs you.")
 
     def needs_you(self, mode):
         return self.windows("needs-you", mode, (), " needs you.")
 
-    # Before you go: the answer, and the two ways to leave
+    # Before you go: the answer, and the ways to leave
 
     def away(self, mode):
-        size, keys = NARROW if mode == "narrow" else (84, 26), ("o", "o", "a", "y", "w")  # nobody waits any more
+        size, keys = NARROW if mode == "narrow" else (84, 26), (*ANSWER, "w")
         screen, theme = self.screen("dark" if mode == "narrow" else mode, size, keys)
         rows, lines = plain(screen), screen.split("\n")
         first = line(rows, "Not yet:")
@@ -154,7 +148,10 @@ class Parts:
             alarm = until_blank(rows, line(rows, "not reachable"))
             alarm = (alarm[0], next(i for i in range(1, 5) if re.match(r"  \S \S", rows[alarm[0] + i]) or not rows[alarm[0] + i].strip()))
             return self.card("servers", screen, [alarm, until_blank(rows, line(rows, "here ", line(rows, "OTHER LOAD") + 3))], (2, 42), 14)
-        return self.bare("servers", mode, screen, theme, [(0, sum(until_blank(rows, line(rows, "● WORKING"))))], (1, 102))
+        first, here = line(rows, "Agent ▴"), line(rows, "here ", line(rows, "OTHER LOAD") + 2)
+        last = next(number for number in range(here, len(rows)) if rows[number].startswith("  Today"))
+        pieces = [(first, sum(until_blank(rows, line(rows, "● WORKING"))) - first), (here, last - here + 1)]
+        return self.bare("servers", mode, screen, theme, pieces, (1, 102), gap=16)
 
     # On the phone
 
@@ -181,8 +178,7 @@ class Parts:
                     left + bezel + (18 - S.PAD) * k, bezel + top - S.TOP * k, k, S.frame(screen, theme)))
 
         height = round(head + high * small + (24 if mode == "narrow" else 40))
-        dark = ("o", "o", "a", "y")
-        two = phone(0, ()) + phone(PAGE - outside, dark) if mode != "narrow" else phone(0, dark)
+        two = phone(0, ()) + phone(PAGE - outside, ANSWER) if mode != "narrow" else phone(0, ANSWER)
         ground = '<rect class="soft" width="%d" height="%d" rx="20" fill="%s"/>' % (width, height, COLORS["dark"]["page"]) if mode == "narrow" else ""
         svg = S.opened(width, height) + ground + (
             '<defs><linearGradient id="edge" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="%s"/><stop offset="1" stop-color="%s"/>'

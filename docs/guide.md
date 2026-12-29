@@ -6,9 +6,9 @@ The [README](../README.md) tells what whodo is for and how to install it. This i
 
 ## Windows and terminals
 
-The first line says who needs you. Below it are the windows of your agents, as many as fit; many agents get two or three floors. The one that
-needs you is lit, with a cat in it, and a `?` stands where one may need you. When all is well, and whodo is sure about everybody, you see only the
-cat's eyes.
+The first line says who needs you. At the bottom are the windows of your agents, as many as fit. The one that needs you is lit, with a cat in it.
+Where one may need you the light is faint: the cat sits there and wonders, or a `?` stands there if there are several. When all is well, and whodo is
+sure about everybody, you see only the cat's eyes. Each agent keeps its place in the row.
 
 With at least 140 columns and 20 lines, the details of the selected agent are beside the list. The list itself needs 76 columns by 10 lines, or 32 by 12.
 A smaller pane, down to 20 columns by 4 lines, shows who needs you, and the windows where they fit, for a corner of your screen. No key works there
@@ -23,8 +23,8 @@ the [Program Status Protocol](https://www.superlogical.com/rex/docs/build/progra
 ## What whodo knows
 
 - **Claude Code and Codex** tell whodo themselves what they are doing. Codex does so through its app server. If it runs without one,
-  whodo reads its log. When the log does not tell whether Codex waits for you, it appears under *May need you* and its light
-  stays off. Several sessions of Codex can share one app server; then whodo cannot tell which of them causes its load.
+  whodo reads its log. When the log does not tell whether Codex waits for you, it appears under *May need you*, with a faint light.
+  Several sessions of Codex can share one app server; then whodo cannot tell which of them causes its load.
 - **Codex in the ChatGPT app** has a server of its own that nobody else can ask, so whodo reads the logs of the chats that are open there.
   With several chats in one folder it may not be able to tell whose command runs; then it says so. Apps and editors that start Codex the
   same way should show up too, but only the ChatGPT app has been tried.
@@ -32,10 +32,10 @@ the [Program Status Protocol](https://www.superlogical.com/rex/docs/build/progra
 - **A light also goes on** when an agent stopped because a usage limit is reached, credit is missing or a login failed, and for what a subagent asks.
   A plan that omp shows you, and a tool that a Codex without a server may have to ask for, appear with a `?`: their logs do not tell for sure.
 - **A question at the end,** as in *Shall I push it?*, puts a `?` in the agent's window, and the list shows the question under *May need you*. The
-  light stays off, because the agent has finished. whodo finds it by its question mark: in the last lines of the reply, or anywhere in it if the words
-  turn to you, in English or Turkish. The `?` goes when you answer, when you have opened the question in the overview (`o`), in the agent's details
-  (`Enter`) or in Paseo, when `p` has brought you to its terminal, or after an hour, not counting the time you were away. What an agent in Paseo tells
-  the agent that started it is not counted.
+  light is only faint, because the agent has finished. whodo finds the question by its question mark: in the last lines of the reply, or anywhere in it if
+  the words turn to you, in English or Turkish. The `?` goes when you answer, when you have opened the question in the overview (`o`), in the agent's
+  details (`Enter`) or in Paseo, when `p` has brought you to its terminal, or after an hour, not counting the time you were away. Until then `w` still
+  tells you about a question that you have read but not answered. What an agent in Paseo tells the agent that started it is not counted.
 - **Allowing and denying** need only the `paseo` command, not the plugin. When you allow a command of Claude Code, whodo tells Paseo to run exactly
   what you saw: a hook may have changed it on the way, and that change is then left out. [What can be allowed](../README.md#what-works-with-what)
 - **Questions** with several options are answered in the Paseo app or in the terminal.
@@ -45,25 +45,25 @@ the [Program Status Protocol](https://www.superlogical.com/rex/docs/build/progra
   set where you start whodo.
 - **Usage limits** come from omp, for the accounts you set up in it. Without omp, whodo shows what Codex wrote down last.
 
-![An agent in Paseo asks to run git push origin release/2.4. After y the row of windows is dark: nobody needs you](permission.png)
+![An agent in Paseo asks to run git push origin release/2.4, and its window is lit. After y its light is out, and the cat sits in another window, wondering: that agent has a question](permission.png)
 
 ## Before you go
 
-Press `w` before you leave your computer. The first line is the answer. Below it is what happens to your agents if you walk away, if you close the lid of a
-laptop, and, for agents that you started over SSH, if that connection ends.
+Press `w` before you leave your computer. The first line is the answer. Below it is what happens to your agents if you walk away, close the lid of a
+laptop, quit the apps that they run in or restart the computer, and, for agents that you started over SSH, if that connection ends.
 
-![You can go. Leave the lid open. All 9 agents keep working: no agent waits for you, none is set to ask for permissions, caffeinate keeps this Mac awake, and no usage limit is near. With the lid closed all 9 pause](leaving.png)
+![You can go. Leave the lid open. All 10 agents keep working: no agent waits for you, none is set to ask for permissions, caffeinate keeps this Mac awake, and no usage limit is near. With the lid closed all 10 pause. If you quit Paseo and Terminal, 9 will stop and 1 will keep working. If you restart this Mac, all 10 stop, and one of them works in /tmp, which a restart empties](leaving.png)
 
-| While it works, does it keep a Mac awake? | |
-|---|---|
-| omp | yes, also while it waits for you |
-| Claude Code in a terminal | yes, but [with a gap every four minutes](https://github.com/anthropics/claude-code/issues/81832) in which the Mac can fall asleep once its display is off, and only until half a minute after it is done or begins to wait for you |
-| Codex | no |
-| Claude Code in Paseo | no |
+| | Does it keep a Mac awake while it works? | Does it stop when you close its window? |
+|---|---|---|
+| omp in a terminal | yes, also while it waits for you | yes |
+| Claude Code in a terminal | yes, but [with a gap every four minutes](https://github.com/anthropics/claude-code/issues/81832) in which the Mac can fall asleep once its display is off, and only until half a minute after it is done or begins to wait for you | yes |
+| Codex in a terminal | no | no, it finishes in its own server; with `--no-daemon` it stops |
+| Agents in Paseo | only omp | no, but when you quit Paseo they do |
 
 That is how Claude Code 2.1, Codex 0.180, omp 19.8 and Paseo 0.23 behave with their default settings; [a test with the real programs](../tests/live/run.py)
-checks every week who keeps a Mac awake at work. whodo does not rely on the table but asks the system which programs keep the computer awake now; only the gap
-is something it knows about Claude Code.
+checks every week who keeps a Mac awake at work, and who stops with a window. To see what keeps the computer awake now, whodo does not rely on the table but asks
+the system; only the gap is something it knows about Claude Code.
 
 - **Permissions:** whodo looks at how each agent is set. Claude Code may stop to ask you in *default*, *accept edits* and *plan*, Codex if you are its reviewer,
   and omp if its settings or the way you started it say so; by itself omp asks for nothing, except in an editor. Where a model decides instead of you, as in the *auto* mode of
@@ -72,6 +72,12 @@ is something it knows about Claude Code.
   keeps your Mac awake, `caffeinate -i` in a terminal does, for as long as it runs. Locking the screen stops nobody; what counts is whether the computer sleeps.
 - **The lid:** a laptop normally sleeps when you close it, also with `caffeinate`. A Mac stays awake if a display and power are connected.
 - **SSH:** an agent that you started in an SSH connection ends with it, also when the computer you connect from goes to sleep. In tmux it goes on.
+- **Quitting an app:** in tmux, screen or zellij, and in the terminals of Rex and Tern, agents go on without a window. When you quit Paseo, it stops the
+  agents it runs, unless *Keep daemon running after quit* is on in its settings or you have started its daemon yourself. If whodo does not know the app
+  around an agent, it says so.
+- **A restart** stops everybody. You can open the sessions again: `claude --resume`, `codex resume`, `omp --restore`. Agents in Paseo go on when you send
+  them a message, or by themselves if `agents.resumeOnStartup` is `true` in `~/.paseo/config.json`. A Mac also empties `/tmp`, as many Linux systems do: whodo
+  names the agents that work in a folder there, or in a Git repository that lies directly in it.
 - **Usage limits:** whodo warns you from 80% of a five-hour limit and 95% of a weekly one; if only omp uses it, the average of your accounts counts, for omp
   goes on with another one. whodo knows the limits from omp, or else what Codex wrote down last; otherwise it says that they are not known.
 - **On Linux** whodo asks systemd, and in a session of GNOME also its power settings. Where another desktop or the computer around a container decides,
@@ -93,7 +99,7 @@ again, and a closed session is gone. With omp you also see what today cost and y
 whodo --add-machine me@server.example.com
 ```
 
-![Agents from three computers in one list, with a line at the top for each computer; a fourth cannot be reached](machines.png)
+![Agents from three computers in one list, with a line for each computer; a fourth cannot be reached](machines.png)
 
 - **Use the name or address you type after `ssh`.** Ports and other options belong in `~/.ssh/config`. It has to work without a
   password; if it does not yet, `ssh-copy-id` copies your public key there. If your key has a passphrase, add it to your ssh-agent

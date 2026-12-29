@@ -49,12 +49,15 @@ class Program:
         return self.run("capture-pane", "-pe").rstrip("\n")
 
 
-def still(binary, size, theme, keys=(), options=()):
-    """The screen after these keys."""
+def still(binary, size, theme, keys=(), options=(), then=None):
+    """The screen after these keys; `then`: the size that the window gets after them."""
     with Program(binary, size, theme, options) as whodo:
         for key in keys:
             whodo.press(key)
             time.sleep(2.6 if key == "s" else 1)  # after s a note covers the last line for 1.5 seconds
+        if then:
+            whodo.run("resize-window", "-x", str(then[0]), "-y", str(then[1]))
+            time.sleep(1)
         return whodo.screen()
 
 
