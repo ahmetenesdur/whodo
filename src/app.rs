@@ -144,7 +144,7 @@ impl World for Computers {
                 std::thread::spawn(move || act::open(&link) || to.send(Event::NotOpened(text)).is_err());
             }
             Task::Notify(text) => sys::notify(&text),
-            Task::Refresh => {
+            Task::Refresh | Task::Leave => {
                 self.look_again.store(true, Ordering::Release);
                 if let Some(wake) = &self.wake {
                     let _ = wake.send(());

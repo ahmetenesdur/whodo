@@ -399,9 +399,12 @@ impl Screen {
         }
         for sleep in &crew.sleeps {
             let (mark, color) = if sleep.is_sure() { ("▲", Color::Bad) } else { ("?", Color::Wait) };
-            let who = if sleep.stop.len() < crew.all.len() || sleep.connected { names(of(&sleep.stop), 60) } else { String::new() };
-            let why = sleep.why();
-            add(mark, color, who, if sleep.connected { tf!("may lose the SSH connection: %s", why) } else { why });
+            let why = if sleep.connected { tf!("may lose the SSH connection: %s", sleep.why()) } else { sleep.why() };
+            match sleep.stop.len() < crew.all.len() || sleep.connected {
+                true => add(mark, color, names(of(&sleep.stop), 60), why),
+                false if sleep.is_sure() => add(mark, color, why, String::new()),
+                false => add(mark, color, String::new(), why), // it is about everybody
+            }
             if crate::sys::MAC && sleep.name == this() {
                 add(" ", Color::Dim, String::new(), tf!("%s in a terminal keeps it awake", "caffeinate -i"));
             }

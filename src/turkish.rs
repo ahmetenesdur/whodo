@@ -276,7 +276,7 @@ pub const TURKISH: &[(&str, &str)] = &[
     ("sound", "ses"),
     ("the computer you connect from", "bağlandığın bilgisayar"),
     ("Claude Code keeps %s awake, but with a gap every 4 min in which it can fall asleep", "Claude Code %s uyumasın diye uğraşıyor ama 4 dakikada bir boşluk bırakıyor, o anda uyuyabilir"),
-    ("nothing keeps %s awake", "uyanık tutan bir şey yok: %s"),
+    ("nothing keeps %s awake", "%s uyanık tutulmuyor"),
     ("%s goes to sleep once %s is done", "%s, %s bitince uykuya geçer"),
     ("%s goes to sleep once the other %d are done", "%s, diğer %d agent bitince uykuya geçer"),
     ("only this keeps %s awake: %s", "%s yalnız bununla uyanık kalıyor: %s"),

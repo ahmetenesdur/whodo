@@ -67,12 +67,12 @@ impl World for Demo {
             Task::Open(..) | Task::GoTo(_) => {
                 let _ = to.send(Event::OnlyDemo);
             }
-            Task::Refresh => {
+            Task::Leave => {
                 let mut orders = self.orders.lock().unwrap();
                 orders.leaving += 1;
                 show(&self.latest, to, Ok(view(self.machines, &orders)));
             }
-            Task::Notify(_) | Task::Save(_) | Task::Looked => {}
+            Task::Notify(_) | Task::Refresh | Task::Save(_) | Task::Looked => {}
         }
     }
 

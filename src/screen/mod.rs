@@ -211,6 +211,8 @@ pub enum Task {
     Notify(String),
     /// Look again now.
     Refresh,
+    /// The same, for a user who is about to leave: what keeps a computer awake is not looked at every time.
+    Leave,
     /// Write down these choices.
     Save(Choice),
     /// Write down that the user looked at whodo now.

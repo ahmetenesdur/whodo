@@ -227,7 +227,7 @@ impl Screen {
             }
             (Key::Char('w' | 'W'), _) => {
                 (self.leaving, self.scroll) = (true, 0);
-                self.tasks.push(Task::Refresh); // what keeps a computer awake is not looked at every time
+                self.tasks.push(Task::Leave);
             }
             (Key::Enter, _) => {
                 (self.moved, self.scroll) = (true, 0);

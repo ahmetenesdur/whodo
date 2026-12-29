@@ -1993,7 +1993,7 @@ fn leaving_agents_on_several_computers() {
 #[test]
 fn the_page_before_leaving_opens_and_closes() {
     let mut d = leaving();
-    assert!(d.shows("IF YOU WALK AWAY") && d.screen.tasks.iter().any(|task| matches!(task, Task::Refresh)));
+    assert!(d.shows("IF YOU WALK AWAY") && d.screen.tasks.iter().any(|task| matches!(task, Task::Leave)));
     d.letters("a"); // no order from here
     assert!(!d.shows("IF YOU WALK AWAY") && d.sent().is_empty());
     d.letters("w");
