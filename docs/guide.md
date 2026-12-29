@@ -49,27 +49,29 @@ the [Program Status Protocol](https://www.superlogical.com/rex/docs/build/progra
 
 ## Before you go
 
-Press `w` before you leave your computer. The first line tells whether you can go. Below it is what happens if you walk away, if you close the lid, and,
-for agents that you started over SSH, if that connection ends.
+Press `w` before you leave your computer. The first line is the answer. Below it is what happens to your agents if you walk away, if you close the lid,
+and, for agents that you started over SSH, if that connection ends.
 
 | While it works, does it keep a Mac awake? | |
 |---|---|
-| Claude Code in a terminal | yes; it stops doing so half a minute after it begins to wait for you |
+| Claude Code in a terminal | yes, until half a minute after it is done or begins to wait for you |
 | omp | yes, also while it waits for you |
 | Codex | no |
 | Claude Code in Paseo | no |
 
-That is how Claude Code 2.1, Codex 0.180, omp 19.8 and Paseo 0.23 behaved in December 2026, with their default settings. whodo does not rely on this table: it
-asks the system which programs keep it awake now.
+That is how Claude Code 2.1, Codex 0.180, omp 19.8 and Paseo 0.23 behave with their default settings; [a test with the real programs](../tests/live/run.py)
+checks it every week. whodo itself does not rely on this table: it asks the system which programs keep the computer awake now.
 
-- **Permissions:** whodo looks at the mode that an agent runs in. *Default*, *accept edits* and *plan* of Claude Code may stop to ask you. Where a model
-  decides instead of you, as in its *auto* mode, whodo expects the agent to go on; it can still come back to you, but seldom.
-- **Sleep:** if nothing keeps your Mac awake, `caffeinate -i` in a terminal does, for as long as it runs. It does not help with the lid closed.
-- **The lid:** closing it puts a laptop to sleep, whatever runs on it, and all agents there stop until you open it. A Mac stays awake if a display and
-  power are connected.
+- **Permissions:** whodo looks at the mode of each agent. In *default*, *accept edits* and *plan*, Claude Code may stop to ask you. Where a model decides
+  instead of you, as in its *auto* mode, whodo expects the agent to go on, although it may still turn to you now and then.
+- **Sleep:** agents on a computer that sleeps pause until it wakes up. If nothing keeps your Mac awake, `caffeinate -i` in a terminal does, for as long as it
+  runs. Locking the screen stops nobody; what counts is whether the computer sleeps.
+- **The lid:** a laptop normally sleeps when you close it, also with `caffeinate`. A Mac stays awake if a display and power are connected.
 - **SSH:** an agent that you started in an SSH connection ends with it. In tmux it goes on.
+- **Usage limits:** whodo warns you from 80%. It knows them from omp, or else what Codex wrote down last; without either it says that they are not known.
 - **On Linux** whodo asks systemd, and on GNOME also its power settings. Where another desktop decides when to sleep, whodo says that it cannot tell.
-- **What it cannot know:** whether a program crashes, an update restarts the computer or the network fails.
+- **What it cannot know:** whether an agent ends with a question or gives up, whether a program crashes, an update restarts the computer or the
+  network fails.
 
 ## The overview
 

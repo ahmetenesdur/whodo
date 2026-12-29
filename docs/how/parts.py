@@ -102,6 +102,18 @@ class Parts:
     def needs_you(self, mode):
         return self.windows("needs-you", mode, (), " needs you.")
 
+    # Before you go: the answer, and the two ways to leave
+
+    def away(self, mode):
+        screen, theme = self.screen("dark" if mode == "narrow" else mode, NARROW if mode == "narrow" else (84, 26), ("w",))
+        rows, lines, words = plain(screen), screen.split("\n"), " needs you before"
+        first = line(rows, words)
+        if mode != "narrow":
+            lines[first] = cut(lines[first], rows[first].index(words) + len(words + " you go."))  # without the title behind it
+        pieces = [(first, line(rows, "This is what whodo sees", first) - first - 1)]
+        screen = "\n".join(lines)
+        return self.card("away", screen, pieces, (2, 42)) if mode == "narrow" else self.bare("away", mode, screen, theme, pieces, (2, 82))
+
     # The overview: what is finished, who may be in trouble, what today cost
 
     def overview(self, mode):
@@ -224,4 +236,4 @@ class Parts:
         return save(picture(html, width, height, 3 if mode == "narrow" else 2), self.file("plugins-" + mode))
 
 
-NAMES = ("nobody", "needs_you", "finished", "busy", "trouble", "cost", "servers", "phones", "plugins")
+NAMES = ("nobody", "needs_you", "away", "finished", "busy", "trouble", "cost", "servers", "phones", "plugins")

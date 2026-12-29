@@ -1,13 +1,13 @@
 //! Before the user goes: what becomes of the agents with nobody at the computer, with its lid closed, and without the SSH
 //! connection that they run in. Each way to leave has a window, and as everywhere a light is on where somebody would stop.
 
-use super::street::{ASLEEP, Light, SHUT, TALLEST, WIDTH, awake, drawing, window};
+use super::street::{ASLEEP, Light, PROMPT, TALLEST, WIDTH, awake, drawing, window};
 use super::{Group, PHONE, Screen, Section, wrapped, wrapped_in};
 use crate::canvas::{Canvas, Color, Parts, bold, part, wide};
 use crate::lang::{lasted, percent, span, tx};
 use crate::limits::together;
 use crate::model::{Agent, Lid, Nap, Off, Rest, View};
-use crate::text::{clip, shorten};
+use crate::text::{clip, shorten, titled};
 use crate::{clock, tf, words};
 
 /// From how much of a limit on it may be used up before the user is back, in percent.
@@ -52,21 +52,26 @@ impl Sleep<'_> {
     }
 
     fn why(&self) -> String {
-        match self.nap {
-            _ if !self.keep.is_empty() => tf!("%s goes to sleep once these are done: %s", &self.name, names(&self.keep, 40)),
+        match (self.nap, &self.keep[..]) {
+            (_, [a]) => tf!("%s goes to sleep once %s is done", &self.name, &*shorten(&a.name, 40)),
+            (_, [_, ..]) => tf!("%s goes to sleep once the other %d are done", &self.name, self.keep.len()),
             _ if !self.held.is_empty() => tf!("only this keeps %s awake: %s", &self.name, self.held.join(", ")),
-            Nap::After(minutes) => tf!("%s goes to sleep %d min after you leave", &self.name, minutes),
-            Nap::Dark => tf!("%s goes to sleep once its display is off", &self.name),
-            Nap::Unknown | Nap::Never => tf!("whodo cannot tell whether %s goes to sleep", &self.name),
+            (Nap::After(_), _) => tf!("nothing keeps %s awake", &self.name),
+            (Nap::Dark, _) => tf!("%s goes to sleep once its display is off", &self.name),
+            _ => tf!("whodo cannot tell whether %s goes to sleep", &self.name),
         }
     }
 }
 
-/// What may stop everybody, whatever they do.
-struct Risk {
+/// What may stop an agent whatever it does.
+struct Risk<'a> {
     /// The answer to whether the user can go, if nothing is worse.
-    answer: String,
+    answer: (String, Color),
     note: Note,
+    /// Who stops soon because of it.
+    stop: Vec<&'a Agent>,
+    /// Whether it is a usage limit.
+    limit: bool,
 }
 
 /// Everybody who has something to do, and what may hold them up.
@@ -80,7 +85,7 @@ struct Crew<'a> {
     asks: Vec<&'a Agent>,
     unknown: Vec<&'a Agent>,
     sleeps: Vec<Sleep<'a>>,
-    risks: Vec<Risk>,
+    risks: Vec<Risk<'a>>,
     /// Whether the limits of all of them are known.
     limits: bool,
 }
@@ -126,46 +131,58 @@ fn rest_here(view: &View) -> Option<&Rest> {
     computers(view).into_iter().find(|(name, ..)| name.is_none_or(|name| name == tx("here"))).map(|(.., rest)| rest)
 }
 
-/// Whether an agent uses up the limits of this provider, as far as its model tells.
-fn uses(a: &Agent, provider: &str) -> bool {
-    match provider {
+/// Whether an agent uses up the limits of this provider, or the one for some of its models, as far as its own model tells.
+fn uses(a: &Agent, provider: &str, tier: &str) -> bool {
+    let of_it = match provider {
         "Claude" => a.tool == "claude" || a.model.contains("claude"),
         "Codex" => a.tool == "codex" || a.model.starts_with("gpt"),
-        _ => !uses(a, "Claude") && !uses(a, "Codex"),
-    }
+        _ => !uses(a, "Claude", "") && !uses(a, "Codex", ""),
+    };
+    of_it && (tier.is_empty() || a.model.to_lowercase().contains(&tier.to_lowercase()))
 }
 
 /// The disk, the memory, the limits and the batteries of those at work.
-fn risks(view: &View, at_work: &[&Agent]) -> Vec<Risk> {
+fn risks<'a>(view: &View, at_work: &[&'a Agent]) -> Vec<Risk<'a>> {
+    let note = |mark, color, who, what| Note { mark, color, who, what, cut: false };
     let mut risks: Vec<Risk> = vec![];
-    let mut add = |answer, bad: bool, who, what| {
-        let (mark, color) = if bad { ("▲", Color::Bad) } else { ("!", Color::Wait) };
-        risks.push(Risk { answer, note: Note { mark, color, who, what, cut: false } });
-    };
-    for (notice, disk) in words::short_of(view) {
+    for (notice, disk) in words::short_of(view).into_iter().filter(|_| !at_work.is_empty()) {
         let answer = if disk { tx("You can go, but the disk is nearly full.") } else { tx("You can go, but the memory is nearly full.") };
-        add(answer.into(), false, notice.what, notice.text);
+        let note = note("!", Color::Wait, notice.what, notice.text);
+        risks.push(Risk { answer: (answer.into(), Color::Wait), note, stop: vec![], limit: false });
     }
-    for p in view.now.limits.iter().filter(|p| at_work.iter().any(|a| uses(a, &p.name))) {
-        for t in together(p).iter().filter(|t| t.used >= NEAR) {
-            let name = format!("{} {}", p.name, span(t.key));
-            let what = match t.resets {
-                0.0 => tf!("%s used", percent(t.used)),
-                at => tf!("%s used, next reset in %s", percent(t.used), lasted(((at - clock::now()) as i64).max(60))),
-            };
-            add(tf!("You can go, but the %s limit is near.", &name), false, tf!("%s limit", &name), what);
+    for p in &view.now.limits {
+        for t in together(p).into_iter().filter(|t| t.used >= NEAR) {
+            let who: Vec<&Agent> = at_work.iter().copied().filter(|a| uses(a, &p.name, &t.tier)).collect();
+            if who.is_empty() {
+                continue;
+            }
+            let tier = if t.tier.is_empty() { String::new() } else { format!(" {}", titled(&t.tier)) };
+            let name = format!("{}{tier} {}", p.name, span(t.key));
+            let reset = lasted(((t.resets - clock::now()) as i64).max(60));
+            let limit = tf!("%s limit", &name);
+            risks.push(if t.used > 99.0 {
+                let what = if t.resets == 0.0 { tx("used up").into() } else { tf!("used up, next reset in %s", reset) };
+                let answer = (tf!("You can go, but the %s limit is used up.", &name), Color::Wait);
+                Risk { answer, note: note("▲", Color::Bad, limit, what), stop: who, limit: true }
+            } else {
+                let used = percent(t.used);
+                let what = if t.resets == 0.0 { tf!("%s used", used) } else { tf!("%s used, next reset in %s", used, reset) };
+                let answer = (tf!("You can go, but the %s limit is near.", &name), Color::Wait);
+                Risk { answer, note: note("!", Color::Wait, limit, what), stop: vec![], limit: true }
+            });
         }
     }
     for (name, in_words, rest) in computers(view) {
         let Some((full, left)) = rest.battery.filter(|_| at_work.iter().any(|a| a.machine.as_deref() == name)) else { continue };
-        let bad = left.map_or(full < 20, |left| left < LONG);
-        let answer = if bad {
-            tf!("Not yet: the battery of %s will not last.", in_words)
-        } else {
-            tf!("You can go, but %s runs on battery.", in_words)
-        };
+        let who = tf!("%s runs on battery", in_words);
         let what = left.map_or(percent(full as f64), |left| tf!("%s, for about %s", percent(full as f64), lasted(60 * left)));
-        add(answer, bad, tf!("%s runs on battery", in_words), what);
+        risks.push(if left.map_or(full < 20, |left| left < LONG) {
+            let answer = (tf!("Not yet: the battery of %s will not last.", in_words), Color::Bad);
+            Risk { answer, note: note("▲", Color::Bad, who, what), stop: vec![], limit: false }
+        } else {
+            let answer = (tf!("You can go, but %s runs on battery.", in_words), Color::Wait);
+            Risk { answer, note: note("!", Color::Wait, who, what), stop: vec![], limit: false }
+        });
     }
     risks
 }
@@ -177,7 +194,7 @@ impl Screen {
         let (text, color) = self.may_go(view, &crew);
         let title = tx("BEFORE YOU GO");
         let mut lines: Vec<Parts> = if w < PHONE { vec![vec![bold(2, title, Color::Head)], vec![]] } else { vec![] };
-        lines.extend(wrapped(2, &text, 3, w).into_iter().map(|line| vec![bold(2, line, color)]));
+        lines.extend(wrapped(2, &text, usize::MAX, w).into_iter().map(|line| vec![bold(2, line, color)]));
         if w >= PHONE && 4 + wide(&text) + wide(title) < w {
             lines[0].push(part(w - 2 - wide(title), title, Color::Dim));
         }
@@ -187,8 +204,10 @@ impl Screen {
             lines.extend(way.lines(w));
         }
         lines.push(vec![]);
-        let seen = tx("whodo tells what it can see now. A crash, an update or the network can still stop anyone.");
-        lines.extend(wrapped(2, seen, 3, w).into_iter().map(|line| vec![part(2, line, Color::Dim)]));
+        let seen = tx(
+            "This is what whodo sees now. An agent can still end with a question, and a crash, an update or a lost network can stop it.",
+        );
+        lines.extend(wrapped(2, seen, usize::MAX, w).into_iter().map(|line| vec![part(2, line, Color::Dim)]));
         self.page(c, lines, &[], vec![("Esc", tx("back").into())]);
     }
 
@@ -201,7 +220,7 @@ impl Screen {
             let on_it = |a: &&Agent| a.machine.as_deref() == name;
             let stop: Vec<&Agent> = at_work.iter().copied().filter(|a| on_it(a) && !a.awake).collect();
             let keep = agents().filter(|a| on_it(a) && a.awake).collect();
-            let sleeps = rest.nap != Nap::Never && !stop.is_empty();
+            let sleeps = !matches!(rest.nap, Nap::Never | Nap::Kept) && !stop.is_empty();
             sleeps.then(|| Sleep { name: in_words.into(), nap: rest.nap, stop, keep, held: &rest.held })
         });
         Crew {
@@ -212,7 +231,7 @@ impl Screen {
             unknown: at_work.iter().copied().filter(|a| a.may_ask.is_none()).collect(),
             sleeps: sleeps.collect(),
             risks: risks(view, &at_work),
-            limits: at_work.iter().all(|a| view.now.limits.iter().any(|p| uses(a, &p.name))),
+            limits: at_work.iter().all(|a| view.now.limits.iter().any(|p| uses(a, &p.name, ""))),
             all,
         }
     }
@@ -232,20 +251,21 @@ impl Screen {
             _ if let Some(Sleep { name, nap: Nap::After(minutes), .. }) = sleeps => {
                 (tf!("Not yet: %s goes to sleep %d min after you leave.", name, *minutes), Color::Bad)
             }
-            _ if let Some(risk) = crew.risks.iter().find(|risk| risk.note.color == Color::Bad) => (risk.answer.clone(), Color::Bad),
+            _ if let Some(risk) = crew.risks.iter().find(|risk| risk.answer.1 == Color::Bad) => risk.answer.clone(),
             (_, [a], _) => (named(a, |name| tf!("%s may need you before you go.", name)), Color::Wait),
             (_, [_, ..], _) => (tf!("%d agents may need you before you go.", now.len()), Color::Wait),
             _ if !Self::is_sure(view, &view.now.agents.iter().collect::<Vec<_>>()) => {
                 (tx("Not everything is known right now.").into(), Color::Wait)
             }
-            _ if crew.all.is_empty() => (tx("You can go. Nobody is working.").into(), Color::Plain),
+            _ if crew.all.is_empty() => (tx("You can go. Nobody is working.").into(), Color::Ok),
+            _ if let Some(risk) = crew.risks.iter().find(|risk| !risk.stop.is_empty()) => risk.answer.clone(),
             (.., [a]) => (named(a, |name| tf!("You can go, but %s may stop.", name)), Color::Wait),
             (.., [_, ..]) => (tf!("You can go, but %d agents may stop.", later.len()), Color::Wait),
-            _ if let Some(risk) = crew.risks.first() => (risk.answer.clone(), Color::Wait),
+            _ if let Some(risk) = crew.risks.first() => risk.answer.clone(),
             _ => match rest_here(view).map(|rest| rest.lid).filter(|_| crew.all.iter().any(|a| is_here(a))) {
-                Some(Lid::Sleeps) => (tx("You can go. Leave the lid open.").into(), Color::Plain),
-                Some(Lid::Stays) => (tx("You can go, and close the lid.").into(), Color::Plain),
-                _ => (tx("You can go.").into(), Color::Plain),
+                Some(Lid::Sleeps) => (tx("You can go. Leave the lid open.").into(), Color::Ok),
+                Some(Lid::Stays) => (tx("You can go, and close the lid.").into(), Color::Ok),
+                _ => (tx("You can go.").into(), Color::Ok),
             },
         }
     }
@@ -260,17 +280,18 @@ impl Screen {
             _ if here == 0 => None,
             Lid::None => None,
             Lid::Sleeps => {
-                let mut notes = note(tx("The computer goes to sleep. With a display and power connected it stays awake."));
+                let mut notes = note(tx("It sleeps when you close it, unless a display and power are connected."));
                 let ends: Vec<&Agent> = connected.iter().copied().filter(|a| !is_here(a)).collect();
                 if !ends.is_empty() {
                     let what = tx("may lose the SSH connection").to_owned();
                     notes.push(Note { mark: "?", color: Color::Wait, who: names(&ends, 60), what, cut: false });
                 }
-                Some(Way { window: drawing(2, &ASLEEP), title, outcome: stops(here, crew.all.len() - here), notes })
+                let outcome = (pauses(here, ends.len(), crew.all.len() - here - ends.len()), Color::Wait);
+                Some(Way { window: drawing(2, &ASLEEP), title, outcome, notes })
             }
             Lid::Stays => {
                 let outcome = (tx("The same as with the lid open.").into(), Color::Ok);
-                let notes = note(tx("As it is now, the computer stays awake with its lid closed."));
+                let notes = note(tx("As it is now, it stays awake with its lid closed."));
                 Some(Way { window: awake(2), title, outcome, notes })
             }
             Lid::Unknown => {
@@ -281,7 +302,7 @@ impl Screen {
         if !connected.is_empty() {
             let what = tx("tmux keeps agents going").to_owned();
             ways.push(Way {
-                window: drawing(2, &SHUT),
+                window: drawing(2, &PROMPT),
                 title: tx("IF THE SSH CONNECTION ENDS"),
                 outcome: stops(connected.len(), crew.all.len() - connected.len()),
                 notes: vec![Note { mark: "▲", color: Color::Bad, who: names(&connected, 60), what, cut: false }],
@@ -294,8 +315,8 @@ impl Screen {
     fn walk_away(&self, view: &View, crew: &Crew) -> Way {
         let mut notes: Vec<Note> = vec![];
         let says = |a: &Agent| match () {
-            () if !a.question.is_empty() => a.question.clone(),
-            () if self.asks(a) => a.asks.clone(),
+            () if !a.question.is_empty() => format!("{}: {}", a.doing, a.question),
+            () if self.asks(a) => tf!("has finished and asks: %s", &a.asks),
             () => a.doing.clone(),
         };
         for (mark, color, some) in [("▲", Color::Bad, &crew.needs), ("?", Color::Wait, &crew.maybe)] {
@@ -321,10 +342,11 @@ impl Screen {
         }
         for sleep in &crew.sleeps {
             let (mark, color) = if sleep.is_sure() { ("▲", Color::Bad) } else { ("?", Color::Wait) };
-            add(mark, color, names(&sleep.stop, 60), sleep.why());
-        }
-        if crate::sys::MAC && crew.sleeps.iter().any(|sleep| sleep.name == this()) {
-            add(" ", Color::Dim, String::new(), tf!("%s in a terminal keeps it awake", "caffeinate -i"));
+            let who = if sleep.stop.len() < crew.all.len() { names(&sleep.stop, 60) } else { String::new() };
+            add(mark, color, who, sleep.why());
+            if crate::sys::MAC && sleep.name == this() {
+                add(" ", Color::Dim, String::new(), tf!("%s in a terminal keeps it awake", "caffeinate -i"));
+            }
         }
         for (some, what) in
             [(&crew.asks, tx("may stop to ask for a permission")), (&crew.unknown, tx("may ask for a permission, whodo cannot tell"))]
@@ -337,39 +359,51 @@ impl Screen {
 
         let may_stop = |a: &Agent| {
             let some = [&crew.needs, &crew.maybe, &crew.stuck, &crew.asks, &crew.unknown];
-            some.into_iter().chain(crew.sleeps.iter().map(|sleep| &sleep.stop)).any(|some| is_in(a, some))
+            let later = crew.sleeps.iter().map(|sleep| &sleep.stop).chain(crew.risks.iter().map(|risk| &risk.stop));
+            some.into_iter().chain(later).any(|some| is_in(a, some))
         };
-        let stop = |a: &Agent| crew.sleeps.iter().any(|sleep| sleep.is_sure() && is_in(a, &sleep.stop));
+        let sleeps = |a: &Agent| crew.sleeps.iter().any(|sleep| sleep.is_sure() && is_in(a, &sleep.stop));
         let outcome = match (crew.all.len(), crew.all.iter().filter(|a| !may_stop(a)).count()) {
             (0, _) => (tx("Nobody is working.").into(), Color::Dim),
             (all, on) if all == on => match (all, crew.risks.is_empty()) {
-                (1, true) => (tx("It goes on.").into(), Color::Ok),
-                (_, true) => (tf!("All %d go on.", all), Color::Ok),
-                (1, false) => (tx("It goes on, for now.").into(), Color::Wait),
-                (_, false) => (tf!("All %d go on, for now.", all), Color::Wait),
+                (1, true) => (tx("It keeps working.").into(), Color::Ok),
+                (_, true) => (tf!("All %d keep working.", all), Color::Ok),
+                (1, false) => (tx("It keeps working, for now.").into(), Color::Wait),
+                (_, false) => (tf!("All %d keep working, for now.", all), Color::Wait),
             },
-            (all, 0) if crew.all.iter().all(|a| stop(a)) => stops(all, 0),
-            (1, _) => (tx("It may not go on without you.").into(), Color::Wait),
-            (all, 0) => (tf!("Of %d agents, none is sure to go on.", all), Color::Wait),
-            (all, on) => (tf!("Of %d agents, %d go on without you.", all, on), Color::Wait),
+            (1, 0) if crew.all.iter().all(|a| sleeps(a)) => (tx("It pauses until you are back.").into(), Color::Bad),
+            (all, 0) if crew.all.iter().all(|a| sleeps(a)) => (tf!("All %d pause until you are back.", all), Color::Bad),
+            (1, _) => (tx("It may stop without you.").into(), Color::Wait),
+            (all, 0) => (tf!("Of %d agents, none is sure to keep working.", all), Color::Wait),
+            (all, on) => (tf!("Of %d agents, %d keep working without you.", all, on), Color::Wait),
         };
         let light = match () {
             () if notes.iter().any(|note| note.color == Color::Bad) => Light::On,
             () if notes.is_empty() => Light::Eyes,
             () => Light::Maybe,
         };
-        // What is well, as far as there is room beside the window.
-        let near = crew.risks.iter().any(|risk| risk.note.mark == "!");
-        let well = [
-            (crew.needs.is_empty() && crew.maybe.is_empty() && crew.stuck.is_empty(), tx("nobody waits for you now").to_owned()),
-            (crew.asks.is_empty() && crew.unknown.is_empty(), tx("none of them asks for permissions").to_owned()),
-            (crew.sleeps.is_empty(), stays_awake(view)),
-            (crew.limits && !near, tx("no usage limit is near").to_owned()),
-        ];
-        let sure = !crew.all.is_empty() && Self::is_sure(view, &view.now.agents.iter().collect::<Vec<_>>());
-        let room = (TALLEST as usize - 2).saturating_sub(notes.len());
-        let well = well.into_iter().filter(|(is_well, _)| *is_well && sure).take(room);
-        notes.extend(well.map(|(_, what)| Note { mark: "✓", color: Color::Ok, who: String::new(), what, cut: false }));
+        // What was looked at and is well, and what cannot be looked at.
+        if !crew.all.is_empty() && Self::is_sure(view, &view.now.agents.iter().collect::<Vec<_>>()) {
+            let mut well = |is_well: bool, what: String| {
+                if is_well {
+                    notes.push(Note { mark: "✓", color: Color::Ok, who: String::new(), what, cut: false });
+                }
+            };
+            well(crew.needs.is_empty() && crew.maybe.is_empty() && crew.stuck.is_empty(), tx("no agent waits for you").into());
+            well(crew.asks.is_empty() && crew.unknown.is_empty(), tx("no agent has to ask for a permission").into());
+            well(crew.sleeps.is_empty(), stays_awake(view));
+            let near = crew.risks.iter().any(|risk| risk.limit);
+            well(crew.limits && !near, tf!("no usage limit above %s", percent(NEAR)));
+            if !crew.limits {
+                notes.push(Note {
+                    mark: "–",
+                    color: Color::Dim,
+                    who: String::new(),
+                    what: tx("usage limits are not known").into(),
+                    cut: false,
+                });
+            }
+        }
         Way { window: window(2, light), title: tx("IF YOU WALK AWAY"), outcome, notes }
     }
 }
@@ -379,16 +413,28 @@ fn stays_awake(view: &View) -> String {
     match rest_here(view).map(|rest| rest.nap) {
         _ if !view.machines.is_empty() => tx("their computers stay awake as long as they work").into(),
         Some(Nap::Never) => tf!("%s does not go to sleep by itself", this()),
+        Some(Nap::Kept) => tf!("%s keeps %s awake", if crate::sys::MAC { "caffeinate" } else { "systemd-inhibit" }, this()),
         _ => tf!("they keep %s awake as long as they work", this()),
     }
 }
 
-/// So many stop, and so many others do not.
+/// So many agents are on a computer that sleeps until it is opened, so many others may stop, and so many keep working.
+fn pauses(here: usize, may: usize, others: usize) -> String {
+    match (here, may, others) {
+        (1, 0, 0) => tx("It pauses until you open it.").into(),
+        (all, 0, 0) => tf!("All %d pause until you open it.", all),
+        (some, 0, others) => tf!("%d pause, %d keep working.", some, others),
+        (some, may, 0) => tf!("%d pause, %d may stop.", some, may),
+        (some, may, others) => tf!("%d pause, %d may stop, %d keep working.", some, may, others),
+    }
+}
+
+/// So many end with their connection, and so many others do not.
 fn stops(ended: usize, others: usize) -> (String, Color) {
     let text = match (ended, others) {
         (1, 0) => tx("It stops.").into(),
         (all, 0) => tf!("All %d stop.", all),
-        (some, others) => tf!("%d stop, %d go on.", some, others),
+        (some, others) => tf!("%d stop, %d keep working.", some, others),
     };
     (text, Color::Bad)
 }
@@ -402,8 +448,9 @@ impl Note {
         let mut lines: Vec<Parts> = if !self.who.is_empty() && (wide(&self.what) <= room || self.cut && room >= 30) {
             vec![vec![bold(at, self.who, Color::Plain), part(after, clip(&self.what, room.max(1) as usize), Color::Dim)]]
         } else {
-            let who = wrapped_in(at, &self.who, 2, w).into_iter().map(|line| vec![bold(at, line, Color::Plain)]);
-            who.chain(wrapped_in(at, &self.what, 3, w).into_iter().map(|line| vec![part(at, line, Color::Dim)])).collect()
+            let who = wrapped_in(at, &self.who, usize::MAX, w).into_iter().map(|line| vec![bold(at, line, Color::Plain)]);
+            let what = wrapped_in(at, &self.what, if self.cut { 3 } else { usize::MAX }, w);
+            who.chain(what.into_iter().map(|line| vec![part(at, line, Color::Dim)])).collect()
         };
         if let Some(first) = lines.first_mut() {
             first.insert(0, bold(x, self.mark, self.color));
@@ -417,7 +464,7 @@ impl Way {
     fn lines(self, w: i32) -> Vec<Parts> {
         let x = 4 + WIDTH;
         let says = [(self.title, Color::Plain), (self.outcome.0.as_str(), self.outcome.1)];
-        let lines = |(text, color)| wrapped_in(x, text, 3, w).into_iter().map(move |line| vec![bold(x, line, color)]);
+        let lines = |(text, color)| wrapped_in(x, text, usize::MAX, w).into_iter().map(move |line| vec![bold(x, line, color)]);
         let mut side: Vec<Parts> = says.into_iter().flat_map(lines).collect();
         let phone = w < PHONE;
         let notes: Vec<Parts> = self.notes.into_iter().flat_map(|note| note.lines(if phone { 2 } else { x }, w)).collect();

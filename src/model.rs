@@ -172,6 +172,8 @@ pub enum Nap {
     After(i64),
     /// Once its display is off, which does not happen by itself.
     Dark,
+    /// Not until the user ends what keeps it awake for that very reason, like `caffeinate -i`.
+    Kept,
 }
 
 /// What closing its lid does.

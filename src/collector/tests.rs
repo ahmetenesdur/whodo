@@ -1478,4 +1478,21 @@ fn who_keeps_the_computer_awake() {
     let ssh = |parent| [(7, 1, "sshd-session: me@ttys001"), (8, 7, "-zsh"), (9, parent, "tmux new"), (10, 9, "omp")];
     assert_eq!((see(&ssh(8), &[]).1, see(&ssh(1), &[]).1), (true, false));
     assert!(see(&[(8, 1, "/usr/libexec/sshd-session: me@ttys001"), (10, 8, "omp")], &[]).1);
+    // One that the user started for that very reason goes on until the user ends it.
+    let mut caffeinate = |args| {
+        home.collector.rest_at = None;
+        home.facts().procs = vec![(10, proc("omp", 600.0)), (12, proc(args, 9.0))];
+        home.facts().rest = (nap.clone(), vec![(12, "caffeinate".to_owned())]);
+        home.look().rest.nap
+    };
+    for (args, kept) in [
+        ("caffeinate", true),
+        ("/usr/bin/caffeinate -i", true),
+        ("caffeinate -dims", true),
+        ("caffeinate -i -t 3600", false),
+        ("caffeinate -i -w 10", false),
+        ("caffeinate -i make", false),
+    ] {
+        assert_eq!(caffeinate(args), if kept { Nap::Kept } else { Nap::After(10) }, "{args}");
+    }
 }

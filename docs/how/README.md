@@ -56,14 +56,15 @@ lead back to the one that needs you.
 
 | Picture | Screen | Keys | Lines |
 |---|---|---|---|
-| `nobody` | 142 × 48 | `a` `y` | the row of windows, to "All dark. Nobody needs you." |
+| `nobody` | 142 × 48 | `o` `o` `a` `y` | the row of windows, to "All dark. Nobody needs you." |
 | `needs-you` | 142 × 48 | | the row of windows, to "… needs you." |
+| `away` | 84 × 26 | `w` | from "… needs you before you go." to the end of IF YOU CLOSE THE LID |
 | `finished` | 96 × 46 | `o` | from FINISHED to the end |
 | `trouble` | 96 × 46 | `o` | "Same file", and MAY BE STUCK |
 | `cost` | 96 × 46 | `o` | from COST TODAY to the end of LIMITS |
 | `busy` | 104 × 46 | `s` | from WORKING to the end of OTHER LOAD |
 | `servers` | 104 × 46, `--machines` | | from the top to the end of WORKING |
-| `phones` | 44 × 36 | none; `a` `y` | the whole screen, twice |
+| `phones` | 44 × 36 | none; `o` `o` `a` `y` | the whole screen, twice |
 | `plugins` | | | cut out of `docs/paseo-dark.png`, `paseo-light.png`, `paseo-phone.png` and `docs/tern-dark.png`, `tern-light.png` |
 
 - **dark, light:** nothing is behind the words, so that they stand on the page itself. The widths are chosen so that the letters are 14 to 17 px on the page.

@@ -57,19 +57,19 @@ whodo cannot be sure. In a terminal whodo only watches, and you answer there. Ag
 
 ### Can you walk away?
 
-Press <kbd>w</kbd> before you go. whodo tells you who would stop while you are gone, and why: an agent waits for your answer, may ask for a
-permission, comes near a usage limit, or your computer goes to sleep.
+Press <kbd>w</kbd> before you go. whodo names the agents that need you or may stop to ask for a permission, and warns you if the computer will go to
+sleep, its battery is low or a usage limit is near.
 
 <p>
 <picture>
   <source media="(max-width: 600px)" srcset="docs/readme/away-narrow.webp">
   <source media="(prefers-color-scheme: light)" srcset="docs/readme/away-light.webp">
-  <img src="docs/readme/away-dark.webp" width="838" alt="You can go. Leave the lid open. If you walk away, all 9 go on: nobody waits for you now, none of them asks for permissions, they keep this Mac awake as long as they work, and no usage limit is near. If you close the lid, all 9 stop: the computer goes to sleep.">
+  <img src="docs/readme/away-dark.webp" width="838" alt="ALT">
 </picture>
 </p>
 
-Some agents keep a Mac awake while they work, and some do not: Codex lets it go to sleep, and so does Claude Code when it runs in Paseo. whodo looks at
-what keeps your computer awake right now. [How it knows, and what it cannot know](docs/guide.md#before-you-go)
+Some agents keep a Mac awake while they work, and some do not: Codex lets it go to sleep, and so does Claude Code when it runs in Paseo. whodo asks the
+system what keeps your computer awake right now. [How it knows, and what it cannot know](docs/guide.md#before-you-go)
 
 ### What is finished?
 

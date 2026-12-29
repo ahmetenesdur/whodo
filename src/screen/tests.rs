@@ -1740,8 +1740,8 @@ fn leaving() -> Desk {
     d
 }
 
-fn limit(provider: &str, used: f64) -> Provider {
-    let window = Window { key: 18000, tier: String::new(), used, resets: clock::now() + 3700.0 };
+fn limit(provider: &str, tier: &str, used: f64) -> Provider {
+    let window = Window { key: 18000, tier: tier.into(), used, resets: clock::now() + 3700.0 };
     Provider { name: provider.into(), accounts: vec![Account { name: "me".into(), plan: String::new(), windows: vec![window] }] }
 }
 
@@ -1763,32 +1763,57 @@ impl Desk {
 #[test]
 fn whether_the_user_can_go() {
     let sleeps = |some: &'static [usize]| move |d: &mut Desk| some.iter().for_each(|i| d.agents[*i].awake = false);
+    let nap = |nap: Nap| {
+        move |d: &mut Desk| {
+            sleeps(&[0, 1])(d);
+            d.now.rest.nap = nap;
+        }
+    };
     type Case<'a> = (&'a dyn Fn(&mut Desk), &'a [&'a str]);
     let cases: &[Case] = &[
         (
             &|_| {},
             &[
                 "You can go. Leave the lid open.",
-                "All 2 go on.",
-                "✓ none of them asks for permissions",
+                "All 2 keep working.",
+                "✓ no agent waits for you",
+                "✓ no agent has to ask for a permission",
                 "awake as long as they work",
-                "All 2 stop.",
+                "– usage limits are not known",
+                "All 2 pause until you open it.",
             ],
         ),
         (&|d| d.now.rest.lid = Lid::Stays, &["You can go, and close the lid.", "The same as with the lid open."]),
         (&|d| d.now.rest.lid = Lid::Unknown, &["You can go. BEFORE", "whodo cannot tell what happens then."]),
         (&|d| d.now.rest.lid = Lid::None, &["You can go. BEFORE"]),
-        (&|d| d.agents[0].group = Group::Needs, &["Agent a needs you before you go.", "Of 2 agents, 1 go on without you.", "▲ Agent a"]),
+        (
+            &|d| d.agents[0].group = Group::Needs,
+            &["Agent a needs you before you go.", "Of 2 agents, 1 keep working without you.", "▲ Agent a"],
+        ),
+        (
+            &|d| {
+                (d.agents[0].group, d.agents[0].doing, d.agents[0].question) =
+                    (Group::Needs, "Needs your permission".into(), "git push".into())
+            },
+            &["▲ Agent a Needs your permission: git push"],
+        ),
         (&|d| d.agents[0].stuck = true, &["Agent a may need you before you go.", "! Agent a may be stuck"]),
         (
             &|d| (d.agents[2].new, d.agents[2].asks) = (true, "Shall I?".into()),
-            &["Agent c may need you before you go.", "? Agent c Shall I?"],
+            &["Agent c may need you before you go.", "? Agent c has finished and asks: Shall I?", "All 2 keep working"],
         ),
         (&|d| d.agents[0].may_ask = Some(true), &["You can go, but Agent a may stop.", "? Agent a may stop to ask for a permission"]),
         (&|d| d.agents[1].may_ask = None, &["You can go, but Agent b may stop.", "whodo cannot tell"]),
         // It sleeps for sure, once somebody is done, or once another program lets it.
-        (&sleeps(&[0, 1]), &["Not yet:", "goes to sleep 10 min after you leave.", "All 2 stop.", "▲ Agent a, Agent b"]),
-        (&sleeps(&[1]), &["You can go, but Agent b may stop.", "goes to sleep once these are done: Agent a"]),
+        (&sleeps(&[0, 1]), &["Not yet:", "goes to sleep 10 min after you leave.", "All 2 pause until you are back.", "▲ nothing keeps"]),
+        (&sleeps(&[1]), &["You can go, but Agent b may stop.", "goes to sleep once Agent a is done"]),
+        (
+            &|d| {
+                sleeps(&[1])(d);
+                d.agents[2].awake = true
+            },
+            &["You can go, but Agent b may stop.", "goes to sleep once the other 2 are done"],
+        ),
         (
             &|d| {
                 sleeps(&[0, 1])(d);
@@ -1796,45 +1821,43 @@ fn whether_the_user_can_go() {
             },
             &["You can go, but 2 agents may stop.", "awake: Music"],
         ),
-        (
-            &|d| {
-                sleeps(&[0, 1])(d);
-                d.now.rest.nap = Nap::Dark
-            },
-            &["You can go, but 2 agents may stop.", "once its display is off"],
-        ),
-        (
-            &|d| {
-                sleeps(&[0, 1])(d);
-                d.now.rest.nap = Nap::Unknown
-            },
-            &["You can go, but 2 agents may stop.", "whodo cannot tell whether"],
-        ),
-        (
-            &|d| {
-                sleeps(&[0, 1])(d);
-                d.now.rest.nap = Nap::Never
-            },
-            &["You can go. Leave the lid open.", "does not go to sleep by itself"],
-        ),
+        (&nap(Nap::Dark), &["You can go, but 2 agents may stop.", "once its display is off"]),
+        (&nap(Nap::Unknown), &["You can go, but 2 agents may stop.", "whodo cannot tell whether"]),
+        (&nap(Nap::Never), &["You can go. Leave the lid open.", "does not go to sleep by itself"]),
+        (&nap(Nap::Kept), &["You can go. Leave the lid open.", "awake"]),
         // One that waits for the user may let it sleep any time.
         (
             &|d| {
                 sleeps(&[0, 1])(d);
                 (d.agents[2].group, d.agents[2].awake) = (Group::Needs, true)
             },
-            &["Agent c needs you before you go.", "Of 3 agents, none is sure to go on.", "once these are done: Agent c"],
+            &["Agent c needs you before you go.", "Of 3 agents, none is sure to keep working.", "once Agent c is done"],
         ),
-        (&|d| d.now.rest.battery = Some((41, Some(130))), &["You can go, but", "runs on battery.", "41%, for about 2 h"]),
+        (
+            &|d| d.now.rest.battery = Some((41, Some(130))),
+            &["You can go, but", "runs on battery.", "41%, for about 2 h", "All 2 keep working, for now."],
+        ),
         (&|d| d.now.rest.battery = Some((41, Some(30))), &["Not yet: the battery of", "will not last."]),
         (&|d| d.now.rest.battery = Some((12, None)), &["Not yet: the battery of", "will not last."]),
         (
-            &|d| d.now.limits = vec![limit("Claude", 85.0)],
-            &["You can go, but the Claude 5 h limit is near.", "! Claude 5 h limit 85% used"],
+            &|d| d.now.limits = vec![limit("Claude", "", 85.0)],
+            &["You can go, but the Claude 5 h limit is near.", "! Claude 5 h limit 85% used", "All 2 keep working, for now."],
         ),
         (
-            &|d| d.now.limits = vec![limit("Claude", 20.0), limit("Codex", 100.0)],
-            &["You can go. Leave the lid open.", "✓ no usage limit is near"],
+            &|d| d.now.limits = vec![limit("Claude", "", 100.0)],
+            &["You can go, but the Claude 5 h limit is used up.", "▲ Claude 5 h limit used up, next reset in 1 h", "Of 2 agents, none"],
+        ),
+        (
+            &|d| d.now.limits = vec![limit("Claude", "", 20.0), limit("Codex", "", 100.0)],
+            &["You can go. Leave the lid open.", "✓ no usage limit above 80%"],
+        ),
+        // One for some models matters to whoever uses them.
+        (
+            &|d| {
+                d.now.limits = vec![limit("Claude", "opus", 99.5)];
+                d.agents[0].model = "claude-opus-5-6".into()
+            },
+            &["the Claude Opus 5 h limit is used up.", "Of 2 agents, 1 keep"],
         ),
         (&|d| d.now.disk_free = 2.0, &["You can go, but the disk is nearly full.", "2 GB left"]),
         (&|d| d.now.mute = vec!["Codex".into()], &["Not everything is known right now.", "? Codex does not tell its state"]),
@@ -1842,7 +1865,7 @@ fn whether_the_user_can_go() {
         (&|d| d.agents.retain(|a| a.id == "c"), &["You can go. Nobody is working."]),
         (
             &|d| d.agents[0].over_ssh = true,
-            &["You can go. Leave the lid open.", "IF THE SSH CONNECTION ENDS 1 stop, 1 go on. ▲ Agent a tmux keeps"],
+            &["You can go. Leave the lid open.", "IF THE SSH CONNECTION ENDS 1 stop, 1 keep working. ▲ Agent a tmux keeps"],
         ),
     ];
     for size in [FULL, (60, 60), (90, 34)] {
@@ -1856,9 +1879,11 @@ fn whether_the_user_can_go() {
             }
         }
     }
-    assert!(!leaving().leaves(|d| d.now.rest.lid = Lid::None).contains("CLOSE THE LID"));
-    // A limit that is not known is not far away.
-    assert!(!leaving().leaves(|d| d.now.limits = vec![limit("Codex", 2.0)]).contains("no usage limit"));
+    let without = |change: &dyn Fn(&mut Desk), words: &str| assert!(!leaving().leaves(change).contains(words), "{words}");
+    without(&|d| d.now.rest.lid = Lid::None, "CLOSE THE LID");
+    // A limit that is not known is not far away, and one for other models is none.
+    without(&|d| d.now.limits = vec![limit("Codex", "", 2.0)], "no usage limit");
+    without(&|d| d.now.limits = vec![limit("Claude", "opus", 100.0)], "used up");
     // What was known some time ago is no answer.
     let mut d = leaving();
     d.screen.at -= 30.0;
@@ -1871,9 +1896,9 @@ fn nobody_goes_in_false_comfort() {
     let groups = [Group::Needs, Group::Working, Group::Waiting, Group::Idle];
     for (group, may_ask, awake, nap) in groups.into_iter().flat_map(|group| {
         [None, Some(false), Some(true)].into_iter().flat_map(move |may_ask| {
-            [false, true]
-                .into_iter()
-                .flat_map(move |awake| [Nap::Never, Nap::Unknown, Nap::Dark, Nap::After(3)].map(|nap| (group, may_ask, awake, nap)))
+            [false, true].into_iter().flat_map(move |awake| {
+                [Nap::Never, Nap::Kept, Nap::Unknown, Nap::Dark, Nap::After(3)].map(|nap| (group, may_ask, awake, nap))
+            })
         })
     }) {
         for (battery, used, stuck, asks) in [
@@ -1886,13 +1911,13 @@ fn nobody_goes_in_false_comfort() {
             let page = d.leaves(|d| {
                 let a = &mut d.agents[0];
                 (a.group, a.may_ask, a.awake, a.stuck, a.new, a.asks) = (group, may_ask, awake, stuck, true, asks.into());
-                (d.now.rest.nap, d.now.rest.battery, d.now.limits) = (nap, battery, vec![limit("Claude", used)]);
+                (d.now.rest.nap, d.now.rest.battery, d.now.limits) = (nap, battery, vec![limit("Claude", "", used)]);
             });
             let away = page.split("IF YOU").nth(1).unwrap();
             let fine = !["▲", "?", "!"].iter().any(|mark| away.contains(&format!("{mark} ")));
             assert_eq!(page.starts_with("You can go. Leave the lid open."), fine, "{page}");
             if group != Group::Idle {
-                assert_eq!(away.contains("All 2 go on. "), fine, "{page}");
+                assert_eq!(away.contains("All 2 keep working. "), fine, "{page}");
             }
         }
     }
@@ -1918,9 +1943,15 @@ fn leaving_agents_on_several_computers() {
         d.words()
     };
     let page = see(true, "");
-    assert!(page.starts_with("You can go. Leave the lid open.") && page.contains("IF YOU CLOSE THE LID 1 stop, 1 go on."), "{page}");
+    assert!(
+        page.starts_with("You can go. Leave the lid open.") && page.contains("IF YOU CLOSE THE LID 1 pause, 1 keep working."),
+        "{page}"
+    );
     let page = see(false, "");
-    assert!(page.starts_with("Not yet: studio goes to sleep 15 min after you leave.") && page.contains("Of 2 agents, 1 go on"), "{page}");
+    assert!(
+        page.starts_with("Not yet: studio goes to sleep 15 min after you leave.") && page.contains("▲ Agent b nothing keeps studio awake"),
+        "{page}"
+    );
     let page = see(true, "not reachable, trying again");
     assert!(page.starts_with("Not everything is known right now.") && page.contains("? studio not reachable, trying again"), "{page}");
 }
@@ -1939,7 +1970,7 @@ fn the_page_before_leaving_opens_and_closes() {
     d.tap("Before you go");
     assert!(d.shows("Agent b needs you before you go."));
     d.keys((0..30).map(|_| Key::Down));
-    assert!(d.shows("anyone."));
+    assert!(d.shows("can stop it."));
     d.tap("‹");
     assert!(d.shows("Before you go") && d.screen.menu, "{}", d.draw());
     // However many need the user, the rest of the page is not far.

@@ -248,15 +248,15 @@ args = {json.dumps(tool["args"])}
             try:
                 far.stdin.write("{}\n")
                 far.stdin.flush()
-                agents = json.loads(far.stdout.readline()).get("look", {}).get("agents", [])
+                look = json.loads(far.stdout.readline()).get("look", {})
             finally:
                 far.kill()
                 far.wait()
         else:
             said = subprocess.run([self.whodo, "--json"], env=self.env | self.more, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-            agents = json.loads(said.stdout)["agents"] if said.returncode == 0 else []
-        found = {}
-        for a in agents:
+            look = json.loads(said.stdout) if said.returncode == 0 else {}
+        found, self.rest = {}, look.get("rest")
+        for a in look.get("agents", []):
             doing = (a["group"], a["doing"].split(" (")[0], a["question"] or a.get("asks", ""))
             found.setdefault(a["project"].lower(), []).append((*doing, a["may_ask"], a["awake"]))
         return found
@@ -393,6 +393,7 @@ def main():
                 lab.try_all(where)
     finally:
         lab.close()
+    print("When this computer goes to sleep:", lab.rest)
     print(f"{lab.failed} wrong" if lab.failed else "All right.")
     sys.exit(1 if lab.failed else 0)
 

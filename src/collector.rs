@@ -18,7 +18,7 @@ use crate::direct::{self, Source, Told};
 use crate::json::{self, is_some, list, str_of};
 use crate::lang::tx;
 use crate::logs::{Kind, Session, Tail, child_logs, claude_tool, is_open};
-use crate::model::{Agent, Group, Off, Other, Provider, Request, Rest, Snapshot, Trouble, sum};
+use crate::model::{Agent, Group, Nap, Off, Other, Provider, Request, Rest, Snapshot, Trouble, sum};
 use crate::paths::{Folders, base_name};
 use crate::sys::{self, Procs, cores, kids, tree};
 use crate::text::{clip, joined};
@@ -1153,9 +1153,12 @@ impl Collector {
                 |p: &sys::Proc| ["/usr/libexec/", "/usr/sbin/", "/usr/lib/", "/System/"].iter().any(|folder| p.args.starts_with(folder));
             !round.taken.contains(pid) && procs.get(pid).is_some_and(|p| !system(p))
         };
-        let mut held: Vec<String> = self.rest.1.iter().filter(|(pid, _)| is_other(pid)).map(|(_, name)| name.clone()).collect();
+        let others = || self.rest.1.iter().filter(|(pid, _)| is_other(pid));
+        let mut held: Vec<String> = others().map(|(_, name)| name.clone()).collect();
         held.sort();
         held.dedup();
+        let kept = self.rest.0.nap != Nap::Never && others().any(|(pid, _)| keeps_on(&procs[pid].args));
+        let nap = if kept { Nap::Kept } else { self.rest.0.nap };
         let others = self.others(&procs, &round.taken, total - sum(agents.iter().map(|a| a.cpu)));
         if !self.frugal {
             self.ask_limits();
@@ -1175,7 +1178,7 @@ impl Collector {
             (path, names)
         });
         Ok(Snapshot {
-            rest: Rest { held, ..self.rest.0.clone() },
+            rest: Rest { nap, held, ..self.rest.0.clone() },
             time: clock::wall(),
             cpu: total,
             history: self.past("total", total),
@@ -1758,6 +1761,15 @@ fn may_ask(row: &Row, meta: &Value, s: Option<&Session>, omp: &str, args: &str) 
 /// `caffeinate claude`: a program that keeps the computer awake for the one it runs.
 fn wraps(args: &str) -> bool {
     matches!(program_name(args), "caffeinate" | "systemd-inhibit")
+}
+
+/// `caffeinate -i` without anything to wait for: it goes on until the user ends it.
+fn keeps_on(args: &str) -> bool {
+    match program_name(args) {
+        "caffeinate" => args.split_whitespace().skip(1).all(|word| word.starts_with('-') && !word.contains(['t', 'w'])),
+        "systemd-inhibit" => args.ends_with("sleep infinity"),
+        _ => false,
+    }
 }
 
 fn program_name(args: &str) -> &str {

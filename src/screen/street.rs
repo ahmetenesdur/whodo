@@ -46,34 +46,34 @@ const MARK: [&str; 12] = [
     "              ",
 ];
 
-/// A closed laptop with the cat asleep on it, and the window of a terminal that is about to close.
+/// A closed laptop with the cat asleep on it, and the prompt of a terminal.
 pub(super) const ASLEEP: [&str; 12] = [
     "              ",
-    "          ### ",
-    "            # ",
-    "           #  ",
-    "   #  #   ### ",
-    "   ####       ",
-    "   ########   ",
-    "  ########### ",
+    "        ####  ",
+    "          #   ",
+    "         #    ",
+    "  #  #  ####  ",
+    "  ####        ",
+    "  ########    ",
+    " ##########   ",
     " ############ ",
     "              ",
     "##############",
     "##############",
 ];
-pub(super) const SHUT: [&str; 12] = [
+pub(super) const PROMPT: [&str; 12] = [
     "              ",
-    " ############ ",
-    " ####### # ## ",
-    " ######## ### ",
-    " ####### # ## ",
-    " ############ ",
-    " #          # ",
-    " # #        # ",
-    " #  #       # ",
-    " # #  ####  # ",
-    " #          # ",
-    " ############ ",
+    "              ",
+    " ##           ",
+    "  ##          ",
+    "   ##         ",
+    "    ##        ",
+    "   ##         ",
+    "  ##          ",
+    " ##   ####### ",
+    "      ####### ",
+    "              ",
+    "              ",
 ];
 
 /// The answer to who needs the user.
