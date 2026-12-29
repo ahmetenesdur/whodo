@@ -1734,6 +1734,7 @@ fn leaving() -> Desk {
     let mut d = Desk::new();
     for a in &mut d.agents {
         (a.may_ask, a.awake, a.tool) = (Some(false), if a.group == Group::Working { Awake::Yes } else { Awake::No }, "claude".into());
+        a.limited_by = "Claude".into();
     }
     d.now.rest = Rest { nap: Nap::After(10), lid: Lid::Sleeps, ..Rest::default() };
     d.letters("w");
@@ -1821,7 +1822,7 @@ fn whether_the_user_can_go() {
             },
             &["You can go, but 2 agents may stop.", "awake: Music"],
         ),
-        (&nap(Nap::Dark), &["You can go, but 2 agents may stop.", "once its display is off"]),
+        (&nap(Nap::Dark), &["You can go, but 2 agents may stop.", "stays awake only while its display is on"]),
         (&nap(Nap::Unknown), &["You can go, but 2 agents may stop.", "whodo cannot tell whether"]),
         (&nap(Nap::Never), &["You can go. Leave the lid open.", "does not go to sleep by itself"]),
         (&nap(Nap::Kept), &["You can go. Leave the lid open.", "awake"]),
@@ -1831,6 +1832,16 @@ fn whether_the_user_can_go() {
             &["You can go, but 2 agents may stop.", "? Claude Code keeps", "with a gap every 4 min", "none is sure to keep working"],
         ),
         (&|d| d.agents[0].awake = Awake::Barely, &["You can go, but Agent a may stop.", "goes to sleep once Agent b is done"]),
+        (
+            &|d| (d.agents[2].doing, d.agents[2].awake) = ("Done, but a job is still running".into(), Awake::Yes),
+            &["You can go. Leave the lid open.", "All 3 keep working."],
+        ),
+        (
+            &|d| {
+                (d.agents[0].group, d.agents[1].over_ssh) = (Group::Needs, true);
+            },
+            &["Agent a needs you before you go.", "1 of 2 will stop."],
+        ),
         // One that is done has left something at work.
         (&|d| d.agents[2].subagents = vec!["look around".into()], &["You can go, but Agent c may stop.", "Of 3 agents, 2 will keep"]),
         // One that waits for the user may let it sleep any time.
@@ -1857,7 +1868,7 @@ fn whether_the_user_can_go() {
         ),
         (
             &|d| d.now.limits = vec![limit("Claude", "", 20.0), limit("Codex", "", 100.0)],
-            &["You can go. Leave the lid open.", "✓ no usage limit above 80%"],
+            &["You can go. Leave the lid open.", "✓ no usage limit is near"],
         ),
         // One for some models matters to whoever uses them.
         (
@@ -1876,7 +1887,7 @@ fn whether_the_user_can_go() {
             &[
                 "You can go, but Agent a may stop.",
                 "? Agent a may lose the SSH connection: whodo cannot tell whether the computer you connect from goes to sleep",
-                "IF THE SSH CONNECTION ENDS 1 will stop, 1 will keep working. ▲ Agent a tmux keeps",
+                "IF THE SSH CONNECTION ENDS 1 will stop, 1 will keep working. ▲ Agent a would go on in tmux",
             ],
         ),
     ];
@@ -1893,6 +1904,14 @@ fn whether_the_user_can_go() {
     }
     let without = |change: &dyn Fn(&mut Desk), words: &str| assert!(!leaving().leaves(change).contains(words), "{words}");
     without(&|d| d.now.rest.lid = Lid::None, "CLOSE THE LID");
+    // Of a week there is a lot left at 85%.
+    let week = |used: f64| {
+        leaving().leaves(|d| {
+            d.now.limits = vec![limit("Claude", "", used)];
+            d.now.limits[0].accounts[0].windows[0].key = 7 * 86400;
+        })
+    };
+    assert!(week(85.0).contains("✓ no usage limit is near") && week(96.0).contains("limit is near."));
     // Of two accounts omp takes the one with room; which one Claude Code uses nobody knows.
     let two = |tool: &str| {
         leaving().leaves(|d| {
@@ -1902,7 +1921,7 @@ fn whether_the_user_can_go() {
             d.now.limits[0].accounts.extend(more);
         })
     };
-    assert!(two("omp").contains("✓ no usage limit above 80%") && two("claude").contains("limit is used up."));
+    assert!(two("omp").contains("✓ no usage limit is near") && two("claude").contains("limit is used up."));
     // A limit that is not known is not far away, and one for other models is none.
     without(&|d| d.now.limits = vec![limit("Codex", "", 2.0)], "no usage limit");
     without(&|d| d.now.limits = vec![limit("Claude", "opus", 100.0)], "used up");
@@ -1915,31 +1934,41 @@ fn whether_the_user_can_go() {
 #[test]
 fn nobody_goes_in_false_comfort() {
     let mut d = leaving();
-    let groups = [Group::Needs, Group::Working, Group::Waiting, Group::Idle];
-    for (group, may_ask, awake, nap) in groups.into_iter().flat_map(|group| {
-        [None, Some(false), Some(true)].into_iter().flat_map(move |may_ask| {
-            [Awake::No, Awake::Barely, Awake::Yes].into_iter().flat_map(move |awake| {
-                [Nap::Never, Nap::Kept, Nap::Unknown, Nap::Dark, Nap::After(3)].map(|nap| (group, may_ask, awake, nap))
-            })
-        })
-    }) {
-        for (battery, used, stuck, asks) in [
-            (None, 0.0, false, ""),
-            (Some((90, None)), 0.0, false, ""),
-            (None, 99.0, false, ""),
-            (None, 0.0, true, ""),
-            (None, 0.0, false, "Shall I?"),
-        ] {
-            let page = d.leaves(|d| {
-                let a = &mut d.agents[0];
-                (a.group, a.may_ask, a.awake, a.stuck, a.new, a.asks) = (group, may_ask, awake, stuck, true, asks.into());
-                (d.now.rest.nap, d.now.rest.battery, d.now.limits) = (nap, battery, vec![limit("Claude", "", used)]);
-            });
-            let away = page.split("IF YOU").nth(1).unwrap();
-            let fine = !["▲", "?", "!"].iter().any(|mark| away.contains(&format!("{mark} ")));
-            assert_eq!(page.starts_with("You can go. Leave the lid open."), fine, "{page}");
-            if group != Group::Idle {
-                assert_eq!(away.contains("All 2 keep working. "), fine, "{page}");
+    let (working, idle) = ([Group::Working, Group::Waiting], [Group::Needs, Group::Idle]);
+    let naps = [Nap::Never, Nap::Kept, Nap::Unknown, Nap::Dark, Nap::After(3)];
+    // One battery, limit, doubt or question at a time.
+    let odd = [
+        (None, 0.0, false, ""),
+        (Some((90, None)), 0.0, false, ""),
+        (None, 99.0, false, ""),
+        (None, 0.0, true, ""),
+        (None, 0.0, false, "Shall I?"),
+    ];
+    for group in working.into_iter().chain(idle) {
+        for may_ask in [None, Some(false), Some(true)] {
+            for awake in [Awake::No, Awake::Barely, Awake::Yes] {
+                for (nap, (battery, used, stuck, asks)) in naps.into_iter().flat_map(|nap| odd.map(|odd| (nap, odd))) {
+                    let (stuck, asks) = (stuck && group == Group::Waiting, if group == Group::Idle { asks } else { "" });
+                    let page = d.leaves(|d| {
+                        let a = &mut d.agents[0];
+                        (a.group, a.may_ask, a.awake, a.stuck, a.new, a.asks) = (group, may_ask, awake, stuck, true, asks.into());
+                        (d.now.rest.nap, d.now.rest.battery, d.now.limits) = (nap, battery, vec![limit("Claude", "", used)]);
+                    });
+                    // The other one is at work, asks for nothing and keeps the computer awake.
+                    let is_fine = match group {
+                        Group::Needs => false,
+                        Group::Idle => asks.is_empty(),
+                        _ => !stuck && may_ask == Some(false) && (awake == Awake::Yes || matches!(nap, Nap::Never | Nap::Kept)),
+                    };
+                    let is_fine = is_fine && battery.is_none() && used < 80.0;
+                    assert_eq!(
+                        page.starts_with("You can go. Leave the lid open."),
+                        is_fine,
+                        "{group:?} {may_ask:?} {awake:?} {nap:?}: {page}"
+                    );
+                    let away = page.split("IF YOU").nth(1).unwrap();
+                    assert_eq!(!["▲ ", "? ", "! "].iter().any(|mark| away.contains(mark)), is_fine, "{page}");
+                }
             }
         }
     }
@@ -1986,8 +2015,31 @@ fn leaving_agents_on_several_computers() {
         page.contains("? Agent b may lose the SSH connection: nothing keeps") && page.contains("IF YOU CLOSE THE LID Your agent may stop."),
         "{page}"
     );
+    // The battery of this one matters for it too, and so does not knowing anything about this one.
+    d.now.rest = Rest { nap: Nap::Kept, battery: Some((9, Some(20))), ..here.rest.clone() };
+    let mut laptop = here.clone();
+    laptop.rest = d.now.rest.clone();
+    let machine = |name: &str, look: Option<&Snapshot>| crate::model::MachineLook {
+        name: name.into(),
+        problem: if look.is_some() { "" } else { "Paseo is not running" }.into(),
+        look: look.map(|look| std::sync::Arc::new(look.clone())),
+    };
+    for (look, says) in [(Some(&laptop), "Not yet: the battery of"), (None, "You can go, but Agent b may stop.")] {
+        let machines = vec![machine("here", look), machine("studio", Some(&far))];
+        d.screen.looked(Ok(View { now: Snapshot { agents: d.agents[1..].to_vec(), ..Snapshot::default() }, machines }));
+        let page = d.words();
+        assert!(page.starts_with(says), "{page}");
+    }
+    // Nobody is counted twice, and one computer that is switched off does not hide the answer about the others.
+    d.agents[1].awake = Awake::No;
+    assert!(see(&mut d, Awake::No, "").starts_with("Not yet: studio goes to sleep within 15 min."));
+    d.agents[1].over_ssh = false;
     let page = see(&mut d, Awake::Yes, "not reachable, trying again");
-    assert!(page.starts_with("Not everything is known right now.") && page.contains("? studio not reachable, trying again"), "{page}");
+    assert!(
+        page.starts_with("You can go, but studio cannot be reached.") && page.contains("? studio not reachable, trying again"),
+        "{page}"
+    );
+    assert!(page.contains("Your agent keeps working, for now.") && !page.contains("✓"), "{page}");
 }
 
 #[test]

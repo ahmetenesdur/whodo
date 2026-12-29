@@ -901,13 +901,15 @@ impl Collector {
         let mut going_on = self.doing.clone();
         going_on.extend(procs.iter().filter(|(_, p)| stays_up(&p.args)).map(|(pid, _)| (pid.to_string(), Group::Working)));
         let now = self.again || self.rest_at.is_none() || going_on != self.rest_of;
-        if self.resting.is_none() && (now || self.rest_at.is_some_and(|at| clock::mono() - at > 15.0)) {
+        let asks = self.resting.is_none() && (now || self.rest_at.is_some_and(|at| clock::mono() - at > 15.0));
+        if asks {
             let (to, from) = mpsc::channel();
             let ask = self.world.rest();
             std::thread::spawn(move || to.send(ask()));
             (self.resting, self.rest_at, self.rest_of) = (Some(from), Some(clock::mono()), going_on);
         }
-        let wait = Duration::from_secs(if now { 3 } else { 0 });
+        // An answer that takes long comes with one of the next looks.
+        let wait = Duration::from_secs(if now && asks { 3 } else { 0 });
         match self.resting.as_ref().map(|from| from.recv_timeout(wait)) {
             Some(Ok(rest)) => (self.rest, self.resting) = (rest, None),
             Some(Err(mpsc::RecvTimeoutError::Disconnected)) => self.resting = None,
@@ -920,8 +922,11 @@ impl Collector {
         let mode = [&meta["lastModeId"], &meta["runtimeInfo"]["modeId"]].into_iter().find_map(Value::as_str);
         // A rule for some tools asks in every mode of Claude Code.
         let has_rule = || {
-            let files = Path::new(&row.cwd).ancestors().map(|folder| folder.join(".claude")).chain([self.folders.claude.clone()]);
-            let mut files = files.flat_map(|folder| ["settings.json", "settings.local.json"].map(|name| folder.join(name)));
+            let managed = ["/Library/Application Support/ClaudeCode", "/etc/claude-code"]
+                .map(|folder| Path::new(folder).join("managed-settings.json"));
+            let folders = Path::new(&row.cwd).ancestors().map(|folder| folder.join(".claude")).chain([self.folders.claude.clone()]);
+            let files = folders.flat_map(|folder| ["settings.json", "settings.local.json"].map(|name| folder.join(name)));
+            let mut files = files.chain(managed);
             !self.frugal
                 && files.any(|file| {
                     fs::read(file).ok().and_then(|text| json::parse(&text)).is_some_and(|set| is_some(&set["permissions"]["ask"]))
@@ -942,11 +947,11 @@ impl Collector {
         if self.frugal || s.is_some_and(|s| s.may_ask.is_some()) {
             return s.and_then(|s| s.may_ask);
         }
-        let read = |folder: &Path| ["config.yml", "config.yaml"].iter().find_map(|name| fs::read_to_string(folder.join(name)).ok());
+        let names = ["config.yml", "config.yaml", "settings.json"];
+        let read = |folder: &Path| names.iter().find_map(|name| fs::read_to_string(folder.join(name)).ok());
         let own = log.into_iter().flat_map(Path::ancestors).take(4).find_map(read);
         let own = own.or_else(|| self.folders.omp().iter().find_map(|folder| read(folder)));
-        let project = Path::new(&row.cwd).ancestors().find_map(|folder| read(&folder.join(".omp")));
-        omp_asks(args, &project.into_iter().chain(own).collect::<Vec<_>>())
+        omp_asks(args, &read(&Path::new(&row.cwd).join(".omp")).into_iter().chain(own).collect::<Vec<_>>())
     }
 
     /// Keep `self.limits` fresh without waiting for it. omp answers from its own cache and asks the providers rarely.
@@ -1217,7 +1222,9 @@ impl Collector {
         let mut held: Vec<String> = others().map(named).collect();
         held.sort();
         held.dedup();
-        let kept = self.rest.0.nap != Nap::Never && others().any(|(pid, _)| keeps_on(&procs[pid].args));
+        // What was started over SSH ends with the connection.
+        let stays = |pid: &i32| keeps_on(&procs[pid].args) && !above(*pid, &procs).iter().any(|pid| is_ssh(&procs[pid].args));
+        let kept = self.rest.0.nap != Nap::Never && others().any(|(pid, _)| stays(pid));
         let nap = if kept { Nap::Kept } else { self.rest.0.nap };
         self.doing = agents.iter().map(|a| (a.id.clone(), a.group)).collect();
         let others = self.others(&procs, &round.taken, total - sum(agents.iter().map(|a| a.cpu)));
@@ -1318,12 +1325,11 @@ impl Collector {
         };
         let quiet = clock::seconds_since(ended.as_deref());
 
-        let parent = |pid: &i32| procs.get(pid).map(|p| p.ppid).filter(|pid| procs.contains_key(pid));
-        let above: Vec<i32> = std::iter::successors(pid.as_ref().and_then(parent), parent).take(64).collect();
+        let above = pid.map_or(vec![], |pid| above(pid, procs));
         // It keeps the computer awake itself, or a program does that for it. What else it has started does so for reasons of its own.
         let holds = |(waker, _): &(i32, String)| {
             let p = procs.get(waker)?;
-            let ends = p.args.contains(" -t");
+            let ends = has_end(&p.args);
             let hold = match () {
                 () if roots.contains(waker) => Awake::Yes,
                 () if !stays_up(&p.args) => return None,
@@ -1331,7 +1337,7 @@ impl Collector {
                 () if above.contains(waker) && !ends => Awake::Yes,
                 // Claude Code ends its `caffeinate -t 300` every four minutes before it starts the next one. If the display is off,
                 // a Mac may fall asleep between them: https://github.com/anthropics/claude-code/issues/81832
-                () if roots.contains(&p.ppid) => {
+                () if roots.contains(&p.ppid) && only_that(&p.args) => {
                     if ends {
                         Awake::Barely
                     } else {
@@ -1502,6 +1508,11 @@ impl Collector {
             None => row.provider.split('/').next().unwrap_or("").to_owned(),
         };
         let agent = Agent {
+            limited_by: match tool.as_str() {
+                "claude" => limits::name_of("anthropic"),
+                "codex" => limits::name_of("openai-codex"),
+                _ => s.map_or(String::new(), |s| limits::name_of(&s.provider)),
+            },
             may_ask: self.may_ask(row, meta, s, pid.map_or("", |pid| &procs[&pid].args)),
             awake: awake.iter().map(|(_, hold)| *hold).max().unwrap_or_default(),
             // A session that the server of Codex tells about goes on there without its window.
@@ -1824,12 +1835,15 @@ fn asked_for(state: Option<State>, s: &Session) -> Option<Request> {
 fn omp_asks(args: &str, settings: &[String]) -> Option<bool> {
     // These ask in every mode: a tool with a rule of its own, and a restricted folder.
     static RULES: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r#"(?m)^[^#\n]*:\s*["']?prompt["']?\s*(?:$|[,}#])|^[^#\n]*\brestrictedFolders:\s*(?:\[\s*[^\]\s]|\n\s+-)"#).unwrap()
+        Regex::new(
+            r#"(?m)^[^#\n]*?(\w+)["']?:\s*["']?prompt["']?\s*(?:$|[,}#])|^[^#\n]*\brestrictedFolders["']?:\s*(?:\[\s*[^\]\s]|\n\s+-)"#,
+        )
+        .unwrap()
     });
     static STARTED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"--approval-mode[ =]([a-z-]+)").unwrap());
     static SET: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?m)^[^#\n]*\bapprovalMode["']?:\s*["']?([a-z-]+)"#).unwrap());
     let mode = |pattern: &Regex, text: &str| Some(pattern.captures(text)?[1].to_owned());
-    if settings.iter().any(|text| RULES.is_match(text)) {
+    if settings.iter().any(|text| RULES.captures_iter(text).any(|m| m.get(1).is_none_or(|key| key.as_str() != "whenPolicy"))) {
         return Some(true);
     }
     if ["--yolo", "--auto-approve"].iter().any(|word| args.contains(word)) {
@@ -1850,6 +1864,25 @@ fn omp_asks(args: &str, settings: &[String]) -> Option<bool> {
 /// A program that keeps the computer awake, for the one that it runs or that has started it.
 fn stays_up(args: &str) -> bool {
     matches!(program_name(args), "caffeinate" | "systemd-inhibit" | "gnome-session-inhibit")
+}
+
+/// The processes that a process descends from, the nearest first.
+fn above(pid: i32, procs: &Procs) -> Vec<i32> {
+    // In a container the first process of all may be one that says nothing about the others.
+    let parent = |pid: &i32| procs.get(pid).map(|p| p.ppid).filter(|pid| *pid > 1 && procs.contains_key(pid));
+    std::iter::successors(parent(&pid), parent).take(64).collect()
+}
+
+/// Whether such a program does nothing else, like building something.
+fn only_that(args: &str) -> bool {
+    let mut words = args.split_whitespace().skip(1);
+    program_name(args) != "caffeinate" && args.contains(" sleep ")
+        || words.all(|word| word.starts_with(|c: char| c == '-' || c.is_ascii_digit()))
+}
+
+/// Whether `caffeinate` was told for how long.
+fn has_end(args: &str) -> bool {
+    args.split_whitespace().skip(1).take_while(|word| word.starts_with('-')).any(|word| word.contains('t'))
 }
 
 /// The process whose end `caffeinate -w` waits for.

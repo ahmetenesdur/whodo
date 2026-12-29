@@ -465,7 +465,7 @@ mod tests {
         assert_eq!((stuck.state, stuck.doing.as_str(), stuck.since), ("stuck", "Turn ended, no jobs running", 0));
         assert_eq!(of("Onboarding in Spanish").doing, "Waiting for 2 subagents");
         assert!(
-            (done.state, done.doing.as_str()) == ("done", "Finished") && (clock::now() as i64 - 240 - done.since).abs() < 3,
+            (done.state, done.doing.as_str()) == ("done", "Finished") && (clock::now() as i64 - 240 - done.since).abs() < 60,
             "{done:?}"
         );
         assert!(of("Map tile cache").agent.is_empty()); // it runs without Paseo

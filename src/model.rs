@@ -98,6 +98,9 @@ pub struct Agent {
     pub shared: Vec<Shared>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub machine: Option<String>,
+    /// Whose usage limits it uses up, by the name in `Snapshot::limits`, if that is known.
+    #[serde(default)]
+    pub limited_by: String,
     /// Whether it may stop to ask for a permission, if its mode is known.
     #[serde(default)]
     pub may_ask: Option<bool>,

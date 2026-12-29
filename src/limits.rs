@@ -17,10 +17,7 @@ pub fn of_report(report: &Value, now: f64) -> Vec<Provider> {
         if windows.is_empty() || provider.is_empty() {
             continue;
         }
-        let name = PROVIDERS
-            .iter()
-            .find(|(id, _)| *id == provider)
-            .map_or_else(|| titled(&provider.replace('-', " ")), |(_, name)| name.to_string());
+        let name = name_of(provider);
         let facts = &r["metadata"];
         let either = |one: &str, two: &str| text(if is_some(&facts[one]) { &facts[one] } else { &facts[two] });
         let account = Account {
@@ -35,6 +32,12 @@ pub fn of_report(report: &Value, now: f64) -> Vec<Provider> {
     }
     found.sort_by_key(|p| (PROVIDERS.iter().position(|(_, name)| *name == p.name).unwrap_or(PROVIDERS.len()), p.name.clone()));
     found
+}
+
+/// The name of a provider, from the one that omp has for it.
+pub fn name_of(provider: &str) -> String {
+    let known = PROVIDERS.iter().find(|(id, _)| *id == provider);
+    known.map_or_else(|| titled(&provider.replace('-', " ")), |(_, name)| name.to_string())
 }
 
 fn window(limit: &Value, now: f64) -> Option<Window> {

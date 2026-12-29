@@ -64,7 +64,7 @@ sleep, runs on battery or a usage limit is near.
 <picture>
   <source media="(max-width: 600px)" srcset="docs/readme/away-narrow.webp">
   <source media="(prefers-color-scheme: light)" srcset="docs/readme/away-light.webp">
-  <img src="docs/readme/away-dark.webp" width="838" alt="Not yet: this Mac goes to sleep within 10 min. If you walk away, all 9 agents pause until you are back: nothing keeps this Mac awake, and caffeinate -i in a terminal does. No agent waits for you, none is set to ask for permissions, and no usage limit is above 80%. If you close the lid, all 9 pause until you open it.">
+  <img src="docs/readme/away-dark.webp" width="838" alt="Not yet: this Mac goes to sleep within 10 min. If you walk away, all 9 agents pause until you are back: nothing keeps this Mac awake, and caffeinate -i in a terminal does. No agent waits for you, none is set to ask for permissions, and no usage limit is near. If you close the lid, all 9 pause until you open it.">
 </picture>
 </p>
 
@@ -118,7 +118,7 @@ prices; a subscription is billed differently.
 <picture>
   <source media="(max-width: 600px)" srcset="docs/readme/cost-narrow.webp">
   <source media="(prefers-color-scheme: light)" srcset="docs/readme/cost-light.webp">
-  <img src="docs/readme/cost-dark.webp" width="838" alt="Cost today $71.10. Five-hour and seven-day limits used: Claude 62% and 74% on one account, 18% and 35% on another; Codex 12% and 24%.">
+  <img src="docs/readme/cost-dark.webp" width="838" alt="Cost today $71.10. Five-hour and seven-day limits used: Claude 62% and 81% on one account, 18% and 35% on another; Codex 12% and 24%.">
 </picture>
 </p>
 
@@ -307,9 +307,10 @@ whether the app you run whodo in may control Terminal or iTerm2. [Window sizes a
 <summary>What it asks and what it reads</summary>
 
 - **It asks** `claude agents --json --all`, the `paseo` command, and the server that Codex runs on your computer for the state of their
-  sessions. It joins none of them and starts no server.
+  sessions. It joins none of them and starts no server. When the computer goes to sleep and what keeps it awake it asks the system: with `pmset` and `ioreg` on
+  a Mac, with `loginctl`, `systemd-inhibit`, `systemd-detect-virt` and `gsettings` on Linux. It changes none of that.
 - **It reads** the session logs of omp, Claude Code and Codex, the notes that these programs and Paseo keep about their sessions, omp's
-  history of your prompts for a session that has no log yet, and the system's list of processes, with their commands, folders, open files and environment, where it looks for
+  history of your prompts for a session that has no log yet, the settings of omp and Claude Code for whether an agent may ask for a permission, and the system's list of processes, with their commands, folders, open files and environment, where it looks for
   a few variables that tell which agent each one belongs to.
 
 </details>

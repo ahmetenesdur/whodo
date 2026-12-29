@@ -60,6 +60,8 @@ pub struct Session {
     pub child: bool,
     pub parent: String,
     pub model: String,
+    /// Who runs the model, if the log tells: a subscription or something else.
+    pub provider: String,
     pub thinking: String,
     /// When something was written last.
     pub when: Option<String>,

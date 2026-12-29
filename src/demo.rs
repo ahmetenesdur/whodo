@@ -141,6 +141,7 @@ fn agent(number: i32, name: &str, project: &str, group: Group, doing: impl Into<
         subagents: vec![],
         subs_total: 0,
         shared: vec![],
+        limited_by: "Claude".into(),
         may_ask: Some(group == Group::Needs),
         awake: Awake::No,
         over_ssh: false,
@@ -262,6 +263,7 @@ fn agents() -> Vec<Agent> {
             tool: "codex".into(),
             pid: Some(1),
             model: "gpt-6.3-astra".into(),
+            limited_by: "Codex".into(),
             full: "01a2b5c0-7e1d-4c55-9a0e-3f6d2b8c7a14".into(),
             ..agent(5, "Map tile cache", "Atlas", Group::Working, tx("Reading code and logs"), 12)
         }
@@ -308,6 +310,7 @@ fn agents() -> Vec<Agent> {
         Agent {
             tool: "codex".into(),
             model: "gpt-6.3-astra".into(),
+            limited_by: "Codex".into(),
             ..agent(12, "Payment webhooks", "Ledger", Group::Working, tx("Checking code"), 6)
         }
         .load(3.4, 0.7, 5.0)
@@ -381,7 +384,7 @@ fn snapshot(orders: &Orders) -> Snapshot {
     let now = clock::local(clock::now() as i64).hour as usize;
     let hourly: Vec<f64> = HOURS.iter().enumerate().map(|(i, usd)| if i <= now { *usd } else { 0.0 }).collect();
     let claude =
-        vec![account("wo*", "Max 20x", [(5, 62.0, 2.0), (168, 74.0, 9.0)]), account("ho*", "Pro", [(5, 18.0, 4.0), (168, 35.0, 75.0)])];
+        vec![account("wo*", "Max 20x", [(5, 62.0, 2.0), (168, 81.0, 9.0)]), account("ho*", "Pro", [(5, 18.0, 4.0), (168, 35.0, 75.0)])];
     Snapshot {
         time: clock::wall(),
         cpu,

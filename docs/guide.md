@@ -60,16 +60,18 @@ laptop, and, for agents that you started over SSH, if that connection ends.
 | Claude Code in Paseo | no |
 
 That is how Claude Code 2.1, Codex 0.180, omp 19.8 and Paseo 0.23 behave with their default settings; [a test with the real programs](../tests/live/run.py)
-checks it every week. whodo itself does not rely on this table: it asks the system which programs keep the computer awake now.
+checks every week who keeps a Mac awake at work. whodo does not rely on the table but asks the system which programs keep the computer awake now; only the gap
+is something it knows about Claude Code.
 
 - **Permissions:** whodo looks at how each agent is set. Claude Code may stop to ask you in *default*, *accept edits* and *plan*, Codex if you are its reviewer,
-  and omp if its settings or the way you started it say so; by itself omp asks for nothing. Where a model decides instead of you, as in the *auto* mode of
+  and omp if its settings or the way you started it say so; by itself omp asks for nothing, except in an editor. Where a model decides instead of you, as in the *auto* mode of
   Claude Code, whodo expects the agent to go on, although it can still turn to you now and then. An agent whose setting is not known is listed with a `?`.
 - **Sleep:** agents on a computer that sleeps pause until it wakes up, and one that was in the middle of a reply may end with an error then. If nothing
   keeps your Mac awake, `caffeinate -i` in a terminal does, for as long as it runs. Locking the screen stops nobody; what counts is whether the computer sleeps.
 - **The lid:** a laptop normally sleeps when you close it, also with `caffeinate`. A Mac stays awake if a display and power are connected.
 - **SSH:** an agent that you started in an SSH connection ends with it, also when the computer you connect from goes to sleep. In tmux it goes on.
-- **Usage limits:** whodo warns you from 80%. It knows them from omp, or else what Codex wrote down last; otherwise it says that they are not known.
+- **Usage limits:** whodo warns you from 80% of a five-hour limit and 95% of a weekly one; if only omp uses it, the average of your accounts counts, for omp
+  goes on with another one. whodo knows the limits from omp, or else what Codex wrote down last; otherwise it says that they are not known.
 - **On Linux** whodo asks systemd, and in a session of GNOME also its power settings. Where another desktop or the computer around a container decides,
   whodo says that it cannot tell.
 - **What it cannot know:** whether an agent ends with a question or gives up, whether a program crashes, an update restarts the computer or the

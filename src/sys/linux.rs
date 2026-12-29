@@ -115,9 +115,11 @@ pub fn rest() -> (Rest, Vec<Waker>) {
         "xidlehook",
     ];
     let sleeper = |process: PathBuf| fs::read_to_string(process.join("comm")).is_ok_and(|name| SLEEPERS.contains(&name.trim()));
-    // The computer around a container or WSL has a mind of its own.
+    // The computer around a container, WSL or a machine like those of UTM, Parallels and VirtualBox has a mind of its own.
+    let kernel = fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default().to_lowercase();
     let is_guest = ["/.dockerenv", "/run/.containerenv"].iter().any(|file| Path::new(file).exists())
-        || fs::read_to_string("/proc/sys/kernel/osrelease").is_ok_and(|name| name.to_lowercase().contains("microsoft"));
+        || ["microsoft", "orbstack"].iter().any(|name| kernel.contains(name))
+        || ["apple", "parallels", "oracle"].contains(&run::output("systemd-detect-virt", &[]).trim());
     let desktop = setting(&["XDG_CURRENT_DESKTOP"]);
     let battery = battery();
     // Only GNOME tells after how long it sends the computer to sleep.
@@ -142,7 +144,7 @@ pub fn rest() -> (Rest, Vec<Waker>) {
 
 /// How full all batteries are together, in percent, and for how many minutes, if the computer runs on them.
 fn battery() -> Option<(i64, Option<i64>)> {
-    let (mut drains, mut now, mut full, mut rate) = (false, 0.0, 0.0, 0.0);
+    let (mut drains, mut now, mut full, mut rate, mut told) = (false, 0.0, 0.0, 0.0, None);
     for folder in entries("/sys/class/power_supply") {
         let read = |name: &str| fs::read_to_string(folder.join(name)).map(|text| text.trim().to_owned()).unwrap_or_default();
         // Of energy and charge a battery has one.
@@ -152,9 +154,11 @@ fn battery() -> Option<(i64, Option<i64>)> {
             now += number("energy_now", "charge_now");
             full += number("energy_full", "charge_full");
             rate += number("power_now", "current_now");
+            told = told.or(read("capacity").parse().ok());
         }
     }
-    (drains && full > 0.0).then(|| ((100.0 * now / full) as i64, (rate > 0.0).then_some((60.0 * now / rate) as i64)))
+    let percent = if full > 0.0 { Some((100.0 * now / full) as i64) } else { told }; // some tell only that
+    percent.filter(|_| drains).map(|percent| (percent, (rate > 0.0 && now > 0.0).then_some((60.0 * now / rate) as i64)))
 }
 
 pub fn notify(text: &str) {

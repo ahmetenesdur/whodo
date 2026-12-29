@@ -144,6 +144,7 @@ pub fn add(s: &mut Session, d: &Value) {
             }
             s.context = msg["usage"]["totalTokens"].as_i64().filter(|n| *n != 0).unwrap_or(s.context);
             keep(&mut s.model, str_of(msg, "model"));
+            keep(&mut s.provider, str_of(msg, "provider"));
             keep(&mut s.note, words_of(&msg["content"]));
         }
         _ => {}

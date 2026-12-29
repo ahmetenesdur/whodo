@@ -1456,6 +1456,7 @@ fn whether_it_may_stop_for_a_permission() {
         ("omp", Some("tools: {approvalMode: write}"), None, &[], Some(true)),
         ("omp", Some("tools: {approvalMode: yolo, approval: {bash: prompt}}"), None, &[], Some(true)),
         ("omp acp", Some("theme: x"), None, &[], Some(true)),
+        ("omp --yolo", Some("toolInterceptor:\n  rules:\n    - whenPolicy: prompt\n"), None, &[], Some(false)),
     ] {
         assert_eq!(omp(args, own, project, log), asks, "{args} {own:?} {project:?}");
     }
@@ -1546,4 +1547,37 @@ fn who_keeps_the_computer_awake() {
     ] {
         assert_eq!(caffeinate(args), if kept { Nap::Kept } else { Nap::After(10) }, "{args}");
     }
+    // Over SSH it ends with the connection.
+    home.collector.rest_at = None;
+    let ssh = Proc { ppid: 7, ..proc("caffeinate -i", 9.0) };
+    home.facts().procs = vec![(10, proc("omp", 600.0)), (7, proc("sshd-session: me@ttys001", 60.0)), (12, ssh)];
+    let look = home.look();
+    assert_eq!((look.rest.nap, look.rest.held), (Nap::After(10), vec!["caffeinate".to_owned()]));
+}
+
+#[test]
+fn an_answer_about_sleep_that_takes_long_holds_nobody_up() {
+    let mut home = home(&[task(), said(9, "toolUse", "")]);
+    home.facts().rest.0.nap = Nap::Never;
+    home.look();
+    let (to, from) = mpsc::channel();
+    home.collector.resting = Some(from);
+    home.collector.look_again.store(true, Ordering::Release);
+    let since = Instant::now();
+    assert_eq!(home.look().rest.nap, Nap::Never); // what it said before
+    assert!(since.elapsed().as_secs_f64() < 1.0);
+    to.send((Rest { nap: Nap::Dark, ..Rest::default() }, vec![])).unwrap();
+    assert_eq!(home.look().rest.nap, Nap::Dark);
+}
+
+#[test]
+fn whose_limits_an_agent_uses_up() {
+    let by = |provider: &str| {
+        let mut answer = said(9, "toolUse", "");
+        answer["message"]["provider"] = json!(provider);
+        home(&[task(), answer]).agent().limited_by
+    };
+    assert_eq!([by("anthropic"), by("openai-codex"), by("kimi-code"), by("")], ["Claude", "Codex", "Kimi Code", ""]);
+    assert_eq!(only_claude(json!({"status": "busy"}), &[]).agent().limited_by, "Claude");
+    assert_eq!(codex("codex", false, &[]).agent().limited_by, "Codex");
 }
