@@ -45,8 +45,12 @@ pub fn add(s: &mut Session, d: &Value) {
         keep(&mut s.model, str_of(p, "model"));
         s.asks_user = str_of(p, "approvals_reviewer") == "user";
         s.never_asks = str_of(p, "approval_policy") == "never";
-        let mode = if s.asks_user { "auto" } else { "auto-review" };
-        s.mode = if s.never_asks { "full-access" } else { mode }.into();
+        s.may_ask = match str_of(p, "approvals_reviewer") {
+            _ if s.never_asks => Some(false),
+            "" | "user" => Some(true), // before there was a reviewer, it was the user
+            "auto_review" | "guardian_subagent" => Some(false),
+            _ => None,
+        };
         return;
     }
     match str_of(p, "type") {

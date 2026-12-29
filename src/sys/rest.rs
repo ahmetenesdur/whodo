@@ -15,7 +15,7 @@ pub fn of_mac(settings: &str, assertions: &str, battery: &str, lid: &str) -> (Re
     static HOLDS: LazyLock<Regex> = LazyLock::new(|| {
         let kinds =
             "PreventUserIdleSystemSleep|NoIdleSleepAssertion|PreventSystemSleep|PreventUserIdleDisplaySleep|NoDisplaySleepAssertion";
-        Regex::new(&format!(r"(?m)^\s*pid (\d+)\((.*?)\): \[[^\]]*\] \S+ (?:{kinds}) named:")).unwrap()
+        Regex::new(&format!(r"(?m)^\s*pid (\d+)\((.*?)\): \[[^\]]*\] \S+ ({kinds}) named:")).unwrap()
     });
     static FULL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\t(\d+)%;").unwrap());
     static LEFT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(\d+):(\d\d) remaining").unwrap());
@@ -37,11 +37,16 @@ pub fn of_mac(settings: &str, assertions: &str, battery: &str, lid: &str) -> (Re
     let lid = match (told("\"AppleClamshellState\""), told("\"AppleClamshellCausesSleep\"")) {
         (Some("No"), Some("Yes")) if !never => Lid::Sleeps,
         (Some("No"), Some("Yes" | "No")) => Lid::Stays,
-        _ => Lid::None, // it has none, or is closed already
+        (Some("Yes"), _) => Lid::None, // it is closed already
+        _ if battery.contains("InternalBattery") => Lid::Unknown,
+        _ => Lid::None,
     };
-    let full = FULL.captures(battery).and_then(|m| m[1].parse().ok()).filter(|_| battery.contains("'Battery Power'"));
+    let on_battery = ["'Battery Power'", "'UPS Power'"].iter().any(|source| battery.contains(source));
+    let full = FULL.captures(battery).and_then(|m| m[1].parse().ok()).filter(|_| on_battery);
     let left = LEFT.captures(battery).and_then(|m| Some(60 * m[1].parse::<i64>().ok()? + m[2].parse::<i64>().ok()?));
-    let wakers = HOLDS.captures_iter(assertions).filter_map(|m| Some((m[1].parse().ok()?, m[2].to_owned()))).collect();
+    // This one counts for nothing on a battery.
+    let holds = HOLDS.captures_iter(assertions).filter(|m| !on_battery || &m[3] != "PreventSystemSleep");
+    let wakers = holds.filter_map(|m| Some((m[1].parse().ok()?, m[2].to_owned()))).collect();
     (Rest { nap, lid, battery: full.map(|full| (full, left)), held: vec![] }, wakers)
 }
 
@@ -54,7 +59,8 @@ pub struct Linux<'a> {
     pub inhibitors: &'a str,
     /// Whether there is a lid.
     pub lid: bool,
-    /// Whether somebody may use a desktop on it, and after how many seconds that sends it to sleep; 0 is never.
+    /// Whether something else than systemd may send it to sleep: a desktop, or the computer around a container. And after how
+    /// many seconds the desktop does so; 0 is never.
     pub desktop: bool,
     pub desktop_idle: Option<i64>,
     pub battery: Option<(i64, Option<i64>)>,
@@ -62,8 +68,9 @@ pub struct Linux<'a> {
 
 #[cfg_attr(target_os = "macos", allow(dead_code))]
 pub fn of_linux(said: &Linux) -> (Rest, Vec<Waker>) {
-    static HOLDS: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"(?m)^(.+?)\s+\d+\s+\S+\s+(\d+)\s+\S+\s+([a-z:-]+)\s.*\sblock\s*$").unwrap());
+    static HOLDS: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?m)^(.+?)\s+\d+\s+\S+\s+(\d+)\s+.+?\s((?:(?:shutdown|sleep|idle|handle-[a-z-]+):?)+)\s.*\sblock\s*$").unwrap()
+    });
     let value = |name: &str| said.settings.lines().find_map(|line| line.strip_prefix(name)?.strip_prefix('=')).unwrap_or("");
     let holds: Vec<(i32, &str, &str)> = HOLDS
         .captures_iter(said.inhibitors)
@@ -95,7 +102,9 @@ pub fn of_linux(said: &Linux) -> (Rest, Vec<Waker>) {
             if sleeps(action) { Lid::Sleeps } else { Lid::Stays }
         }
     };
-    let wakers = holds.iter().filter(|(_, _, what)| what.split(':').any(|what| matches!(what, "idle" | "sleep")));
+    // A desktop has its own mind about who is idle; that the computer must not sleep holds for all.
+    let systemd = matches!(nap, Nap::After(_)) && of_system.is_some();
+    let wakers = holds.iter().filter(|(_, _, what)| what.split(':').any(|what| what == "sleep" || systemd && what == "idle"));
     (Rest { nap, lid, battery: said.battery, held: vec![] }, wakers.map(|(pid, who, _)| (*pid, who.to_string())).collect())
 }
 
@@ -143,22 +152,30 @@ mod tests {
         let lid = |text: &str| of_mac(SETTINGS, "", ON_POWER, text).0.lid;
         assert_eq!(lid(&LAPTOP.replace("Sleep\" = Yes", "Sleep\" = No")), Lid::Stays);
         assert_eq!(lid(&LAPTOP.replace("State\" = No", "State\" = Yes")), Lid::None);
-        assert_eq!((lid(""), of_mac("", "", "", "").0), (Lid::None, Rest::default()));
+        assert_eq!((lid(""), of_mac(SETTINGS, "", "Now drawing from 'AC Power'\n", "").0.lid), (Lid::Unknown, Lid::None));
+        assert_eq!(of_mac("", "", "", "").0, Rest::default());
         let battery = |text: &str| of_mac(SETTINGS, "", text, "").0.battery;
         let line = "Now drawing from 'Battery Power'\n -InternalBattery-0 (id=1)\t64%; discharging; 3:12 remaining present: true\n";
         assert_eq!(battery(line), Some((64, Some(192))));
         assert_eq!(battery(&line.replace("3:12 remaining", "(no estimate)")), Some((64, None)));
+        assert_eq!(battery(&line.replace("'Battery Power'", "'UPS Power'")), Some((64, Some(192))));
+        // `caffeinate -s` helps only with power.
+        let of = |battery: &str| of_mac(SETTINGS, "   pid 5(caffeinate): [0x1] 00:00:01 PreventSystemSleep named: \"x\"\n", battery, "").1;
+        assert_eq!((of(ON_POWER).len(), of(line).len()), (1, 0));
     }
 
     #[test]
     fn a_linux() {
         let laptop = "HandleLidSwitch=suspend\nHandleLidSwitchExternalPower=\nHandleLidSwitchDocked=ignore\nIdleAction=ignore\nIdleActionUSec=30min\nLidClosed=no\nOnExternalPower=yes\nDocked=no\n";
-        let inhibitors = "NetworkManager 0 root 834 NetworkManager sleep NetworkManager needs to turn off networks delay\nomp agent 1000 me 4242 omp idle Working block\n";
+        let inhibitors = "NetworkManager 0 root 834 NetworkManager sleep NetworkManager needs to turn off networks delay\nomp agent 1000 me 4242 omp idle Working block\nupdates 0 root 7 Isolated Web Co shutdown:sleep Updating block\n";
         let of = |settings: &str, inhibitors: &str, desktop: bool, idle: Option<i64>| {
             of_linux(&Linux { settings, inhibitors, lid: true, desktop, desktop_idle: idle, battery: None })
         };
         let (rest, wakers) = of(laptop, inhibitors, false, None);
-        assert_eq!((rest.nap, rest.lid, wakers), (Nap::Never, Lid::Sleeps, vec![(4242, "omp agent".to_owned())]));
+        // systemd listens to who says that somebody is at work, a desktop maybe not.
+        assert_eq!((rest.nap, rest.lid, wakers), (Nap::Never, Lid::Sleeps, vec![(7, "updates".to_owned())]));
+        let suspends = laptop.replace("IdleAction=ignore", "IdleAction=suspend");
+        assert_eq!(of(&suspends, inhibitors, false, None).1.len(), 2);
         assert_eq!(of(laptop, "", true, None).0.nap, Nap::Unknown);
         assert_eq!((of(laptop, "", true, Some(0)).0.nap, of(laptop, "", true, Some(900)).0.nap), (Nap::Never, Nap::After(15)));
         assert_eq!(of(&laptop.replace("IdleAction=ignore", "IdleAction=suspend"), "", false, None).0.nap, Nap::After(30));

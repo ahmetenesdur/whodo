@@ -49,8 +49,8 @@ the [Program Status Protocol](https://www.superlogical.com/rex/docs/build/progra
 
 ## Before you go
 
-Press `w` before you leave your computer. The first line is the answer. Below it is what happens to your agents if you walk away, if you close the lid,
-and, for agents that you started over SSH, if that connection ends.
+Press `w` before you leave your computer. The first line is the answer. Below it is what happens to your agents if you walk away, if you close the lid of a
+laptop, and, for agents that you started over SSH, if that connection ends.
 
 | While it works, does it keep a Mac awake? | |
 |---|---|
@@ -62,14 +62,16 @@ and, for agents that you started over SSH, if that connection ends.
 That is how Claude Code 2.1, Codex 0.180, omp 19.8 and Paseo 0.23 behave with their default settings; [a test with the real programs](../tests/live/run.py)
 checks it every week. whodo itself does not rely on this table: it asks the system which programs keep the computer awake now.
 
-- **Permissions:** whodo looks at the mode of each agent. In *default*, *accept edits* and *plan*, Claude Code may stop to ask you. Where a model decides
-  instead of you, as in its *auto* mode, whodo expects the agent to go on, although it may still turn to you now and then.
+- **Permissions:** whodo looks at how each agent is set. Claude Code may stop to ask you in *default*, *accept edits* and *plan*, Codex if you are its reviewer,
+  and omp if its settings or the way you started it say so; by itself omp asks for nothing. Where a model decides instead of you, as in the *auto* mode of
+  Claude Code, whodo expects the agent to go on, although it can still turn to you now and then. An agent whose setting is not known is listed with a `?`.
 - **Sleep:** agents on a computer that sleeps pause until it wakes up. If nothing keeps your Mac awake, `caffeinate -i` in a terminal does, for as long as it
   runs. Locking the screen stops nobody; what counts is whether the computer sleeps.
 - **The lid:** a laptop normally sleeps when you close it, also with `caffeinate`. A Mac stays awake if a display and power are connected.
-- **SSH:** an agent that you started in an SSH connection ends with it. In tmux it goes on.
-- **Usage limits:** whodo warns you from 80%. It knows them from omp, or else what Codex wrote down last; without either it says that they are not known.
-- **On Linux** whodo asks systemd, and on GNOME also its power settings. Where another desktop decides when to sleep, whodo says that it cannot tell.
+- **SSH:** an agent that you started in an SSH connection ends with it, also when the computer you connect from goes to sleep. In tmux it goes on.
+- **Usage limits:** whodo warns you from 80%. It knows them from omp, or else what Codex wrote down last; otherwise it says that they are not known.
+- **On Linux** whodo asks systemd, and in a session of GNOME also its power settings. Where another desktop or the computer around a container decides,
+  whodo says that it cannot tell.
 - **What it cannot know:** whether an agent ends with a question or gives up, whether a program crashes, an update restarts the computer or the
   network fails.
 

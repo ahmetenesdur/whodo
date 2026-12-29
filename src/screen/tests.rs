@@ -1777,7 +1777,7 @@ fn whether_the_user_can_go() {
                 "You can go. Leave the lid open.",
                 "All 2 keep working.",
                 "✓ no agent waits for you",
-                "✓ no agent has to ask for a permission",
+                "✓ no agent is set to ask for permissions",
                 "awake as long as they work",
                 "– usage limits are not known",
                 "All 2 pause until you open it.",
@@ -1788,7 +1788,7 @@ fn whether_the_user_can_go() {
         (&|d| d.now.rest.lid = Lid::None, &["You can go. BEFORE"]),
         (
             &|d| d.agents[0].group = Group::Needs,
-            &["Agent a needs you before you go.", "Of 2 agents, 1 keep working without you.", "▲ Agent a"],
+            &["Agent a needs you before you go.", "Of 2 agents, 1 will keep working without you.", "▲ Agent a"],
         ),
         (
             &|d| {
@@ -1812,7 +1812,7 @@ fn whether_the_user_can_go() {
                 sleeps(&[1])(d);
                 d.agents[2].awake = true
             },
-            &["You can go, but Agent b may stop.", "goes to sleep once the other 2 are done"],
+            &["You can go, but Agent b may stop.", "awake: Agent a, Agent c"],
         ),
         (
             &|d| {
@@ -1831,7 +1831,7 @@ fn whether_the_user_can_go() {
                 sleeps(&[0, 1])(d);
                 (d.agents[2].group, d.agents[2].awake) = (Group::Needs, true)
             },
-            &["Agent c needs you before you go.", "Of 3 agents, none is sure to keep working.", "once Agent c is done"],
+            &["Agent c needs you before you go.", "Of 3 agents, none is sure to keep working.", "awake: Agent c"],
         ),
         (
             &|d| d.now.rest.battery = Some((41, Some(130))),
@@ -1857,7 +1857,7 @@ fn whether_the_user_can_go() {
                 d.now.limits = vec![limit("Claude", "opus", 99.5)];
                 d.agents[0].model = "claude-opus-5-6".into()
             },
-            &["the Claude Opus 5 h limit is used up.", "Of 2 agents, 1 keep"],
+            &["the Claude Opus 5 h limit is used up.", "Of 2 agents, 1 will keep"],
         ),
         (&|d| d.now.disk_free = 2.0, &["You can go, but the disk is nearly full.", "2 GB left"]),
         (&|d| d.now.mute = vec!["Codex".into()], &["Not everything is known right now.", "? Codex does not tell its state"]),
@@ -1865,7 +1865,7 @@ fn whether_the_user_can_go() {
         (&|d| d.agents.retain(|a| a.id == "c"), &["You can go. Nobody is working."]),
         (
             &|d| d.agents[0].over_ssh = true,
-            &["You can go. Leave the lid open.", "IF THE SSH CONNECTION ENDS 1 stop, 1 keep working. ▲ Agent a tmux keeps"],
+            &["You can go. Leave the lid open.", "IF THE SSH CONNECTION ENDS 1 will stop, 1 will keep working. ▲ Agent a tmux keeps"],
         ),
     ];
     for size in [FULL, (60, 60), (90, 34)] {
@@ -1928,7 +1928,7 @@ fn leaving_agents_on_several_computers() {
     let mut d = leaving();
     let far = Snapshot { rest: Rest { nap: Nap::After(15), ..Rest::default() }, ..Snapshot::default() };
     let here = d.now.clone();
-    let mut see = |awake: bool, problem: &str| {
+    let see = |d: &mut Desk, awake: bool, problem: &str| {
         for (a, name) in d.agents.iter_mut().zip(["here", "studio", "here"]) {
             a.machine = Some(name.into());
         }
@@ -1942,17 +1942,29 @@ fn leaving_agents_on_several_computers() {
         d.screen.looked(Ok(View { now: Snapshot { agents: d.agents.clone(), ..Snapshot::default() }, machines }));
         d.words()
     };
-    let page = see(true, "");
+    let page = see(&mut d, true, "");
     assert!(
-        page.starts_with("You can go. Leave the lid open.") && page.contains("IF YOU CLOSE THE LID 1 pause, 1 keep working."),
+        page.starts_with("You can go. Leave the lid open.") && page.contains("IF YOU CLOSE THE LID 1 will pause, 1 will keep working."),
         "{page}"
     );
-    let page = see(false, "");
+    let page = see(&mut d, false, "");
     assert!(
         page.starts_with("Not yet: studio goes to sleep 15 min after you leave.") && page.contains("▲ Agent b nothing keeps studio awake"),
         "{page}"
     );
-    let page = see(true, "not reachable, trying again");
+    // What was started from here over SSH is lost when this computer sleeps, also if nothing else runs here.
+    d.agents[1].over_ssh = true;
+    let page = see(&mut d, true, "");
+    assert!(page.contains("IF YOU CLOSE THE LID 1 will pause, 1 may stop."), "{page}");
+    d.agents[0].group = Group::Idle;
+    d.agents[0].awake = false;
+    let page = see(&mut d, true, "");
+    assert!(page.starts_with("You can go, but Agent b may stop."), "{page}");
+    assert!(
+        page.contains("? Agent b may lose the SSH connection: nothing keeps") && page.contains("IF YOU CLOSE THE LID Your agent may stop."),
+        "{page}"
+    );
+    let page = see(&mut d, true, "not reachable, trying again");
     assert!(page.starts_with("Not everything is known right now.") && page.contains("? studio not reachable, trying again"), "{page}");
 }
 

@@ -42,6 +42,15 @@ pub fn opening(s: &mut Session, line: &[u8]) -> Option<String> {
     (!is_some(&d["isMeta"]) && !is_some(&d["isSidechain"])).then(|| words_of(&d["message"]["content"]))
 }
 
+/// Whether Claude Code may stop to ask for a permission in this mode. In some a model decides instead, or nobody does.
+pub fn asks(mode: &str) -> Option<bool> {
+    match mode {
+        "default" | "manual" | "acceptEdits" | "plan" => Some(true),
+        "auto" | "bypassPermissions" | "dontAsk" => Some(false),
+        _ => None,
+    }
+}
+
 pub fn add(s: &mut Session, d: &Value) {
     if is_some(&d["isSidechain"]) {
         return;
@@ -52,7 +61,9 @@ pub fn add(s: &mut Session, d: &Value) {
     keep(&mut s.cwd, str_of(d, "cwd"));
     keep(&mut s.title, str_of(d, "aiTitle"));
     keep(&mut s.title, str_of(d, "customTitle"));
-    keep(&mut s.mode, str_of(d, "permissionMode"));
+    if let Some(mode) = d["permissionMode"].as_str() {
+        s.may_ask = asks(mode);
+    }
     s.usd = d["totalCostUSD"].as_f64().filter(|usd| *usd != 0.0).or(s.usd);
     let msg = &d["message"];
     let parts = |kind: &'static str| list(&msg["content"]).filter(move |c| c["type"] == kind);

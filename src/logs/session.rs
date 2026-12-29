@@ -100,8 +100,8 @@ pub struct Session {
     pub(super) asks_user: bool,
     /// Codex: this turn runs everything without a permission.
     pub never_asks: bool,
-    /// Its permission mode, by the names that Claude Code and Paseo have for them, if the log tells it.
-    pub mode: String,
+    /// Whether it may stop to ask for a permission, if the log tells its mode.
+    pub may_ask: Option<bool>,
     tail: Option<u64>,
 }
 

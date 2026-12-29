@@ -84,7 +84,7 @@ pub fn add(s: &mut Session, d: &Value) {
         }
         "tool_approval_requested" => {
             s.approvals.insert(call);
-            s.mode = "ask".into();
+            s.may_ask = Some(true);
         }
         "tool_approval_resolved" => {
             s.approvals.shift_remove(&call);

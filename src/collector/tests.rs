@@ -59,8 +59,9 @@ impl World for Fake {
     fn memory_free(&self) -> Option<i64> {
         Some(50)
     }
-    fn rest(&self) -> (Rest, Vec<sys::rest::Waker>) {
-        self.0.lock().unwrap().rest.clone()
+    fn rest(&self) -> Box<dyn FnOnce() -> (Rest, Vec<sys::rest::Waker>) + Send> {
+        let rest = self.0.lock().unwrap().rest.clone();
+        Box::new(|| rest)
     }
     fn paseo(&self, args: &[&str]) -> Answer {
         let mut facts = self.0.lock().unwrap();
@@ -806,7 +807,7 @@ fn a_real_snapshot_of_this_computer_is_whole() {
         fn memory_free(&self) -> Option<i64> {
             Here.memory_free()
         }
-        fn rest(&self) -> (Rest, Vec<sys::rest::Waker>) {
+        fn rest(&self) -> Box<dyn FnOnce() -> (Rest, Vec<sys::rest::Waker>) + Send> {
             Here.rest()
         }
         fn paseo(&self, _: &[&str]) -> Answer {
@@ -1408,25 +1409,50 @@ fn whether_it_may_stop_for_a_permission() {
     };
     assert_eq!(codex_with("on-request", "user"), Some(true));
     assert_eq!((codex_with("on-request", "auto_review"), codex_with("never", "user")), (Some(false), Some(false)));
+    assert_eq!((codex_with("on-request", ""), codex_with("on-request", "somebody")), (Some(true), None));
     assert_eq!(codex("codex", false, &[]).agent().may_ask, None);
 
-    // omp asks for nothing by itself; its settings, how it was started and what it has asked already tell.
-    let omp = |args: &str, settings: &str, log: &[Value]| {
+    // omp asks for nothing by itself, unless it is told to.
+    let omp = |args: &str, own: Option<&str>, project: Option<&str>, log: &[Value]| {
         let mut home = home(&[&[task()], log].concat());
-        fs::write(home.folder.0.join(".omp/agent/config.yml"), settings).unwrap();
+        let shop = home.folder.0.join("shop");
+        fs::create_dir_all(shop.join(".omp")).unwrap();
+        let moved = json!({"type": "session", "cwd": shop.to_str().unwrap()});
+        home.folder.write(&session_file(), &[&[moved, task()], log].concat());
+        for (folder, text) in [(home.folder.0.join(".omp/agent"), own), (shop.join(".omp"), project)] {
+            text.into_iter().for_each(|text| fs::write(folder.join("config.yml"), text).unwrap());
+        }
         home.facts().procs = vec![(10, proc(args, 600.0))];
         home.agent().may_ask
     };
-    let write = "theme:\n  dark: x\ntools:\n  approvalMode: write\n";
-    assert_eq!((omp("omp", "", &[]), omp("omp", write, &[])), (Some(false), Some(true)));
-    assert_eq!((omp("omp --approval-mode yolo", write, &[]), omp("omp --auto-approve", write, &[])), (Some(false), Some(false)));
-    assert_eq!(omp("omp --approval-mode=always-ask", "", &[]), Some(true));
-    assert_eq!(omp("omp", "", &[event("tool_approval_requested", 9, json!({"toolCallId": "a", "toolName": "bash"}))]), Some(true));
+    let mode = |mode: &str| format!("theme:\n  dark: x\ntools:\n  approvalMode: {mode}\n");
+    let (write, yolo) = (mode("write"), mode("yolo"));
+    let said = [event("tool_approval_requested", 9, json!({"toolCallId": "a", "toolName": "bash"}))];
+    for (args, own, project, log, asks) in [
+        ("omp", None, None, &[][..], None),
+        ("omp", Some("theme: x"), None, &[], Some(false)),
+        ("omp", Some(&*write), None, &[], Some(true)),
+        ("omp", Some(&*yolo), Some(&*write), &[], Some(true)),
+        ("omp", Some(&*write), Some(&*yolo), &[], Some(false)),
+        ("omp --approval-mode yolo", Some(&*write), None, &[], Some(false)),
+        ("omp --approval-mode write --auto-approve", None, None, &[], Some(false)),
+        ("omp --yolo", Some(&*write), None, &[], Some(false)),
+        ("omp --approval-mode=always-ask", Some(&*yolo), None, &[], Some(true)),
+        ("omp --config other.yml", Some(&*yolo), None, &[], None),
+        ("omp", Some("theme: x"), None, &said, Some(true)),
+        // Rules that hold in every mode.
+        ("omp --yolo", Some("tools:\n  approval:\n    bash: prompt\n"), None, &[], Some(true)),
+        ("omp --yolo", Some("tools:\n  restrictedFolders:\n    - ~/secrets\n"), None, &[], Some(true)),
+        ("omp --yolo", Some("tools:\n  # bash: prompt\n  restrictedFolders: []\n"), None, &[], Some(false)),
+    ] {
+        assert_eq!(omp(args, own, project, log), asks, "{args} {own:?} {project:?}");
+    }
 
     let paseo = |provider: &str, mode: Value| {
         let mut home = home(&[]);
         home.facts().procs.clear();
         home.paseo("p1", provider, json!({"provider": provider, "lastModeId": mode}));
+        fs::write(home.folder.0.join(".omp/agent/config.yml"), "theme: x").unwrap();
         home.agent().may_ask
     };
     let modes = [
@@ -1464,6 +1490,8 @@ fn who_keeps_the_computer_awake() {
     assert_eq!(see(&[omp, (11, 10, "caffeinate -i -t 300")], &[(11, "caffeinate")]), (true, false, none()));
     // `caffeinate omp` holds it for as long as omp runs; a terminal that does so for itself may stop any time.
     let above = |args| [(9, 1, args), (10, 9, "omp")];
+    // Another program that it has started keeps it awake for reasons of its own.
+    assert_eq!(see(&[omp, (11, 10, "/x/chrome")], &[(11, "Chrome")]), (false, false, vec!["Chrome".to_owned()]));
     assert!(see(&above("/usr/bin/caffeinate -i omp"), &[(9, "caffeinate")]).0);
     let of_others = (false, false, vec!["Music".to_owned(), "Terminal".to_owned()]);
     let music = [(9, "Terminal"), (12, "Music"), (12, "Music"), (13, "powerd"), (99, "gone")];
@@ -1477,7 +1505,9 @@ fn who_keeps_the_computer_awake() {
     // What was started over SSH ends with the connection, unless something like tmux is between them.
     let ssh = |parent| [(7, 1, "sshd-session: me@ttys001"), (8, 7, "-zsh"), (9, parent, "tmux new"), (10, 9, "omp")];
     assert_eq!((see(&ssh(8), &[]).1, see(&ssh(1), &[]).1), (true, false));
-    assert!(see(&[(8, 1, "/usr/libexec/sshd-session: me@ttys001"), (10, 8, "omp")], &[]).1);
+    for server in ["/usr/libexec/sshd-session: me@ttys001", "/usr/sbin/dropbear -F", "/usr/sbin/tailscaled be-child ssh --login"] {
+        assert!(see(&[(8, 1, server), (10, 8, "omp")], &[]).1, "{server}");
+    }
     // One that the user started for that very reason goes on until the user ends it.
     let mut caffeinate = |args| {
         home.collector.rest_at = None;

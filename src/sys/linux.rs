@@ -2,11 +2,13 @@
 
 use std::fs;
 use std::io::Write;
+use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 use super::rest::{Linux, Waker, of_linux};
 use super::{Proc, Procs, plain_args};
 use crate::model::Rest;
+use crate::paths::entries;
 use crate::run;
 
 fn number(name: libc::c_int) -> f64 {
@@ -97,21 +99,27 @@ pub fn memory_free() -> Option<i64> {
 
 /// When this computer goes to sleep, and what keeps it awake.
 pub fn rest() -> (Rest, Vec<Waker>) {
-    let entries = |folder: &str| crate::paths::entries(folder);
-    let has = |folder: &str, start: &str| {
-        entries(folder).iter().any(|path| path.file_name().is_some_and(|name| name.to_string_lossy().starts_with(start)))
-    };
-    // SAFETY: only asks for a number.
-    let own = format!("/run/user/{}", unsafe { libc::getuid() });
+    // What sends a computer to sleep, by the first 15 letters of its name. It may belong to the desktop of somebody else, or to
+    // the screen on which people log in.
+    const SLEEPERS: [&str; 11] = [
+        "gsd-power",
+        "csd-power",
+        "org_kde_powerde",
+        "xfce4-power-man",
+        "mate-power-mana",
+        "lxqt-powermanag",
+        "cosmic-idle",
+        "swayidle",
+        "hypridle",
+        "xautolock",
+        "xidlehook",
+    ];
+    let sleeper = |process: PathBuf| fs::read_to_string(process.join("comm")).is_ok_and(|name| SLEEPERS.contains(&name.trim()));
+    // The computer around a container or WSL has a mind of its own.
+    let is_guest = ["/.dockerenv", "/run/.containerenv"].iter().any(|file| Path::new(file).exists())
+        || fs::read_to_string("/proc/sys/kernel/osrelease").is_ok_and(|name| name.to_lowercase().contains("microsoft"));
     let desktop = setting(&["XDG_CURRENT_DESKTOP"]);
-    let battery = entries("/sys/class/power_supply").into_iter().find_map(|folder| {
-        let read = |name: &str| fs::read_to_string(folder.join(name)).ok().map(|text| text.trim().to_owned());
-        let number = |name: &str| read(name)?.parse::<f64>().ok();
-        let drains = read("type")? == "Battery" && read("scope").as_deref() != Some("Device") && read("status")? == "Discharging";
-        let hours = |left: &str, rate: &str| Some(number(left)? / number(rate).filter(|rate| *rate > 0.0)?);
-        let hours = hours("energy_now", "power_now").or_else(|| hours("charge_now", "current_now"));
-        drains.then(|| Some((number("capacity")? as i64, hours.map(|hours| (60.0 * hours) as i64))))?
-    });
+    let battery = battery();
     // Only GNOME tells after how long it sends the computer to sleep.
     let gnome = desktop.as_deref().filter(|name| name.contains("GNOME")).and_then(|_| {
         let of = if battery.is_some() { "battery" } else { "ac" };
@@ -126,10 +134,27 @@ pub fn rest() -> (Rest, Vec<Waker>) {
         settings: &run::output("loginctl", &["show-session"]),
         inhibitors: &run::output("systemd-inhibit", &["--list", "--no-pager", "--no-legend"]),
         lid: !entries("/proc/acpi/button/lid").is_empty(),
-        desktop: desktop.is_some() || has("/tmp/.X11-unix", "X") || has(&own, "wayland-"),
+        desktop: desktop.is_some() || is_guest || entries("/proc").into_iter().any(sleeper),
         desktop_idle: gnome,
         battery,
     })
+}
+
+/// How full all batteries are together, in percent, and for how many minutes, if the computer runs on them.
+fn battery() -> Option<(i64, Option<i64>)> {
+    let (mut drains, mut now, mut full, mut rate) = (false, 0.0, 0.0, 0.0);
+    for folder in entries("/sys/class/power_supply") {
+        let read = |name: &str| fs::read_to_string(folder.join(name)).map(|text| text.trim().to_owned()).unwrap_or_default();
+        // Of energy and charge a battery has one.
+        let number = |one: &str, other: &str| read(one).parse().or_else(|_| read(other).parse()).unwrap_or(0.0_f64);
+        if read("type") == "Battery" && read("scope") != "Device" {
+            drains |= read("status") == "Discharging";
+            now += number("energy_now", "charge_now");
+            full += number("energy_full", "charge_full");
+            rate += number("power_now", "current_now");
+        }
+    }
+    (drains && full > 0.0).then(|| ((100.0 * now / full) as i64, (rate > 0.0).then_some((60.0 * now / rate) as i64)))
 }
 
 pub fn notify(text: &str) {

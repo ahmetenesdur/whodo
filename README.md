@@ -58,7 +58,7 @@ whodo cannot be sure. In a terminal whodo only watches, and you answer there. Ag
 ### Can you walk away?
 
 Press <kbd>w</kbd> before you go. whodo names the agents that need you or may stop to ask for a permission, and warns you if the computer will go to
-sleep, its battery is low or a usage limit is near.
+sleep, runs on battery or a usage limit is near.
 
 <p>
 <picture>

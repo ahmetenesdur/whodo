@@ -13,7 +13,7 @@ mod codex;
 mod omp;
 mod session;
 
-pub use claude::tool as claude_tool;
+pub use claude::{asks as claude_asks, tool as claude_tool};
 pub use omp::begun;
 pub use session::{Command, Kind, Session, plain};
 
