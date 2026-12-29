@@ -329,30 +329,53 @@ impl Screen {
                 later.push(a);
             }
         }
-        match (&crew.needs[..], &now[..], &later[..]) {
-            _ if self.stale() => (tx("Not everything is known right now.").into(), Color::Wait),
-            ([a], ..) => (named(a, |name| tf!("%s needs you before you go.", name)), Color::Lamp),
-            ([_, ..], ..) => (tf!("%d agents need you before you go.", crew.needs.len()), Color::Lamp),
-            // Somebody may have left another computer long ago, and a locked one may be faster.
-            _ if let Some(Sleep { name, nap: Nap::After(minutes), .. }) = sleeps => {
-                (tf!("Not yet: %s goes to sleep within %d min.", name, *minutes), Color::Bad)
-            }
-            _ if let Some(risk) = crew.risks.iter().find(|risk| risk.answer.1 == Color::Bad) => risk.answer.clone(),
-            (_, [a], _) => (named(a, |name| tf!("%s may need you before you go.", name)), Color::Wait),
-            (_, [_, ..], _) => (tf!("%d agents may need you before you go.", now.len()), Color::Wait),
-            _ if !crew.sure => (tx("Not everything is known right now.").into(), Color::Wait),
-            _ if let Some(risk) = crew.risks.iter().find(|risk| !risk.stop.is_empty()) => risk.answer.clone(),
-            (.., [a]) => (named(a, |name| tf!("You can go, but %s may stop.", name)), Color::Wait),
-            (.., [_, ..]) => (tf!("You can go, but %d agents may stop.", later.len()), Color::Wait),
-            _ if let [m] = crew.away[..] => (tf!("You can go, but %s cannot be reached.", &m.name), Color::Wait),
-            _ if !crew.away.is_empty() => (tf!("You can go, but %d computers cannot be reached.", crew.away.len()), Color::Wait),
-            _ if crew.all.is_empty() => (tx("You can go. Nobody is working.").into(), Color::Ok),
-            _ if let Some(risk) = crew.risks.first() => risk.answer.clone(),
-            _ => match rest_here(view).map(|rest| rest.lid).filter(|_| crew.all.iter().any(|a| is_here(a) || a.over_ssh)) {
-                Some(Lid::Sleeps) => (tx("You can go. Leave the lid open.").into(), Color::Ok),
-                Some(Lid::Stays) => (tx("You can go, and close the lid.").into(), Color::Ok),
-                _ => (tx("You can go.").into(), Color::Ok),
-            },
+        // What weighs most comes first.
+        if self.stale() {
+            return (tx("Not everything is known right now.").into(), Color::Wait);
+        }
+        match &crew.needs[..] {
+            [] => {}
+            [a] => return (named(a, |name| tf!("%s needs you before you go.", name)), Color::Lamp),
+            some => return (tf!("%d agents need you before you go.", some.len()), Color::Lamp),
+        }
+        // Somebody may have left another computer long ago, and a locked one may be faster.
+        if let Some(Sleep { name, nap: Nap::After(minutes), .. }) = sleeps {
+            return (tf!("Not yet: %s goes to sleep within %d min.", name, *minutes), Color::Bad);
+        }
+        if let Some(risk) = crew.risks.iter().find(|risk| risk.answer.1 == Color::Bad) {
+            return risk.answer.clone();
+        }
+        match &now[..] {
+            [] => {}
+            [a] => return (named(a, |name| tf!("%s may need you before you go.", name)), Color::Wait),
+            some => return (tf!("%d agents may need you before you go.", some.len()), Color::Wait),
+        }
+        if !crew.sure {
+            return (tx("Not everything is known right now.").into(), Color::Wait);
+        }
+        if let Some(risk) = crew.risks.iter().find(|risk| !risk.stop.is_empty()) {
+            return risk.answer.clone();
+        }
+        match &later[..] {
+            [] => {}
+            [a] => return (named(a, |name| tf!("You can go, but %s may stop.", name)), Color::Wait),
+            some => return (tf!("You can go, but %d agents may stop.", some.len()), Color::Wait),
+        }
+        match &crew.away[..] {
+            [] => {}
+            [m] => return (tf!("You can go, but %s cannot be reached.", &m.name), Color::Wait),
+            some => return (tf!("You can go, but %d computers cannot be reached.", some.len()), Color::Wait),
+        }
+        if crew.all.is_empty() {
+            return (tx("You can go. Nobody is working.").into(), Color::Ok);
+        }
+        if let Some(risk) = crew.risks.first() {
+            return risk.answer.clone();
+        }
+        match rest_here(view).map(|rest| rest.lid).filter(|_| crew.all.iter().any(|a| is_here(a) || a.over_ssh)) {
+            Some(Lid::Sleeps) => (tx("You can go. Leave the lid open.").into(), Color::Ok),
+            Some(Lid::Stays) => (tx("You can go, and close the lid.").into(), Color::Ok),
+            _ => (tx("You can go.").into(), Color::Ok),
         }
     }
 
