@@ -140,15 +140,16 @@ impl Session {
     /// The same for each path in a command. A step tells less than the whole command.
     pub(super) fn keep_paths(&mut self, command: &str) {
         static PATH: LazyLock<Regex> = LazyLock::new(|| {
-            let quoted = r#"'(/[^'\n]* [^'\n]*)'|"(/[^"\n]* [^"\n]*)""#;
-            Regex::new(&format!(r#"{quoted}|(?:^|[\s=:'"(])((?:/private)?/tmp/(?:[\w.@+/-]|\\ )+)"#)).unwrap()
+            // Between quotes stands a path with spaces, or what a shell is to run.
+            let shell = r"(\b(?:ba|da|fi|k|z)?sh\s+(?:-\S+\s+)*-[a-z]*c\s+)?";
+            let quoted = r#"(?:'(/[^'\n]* [^'\n]*)'|"(/[^"\n]* [^"\n]*)")"#;
+            Regex::new(&format!(r#"{shell}{quoted}|(?:^|[\s=:'"(])((?:/private)?/tmp/(?:[\w.@+/-]|\\ )+)"#)).unwrap()
         });
         for found in PATH.captures_iter(command) {
-            match found.get(1).or(found.get(2)) {
-                // Between quotes one may have spaces, but a whole command may stand there too.
-                Some(text) if [" /", " -"].iter().any(|sign| text.as_str().contains(sign)) => self.keep_paths(text.as_str()),
+            match found.get(2).or(found.get(3)) {
+                Some(script) if found.get(1).is_some() => self.keep_paths(script.as_str()),
                 Some(path) => self.keep_path(path.as_str()),
-                None => self.keep_path(&found[3].replace("\\ ", " ")),
+                None => self.keep_path(&found[4].replace("\\ ", " ")),
             }
         }
     }
@@ -367,8 +368,15 @@ fn without_data(line: &str) -> std::borrow::Cow<'_, str> {
     let (mut out, mut rest) = (String::new(), line);
     while let Some((before, data)) = rest.split_once("(data:") {
         out.push_str(before);
-        out.push_str("()");
-        rest = data.split_once(')').map_or("", |(_, after)| after);
+        // `image/png;base64,…`, and not code like `decode(data: Bytes)`.
+        let kind = data.bytes().take(40).find(|byte| !byte.is_ascii_alphanumeric());
+        if kind == Some(b'/') {
+            out.push_str("()");
+            rest = data.split_once(')').map_or("", |(_, after)| after);
+        } else {
+            out.push_str("(data:");
+            rest = data;
+        }
     }
     out.push_str(rest);
     out.into()

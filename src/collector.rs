@@ -154,7 +154,9 @@ fn window_of(above: &[i32], procs: &Procs) -> Option<String> {
         let args = procs[pid].args.as_str();
         let (before, inside) = args.split_once(".app/Contents/")?;
         let is_app = ["MacOS/", "Frameworks/", "Helpers/", "Resources/../"].iter().any(|folder| inside.starts_with(folder));
-        let (_, command) = inside.split_once("MacOS/").filter(|_| is_app && !before.contains(".framework/"))?;
+        // One may be called `Code - Insiders`, but with an option before it a command only names it.
+        let named = before.contains('=') || before.split(' ').any(|word| word.starts_with('-') && word.len() > 1);
+        let (_, command) = inside.split_once("MacOS/").filter(|_| is_app && !named && !before.contains(".framework/"))?;
         Some((bundle(args)?, command))
     };
     let nearest = above.iter().find_map(|pid| {
@@ -1923,12 +1925,17 @@ fn shown(name: &str) -> Option<String> {
     fine.then(|| clip(name, 20).into())
 }
 
-/// Whether a process was started with a command, whatever a shell made of its quotes.
+/// Whether a process was started with a command, whatever a shell made of its quotes. If something is hidden in the command,
+/// the same is hidden in what the process says.
 fn is_said(args: &str, command: &str) -> bool {
     let bare = |text: &str| text.chars().filter(|c| c.is_alphanumeric()).collect::<String>();
     let words: String = bare(command).chars().take(60).collect();
-    // A short one may be part of other words.
-    if words.len() >= 8 { bare(args).contains(&words) } else { !words.is_empty() && bare(args).ends_with(&words) }
+    let within = |args: &str| {
+        let args = bare(args);
+        // A short one may be part of other words.
+        if words.len() >= 8 { args.contains(&words) } else { !words.is_empty() && args.ends_with(&words) }
+    };
+    within(args) || command.contains("•••") && within(&discreet(args))
 }
 
 /// The log of a session of Claude Code, below its folder.

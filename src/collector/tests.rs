@@ -1603,6 +1603,23 @@ fn who_keeps_the_computer_awake() {
 }
 
 #[test]
+fn whose_command_a_process_is() {
+    let build = "docker build --secret '•••' -t shop .";
+    for (args, command, is) in [
+        ("/bin/zsh -lc docker build --secret 'id=npmrc,src=.npmrc' -t shop .", build, true),
+        ("docker build --secret id=npmrc,src=.npmrc -t shop .", build, true),
+        ("docker build --secret id=npmrc,src=/tmp/project-shop/.npmrc -t cart .", build, false),
+        ("docker build -t shop .", build, false),
+        ("/bin/zsh -lc git push", "git push", true),
+        ("/bin/zsh -lc git push --force", "git push", false),
+        ("/bin/zsh -lc git push origin main", "git push origin", true),
+        ("curl", "•••", false),
+    ] {
+        assert_eq!(is_said(args, command), is, "{args}");
+    }
+}
+
+#[test]
 fn what_an_agent_ends_with() {
     let mut home = home(&[task(), said(9, "toolUse", "")]);
     // What stands above it, the nearest first.
@@ -1619,6 +1636,7 @@ fn what_an_agent_ends_with() {
     const REX: &str =
         "/Users/me/Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS/rex server";
     const CODE: &str = "/Applications/Visual Studio Code.app/Contents/Frameworks/Code Helper.app/Contents/MacOS/Code Helper --type=utility";
+    const INSIDERS: &str = "/Applications/Visual Studio Code - Insiders.app/Contents/Frameworks/Code - Insiders Helper.app/Contents/MacOS/Code - Insiders Helper --type=utility";
     let app = |name: &str| Some(name.to_owned());
     for (above, ends) in [
         (&["-zsh", "login -pf me", TERMINAL][..], app("Terminal")),
@@ -1629,10 +1647,13 @@ fn what_an_agent_ends_with() {
             &["/Applications/Xcode.app/Contents/Developer/usr/bin/make APP=/Applications/Safari.app/Contents/MacOS/Safari", "tmux: server"],
             app(""),
         ),
+        (&["/bin/bash -c APP=/Applications/Safari.app/Contents/MacOS/Safari; omp; wait", "-zsh", TERMINAL], app("Terminal")),
+        (&["/bin/sh -c /Applications/Safari.app/Contents/MacOS/Safari; omp", "tmux: server"], app("")),
         (&["-zsh", PYTHON], None),
         (&["-zsh", "/Users/me/Downloads/Ghostty.app/Contents/MacOS/ghostty"], app("Ghostty")),
         (&["-zsh", "/Users/me/Library/Application Support/iTerm2/iTermServer-3.6.11 /Users/me/x.socket"], app("iTerm2")),
         (&["-zsh", CODE], app("Visual Studio Code")),
+        (&["-zsh", INSIDERS], app("Visual Studio Code …")),
         (&["-zsh", CODE, "-zsh", "tmux: server"], app("Visual Studio Code")), // started from tmux
         (&["-zsh", "/Applications/Ghostty.app/Contents/MacOS/ghostty"], app("Ghostty")),
         (&["bash", "/usr/libexec/gnome-terminal-server"], app("GNOME Terminal")),

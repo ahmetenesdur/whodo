@@ -196,10 +196,14 @@ fn item(s: &mut Session, item: &Value) {
         "AgentMessage" => keep(&mut s.note, reply(item)),
         "CommandExecution" => {
             let words = item["command"].as_array();
-            for word in words.into_iter().flatten().chain([&item["command"]]).filter_map(Value::as_str) {
-                s.keep_path(word); // an argument may be a path with spaces, or a whole command
-                s.keep_paths(word);
+            let told: Vec<&str> = words.into_iter().flatten().filter_map(Value::as_str).collect();
+            for (i, word) in told.iter().enumerate() {
+                // `sh -c` is given a whole command, others a path, whatever is in it.
+                let run = |before: &[&str]| before.last().is_some_and(|word| word.starts_with('-') && word.ends_with('c'));
+                let script = run(&told[..i]) && told[..i].iter().any(|word| word.ends_with("sh"));
+                if word.starts_with('/') && !script { s.keep_path(word) } else { s.keep_paths(word) }
             }
+            s.keep_paths(str_of(item, "command"));
             s.keep_path(str_of(item, "cwd"));
             step(s, "bash", &text(words.and_then(|words| words.last()).unwrap_or(&item["command"])));
             s.attempt(is_some(&item["exit_code"]));

@@ -372,8 +372,11 @@ npm  test
     assert!(session::outline(&format!("```svg\n{}```\nHere it is.", "<path d='M0 0'/>\n".repeat(20_000))) == "Here it is.");
     assert!(session::outline(&"![**".repeat(250_000)).chars().count() <= 2000);
     assert!(session::outline(&"(data:".repeat(250_000)).chars().count() <= 2000);
-    let picture = format!("![shot](data:image/png;base64,{}) Build failed. Do not deploy.", "Zm9v".repeat(9_000));
-    assert_eq!(session::outline(&picture), "Build failed. Do not deploy.");
+    assert!(session::outline(&"(data:image/png,".repeat(250_000)).chars().count() <= 2000);
+    let picture = format!("Call `decode(data: Bytes)`. ![shot](data:image/png;base64,{}) Build failed.", "Zm9v".repeat(9_000));
+    assert_eq!(session::outline(&picture), "Call decode(data: Bytes). Build failed.");
+    let style = format!("```\nbody {{ background: url(data:image/png;base64,{}) }} /* Do not deploy. */\n```", "Zm9v".repeat(9_000));
+    assert_eq!(session::outline(&style), "body { background: url() } /* Do not deploy. */");
     assert!(since.elapsed().as_secs() < 3);
     // The same for each program.
     let codex_said = codex("event_msg", 5, json!({"type": "task_complete", "last_agent_message": "Done:\n- one\n- two"}));
@@ -408,27 +411,40 @@ fn what_is_named_in_tmp_is_kept_the_latest_first() {
         assert!(found.iter().any(|path| path == folder), "{folder} {found:?}");
     }
     assert!(found.len() == 4, "{found:?}");
-    let command = [bash(9, "sh -c \"/tmp/tool --in /tmp/shop\"")];
-    assert_eq!(folders(&command), ["/tmp/tool", "/tmp/shop"]);
+    for (command, paths) in [
+        ("sh -c \"/tmp/tool --in /tmp/shop\"", &["/tmp/tool", "/tmp/shop"][..]),
+        ("bash --norc -lc '/bin/cat \"/tmp/My Shop/a.md\" /tmp/b'", &["/tmp/My Shop/a.md", "/tmp/b"]),
+        ("git -C '/tmp/Fix - 100' status", &["/tmp/Fix - 100"]),
+        ("git -C '/tmp/Shop -release' status", &["/tmp/Shop -release"]),
+    ] {
+        assert_eq!(folders(&[bash(9, command)]), paths, "{command}");
+    }
     // What Codex runs, all of it, and not what it writes into its plan.
     let call = |name: &str, args: Value| {
         codex("response_item", 9, json!({"type": "function_call", "call_id": name, "name": name, "arguments": args.to_string()}))
     };
-    let item = json!({"type": "item_completed", "item": {"type": "CommandExecution", "command": ["git", "-C", "/tmp/My Shop", "status"]}});
+    let ran =
+        |command: Value| codex("event_msg", 5, json!({"type": "item_completed", "item": {"type": "CommandExecution", "command": command}}));
+    let script =
+        |input: &str| codex("response_item", 8, json!({"type": "custom_tool_call", "call_id": "x", "name": "exec", "input": input}));
     let of_codex = [
         call("update_plan", json!({"plan": [{"step": "Do not touch /tmp/one", "status": "pending"}]})),
-        call("exec_command", json!({"cmd": "ls /tmp/two", "workdir": "/tmp/three"})),
-        codex(
-            "response_item",
-            8,
-            json!({"type": "custom_tool_call", "call_id": "x", "name": "exec",
-            "input": "await tools.exec_command({cmd: \"make build\", workdir: \"/tmp/six\"})"}),
-        ),
-        codex("event_msg", 5, item),
+        call("exec_command", json!({"cmd": "ls /tmp/two", "workdir": "/tmp/three", "justification": "Not workdir: '/tmp/one'"})),
+        script("await tools.exec_command({cmd: \"make build\", workdir: \"/tmp/six\"})"),
+        ran(json!(["git", "-C", "/tmp/My Shop", "status"])),
+        ran(json!(["git", "-C", "/tmp/Client's #7 -old", "status"])),
+        ran(json!(["env", "zsh", "-lc", "/bin/cat '/tmp/Your Shop/a.md' && cd /tmp/eight && make"])),
+        ran(json!("cat /tmp/nine")),
     ];
-    let found: Vec<String> = read(Kind::Codex, &of_codex).in_tmp.into_iter().collect();
-    assert!(["/tmp/three", "/tmp/two", "/tmp/six", "/tmp/My Shop"].iter().all(|path| found.iter().any(|one| one == path)), "{found:?}");
-    assert!(!found.iter().any(|path| path == "/tmp/one"), "{found:?}");
+    let mut found: Vec<String> = read(Kind::Codex, &of_codex).in_tmp.into_iter().collect();
+    found.sort();
+    let all =
+        ["/tmp/Client's #7 -old", "/tmp/My Shop", "/tmp/Your Shop/a.md", "/tmp/eight", "/tmp/nine", "/tmp/six", "/tmp/three", "/tmp/two"];
+    assert_eq!(found, all); // and not a part of a name
+    // A question may quote a command, and is still a question.
+    let asks = call("request_user_input", json!({"questions": [{"question": "Run this command: 'git push'? Or command: `git push -f`?"}]}));
+    let session = read(Kind::Codex, &[asks]);
+    assert_eq!(session.running.values().map(|(_, tool, _)| tool.as_str()).collect::<Vec<_>>(), ["ask"]);
     let many: Vec<Value> = (0..60).map(|i| bash(99 - i, &format!("ls /tmp/tree{i}"))).collect();
     let kept = folders(&many);
     assert_eq!((kept.len(), kept[39].as_str()), (40, "/tmp/tree59"));

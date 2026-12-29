@@ -26,13 +26,32 @@ macro_rules! pattern {
 /// Text without what looks like a password or a key: the screen and its lists get shared. Never used on what the user
 /// allows.
 pub fn discreet(text: &str) -> Cow<'_, str> {
-    pattern!(concat!(
-        r#"(?i)((?:token|secret|passw(?:or)?d|api[_-]?key|access[_-]?key|authorization)["'`]?(?:\*\*)?\s*[=:](?:\*\*)?\s*["'`]?(?:bearer\s+|basic\s+)?"#,
-        r#"|--(?:token|password|secret|api-key)\s+|\bbearer\s+)[^\s"'`$][^\s"']{5,}"#,
+    macro_rules! named {
+        ($what:literal) => {
+            concat!("(?:", $what, r#")["'`]?(?:\*\*)?\s*[=:](?:\*\*)?\s*"#)
+        };
+    }
+    let words = pattern!(concat!(
+        r"(?i)(",
+        named!("token|secret|passw(?:or)?d|api[_-]?key|access[_-]?key|authorization"),
+        r#"["'`]?(?:bearer\s+|basic\s+)?|--(?:token|password|secret|api-key)\s+|\bbearer\s+)[^\s"'`$][^\s"']{5,}"#,
         r"|(\b\w+://[^\s/:@]*:)[^\s/@]+(@)|(\s(?:-u|--user)[ =]?[^\s:'\x22\d-][^\s:]*:)[^\s'\x22]+",
         r"|\b(?:sk-|[sr]k_(?:live|test)_|gh[pousr]_|github_pat_|glpat-|xox[abprs]-|npm_|hf_|AKIA|AIza|eyJ)[\w.-]{12,}"
     ))
-    .replace_all(text, "${1}${2}${4}•••${3}")
+    .replace_all(text, "${1}${2}${4}•••${3}");
+    // Then all that is left between quotes there. This can only hide more. A quote after `token=` may also be the end of one.
+    let quoted = pattern!(concat!(
+        r"(?i)(",
+        named!("token|secret|passw(?:or)?d|api[_-]?key|access[_-]?key|authorization"),
+        "|",
+        named!("authorization"),
+        r"(?:•••|basic)\s+|--(?:token|password|secret|api-key)\s+|\bbearer\s+)",
+        r#"(?:(")[^"$\s,.;:)][^"\n]{5,}|(')[^'$\s,.;:)][^'\n]{5,}|(`)[^`$\s,.;:)•][^`\n]{5,})"#
+    ));
+    match words {
+        Cow::Borrowed(words) => quoted.replace_all(words, "${1}${2}${3}${4}•••"),
+        Cow::Owned(words) => quoted.replace_all(&words, "${1}${2}${3}${4}•••").into_owned().into(),
+    }
 }
 
 /// `Shop · Fix the cart` in project `shop` -> (`Shop`, `Fix the cart`). A project may be told as a path; where it is, is
@@ -54,10 +73,11 @@ pub fn title(name: &str, project: &str) -> (String, String) {
     (project, name.into())
 }
 
-/// Processes that only carry others: shells, waits, omp's own workers, interpreters with nothing to run.
+/// Processes that only carry others: shells, waits, omp's own workers, interpreters with nothing to run. Or that have ended
+/// (`<defunct>`), which nobody has taken note of.
 pub fn helper(args: &str) -> bool {
     pattern!(concat!(
-        r"^(?:omp\b|(?:\S*/)?(?:claude|codex|(?:ba|z)?sh|sleep|tail|tee|lockf|flock|caffeinate|uv|npm|pnpm)(?:\s|$)|-\w*sh\b|\[.*\] <defunct>|",
+        r"^(?:omp\b|(?:\S*/)?(?:claude|codex|(?:ba|z)?sh|sleep|tail|tee|lockf|flock|caffeinate|uv|npm|pnpm)(?:\s|$)|-\w*sh\b|(?:\[.*\] )?<defunct>|",
         r"\S*esbuild|npm exec|\S*[Pp]ython[\d.]*(?:\s*$|.*/runner-\w+\.py)|\S*python\S* -c from multiprocessing)"
     ))
     .is_match(args)
@@ -76,8 +96,9 @@ fn job_name(args: &str) -> String {
         return app[1].into();
     }
     let args = discreet(first(args, 2000)); // before the options go: they tell what is a password
+    let hidden = |word: &str| word.trim_matches(['"', '\'', '`']) == "•••";
     let kept: Vec<&str> =
-        args.split_whitespace().filter(|w| !w.starts_with('-') && *w != "•••").map(|w| base_name(w.trim_end_matches('/'))).collect();
+        args.split_whitespace().filter(|w| !w.starts_with('-') && !hidden(w)).map(|w| base_name(w.trim_end_matches('/'))).collect();
     let name = kept.join(" ");
     first(if name.is_empty() { &args } else { &name }, 200).into()
 }
@@ -623,11 +644,26 @@ mod tests {
             ("**API_KEY**: abcdef123 and **token:** `abcdef123`", "**API_KEY**: ••• and **token:** `•••"),
             ("the **token** is in the vault", "the **token** is in the vault"),
             ("PASSWORD=\"\" API_KEY=\"abcdef123\" run", "PASSWORD=\"\" API_KEY=\"•••\" run"),
+            ("password: `54321` is weak, use `x`", "password: `••• is weak, use `x`"),
+            ("Authorization: Bearer `abcdef123` x", "Authorization: ••• `•••` x"),
+            ("Authorization: Basic `abcdef123` x", "Authorization: Basic `•••` x"),
+            ("a bearer 'abcdef123' and --token `abcdef123` x", "a bearer '•••' and --token `•••` x"),
+            ("run --password \"\" --api-key \"abcdef123\" x", "run --password \"\" --api-key \"•••\" x"),
+            // Everything between the quotes, also if the end was cut.
+            ("run --token 'Bearer abcdef123' x", "run --token '•••' x"),
+            ("run --secret \"password: abcdef123\" x", "run --secret \"•••\" x"),
+            ("run --password basic --api-key abcdef123 x", "run --password basic --api-key ••• x"),
+            ("PASSWORD='correct horse batt", "PASSWORD='•••"),
+            ("TOKEN=\"$TOKEN\" SECRET='abc' run 'the tests'", "TOKEN=\"$TOKEN\" SECRET='abc' run 'the tests'"),
+            // A quote that ends one.
+            ("Set `API_KEY=`, then `token:` and run it", "Set `API_KEY=`, then `token:` and run it"),
+            ("grep 'TOKEN=' .env || TOKEN='abcdef123' x", "grep 'TOKEN=' .env || TOKEN='•••' x"),
+            ("grep 'TOKEN='.env; TOKEN='abcdef123' x", "grep 'TOKEN='.env; TOKEN='•••' x"),
         ] {
             assert_eq!(discreet(command), shown);
         }
-        for args in ["deploy --password hunter22 web", "deploy --token=hunter22 web"] {
-            assert!(!job_name(args).contains("hunter22"));
+        for secret in ["--password hunter22", "--token=hunter22", "--password 'hunter22'", "--token 'Bearer hunter22'"] {
+            assert_eq!(job_name(&format!("deploy {secret} web")), "deploy web");
         }
     }
 
@@ -652,7 +688,8 @@ mod tests {
     fn processes_and_names() {
         for (args, is_helper) in [
             ("/bin/bash -c x", true),
-            ("[true] <defunct>", true),
+            ("[true] <defunct>", true), // on Linux
+            ("<defunct>", true),        // on a Mac
             ("omp __omp_worker_daemon", true),
             ("python3", true),
             ("python3 report.py", false),
