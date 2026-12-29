@@ -2030,6 +2030,13 @@ fn leaving_agents_on_several_computers() {
         let page = d.words();
         assert!(page.starts_with(says), "{page}");
     }
+    for (name, problem) in [("here", "Paseo is not responding"), ("studio", "connecting…")] {
+        let mut machines = vec![machine("here", Some(&here)), machine("studio", Some(&far))];
+        machines.iter_mut().filter(|m| m.name == name).for_each(|m| m.problem = problem.into());
+        d.screen.looked(Ok(View { now: Snapshot { agents: vec![], ..Snapshot::default() }, machines }));
+        let page = d.words();
+        assert!(page.starts_with("Not everything is known right now.") && page.contains(&format!("? {name} {problem}")), "{page}");
+    }
     // Nobody is counted twice, and one computer that is switched off does not hide the answer about the others.
     d.agents[1].awake = Awake::No;
     assert!(see(&mut d, Awake::No, "").starts_with("Not yet: studio goes to sleep within 15 min."));

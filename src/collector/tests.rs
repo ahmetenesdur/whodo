@@ -1501,7 +1501,13 @@ fn who_keeps_the_computer_awake() {
     assert_eq!(see(&[omp], &[]), (Awake::No, false, none()));
     assert_eq!(see(&[omp], &[(10, "19.8.16")]), (Awake::Yes, false, none()));
     // One that ends by itself leaves a gap before the next one.
-    for (args, awake) in [("caffeinate -i", Awake::Yes), ("caffeinate -i -t 300", Awake::Barely), ("caffeinate -iw10", Awake::Yes)] {
+    for (args, awake) in [
+        ("caffeinate -i", Awake::Yes),
+        ("caffeinate -i -t 300", Awake::Barely),
+        ("caffeinate -iw10", Awake::Yes),
+        ("caffeinate -i omp", Awake::Yes),
+        ("systemd-inhibit --what=idle --mode=block sleep 2147483647", Awake::Yes),
+    ] {
         assert_eq!(see(&[omp, (11, 10, args)], &[(11, "caffeinate")]), (awake, false, none()), "{args}");
     }
     assert_eq!(see(&[omp, (11, 1, "caffeinate -i -w 10")], &[(11, "caffeinate")]).0, Awake::Yes);

@@ -1337,7 +1337,7 @@ impl Collector {
                 () if above.contains(waker) && !ends => Awake::Yes,
                 // Claude Code ends its `caffeinate -t 300` every four minutes before it starts the next one. If the display is off,
                 // a Mac may fall asleep between them: https://github.com/anthropics/claude-code/issues/81832
-                () if roots.contains(&p.ppid) && only_that(&p.args) => {
+                () if roots.contains(&p.ppid) && is_for_it(&p.args) => {
                     if ends {
                         Awake::Barely
                     } else {
@@ -1873,16 +1873,16 @@ fn above(pid: i32, procs: &Procs) -> Vec<i32> {
     std::iter::successors(parent(&pid), parent).take(64).collect()
 }
 
-/// Whether such a program does nothing else, like building something.
-fn only_that(args: &str) -> bool {
-    let mut words = args.split_whitespace().skip(1);
-    program_name(args) != "caffeinate" && args.contains(" sleep ")
-        || words.all(|word| word.starts_with(|c: char| c == '-' || c.is_ascii_digit()))
+/// Whether such a program, started by an agent, keeps the computer awake for it and not for a command that it runs. On a Mac
+/// `caffeinate` becomes the command, and what is below that keeps the computer awake for it.
+fn is_for_it(args: &str) -> bool {
+    program_name(args) == "caffeinate" || args.contains(" sleep ")
 }
 
 /// Whether `caffeinate` was told for how long.
 fn has_end(args: &str) -> bool {
-    args.split_whitespace().skip(1).take_while(|word| word.starts_with('-')).any(|word| word.contains('t'))
+    let mut flags = args.split_whitespace().skip(1).take_while(|word| word.starts_with('-'));
+    program_name(args) == "caffeinate" && flags.any(|word| word.contains('t'))
 }
 
 /// The process whose end `caffeinate -w` waits for.

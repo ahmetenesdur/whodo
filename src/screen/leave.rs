@@ -65,10 +65,10 @@ impl Sleep<'_> {
             }
             (_, [a]) => tf!("%s goes to sleep once %s is done", &self.name, &*shorten(&a.name, 40)),
             (_, [_, ..]) => tf!("%s goes to sleep once the other %d are done", &self.name, self.keep.len()),
-            (Nap::Dark, _) => tf!("%s stays awake only while its display is on, and locking it may turn that off", &self.name),
             _ if self.barely => {
                 tf!("Claude Code keeps %s awake with a gap every 4 min, in which it can fall asleep once its display is off", &self.name)
             }
+            (Nap::Dark, _) => tf!("%s stays awake only while its display is on, and locking it may turn that off", &self.name),
             _ => tf!("nothing keeps %s awake", &self.name),
         }
     }
@@ -144,6 +144,10 @@ fn computers(view: &View) -> Vec<(Option<&str>, &str, &Rest)> {
     }
     let seen = view.machines.iter().filter_map(|m| Some((m.name.as_str(), &m.look.as_ref()?.rest)));
     seen.map(|(name, rest)| (Some(name), if name == tx("here") { this() } else { name }, rest)).collect()
+}
+
+fn with_problem(view: &View) -> impl Iterator<Item = &MachineLook> {
+    view.machines.iter().filter(|m| !m.is_empty() && !m.problem.is_empty())
 }
 
 /// The computer that whodo runs on.
@@ -286,6 +290,9 @@ impl Screen {
             let name = tx("the computer you connect from").to_owned();
             sleeps.push(Sleep { name, nap: Nap::Unknown, stop, keep: vec![], barely: false, held: vec![], connected: true });
         }
+        // This computer is not away, and one that is being asked right now may answer any moment.
+        let odd: Vec<&MachineLook> = with_problem(view).collect();
+        let is_near = |m: &MachineLook| m.name == tx("here") || m.problem == tx("connecting…");
         Crew {
             needs: of(Section::Needs),
             maybe: of(Section::Maybe),
@@ -296,8 +303,8 @@ impl Screen {
             risks: risks(view, &all, &at_work),
             at_work: at_work.len(),
             limits: all.iter().all(|a| view.now.limits.iter().any(|p| uses(a, &p.name, ""))),
-            away: view.machines.iter().filter(|m| !m.is_empty() && !m.problem.is_empty()).collect(),
-            sure: view.computers().iter().all(|(s, _)| s.mute.is_empty() && s.off != Off::Broken),
+            sure: view.computers().iter().all(|(s, _)| s.mute.is_empty() && s.off != Off::Broken) && !odd.iter().any(|m| is_near(m)),
+            away: odd.into_iter().filter(|m| !is_near(m)).collect(),
             all,
         }
     }
@@ -410,7 +417,7 @@ impl Screen {
         if !crew.stuck.is_empty() {
             add("!", Color::Wait, names(of(&crew.stuck), 60), tx("may be stuck").into());
         }
-        for m in &crew.away {
+        for m in with_problem(view) {
             add("?", Color::Wait, m.name.clone(), m.problem.clone());
         }
         for (s, place) in view.computers() {
