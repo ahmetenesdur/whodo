@@ -27,6 +27,10 @@ COLOR = ("needs", "Asking you a question", "Which color?")
 SEEN = ("idle", "Done, not viewed", "")
 # It ended with a question; a worker's is for the agent that started it.
 ENDED, ENDED_SEEN = (*DONE[:2], "Shall I push it?"), (*SEEN[:2], "Shall I push it?")
+# It is not there any more.
+GONE = ("", "gone", None)
+# Its window is closed as soon as it is seen at work.
+CLOSED = ("CLOSE", THINKS, "", GONE)
 
 # What the model is asked to do; what whodo has to say then: group, words and question (None: any); the key the user
 # presses, and what it has to say after that.
@@ -34,20 +38,20 @@ SHARED = [("HELLO", DONE), ("SLOW", THINKS, "", DONE), ("END", ENDED)]
 TABLE = {
     "claude": SHARED + [
         ("RUN", RUN, "Escape", DONE), ("ASK", COLOR, "Escape", DONE), ("TWO", PERMISSION), ("SUB", SUBAGENT), ("MCP", PERMISSION, "Enter", DONE),
-        ("LIMIT", FAILED), ("CREDIT", FAILED), ("MENU", DONE),
+        ("LIMIT", FAILED), ("CREDIT", FAILED), ("MENU", DONE), CLOSED,
     ],
     "claude in an app": [("HELLO", DONE), ("END", ENDED), ("RUN", RUN), ("ASK", COLOR), ("LIMIT", FAILED)],
     "codex": SHARED + [
         ("RUN", RUN, "Escape", DONE), ("TWO", PERMISSION), ("SUB", SUBAGENT), ("MCP", PERMISSION, "Enter", DONE), ("ALLOW", PERMISSION),
-        ("LIMIT", FAILED),
+        ("LIMIT", FAILED), (*CLOSED[:3], DONE),  # it goes on in its server
     ],
     # One that keeps its session to itself: only its log tells.
     "codex --no-daemon": SHARED + [
-        ("RUN", RUN, "Enter", DONE), ("TWO", PERMISSION), ("SUB", SUBAGENT), ("MCP", MAYBE, "Enter", DONE), ("ALLOW", PERMISSION), ("LIMIT", FAILED),
+        ("RUN", RUN, "Enter", DONE), ("TWO", PERMISSION), ("SUB", SUBAGENT), ("MCP", MAYBE, "Enter", DONE), ("ALLOW", PERMISSION), ("LIMIT", FAILED), CLOSED,
     ],
     "codex in an app": [("HELLO", DONE), ("END", ENDED), ("RUN", RUN), ("TWO", PERMISSION), ("SUB", SUBAGENT), ("MCP", MAYBE), ("ALLOW", PERMISSION), ("LIMIT", FAILED)],
     "omp": SHARED + [
-        ("RUN", RUN, "Escape", DONE), ("ASK", COLOR), ("CODE", PERMISSION), ("PLAN", MAYBE, "Escape", None), ("LIMIT", FAILED),
+        ("RUN", RUN, "Escape", DONE), ("ASK", COLOR), ("CODE", PERMISSION), ("PLAN", MAYBE, "Escape", None), ("LIMIT", FAILED), CLOSED,
     ],
     # In Paseo the key is one of whodo's: `y` allows what whodo shows.
     "claude in paseo": [
@@ -153,7 +157,7 @@ args = {json.dumps(tool["args"])}
         self.env = {name: os.environ[name] for name in kept if name in os.environ}
         self.env |= {"HOME": str(self.home), "TERM": "xterm-256color", "ANTHROPIC_BASE_URL": f"http://127.0.0.1:{PORT}", "ANTHROPIC_API_KEY": key,
                      "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "DISABLE_AUTOUPDATER": "1", "ENABLE_TOOL_SEARCH": "false", "WHODO_LANG": "en"}
-        self.failed, self.apps, self.more, self.old = 0, [], {}, False
+        self.failed, self.apps, self.more, self.old, self.rest, self.in_tmp = 0, [], {}, False, None, None
         self.paseo_home = self.home / ".paseo"
 
     def paseo(self, *args, **env):
@@ -240,7 +244,7 @@ args = {json.dumps(tool["args"])}
             time.sleep(3)
 
     def look(self):
-        """What whodo finds on this computer, by project; the user's own sessions are not meant."""
+        """What whodo finds on this computer, by project; the user's own sessions are not meant. None if it could not look."""
         if self.ssh:
             env = " ".join(f"{key}='{value}'" for key, value in self.env.items() if key != "SHELL")
             far = subprocess.Popen(["ssh", "-o", "BatchMode=yes", self.ssh, f"env {env} {self.whodo} --far"], stdin=subprocess.PIPE,
@@ -248,17 +252,19 @@ args = {json.dumps(tool["args"])}
             try:
                 far.stdin.write("{}\n")
                 far.stdin.flush()
-                look = json.loads(far.stdout.readline()).get("look", {})
+                look = json.loads(far.stdout.readline()).get("look")
             finally:
                 far.kill()
                 far.wait()
         else:
             said = subprocess.run([self.whodo, "--json"], env=self.env | self.more, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-            look = json.loads(said.stdout) if said.returncode == 0 else {}
+            look = json.loads(said.stdout) if said.returncode == 0 else None
+        if look is None:
+            return None
         found, self.rest = {}, look.get("rest")
         for a in look.get("agents", []):
             doing = (a["group"], a["doing"].split(" (")[0], a["question"] or a.get("asks", ""))
-            found.setdefault(a["project"].lower(), []).append((*doing, a["may_ask"], a["awake"]))
+            found.setdefault(a["project"].lower(), []).append((*doing, a["may_ask"], a["awake"], a["ends_with"], a.get("in_tmp", False)))
         return found
 
     def leaves(self, name, one):
@@ -268,16 +274,24 @@ args = {json.dumps(tool["args"])}
         asks = one[3] == (row[0] != "PLAN")
         # Whether it keeps a Mac awake while it works. Claude Code renews what does that, with a gap in between.
         awake = {"claude": "barely", "omp": "yes", "omp in paseo": "yes"}.get(where, "no")
-        return asks and (one[0] != "working" or sys.platform != "darwin" or one[4] == awake)
+        mac = sys.platform == "darwin"
+        # tmux and a Paseo without its app outlive every window. All of this is in /tmp, which a Mac empties when it starts.
+        self.in_tmp = one[6]
+        lasts = (where.endswith("app") or one[5] == "") and (one[6] or not mac)
+        return asks and lasts and (one[0] != "working" or not mac or one[4] == awake)
 
     def expect(self, wanted, when, seconds):
         """All of these at once; what only passes by, like the thinking, once."""
-        end, passed, seen = time.time() + seconds, set(), {}
+        end, passed, right, seen = time.time() + seconds, set(), set(), {}
         fits = lambda name, one, what: one[:2] == what[:2] and what[2] in (None, one[2]) and self.leaves(name, one)
         # Beside a worker is the agent that started it.
-        count = lambda name: 2 if self.rows[name][1][0] == "WORKER" else 1
+        count = lambda name: 0 if wanted[name] == GONE else 2 if self.rows[name][1][0] == "WORKER" else 1
         while time.time() < end:
             seen = self.look()
+            if seen is None:
+                seen, right = {}, set()
+                time.sleep(1)
+                continue
             right = {name for name, what in wanted.items() if [fits(name, one, what) for one in seen.get(name, [])] == [True] * count(name)}
             passed |= {name for name in right if wanted[name][0] == "working"}
             if right | passed == set(wanted):
@@ -348,6 +362,8 @@ args = {json.dumps(tool["args"])}
 
     def try_all(self, where):
         names = [name for name, (there, _) in self.rows.items() if there == where]
+        closing = [name for name in names if self.rows[name][1][0] == "CLOSE"]
+        names = [name for name in names if name not in closing]
         # Who has only the app has no `claude` to ask.
         self.more = {"PATH": "/usr/bin:/bin"} if where == "claude in an app" else {}
         self.start(where, names)
@@ -368,6 +384,12 @@ args = {json.dumps(tool["args"])}
             app.terminate()
             app.wait()
         self.apps = []
+        if closing:
+            self.start(where, closing)
+            self.expect({name: self.rows[name][1][1] for name in closing}, "", 60)
+            for name in closing:
+                run(*TMUX, "kill-session", "-t", f"={name}")
+            self.expect({name: self.rows[name][1][3] for name in closing}, "closed", 45)
 
     def close(self):
         if self.paseo_home.exists():
@@ -394,7 +416,7 @@ def main():
                 lab.try_all(where)
     finally:
         lab.close()
-    print("When this computer goes to sleep:", lab.rest)
+    print("When this computer goes to sleep:", lab.rest, "| whodo says that a restart empties /tmp:", lab.in_tmp)
     print(f"{lab.failed} wrong" if lab.failed else "All right.")
     sys.exit(1 if lab.failed else 0)
 

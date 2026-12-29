@@ -3,6 +3,8 @@
 import http from "node:http";
 
 const COMMAND = "touch made-by-the-agent";
+/** The answer takes a while. */
+const SLOW = ["SLOW", "CLOSE"];
 let count = 0;
 
 /** What the user wishes, unless a tool has answered since. */
@@ -77,7 +79,7 @@ function claude(asked, response) {
     END: ENDS,
     WORKER: ENDS,
   }[wants];
-  answer(asked, response, content ?? DONE, wants === "SLOW");
+  answer(asked, response, content ?? DONE, SLOW.includes(wants));
 }
 
 function omp(asked, response) {
@@ -97,7 +99,7 @@ function omp(asked, response) {
     END: ENDS,
     WORKER: ENDS,
   }[wants];
-  answer(asked, response, plan ? [plan] : (content ?? DONE), wants === "SLOW");
+  answer(asked, response, plan ? [plan] : (content ?? DONE), SLOW.includes(wants));
 }
 
 function codex(asked, response) {
@@ -131,7 +133,7 @@ function codex(asked, response) {
       ...items.map((item, output_index) => ({ type: "response.output_item.done", output_index, item })),
       { type: "response.completed", response: { id: `resp_${id}`, usage } },
     ]);
-  setTimeout(done, wants === "SLOW" ? 20_000 : 0);
+  setTimeout(done, SLOW.includes(wants) ? 20_000 : 0);
 }
 
 http
