@@ -36,6 +36,7 @@ impl Screen {
         }
         let maybe: Vec<&Agent> = view.now.agents.iter().filter(|a| self.maybe(a)).collect();
         let nothing = maybe.is_empty() && needs.is_empty() && stuck.is_empty() && ended.is_empty();
+        self.has_read(maybe.iter().copied());
         let mut links = vec![];
         let mut rows = |lines: &mut Vec<Parts>, label: &str, color, agents: &[&Agent], done: bool| {
             if agents.is_empty() {

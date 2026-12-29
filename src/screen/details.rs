@@ -10,6 +10,7 @@ use crate::{clock, tf};
 
 impl Screen {
     pub(super) fn detail_view(&mut self, c: &mut Canvas, view: &View, row: Row) {
+        self.has_read(row.agent());
         let lines = self.detail_lines(view, row, c.grid.w.min(150), false, c.grid.h);
         let mut keys = vec![("Esc", tx("back").into())];
         keys.extend(self.agent_keys(row.agent()));

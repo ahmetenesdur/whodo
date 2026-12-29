@@ -234,50 +234,74 @@ pub(super) fn asked_in(content: &Value) -> String {
     said_in(content).map(|(text, _)| last_question(text)).unwrap_or_default()
 }
 
-/// The question that a reply ends with, or nothing. It stands in the last lines, and the agent asks it itself: what it
-/// quotes, a heading, a table and code ask nobody, nor does one word that it goes on to answer, as in `Why? Because …`.
+/// The question that a reply ends with, or nothing. It stands in the last lines, or right before the list of choices at the
+/// end, and the agent asks it itself: code, headings, tables and what it quotes ask nobody, nor does what it goes on to
+/// answer, as in `Why? Because …` or `What changed? Only …`.
 pub(super) fn last_question(reply: &str) -> String {
     const LAST: usize = 280; // characters
     static ITEM: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:[-*+•]|\d+[.)])\s+").unwrap());
-    static SENTENCE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?:[^\d\s][.!…]|[?。！？؟])["”»’)*_]*(?:\s+|$)|[。！？]"#).unwrap());
-    // Paragraphs and items, each on one line.
-    let mut blocks: Vec<String> = vec![];
+    static SENTENCE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?:[^\d\s][.!…]|[?。！？؟])["”»’)*_]*\s+|[。！？]"#).unwrap());
+    static SHORT: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?i)(?:^|[\s(])(?:vs|e\.g|i\.e|cf|no|mr|mrs|ms|dr|st|örn|bkz)\.\s+$").unwrap());
+    static LEAD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^(?:and |but |so )?(?:what|why|how|when|where|who)\b").unwrap());
+    static LINK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\[([^\]]*)\]\([^)\s]*\)").unwrap());
+    static OURS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(?:i|me|my|we|us|our|you|your|should|shall)\b").unwrap());
+    // Paragraphs and items, each on one line, and whether it is an item.
+    let mut blocks: Vec<(bool, String)> = vec![];
     let (mut code, mut goes_on) = (false, false);
     for line in reply.lines().map(str::trim) {
-        let fence = line.starts_with("```") || line.starts_with("~~~");
-        code ^= fence;
+        let fence = ["```", "~~~"].into_iter().find(|fence| line.starts_with(fence));
+        code ^= fence.is_some_and(|fence| !line[fence.len()..].contains(fence));
         let heading = line.starts_with('#') && line.trim_start_matches('#').starts_with(' ');
-        if fence || code || heading || line.is_empty() || line.starts_with(['|', '>']) {
+        if fence.is_some() || code || heading || line.is_empty() || line.starts_with(['|', '>']) {
             goes_on = false;
             continue;
         }
         let item = ITEM.find(line).map_or(0, |mark| mark.end());
         match blocks.last_mut().filter(|_| goes_on && item == 0) {
-            Some(block) => *block = format!("{block} {line}"),
-            None => blocks.push(line[item..].into()),
+            Some((_, block)) => *block = format!("{block} {line}"),
+            None => blocks.push((item > 0, line[item..].into())),
         }
         goes_on = true;
     }
-    let mut left = LAST;
-    for block in blocks.iter().rev() {
-        let from = block.char_indices().rev().nth(left - 1).map_or(0, |(i, _)| i);
-        for (at, sign) in block.rmatch_indices(['?', '？', '؟']).take_while(|(at, _)| *at >= from) {
-            let (end, spaced) = (at + sign.len(), sign != "？");
-            let rest = block[end..].trim_start_matches(['*', '_', ')', '?', '!']);
-            if rest.starts_with(['"', '”', '“', '»', '\'', '’', '」', '』'])
-                || spaced && !rest.is_empty() && !rest.starts_with(char::is_whitespace)
-            {
+    let (mut left, mut only_items) = (LAST, true);
+    for (i, (item, block)) in blocks.iter().enumerate().rev() {
+        let near = if left == 0 { block.len() } else { block.char_indices().rev().nth(left - 1).map_or(0, |(i, _)| i) };
+        for (at, sign) in block.rmatch_indices(['?', '？', '؟']) {
+            let (before, rest) = (&block[..at], block[at + sign.len()..].trim_start_matches(['*', '_', ')', '?', '!']));
+            let ends = rest.trim().is_empty();
+            if at < near && !(ends && only_items && !item) {
+                break;
+            }
+            let count = |sign: char| before.matches(sign).count();
+            let quoted = count('`') % 2 == 1
+                || count('"') % 2 == 1
+                || count('“') > count('”') + count('„')
+                || count('«') > count('»')
+                || count('「') > count('」')
+                || rest.starts_with(['"', '”', '“', '»', '\'', '’', '」', '』']);
+            // `Press ? for help`, but not `Voulez-vous continuer ?`
+            let key = before.ends_with(char::is_whitespace) && rest.trim_start().starts_with(char::is_lowercase);
+            if quoted || key || sign != "？" && !rest.is_empty() && !rest.starts_with(char::is_whitespace) {
                 continue;
             }
-            let begin = SENTENCE.find_iter(&block[..at]).last().map_or(0, |before| before.end());
-            let question = &block[begin..end];
-            if spaced && !rest.trim().is_empty() && question.split_whitespace().nth(1).is_none() {
+            let is_end = |end: &regex::Match| {
+                let (sentence, next) = (&before[..end.end()], &before[end.end()..]);
+                !sentence.trim_end().ends_with('.') || !next.starts_with(char::is_lowercase) && !SHORT.is_match(sentence)
+            };
+            let begin = SENTENCE.find_iter(before).filter(is_end).last().map_or(0, |end| end.end());
+            let question = &block[begin..at + sign.len()];
+            let question = question.trim_start_matches(|c| matches!(c, '*' | '_') || c == '(' && !question.contains(')'));
+            let one = question.split_whitespace().nth(1).is_none() && question.chars().all(|c| c < '\u{2e80}');
+            let answered = one && !rest.trim_start().starts_with(['(', '[']) || LEAD.is_match(question) && !OURS.is_match(question);
+            if answered && (!ends || i + 1 < blocks.len()) {
                 continue;
             }
-            return plain(question);
+            return plain(&LINK.replace_all(question, "$1"));
         }
+        only_items &= item;
         left = left.saturating_sub(block.chars().count() + 1);
-        if left == 0 {
+        if left == 0 && !only_items {
             break;
         }
     }

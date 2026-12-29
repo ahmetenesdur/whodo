@@ -32,8 +32,8 @@ The demo shows made-up agents and touches none of yours; <kbd>q</kbd> quits. The
 
 ### Who needs you?
 
-The first line tells you. Below it every agent has a window, in a terminal of any size. It stays dark while its agent runs by itself. Dark is good
-news. When nobody needs you, only two eyes look out.
+The first line tells you. Below it are the windows of your agents, also in a small terminal. A window stays dark while its agent runs by itself. Dark is
+good news. When nobody needs you, only two eyes look out.
 
 <p>
 <picture>

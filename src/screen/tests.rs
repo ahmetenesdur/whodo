@@ -1334,8 +1334,13 @@ fn a_light_is_on_where_somebody_needs_the_user() {
         is(&mut d, &format!("{first} needs you."), (true, 0, 1));
         d.agents[1].group = Group::Needs;
         is(&mut d, "2 agents need you.", (true, 0, 1));
-        (d.agents[0].lost, d.agents[1].lost) = (true, true);
+        d.agents[1].lost = true; // nobody knows whether it still does
+        is(&mut d, &format!("{first} needs you."), (true, 0, 2));
+        d.agents[0].lost = true;
         d.agents[2].asks.clear();
+        is(&mut d, "2 agents may need you.", (false, 0, 2));
+        d.agents[0].group = Group::Working;
+        d.agents[1].group = Group::Working;
         is(&mut d, "Not everything is known right now.", (false, 0, 0));
         d.agents.clear();
         is(&mut d, "All dark. Nobody needs you.", (false, 2, 0));
@@ -1347,40 +1352,106 @@ fn a_light_is_on_where_somebody_needs_the_user() {
 }
 
 #[test]
-fn a_question_at_the_end_counts_until_it_was_seen() {
+fn a_question_at_the_end_counts_until_it_was_read() {
     let mut d = Desk::new();
+    let asks = |d: &mut Desk| {
+        d.look();
+        assert!(d.shows("Asks: Shall I push it?")); // the list tells it in any case
+        let (says, mark) = (d.shows("Agent c has a question for you."), d.shows("? Agent c"));
+        assert!(says == mark && says != d.shows("Nobody needs you"));
+        says
+    };
+    // Its next end is another matter.
+    let ends = |d: &mut Desk, minutes: i64| {
+        let a = &mut d.agents[2];
+        (a.ended, a.quiet) = (Some(clock::stamp_of(clock::now() as i64 - 60 * minutes) + ".000Z"), 60 * minutes);
+    };
     let a = &mut d.agents[2];
-    (a.alone, a.asks, a.doing) = (true, "Shall I push it?".into(), "Done, your turn (2 h ago)".into());
-    d.look();
-    assert!(d.shows("Agent c has a question for you.") && d.shows("? Agent c") && d.shows("Asks: Shall I push it?"));
-    d.agents[2].quiet = 7200;
-    d.look();
-    assert!(d.shows("Nobody needs you") && !d.shows("? Agent c") && d.shows("Asks: Shall I push it?  2 h ago"));
-    d.screen.away = Some(clock::now() - 9000.0); // it asked while the user was away
-    assert!(d.shows("Agent c has a question for you."));
+    (a.alone, a.asks, a.doing) = (true, "Shall I push it?".into(), "Done, your turn (now)".into());
+    ends(&mut d, 1);
+    assert!(asks(&mut d));
+    d.keys([Key::Down, Key::Enter]);
+    assert!(d.shows("ASKS YOU"));
+    d.keys([Key::Esc]);
+    assert!(!asks(&mut d));
+    ends(&mut d, 2);
+    assert!(asks(&mut d));
     d.letters("o");
     assert!(d.shows("? MAY NEED YOU 1") && d.shows("Shall I push it?"));
     d.letters("o");
-    // Paseo knows whether its result was opened.
-    (d.agents[2].alone, d.agents[2].quiet) = (false, 0);
-    d.look();
-    assert!(d.shows("Nobody needs you"));
+    assert!(!asks(&mut d));
+    // After an hour nobody will answer; the time that the user was away does not count.
+    ends(&mut d, 120);
+    assert!(!asks(&mut d));
+    let ago = |minutes: f64| clock::now() - 60.0 * minutes;
+    d.screen.kept.last = ago(150.0);
+    assert!(asks(&mut d));
+    d.keys([Key::Up]);
+    assert!(asks(&mut d) && clock::now() - d.screen.kept.last < 5.0);
+    d.screen.gone = (ago(150.0), ago(70.0));
+    assert!(!asks(&mut d));
+    d.screen.gone = (ago(500.0), ago(300.0)); // it asked long after that
+    assert!(!asks(&mut d));
+    d.screen.gone = (ago(150.0), ago(30.0));
+    assert!(asks(&mut d));
+    d.letters("o");
+    assert!(d.shows("? MAY NEED YOU 1"));
+    d.letters("o");
+    assert!(!asks(&mut d));
+    // Paseo knows whether its result was opened there.
+    ends(&mut d, 3);
+    d.agents[2].alone = false;
+    assert!(!asks(&mut d));
     d.agents[2].new = true;
-    d.look();
-    assert!(d.shows("Agent c has a question for you."));
+    assert!(asks(&mut d));
 }
 
 #[test]
 fn a_tap_on_a_window_opens_its_agent() {
+    for search in ["", "/Agent c\n"] {
+        let mut d = Desk::new();
+        d.agents[1].group = Group::Needs;
+        d.size = (24, 80);
+        d.look();
+        d.letters(search);
+        let at = d.grid().cells.iter().position(|cell| cell.style.color == Color::Cat).unwrap() as i32;
+        d.screen.before = None; // it was there for a while
+        d.keys([Key::Tap(at % 80, at / 80)]);
+        assert_eq!(d.screen.detail.as_ref().map(|open| open.row().name().to_owned()), Some("Agent b".into()));
+    }
+}
+
+#[test]
+fn a_corner_of_the_screen_tells_what_is_known() {
     let mut d = Desk::new();
-    d.agents[1].group = Group::Needs;
+    let flat = |d: &mut Desk| d.draw().split_whitespace().collect::<Vec<_>>().join(" ");
+    for size in [(4, 20), (9, 60), (9, 200)] {
+        d.size = size;
+        assert!(flat(&mut d).contains("All dark. Nobody needs you."), "{size:?} {}", d.draw()); // whole, before there are windows
+    }
+    d.screen.at -= 30.0;
+    assert!(flat(&mut d).contains("Not everything is known right now."));
+    d.screen.view = None;
+    assert!(flat(&mut d).contains("Loading your agents"));
+    d.screen.error = Some(Trouble::Closed);
+    assert!(flat(&mut d).contains("Paseo is not running"));
+    // The user turned to it.
+    d.screen.kept.last = 1000.0;
+    d.keys([Key::Look]);
+    assert!(clock::now() - d.screen.kept.last < 5.0);
+}
+
+#[test]
+fn whoever_may_need_the_user_has_a_window_first() {
+    let mut d = Desk::new();
     d.size = (24, 80);
+    d.agents = (0..12).map(|i| agent(&format!("{i}"), if i < 3 { "needs" } else { "working" })).collect();
+    let mut asks = agent("z", "idle");
+    (asks.new, asks.asks) = (true, "Shall I?".into());
+    d.agents.push(asks);
     d.look();
-    let at = |d: &mut Desk| d.grid().cells.iter().position(|cell| cell.style.color == Color::Cat).unwrap() as i32;
-    let at = at(&mut d);
-    d.screen.before = None; // it was there for a while
-    d.keys([Key::Tap(at % 80, at / 80)]);
-    assert_eq!(d.screen.detail.as_ref().map(|open| open.row().name().to_owned()), Some("Agent b".into()));
+    let mark = d.grid().cells.iter().any(|cell| cell.style.color == Color::Eyes && cell.sign[0] == '?');
+    assert!(mark, "{}", d.draw());
 }
 
 #[test]

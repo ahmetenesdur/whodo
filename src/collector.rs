@@ -480,7 +480,9 @@ impl Collector {
         };
         let whole = |a: &Value| !str_of(a, "id").is_empty() && !str_of(a, "status").is_empty();
         let all = json::parse(said.as_bytes()).filter(|all| all.is_array() && list(all).all(whole)).ok_or(Trouble::Broken)?;
-        let row = |a: &Value| {
+        let all: Vec<&Value> = list(&all).filter(|a| a["status"] != "closed").collect();
+        let is_there = |id: &Value| is_some(id) && all.iter().any(|a| a["id"] == *id);
+        let row = |a: &&Value| {
             let text = |key: &str| json::text(&a[key]);
             let or = |text: String, other: &str| if text.is_empty() { other.to_owned() } else { text };
             Row {
@@ -492,11 +494,11 @@ impl Collector {
                 provider: text("provider"),
                 thinking: Some(text("thinking")).filter(|t| !t.is_empty()),
                 label: json::text(&a["labels"]["project"]),
-                worker: is_some(&a["labels"]["paseo.parent-agent-id"]),
+                worker: is_there(&a["labels"]["paseo.parent-agent-id"]),
                 alone: None,
             }
         };
-        Ok((list(&all).map(row).filter(|row| row.status != "closed").collect(), Off::No))
+        Ok((all.iter().map(row).collect(), Off::No))
     }
 
     /// The agents that Paseo has a record of.
@@ -644,7 +646,7 @@ impl Collector {
             provider: s.model.clone(),
             thinking: Some(s.thinking.clone()).filter(|t| !t.is_empty()),
             label: String::new(),
-            worker: alone.child,
+            worker: s.child,
             alone: Some(alone),
         }
     }
@@ -1367,7 +1369,7 @@ impl Collector {
         asks.retain(|ask| !ask.id.is_empty() && !is_question(&ask.tool));
         let of = |field: fn(&Session) -> &String| s.map(|s| discreet(field(s)).into_owned()).unwrap_or_default();
         // Its turn is over, even where its subagents or jobs go on. What it asks then holds up nobody but itself.
-        let ends = !row.worker && (group == Group::Idle || group != Group::Needs && state.is_none());
+        let ends = !row.worker && (group == Group::Idle || group != Group::Needs && matches!(state, None | Some(State::Between)));
         let tool = match &row.alone {
             Some(a) => a.kind.name().to_owned(),
             None => row.provider.split('/').next().unwrap_or("").to_owned(),

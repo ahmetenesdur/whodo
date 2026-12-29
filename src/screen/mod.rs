@@ -27,7 +27,7 @@ mod tests;
 pub const PHONE: i32 = 76;
 /// Columns from which the selected row's details stand beside the list.
 const SPLIT: i32 = 140;
-/// Lines under which the agents get the room, and the computer's figures one quiet line or none.
+/// Lines under which the agents get the room, and what is above them half of it.
 const TALL: i32 = 36;
 /// Seconds without a key after which the user counts as away.
 const AWAY: f64 = 600.0;
@@ -358,6 +358,10 @@ pub struct Screen {
     drafts: HashMap<Who, String>,
     /// Start of an absence not looked at yet.
     away: Option<f64>,
+    /// When the last absence began and ended.
+    gone: (f64, f64),
+    /// Which end of an agent's work the user has read about here, in its details or in the overview.
+    read: HashMap<Who, Option<String>>,
     /// The very first time, until a key is pressed.
     welcome: bool,
     /// The group of every agent so far, and until when one counts as just finished.
@@ -417,6 +421,8 @@ impl Screen {
             pressed: None,
             drafts: HashMap::new(),
             away: Some(kept.last).filter(|last| *last != 0.0 && now - last > AWAY),
+            gone: if kept.last != 0.0 && now - kept.last > AWAY { (kept.last, now) } else { (0.0, 0.0) },
+            read: HashMap::new(),
             welcome: kept.last == 0.0,
             groups: HashMap::new(),
             fresh: HashMap::new(),
@@ -670,15 +676,16 @@ impl Screen {
     /// Why the user is needed, for a terminal that can tell it in its tabs: (what kind of answer, the words).
     pub fn calls(&self) -> Option<(&'static str, String)> {
         let needy = self.needy();
-        let first = needy.first().filter(|_| !self.stale())?;
+        let first = needy.first()?;
         Some((
             words::call(first),
             if needy.len() == 1 { tf!("%s needs you.", first.title()) } else { tf!("%d agents need you.", needy.len()) },
         ))
     }
 
+    /// Whoever needs the user now, as far as that is known.
     fn needy(&self) -> Vec<&Agent> {
-        let agents = self.view.iter().flat_map(|view| &view.now.agents);
+        let agents = self.view.iter().filter(|_| !self.stale()).flat_map(|view| &view.now.agents);
         agents.filter(|a| a.group == Group::Needs && !a.lost).collect()
     }
 
@@ -767,14 +774,12 @@ impl Screen {
         rows
     }
 
-    /// Whether everybody's state is known. With a machine away, or an agent that may need the user, nobody can say that all
-    /// is well.
-    fn is_sure(&self, view: &View, shown: &[&Agent]) -> bool {
-        !self.stale()
-            && view.computers().iter().all(|(s, _)| s.mute.is_empty())
+    /// Whether everybody's state is known. With a machine away nobody can say that all is well.
+    fn is_sure(view: &View, agents: &[&Agent]) -> bool {
+        view.computers().iter().all(|(s, _)| s.mute.is_empty())
             && view.now.off != Off::Broken
             && view.machines.iter().all(|m| m.is_empty() || m.problem.is_empty() && m.look.as_ref().is_some_and(|s| s.off != Off::Broken))
-            && !shown.iter().any(|a| a.lost || self.maybe(a))
+            && !agents.iter().any(|a| a.lost)
     }
 
     /// Whether an agent asks what cannot be answered here: a question wants more than yes or no.
@@ -810,18 +815,32 @@ impl Screen {
         a.group == Group::Waiting && !a.stuck && (!a.question.is_empty() || unsure())
     }
 
-    /// Whether it ended with a question that the user may not have seen: Paseo tells whether a result was opened, and
-    /// otherwise it counts for an hour, or since the user was here last, and as long as the overview tells of it.
+    /// Whether it ended with a question that the user may not have read: here, where the overview tells of it as long as it is
+    /// open, or in Paseo, which tells whether a result was opened. It counts for an hour, without the time that the user was
+    /// away from whodo.
     fn asks(&self, a: &Agent) -> bool {
-        const HOUR: f64 = 3600.0;
-        let seen = !a.alone && a.group == Group::Idle && !a.new;
-        let since = self.summary.or_else(|| self.absent());
-        !a.asks.is_empty() && !a.lost && !seen && (a.quiet as f64) < since.map_or(HOUR, |since| HOUR.max(clock::now() - since))
+        if a.asks.is_empty() || a.lost || !a.alone && a.group == Group::Idle && !a.new {
+            return false;
+        }
+        let now = clock::now();
+        let asked = now - a.quiet as f64;
+        if self.summary.is_some_and(|since| asked >= since) {
+            return true;
+        }
+        let (left, back) = if now - self.kept.last > AWAY { (self.kept.last, now) } else { self.gone };
+        let here = now - asked - (back - left.max(asked)).max(0.0);
+        here < 3600.0 && (self.summary.is_some() || self.read.get(&whose(a)) != Some(&a.ended))
     }
 
-    /// Whether it may need the user, for one of the two reasons.
+    /// All that these ask was on the screen.
+    fn has_read<'a>(&mut self, agents: impl IntoIterator<Item = &'a Agent>) {
+        self.read.extend(agents.into_iter().filter(|a| !a.asks.is_empty()).map(|a| (whose(a), a.ended.clone())));
+    }
+
+    /// Whether it may need the user: nobody can tell for sure, it ended with a question, or it needed the user when its
+    /// machine was seen last.
     fn maybe(&self, a: &Agent) -> bool {
-        Self::may_need(a) || self.asks(a)
+        a.lost && a.group == Group::Needs || Self::may_need(a) || self.asks(a)
     }
 
     // ---- drawing
@@ -880,7 +899,7 @@ impl Screen {
         let w = c.grid.w;
         if self.error.is_none() && !self.phone {
             // Everything is where it will be, still dark.
-            c.put_bold(0, 2, tx("Loading your agents…"), Color::Plain);
+            c.put_bold(0, 2, &self.first_words(true).0, Color::Plain);
             self.no_street(c);
             return self.footer(c, vec![("q", tx("quit").into())]);
         }
@@ -901,19 +920,7 @@ impl Screen {
             }
             return self.footer(c, vec![("q", tx("quit").into())]);
         }
-        let (text, color) = match self.error {
-            Some(Trouble::Missing) if self.phone => {
-                (tx("Nothing to watch yet: Claude Code, Codex, omp and Paseo were not found here. Install one, then try again. To look around first, run: whodo --demo").into(), Color::Plain)
-            }
-            Some(Trouble::Missing) => {
-                (tx("Nothing to watch yet: Claude Code, Codex, omp and Paseo were not found here. Install one, then press r. To look around first, run: whodo --demo").into(), Color::Plain)
-            }
-            Some(Trouble::Closed) => {
-                (format!("{}. {}", tx("Paseo is not running"), tx("Open the Paseo app or run: paseo start")), Color::Plain)
-            }
-            Some(_) => (format!("! {}", tx("Paseo is not responding. Retrying automatically.")), Color::Bad),
-            None => (tx("Loading your agents…").into(), Color::Plain),
-        };
+        let (text, color) = self.first_words(!self.phone);
         if self.phone {
             return self.phone_first(c, &text, color, self.error.is_some());
         }
@@ -922,6 +929,23 @@ impl Screen {
         }
         let again = self.error.map(|_| ("r", tx("try again").into()));
         self.footer(c, again.into_iter().chain([("q", tx("quit").into())]).collect());
+    }
+
+    /// Why there is nothing to see yet. `keys`: r tries again.
+    fn first_words(&self, keys: bool) -> (String, Color) {
+        match self.error {
+            Some(Trouble::Missing) if keys => {
+                (tx("Nothing to watch yet: Claude Code, Codex, omp and Paseo were not found here. Install one, then press r. To look around first, run: whodo --demo").into(), Color::Plain)
+            }
+            Some(Trouble::Missing) => {
+                (tx("Nothing to watch yet: Claude Code, Codex, omp and Paseo were not found here. Install one, then try again. To look around first, run: whodo --demo").into(), Color::Plain)
+            }
+            Some(Trouble::Closed) => {
+                (format!("{}. {}", tx("Paseo is not running"), tx("Open the Paseo app or run: paseo start")), Color::Plain)
+            }
+            Some(_) => (format!("! {}", tx("Paseo is not responding. Retrying automatically.")), Color::Bad),
+            None => (tx("Loading your agents…").into(), Color::Plain),
+        }
     }
 
     /// The news of the moment, unless a question is in front: what failed, else what was done.

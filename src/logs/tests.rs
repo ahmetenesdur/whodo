@@ -320,19 +320,39 @@ fn a_call_that_was_never_answered_ends_with_the_next_turn() {
 #[test]
 fn the_question_that_a_reply_ends_with() {
     let far = format!("Shall I push it? {}", "And so on. ".repeat(30));
+    let choices = format!(
+        "How would you like to proceed?\n1. {0}\n2. {0}\n3. {0}",
+        "Move it to a job of its own, with its log beside it, ".repeat(3)
+    );
     for (reply, question) in [
         ("It is done.\n\nShall I push it?", "Shall I push it?"),
         ("Two steps are left. **Shall I begin?** Say yes and I will.", "Shall I begin?"),
         ("- Keep the name?\n- Which license, MIT or Apache 2.0? I prefer MIT.", "Which license, MIT or Apache 2.0?"),
         ("Should I also\nupdate the `docs`?", "Should I also update the docs?"),
         ("Shall I push it?\n```\ngit push\n```", "Shall I push it?"),
+        ("```npm test```\nShall I push it??", "Shall I push it??"),
+        ("It is ready. (*Shall I push it?*)", "Shall I push it?"),
+        ("Should I update the docs, the changelog, etc.?", "Should I update the docs, the changelog, etc.?"),
+        ("Fine. Should I test Postgres vs. MySQL, e.g. in CI, first?", "Should I test Postgres vs. MySQL, e.g. in CI, first?"),
+        ("The tests pass. Continue? (y/n)", "Continue?"),
+        ("Shall I answer [this one](https://example.com/3858)?", "Shall I answer this one?"),
+        ("What should I do next? The queue is empty.", "What should I do next?"),
+        (choices.as_str(), "How would you like to proceed?"),
         ("Bitti. Göndereyim mi?! 🚀", "Göndereyim mi?"),
+        ("C'est prêt. Voulez-vous continuer ? Je peux attendre.", "Voulez-vous continuer ?"),
+        ("Das „Menü“ ist fertig. Soll ich es veröffentlichen?", "Soll ich es veröffentlichen?"),
         ("完成了。要我继续吗？可以的话请告诉我。", "要我继续吗？"),
+        ("완료했습니다. 푸시할까요? 알려주세요.", "푸시할까요?"),
         // Nobody is asked.
         ("It is done.", ""),
-        ("## What changed?\nOnly the footer.", ""),
+        ("## Shall I?\nI did.", ""),
         ("**Why?** The cache was cold.", ""),
+        ("**What was wrong?** The token had expired.", ""),
+        ("What changed?\n- Only the footer.", ""),
         ("They wrote “is it ready?” and left.", ""),
+        ("The dialog asks “Delete it? This cannot be undone.” now.", ""),
+        ("The query now uses `WHERE id = ? AND name = ?` instead.", ""),
+        ("I added a help page. Press ? to open it.", ""),
         ("```\ngrep 'colou?r' # why?\n```", ""),
         ("| Ready? | yes |", ""),
         ("> Can you fix it?\n\nI sent them that.", ""),

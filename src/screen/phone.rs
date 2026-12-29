@@ -118,10 +118,7 @@ impl Screen {
             c.parts(0, &heading(&title, color, &self.rows_here(view).len().to_string(), w));
         } else {
             c.put_bold(0, 2, tx("MY AGENTS"), Color::Head);
-            let ill = |m: &&crate::model::MachineLook| {
-                !m.problem.is_empty() && m.problem != tx("connecting…") || m.look.as_ref().is_some_and(|s| s.off == Off::Broken)
-            };
-            match view.machines.iter().filter(ill).count() {
+            match view.machines.iter().filter(|m| header::ill(m)).count() {
                 0 => c.put_right(0, w - 2, crate::text::first(&s.time, 5), Color::Dim),
                 ill => c.put_right(0, w - 2, &format!("! {}", tf!("problems: %d", ill)), Color::Wait),
             }
@@ -290,11 +287,11 @@ impl Screen {
     /// The window: lit, with the cat, and beside it who needs the user; or dark. `tall`: there is room for it.
     fn front(&self, view: &View, shown: &[&Agent], w: i32, tall: bool) -> Vec<Line> {
         let needs: Vec<&Agent> = shown.iter().copied().filter(|a| a.group == Group::Needs).collect();
-        let first = needs.first().copied().or_else(|| shown.iter().copied().find(|a| self.maybe(a)));
-        let Some(a) = first else {
+        let maybe: Vec<&Agent> = shown.iter().copied().filter(|a| self.maybe(a)).collect(); // also those on a lost machine
+        let Some(a) = needs.iter().find(|a| !a.lost).or(maybe.first()).copied() else {
             return if self.query.is_empty() || shown.is_empty() { self.quiet(view, shown, w, tall) } else { vec![] };
         };
-        let certain = a.group == Group::Needs;
+        let certain = a.group == Group::Needs && !a.lost;
         let row = Hit::Row(a.id.clone());
         let mine = self.moved && self.selected.as_ref() == Some(&a.id);
         let color = if a.lost {
@@ -307,7 +304,8 @@ impl Screen {
         let (doing, since) = split_time(&a.doing);
         let since = if since.is_empty() { ago(a.quiet) } else { since.to_owned() };
         let title = if certain { tx("▲ NEEDS YOU") } else { tx("? MAY NEED YOU") };
-        let count = if needs.len() > 1 { needs.len().to_string() } else { String::new() };
+        let count = if certain { needs.iter().filter(|a| !a.lost).count() } else { maybe.len() };
+        let count = if count > 1 { count.to_string() } else { String::new() };
         let place = a.project.clone() + &a.at_machine();
         let from = [crate::words::program_of(a), program(&a.tool)]
             .map(|kind| if kind.is_empty() { place.clone() } else { format!("{place} · {kind}") });
@@ -364,7 +362,7 @@ impl Screen {
         }
         lines.push(Line::default());
         // Whoever else waits: two lines and a gap for each.
-        for other in needs.iter().skip(1) {
+        for other in needs.iter().filter(|other| other.id != a.id) {
             let hit = Some(Hit::Row(other.id.clone()));
             let lit = self.moved && self.selected.as_ref() == Some(&other.id);
             let place = clip(other.machine.as_deref().unwrap_or(&other.project), (w / 3) as usize).into_owned();

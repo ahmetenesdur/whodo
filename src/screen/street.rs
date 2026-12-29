@@ -211,8 +211,8 @@ impl Screen {
     /// What is seen in the window of an agent.
     pub(super) fn light(&self, a: &Agent) -> Light {
         match a.group {
-            _ if a.lost || self.stale() => Light::Off, // nobody knows how it is now
-            Group::Needs => Light::On,
+            _ if self.stale() => Light::Off, // nobody knows how it is now
+            Group::Needs if !a.lost => Light::On,
             _ if self.maybe(a) => Light::Maybe,
             _ => Light::Off,
         }
@@ -223,6 +223,7 @@ impl Screen {
     pub(super) fn street(&mut self, c: &mut Canvas, view: Option<&View>, y: i32, end: i32, high: i32) -> i32 {
         let agents = view.map_or(vec![], |view| self.everybody(view));
         let mut lights: Vec<_> = agents.iter().map(|a| (a.id.as_str(), a.full.as_str(), self.light(a))).collect();
+        lights.sort_by_key(|(.., light)| [Light::On, Light::Maybe].iter().position(|first| first == light).unwrap_or(2));
         if lights.is_empty() {
             lights = ["one", "two", "three", "four", "five", "six"].map(|name| ("", name, Light::Off)).into();
         }
@@ -267,7 +268,7 @@ impl Screen {
             };
             return is(text, Color::Wait, About::Maybe);
         }
-        if !self.is_sure(view, &agents) {
+        if !Self::is_sure(view, &agents) {
             return unknown();
         }
         match agents.iter().find(|a| a.stuck || a.failing) {
@@ -276,19 +277,25 @@ impl Screen {
         }
     }
 
-    /// All there is in a window that is too small for anything else.
+    /// All there is in a window that is too small for anything else: the words, and the windows if both have room.
     pub(super) fn only_street(&mut self, c: &mut Canvas) {
         let (h, w) = (c.grid.h, c.grid.w);
         let view = self.view.clone();
-        let says = view.as_ref().map(|view| self.verdict(view, w - 4));
-        let (text, color) = says.map_or((tx("Loading your agents…").into(), Color::Plain), |says| (says.text, says.color));
-        let lines = wrapped(2, &text, (h - LOW).max(1) as usize, w);
+        let (text, color) = match &view {
+            Some(view) => {
+                let says = self.verdict(view, w - 4);
+                (says.text, says.color)
+            }
+            None => self.first_words(false),
+        };
+        let lines = wrapped(2, &text, h as usize, w);
         for (y, line) in lines.iter().enumerate() {
             c.put_bold(y as i32, 2, line, color);
         }
         let y = lines.len() as i32;
-        let high = if h - y >= TALLEST { TALLEST } else { LOW };
-        self.street(c, view.as_deref(), y, w - 2, high);
+        if let Some(high) = [TALLEST, LOW].into_iter().find(|high| h - y >= *high) {
+            self.street(c, view.as_deref(), y, w - 2, high);
+        }
         self.zones.clear(); // a tap would open what has no room here
     }
 }

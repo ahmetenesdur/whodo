@@ -33,7 +33,10 @@ impl Screen {
     /// Handle one key, on a screen of `h` lines and `w` columns.
     pub fn press(&mut self, key: Key, h: i32, w: i32) -> Flow {
         if super::too_small(h, w) {
-            // Nothing is shown, so nothing may happen unseen.
+            // Hardly anything is shown, so nothing may happen unseen.
+            if key != Key::Resize {
+                self.look_up();
+            }
             return if matches!(key, Key::Char('q' | 'Q')) { Flow::Quit } else { Flow::GoOn };
         }
         self.phone = w < super::PHONE;
@@ -108,8 +111,12 @@ impl Screen {
 
     /// The user is here now.
     fn look_up(&mut self) {
+        let now = clock::now();
         self.away = self.absent();
-        self.kept.last = clock::now();
+        if now - self.kept.last > super::AWAY {
+            self.gone = (self.kept.last, now);
+        }
+        self.kept.last = now;
     }
 
     /// The page of a phone that an arrow leads to: the three of them stand beside each other.
@@ -364,8 +371,11 @@ impl Screen {
                 // Select it and open its details.
                 (self.selected, self.moved, self.typing) = (Some(id), true, false);
                 (self.from, self.detail) = (self.summary.take().map(|since| (since, self.scroll)), None);
-                if self.from.is_some() {
-                    self.query.clear(); // it lists everybody
+                let listed = |view: &std::sync::Arc<crate::model::View>| {
+                    self.rows(view).iter().any(|row| Some(row.id()) == self.selected.as_deref())
+                };
+                if !self.view.as_ref().is_some_and(listed) {
+                    self.query.clear(); // the overview and the windows show everybody
                 }
                 Some(Key::Enter)
             }
@@ -502,6 +512,7 @@ impl Screen {
         let Some(a) = self.with_selected(|row| row.agent().cloned()).flatten() else {
             return self.say(tx("Select an agent first"), false, 1.5);
         };
+        self.has_read([&a]); // the user is about to
         if a.alone {
             match (&a.machine, a.process()) {
                 (Some(machine), _) if machine != tx("here") && !a.app.is_empty() => {

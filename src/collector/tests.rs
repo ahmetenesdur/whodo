@@ -653,6 +653,9 @@ fn a_finished_agent_stays_so_whatever_is_written_afterwards() {
 
 #[test]
 fn a_question_at_the_end_is_for_whoever_reads_the_reply() {
+    // A server tells only what has changed: that there is no question any more has to be told too.
+    let answered = home(&[task(), said(5, "toolUse", "I push it.")]).agent();
+    assert_eq!(serde_json::to_value(&answered).unwrap()["asks"], "");
     let mut home = home(&[task(), said(5, "stop", "Done. Shall I push it?")]);
     let a = home.agent();
     assert!(a.alone && a.group == Group::Idle && a.asks == "Shall I push it?" && a.question.is_empty());
@@ -662,12 +665,16 @@ fn a_question_at_the_end_is_for_whoever_reads_the_reply() {
     home.facts().procs.clear();
     home.paseo("one", "omp", meta.clone());
     home.paseo("two", "omp", meta);
-    if let Some(Ok(rows)) = &mut home.facts().listing {
-        rows[1]["labels"] = json!({"paseo.parent-agent-id": "one"}); // that one reads it
+    for (parent, read) in [("one", true), ("gone", false)] {
+        if let Some(Ok(rows)) = &mut home.facts().listing {
+            rows[1]["labels"] = json!({"paseo.parent-agent-id": parent});
+        }
+        home.collector.paseo.at = None; // ask it again
+        let mut found: Vec<_> = home.look().agents.into_iter().map(|a| (a.id, a.asks)).collect();
+        found.sort();
+        let of_two = if read { "" } else { "Which one?" };
+        assert_eq!(found, [("one".to_owned(), "Which one?".to_owned()), ("two".to_owned(), of_two.to_owned())]);
     }
-    let mut found: Vec<_> = home.look().agents.into_iter().map(|a| (a.id, a.asks)).collect();
-    found.sort();
-    assert_eq!(found, [("one".to_owned(), "Which one?".to_owned()), ("two".to_owned(), String::new())]);
 }
 
 #[test]
@@ -861,6 +868,12 @@ fn claude_in_a_terminal() {
     assert!(a.group != Group::Idle && a.doing != "Turn ended, no jobs running (15 min)", "{}", a.doing);
     let a = only_claude(json!({"status": "idle"}), &[push]).agent();
     assert_eq!((a.group, a.doing.starts_with("Done, your turn")), (Group::Idle, true));
+    // Its turn is over, and something goes on in the background: what it asked at the end is still for the user.
+    let asks = claude("assistant", 5, json!([{"type": "text", "text": "Done. Shall I push it?"}]), json!({"stop_reason": "end_turn"}));
+    let a = only_claude(json!({"status": "idle", "state": "working"}), std::slice::from_ref(&asks)).agent();
+    assert_eq!((a.group, a.doing.as_str(), a.asks.as_str()), (Group::Waiting, "Between two steps", "Shall I push it?"));
+    let a = only_claude(json!({"status": "busy"}), &[asks]).agent();
+    assert_eq!((a.group, a.asks.as_str()), (Group::Working, "")); // it is at work again
     let a = only_claude(json!({"status": "dreaming"}), &[done]).agent();
     assert_eq!((a.group, a.doing.as_str(), a.stuck), (Group::Waiting, "State unknown", false));
 }
