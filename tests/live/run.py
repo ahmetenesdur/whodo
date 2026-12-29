@@ -257,18 +257,27 @@ args = {json.dumps(tool["args"])}
             agents = json.loads(said.stdout)["agents"] if said.returncode == 0 else []
         found = {}
         for a in agents:
-            found.setdefault(a["project"].lower(), []).append((a["group"], a["doing"].split(" (")[0], a["question"] or a.get("asks", "")))
+            doing = (a["group"], a["doing"].split(" (")[0], a["question"] or a.get("asks", ""))
+            found.setdefault(a["project"].lower(), []).append((*doing, a["may_ask"], a["awake"]))
         return found
+
+    def leaves(self, name, one):
+        """Whether whodo knows what this one does once the user is gone."""
+        where, row = self.rows[name]
+        # All were started so that they ask for permissions, except for the one that shows a plan.
+        asks = one[3] == (row[0] != "PLAN")
+        # While they work, omp and Claude Code in a terminal keep a Mac awake; Codex, and Claude Code in Paseo, do not.
+        return asks and (one[0] != "working" or sys.platform != "darwin" or one[4] == (where in ("claude", "omp", "omp in paseo")))
 
     def expect(self, wanted, when, seconds):
         """All of these at once; what only passes by, like the thinking, once."""
         end, passed, seen = time.time() + seconds, set(), {}
-        fits = lambda one, what: one[:2] == what[:2] and what[2] in (None, one[2])
+        fits = lambda name, one, what: one[:2] == what[:2] and what[2] in (None, one[2]) and self.leaves(name, one)
         # Beside a worker is the agent that started it.
         count = lambda name: 2 if self.rows[name][1][0] == "WORKER" else 1
         while time.time() < end:
             seen = self.look()
-            right = {name for name, what in wanted.items() if [fits(one, what) for one in seen.get(name, [])] == [True] * count(name)}
+            right = {name for name, what in wanted.items() if [fits(name, one, what) for one in seen.get(name, [])] == [True] * count(name)}
             passed |= {name for name in right if wanted[name][0] == "working"}
             if right | passed == set(wanted):
                 break
@@ -281,12 +290,15 @@ args = {json.dumps(tool["args"])}
             if not well:
                 print(self.screen(name), "\n")
 
+    def passes(self, name):
+        """What only passes by comes last."""
+        return self.rows[name][1][0] == "SLOW"
+
     def start(self, where, names):
         if where.endswith("paseo"):
             if not self.paseo_home.exists():
                 self.start_paseo()
-            # What only passes by comes last.
-            for name in sorted(names, key=lambda name: self.rows[name][1][0] == "SLOW"):
+            for name in sorted(names, key=self.passes):
                 begin = lambda word, **env: self.paseo(
                     "run", "--detach", "--provider", *PASEO[where.split()[0]], "--cwd", str(self.home / name), f"PLEASE {word}", **env)
                 word, above = self.rows[name][1][0], {}
@@ -323,15 +335,15 @@ args = {json.dumps(tool["args"])}
             self.open(name, *where.split(), *more.get(where, []))
             time.sleep(0.3)
         self.ready(names)
-        for name in names:
+        for name in sorted(names, key=self.passes):
             word = self.rows[name][1][0]
             if word == "PLAN":
                 self.say(name, "/plan")
                 time.sleep(2)
             self.say(name, "Hello" if word == "MENU" else f"PLEASE {word}")
-        for name in (name for name in names if self.rows[name][1][0] == "MENU"):
-            time.sleep(5)
-            self.say(name, "/model")
+            if word == "MENU":
+                time.sleep(5)
+                self.say(name, "/model")
 
     def try_all(self, where):
         names = [name for name, (there, _) in self.rows.items() if there == where]

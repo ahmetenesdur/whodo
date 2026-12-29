@@ -2,7 +2,7 @@
 
 The [README](../README.md) tells what whodo is for and how to install it. This is the rest.
 
-[Windows and terminals](#windows-and-terminals) · [What whodo knows](#what-whodo-knows) · [The overview](#the-overview) · [Servers](#servers) · [Phone](#phone) · [Scripts and settings](#scripts-and-settings)
+[Windows and terminals](#windows-and-terminals) · [What whodo knows](#what-whodo-knows) · [Before you go](#before-you-go) · [The overview](#the-overview) · [Servers](#servers) · [Phone](#phone) · [Scripts and settings](#scripts-and-settings)
 
 ## Windows and terminals
 
@@ -46,6 +46,30 @@ the [Program Status Protocol](https://www.superlogical.com/rex/docs/build/progra
 - **Usage limits** come from omp, for the accounts you set up in it. Without omp, whodo shows what Codex wrote down last.
 
 ![An agent in Paseo asks to run git push origin release/2.4. After y the row of windows is dark: nobody needs you](permission.png)
+
+## Before you go
+
+Press `w` before you leave your computer. The first line tells whether you can go. Below it is what happens if you walk away, if you close the lid, and,
+for agents that you started over SSH, if that connection ends.
+
+| While it works, does it keep a Mac awake? | |
+|---|---|
+| Claude Code in a terminal | yes; it stops doing so half a minute after it begins to wait for you |
+| omp | yes, also while it waits for you |
+| Codex | no |
+| Claude Code in Paseo | no |
+
+That is how Claude Code 2.1, Codex 0.180, omp 19.8 and Paseo 0.23 behaved in December 2026, with their default settings. whodo does not rely on this table: it
+asks the system which programs keep it awake now.
+
+- **Permissions:** whodo looks at the mode that an agent runs in. *Default*, *accept edits* and *plan* of Claude Code may stop to ask you. Where a model
+  decides instead of you, as in its *auto* mode, whodo expects the agent to go on; it can still come back to you, but seldom.
+- **Sleep:** if nothing keeps your Mac awake, `caffeinate -i` in a terminal does, for as long as it runs. It does not help with the lid closed.
+- **The lid:** closing it puts a laptop to sleep, whatever runs on it, and all agents there stop until you open it. A Mac stays awake if a display and
+  power are connected.
+- **SSH:** an agent that you started in an SSH connection ends with it. In tmux it goes on.
+- **On Linux** whodo asks systemd, and on GNOME also its power settings. Where another desktop decides when to sleep, whodo says that it cannot tell.
+- **What it cannot know:** whether a program crashes, an update restarts the computer or the network fails.
 
 ## The overview
 

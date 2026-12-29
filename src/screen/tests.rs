@@ -4,7 +4,7 @@ use serde_json::json;
 
 use super::*;
 use crate::canvas::Canvas;
-use crate::model::Snapshot;
+use crate::model::{Account, Lid, Nap, Provider, Rest, Snapshot, Window};
 use crate::text::cells;
 
 const FULL: (i32, i32) = (40, 120);
@@ -20,6 +20,8 @@ fn agent(id: &str, group: &str) -> Agent {
 struct Desk {
     screen: Screen,
     agents: Vec<Agent>,
+    /// The rest of what is known about this computer.
+    now: Snapshot,
     size: (i32, i32),
 }
 
@@ -30,21 +32,15 @@ impl Desk {
         let mut screen = Screen::new(State { idle: true, last: clock::now(), ..State::default() }, true);
         screen.keys_only = false; // wherever the tests run
         let agents = vec![agent("a", "working"), agent("b", "working"), agent("c", "idle")];
-        let mut desk = Desk { screen, agents, size: FULL };
+        let now = Snapshot { mem_free: Some(50), disk_free: 90.0, disk_total: 100.0, omp: true, ..Snapshot::default() };
+        let mut desk = Desk { screen, agents, now, size: FULL };
         desk.look();
         desk.keys([Key::Down]);
         desk
     }
 
     fn look(&mut self) {
-        let now = Snapshot {
-            agents: self.agents.clone(),
-            mem_free: Some(50),
-            disk_free: 90.0,
-            disk_total: 100.0,
-            omp: true,
-            ..Snapshot::default()
-        };
+        let now = Snapshot { agents: self.agents.clone(), ..self.now.clone() };
         self.screen.looked(Ok(View { now, machines: vec![] }));
         self.draw();
     }
@@ -722,7 +718,7 @@ fn a_phone_opens_and_closes_its_pages() {
     d.tap("clear");
     assert!(d.shows("NEEDS YOU"));
     d.letters(",");
-    d.keys([Key::Down, Key::Down]);
+    d.keys([Key::Down, Key::Down, Key::Down]);
     d.letters("\n");
     assert!(d.screen.menu && !d.screen.kept.idle);
     d.letters("q");
@@ -1731,4 +1727,228 @@ fn a_request_that_is_still_checked_says_so() {
     d.later();
     d.letters("y");
     assert!(d.sent().is_empty());
+}
+
+/// Two agents at work on a laptop that goes to sleep without them, and an idle one, with the page for whoever leaves.
+fn leaving() -> Desk {
+    let mut d = Desk::new();
+    for a in &mut d.agents {
+        (a.may_ask, a.awake, a.tool) = (Some(false), a.group == Group::Working, "claude".into());
+    }
+    d.now.rest = Rest { nap: Nap::After(10), lid: Lid::Sleeps, ..Rest::default() };
+    d.letters("w");
+    d
+}
+
+fn limit(provider: &str, used: f64) -> Provider {
+    let window = Window { key: 18000, tier: String::new(), used, resets: clock::now() + 3700.0 };
+    Provider { name: provider.into(), accounts: vec![Account { name: "me".into(), plan: String::new(), windows: vec![window] }] }
+}
+
+impl Desk {
+    /// The page before the user goes, after this has changed.
+    fn leaves(&mut self, change: impl Fn(&mut Desk)) -> String {
+        change(self);
+        self.look();
+        self.words()
+    }
+
+    /// All words on the screen in one line, without what is drawn beside them.
+    fn words(&mut self) -> String {
+        let drawn = |word: &&str| word.contains(['█', '▀', '▄']);
+        self.draw().split_whitespace().filter(|word| !drawn(word)).collect::<Vec<_>>().join(" ")
+    }
+}
+
+#[test]
+fn whether_the_user_can_go() {
+    let sleeps = |some: &'static [usize]| move |d: &mut Desk| some.iter().for_each(|i| d.agents[*i].awake = false);
+    type Case<'a> = (&'a dyn Fn(&mut Desk), &'a [&'a str]);
+    let cases: &[Case] = &[
+        (
+            &|_| {},
+            &[
+                "You can go. Leave the lid open.",
+                "All 2 go on.",
+                "✓ none of them asks for permissions",
+                "awake as long as they work",
+                "All 2 stop.",
+            ],
+        ),
+        (&|d| d.now.rest.lid = Lid::Stays, &["You can go, and close the lid.", "The same as with the lid open."]),
+        (&|d| d.now.rest.lid = Lid::Unknown, &["You can go. BEFORE", "whodo cannot tell what happens then."]),
+        (&|d| d.now.rest.lid = Lid::None, &["You can go. BEFORE"]),
+        (&|d| d.agents[0].group = Group::Needs, &["Agent a needs you before you go.", "Of 2 agents, 1 go on without you.", "▲ Agent a"]),
+        (&|d| d.agents[0].stuck = true, &["Agent a may need you before you go.", "! Agent a may be stuck"]),
+        (
+            &|d| (d.agents[2].new, d.agents[2].asks) = (true, "Shall I?".into()),
+            &["Agent c may need you before you go.", "? Agent c Shall I?"],
+        ),
+        (&|d| d.agents[0].may_ask = Some(true), &["You can go, but Agent a may stop.", "? Agent a may stop to ask for a permission"]),
+        (&|d| d.agents[1].may_ask = None, &["You can go, but Agent b may stop.", "whodo cannot tell"]),
+        // It sleeps for sure, once somebody is done, or once another program lets it.
+        (&sleeps(&[0, 1]), &["Not yet:", "goes to sleep 10 min after you leave.", "All 2 stop.", "▲ Agent a, Agent b"]),
+        (&sleeps(&[1]), &["You can go, but Agent b may stop.", "goes to sleep once these are done: Agent a"]),
+        (
+            &|d| {
+                sleeps(&[0, 1])(d);
+                d.now.rest.held = vec!["Music".into()]
+            },
+            &["You can go, but 2 agents may stop.", "awake: Music"],
+        ),
+        (
+            &|d| {
+                sleeps(&[0, 1])(d);
+                d.now.rest.nap = Nap::Dark
+            },
+            &["You can go, but 2 agents may stop.", "once its display is off"],
+        ),
+        (
+            &|d| {
+                sleeps(&[0, 1])(d);
+                d.now.rest.nap = Nap::Unknown
+            },
+            &["You can go, but 2 agents may stop.", "whodo cannot tell whether"],
+        ),
+        (
+            &|d| {
+                sleeps(&[0, 1])(d);
+                d.now.rest.nap = Nap::Never
+            },
+            &["You can go. Leave the lid open.", "does not go to sleep by itself"],
+        ),
+        // One that waits for the user may let it sleep any time.
+        (
+            &|d| {
+                sleeps(&[0, 1])(d);
+                (d.agents[2].group, d.agents[2].awake) = (Group::Needs, true)
+            },
+            &["Agent c needs you before you go.", "Of 3 agents, none is sure to go on.", "once these are done: Agent c"],
+        ),
+        (&|d| d.now.rest.battery = Some((41, Some(130))), &["You can go, but", "runs on battery.", "41%, for about 2 h"]),
+        (&|d| d.now.rest.battery = Some((41, Some(30))), &["Not yet: the battery of", "will not last."]),
+        (&|d| d.now.rest.battery = Some((12, None)), &["Not yet: the battery of", "will not last."]),
+        (
+            &|d| d.now.limits = vec![limit("Claude", 85.0)],
+            &["You can go, but the Claude 5 h limit is near.", "! Claude 5 h limit 85% used"],
+        ),
+        (
+            &|d| d.now.limits = vec![limit("Claude", 20.0), limit("Codex", 100.0)],
+            &["You can go. Leave the lid open.", "✓ no usage limit is near"],
+        ),
+        (&|d| d.now.disk_free = 2.0, &["You can go, but the disk is nearly full.", "2 GB left"]),
+        (&|d| d.now.mute = vec!["Codex".into()], &["Not everything is known right now.", "? Codex does not tell its state"]),
+        (&|d| d.now.off = crate::model::Off::Broken, &["Not everything is known right now.", "? Paseo is not responding"]),
+        (&|d| d.agents.retain(|a| a.id == "c"), &["You can go. Nobody is working."]),
+        (
+            &|d| d.agents[0].over_ssh = true,
+            &["You can go. Leave the lid open.", "IF THE SSH CONNECTION ENDS 1 stop, 1 go on. ▲ Agent a tmux keeps"],
+        ),
+    ];
+    for size in [FULL, (60, 60), (90, 34)] {
+        for (i, (change, says)) in cases.iter().enumerate() {
+            let mut d = leaving();
+            d.size = size;
+            let page = d.leaves(change);
+            // On a phone the title comes first.
+            for words in says.iter().map(|words| if size.1 < super::PHONE { words.trim_end_matches(" BEFORE") } else { words }) {
+                assert!(page.contains(words), "{size:?} {i}: no {words:?} in {page}");
+            }
+        }
+    }
+    assert!(!leaving().leaves(|d| d.now.rest.lid = Lid::None).contains("CLOSE THE LID"));
+    // A limit that is not known is not far away.
+    assert!(!leaving().leaves(|d| d.now.limits = vec![limit("Codex", 2.0)]).contains("no usage limit"));
+    // What was known some time ago is no answer.
+    let mut d = leaving();
+    d.screen.at -= 30.0;
+    assert!(d.shows("Not everything is known right now.") && !d.shows("IF YOU"));
+}
+
+#[test]
+fn nobody_goes_in_false_comfort() {
+    let mut d = leaving();
+    let groups = [Group::Needs, Group::Working, Group::Waiting, Group::Idle];
+    for (group, may_ask, awake, nap) in groups.into_iter().flat_map(|group| {
+        [None, Some(false), Some(true)].into_iter().flat_map(move |may_ask| {
+            [false, true]
+                .into_iter()
+                .flat_map(move |awake| [Nap::Never, Nap::Unknown, Nap::Dark, Nap::After(3)].map(|nap| (group, may_ask, awake, nap)))
+        })
+    }) {
+        for (battery, used, stuck, asks) in [
+            (None, 0.0, false, ""),
+            (Some((90, None)), 0.0, false, ""),
+            (None, 99.0, false, ""),
+            (None, 0.0, true, ""),
+            (None, 0.0, false, "Shall I?"),
+        ] {
+            let page = d.leaves(|d| {
+                let a = &mut d.agents[0];
+                (a.group, a.may_ask, a.awake, a.stuck, a.new, a.asks) = (group, may_ask, awake, stuck, true, asks.into());
+                (d.now.rest.nap, d.now.rest.battery, d.now.limits) = (nap, battery, vec![limit("Claude", used)]);
+            });
+            let away = page.split("IF YOU").nth(1).unwrap();
+            let fine = !["▲", "?", "!"].iter().any(|mark| away.contains(&format!("{mark} ")));
+            assert_eq!(page.starts_with("You can go. Leave the lid open."), fine, "{page}");
+            if group != Group::Idle {
+                assert_eq!(away.contains("All 2 go on. "), fine, "{page}");
+            }
+        }
+    }
+}
+
+#[test]
+fn leaving_agents_on_several_computers() {
+    let mut d = leaving();
+    let far = Snapshot { rest: Rest { nap: Nap::After(15), ..Rest::default() }, ..Snapshot::default() };
+    let here = d.now.clone();
+    let mut see = |awake: bool, problem: &str| {
+        for (a, name) in d.agents.iter_mut().zip(["here", "studio", "here"]) {
+            a.machine = Some(name.into());
+        }
+        d.agents[1].awake = awake;
+        let machine = |name: &str, problem: &str, look: &Snapshot| crate::model::MachineLook {
+            name: name.into(),
+            problem: problem.into(),
+            look: Some(std::sync::Arc::new(look.clone())),
+        };
+        let machines = vec![machine("here", "", &here), machine("studio", problem, &far)];
+        d.screen.looked(Ok(View { now: Snapshot { agents: d.agents.clone(), ..Snapshot::default() }, machines }));
+        d.words()
+    };
+    let page = see(true, "");
+    assert!(page.starts_with("You can go. Leave the lid open.") && page.contains("IF YOU CLOSE THE LID 1 stop, 1 go on."), "{page}");
+    let page = see(false, "");
+    assert!(page.starts_with("Not yet: studio goes to sleep 15 min after you leave.") && page.contains("Of 2 agents, 1 go on"), "{page}");
+    let page = see(true, "not reachable, trying again");
+    assert!(page.starts_with("Not everything is known right now.") && page.contains("? studio not reachable, trying again"), "{page}");
+}
+
+#[test]
+fn the_page_before_leaving_opens_and_closes() {
+    let mut d = leaving();
+    assert!(d.shows("IF YOU WALK AWAY") && d.screen.tasks.iter().any(|task| matches!(task, Task::Refresh)));
+    d.letters("a"); // no order from here
+    assert!(!d.shows("IF YOU WALK AWAY") && d.sent().is_empty());
+    d.letters("w");
+    d.keys([Key::Esc]);
+    assert!(!d.shows("IF YOU WALK AWAY") && d.shows("Agent a"));
+    let mut d = phone((26, 46), "git push");
+    d.tap("More");
+    d.tap("Before you go");
+    assert!(d.shows("Agent b needs you before you go."));
+    d.keys((0..30).map(|_| Key::Down));
+    assert!(d.shows("anyone."));
+    d.tap("‹");
+    assert!(d.shows("Before you go") && d.screen.menu, "{}", d.draw());
+    // However many need the user, the rest of the page is not far.
+    let mut d = leaving();
+    d.agents = (0..30).map(|i| agent(&format!("{i}"), "needs")).collect();
+    d.look();
+    assert!(d.shows("30 agents need you before you go.") && d.shows("+") && d.shows("IF YOU CLOSE THE LID"));
+    for size in [(1, 1), (4, 20), (12, 32), (14, 80), (24, 80), (50, 250)] {
+        d.size = size;
+        d.look();
+    }
 }

@@ -46,6 +46,36 @@ const MARK: [&str; 12] = [
     "              ",
 ];
 
+/// A closed laptop with the cat asleep on it, and the window of a terminal that is about to close.
+pub(super) const ASLEEP: [&str; 12] = [
+    "              ",
+    "          ### ",
+    "            # ",
+    "           #  ",
+    "   #  #   ### ",
+    "   ####       ",
+    "   ########   ",
+    "  ########### ",
+    " ############ ",
+    "              ",
+    "##############",
+    "##############",
+];
+pub(super) const SHUT: [&str; 12] = [
+    "              ",
+    " ############ ",
+    " ####### # ## ",
+    " ######## ### ",
+    " ####### # ## ",
+    " ############ ",
+    " #          # ",
+    " # #        # ",
+    " #  #       # ",
+    " # #  ####  # ",
+    " #          # ",
+    " ############ ",
+];
+
 /// The answer to who needs the user.
 pub(super) struct Verdict {
     pub text: String,
@@ -85,6 +115,18 @@ pub fn window(x: i32, light: Light) -> [Parts; TALLEST as usize] {
         (Light::Eyes, 2) => vec![part(x, wall.as_str(), Color::Window), part(x + 4, "▄", Color::Eyes), part(x + 8, "▄", Color::Eyes)],
         _ => vec![part(x, wall.as_str(), Color::Window)],
     })
+}
+
+/// A dark window with the cat awake behind a closed laptop.
+pub(super) fn awake(x: i32) -> [Parts; TALLEST as usize] {
+    let mut lines = window(x, Light::Eyes);
+    lines[TALLEST as usize - 1] = vec![part(x, "█".repeat(WIDTH as usize), Color::Edge)];
+    lines
+}
+
+/// Such a drawing before the light, from column x.
+pub(super) fn drawing(x: i32, of: &[&str; 12]) -> [Parts; TALLEST as usize] {
+    std::array::from_fn(|row| vec![part(x, pixels(of, row), Color::Cat)])
 }
 
 /// A line of such a drawing.

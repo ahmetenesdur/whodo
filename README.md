@@ -17,7 +17,7 @@
 </picture>
 </p>
 
-See what each agent is doing, what has finished, what keeps your computer busy, and which one needs you.
+See what each agent is doing, what has finished, which one needs you, and whether you can walk away.
 
 whodo finds [Claude Code](https://code.claude.com), [Codex](https://github.com/openai/codex) and [omp](https://omp.sh) in the terminals you
 already use, in the Claude and ChatGPT apps, and your agents in the [Paseo](https://paseo.sh) app. For macOS and Linux, also on your servers. No
@@ -54,6 +54,22 @@ whodo cannot be sure. In a terminal whodo only watches, and you answer there. Ag
   <img src="docs/readme/needs-you-dark.webp" width="838" alt="Release notes for 2.4 needs you. Below: the same row, but the first window is lit, with a black cat in it, and another one has a question mark.">
 </picture>
 </p>
+
+### Can you walk away?
+
+Press <kbd>w</kbd> before you go. whodo tells you who would stop while you are gone, and why: an agent waits for your answer, may ask for a
+permission, comes near a usage limit, or your computer goes to sleep.
+
+<p>
+<picture>
+  <source media="(max-width: 600px)" srcset="docs/readme/away-narrow.webp">
+  <source media="(prefers-color-scheme: light)" srcset="docs/readme/away-light.webp">
+  <img src="docs/readme/away-dark.webp" width="838" alt="You can go. Leave the lid open. If you walk away, all 9 go on: nobody waits for you now, none of them asks for permissions, they keep this Mac awake as long as they work, and no usage limit is near. If you close the lid, all 9 stop: the computer goes to sleep.">
+</picture>
+</p>
+
+Some agents keep a Mac awake while they work, and some do not: Codex lets it go to sleep, and so does Claude Code when it runs in Paseo. whodo looks at
+what keeps your computer awake right now. [How it knows, and what it cannot know](docs/guide.md#before-you-go)
 
 ### What is finished?
 
@@ -261,6 +277,7 @@ your servers.
 | <kbd>m</kbd> <kbd>x</kbd> | message it, stop it (in Paseo) |
 | <kbd>p</kbd> | go to its terminal, or open it in the Paseo app |
 | <kbd>o</kbd> | overview: what happened, today's cost and your usage limits |
+| <kbd>w</kbd> | before you go: who would stop while you are away, and why |
 | <kbd>s</kbd> | sort by project and name, by load or by cost |
 | <kbd>n</kbd> | turn notifications on or off; they are off by default |
 | <kbd>l</kbd> | switch to Turkish, and back to English |

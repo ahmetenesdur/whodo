@@ -280,6 +280,7 @@ fn help() -> Vec<(&'static str, &'static str)> {
         ("s", tx("Sort by project and name, by load or by cost")),
         (tx("i"), tx("Show all idle agents, or hide older ones")),
         ("o", tx("Overview: who finished while you were away or in the last hour, who may be stuck, today's cost and your limits")),
+        ("w", tx("Before you go: who would stop once you walk away or close the lid, and why")),
         ("", ""),
         (tx("AGENT ACTIONS"), ""),
         ("a m x", tx("Only for agents in Paseo. Others are answered in their terminals; p goes there.")),

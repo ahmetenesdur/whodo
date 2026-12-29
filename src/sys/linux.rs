@@ -4,7 +4,9 @@ use std::fs;
 use std::io::Write;
 use std::sync::LazyLock;
 
+use super::rest::{Linux, Waker, of_linux};
 use super::{Proc, Procs, plain_args};
+use crate::model::Rest;
 use crate::run;
 
 fn number(name: libc::c_int) -> f64 {
@@ -91,6 +93,43 @@ pub fn memory_free() -> Option<i64> {
     let all = text("/proc/meminfo".into())?;
     let kb = |name: &str| all.lines().find_map(|l| l.strip_prefix(name)?.strip_prefix(':')?.split_whitespace().next()?.parse::<f64>().ok());
     Some((100.0 * kb("MemAvailable")? / kb("MemTotal")?).round() as i64)
+}
+
+/// When this computer goes to sleep, and what keeps it awake.
+pub fn rest() -> (Rest, Vec<Waker>) {
+    let entries = |folder: &str| crate::paths::entries(folder);
+    let has = |folder: &str, start: &str| {
+        entries(folder).iter().any(|path| path.file_name().is_some_and(|name| name.to_string_lossy().starts_with(start)))
+    };
+    // SAFETY: only asks for a number.
+    let own = format!("/run/user/{}", unsafe { libc::getuid() });
+    let desktop = setting(&["XDG_CURRENT_DESKTOP"]);
+    let battery = entries("/sys/class/power_supply").into_iter().find_map(|folder| {
+        let read = |name: &str| fs::read_to_string(folder.join(name)).ok().map(|text| text.trim().to_owned());
+        let number = |name: &str| read(name)?.parse::<f64>().ok();
+        let drains = read("type")? == "Battery" && read("scope").as_deref() != Some("Device") && read("status")? == "Discharging";
+        let hours = |left: &str, rate: &str| Some(number(left)? / number(rate).filter(|rate| *rate > 0.0)?);
+        let hours = hours("energy_now", "power_now").or_else(|| hours("charge_now", "current_now"));
+        drains.then(|| Some((number("capacity")? as i64, hours.map(|hours| (60.0 * hours) as i64))))?
+    });
+    // Only GNOME tells after how long it sends the computer to sleep.
+    let gnome = desktop.as_deref().filter(|name| name.contains("GNOME")).and_then(|_| {
+        let of = if battery.is_some() { "battery" } else { "ac" };
+        let get = |key: String| run::output("gsettings", &["get", "org.gnome.settings-daemon.plugins.power", &key]);
+        match get(format!("sleep-inactive-{of}-type")).trim().trim_matches('\'') {
+            "" => None,
+            "nothing" | "blank" => Some(0),
+            _ => get(format!("sleep-inactive-{of}-timeout")).split_whitespace().last()?.parse().ok(),
+        }
+    });
+    of_linux(&Linux {
+        settings: &run::output("loginctl", &["show-session"]),
+        inhibitors: &run::output("systemd-inhibit", &["--list", "--no-pager", "--no-legend"]),
+        lid: !entries("/proc/acpi/button/lid").is_empty(),
+        desktop: desktop.is_some() || has("/tmp/.X11-unix", "X") || has(&own, "wayland-"),
+        desktop_idle: gnome,
+        battery,
+    })
 }
 
 pub fn notify(text: &str) {

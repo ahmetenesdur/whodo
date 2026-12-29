@@ -5,8 +5,10 @@ use std::mem::{size_of, zeroed};
 use std::ptr;
 use std::sync::LazyLock;
 
+use super::rest::{Waker, of_mac};
 use super::{Proc, Procs, plain_args};
 use crate::lang::tx;
+use crate::model::Rest;
 use crate::run;
 
 pub fn processes(known: &[i32]) -> Procs {
@@ -205,6 +207,13 @@ pub fn memory_free() -> Option<i64> {
     // SAFETY: the buffer is as large as said.
     let failed = unsafe { libc::sysctlbyname(c"kern.memorystatus_level".as_ptr(), (&raw mut level).cast(), &mut size, ptr::null_mut(), 0) };
     (failed == 0).then_some(level as i64)
+}
+
+/// When this Mac goes to sleep, and what keeps it awake.
+pub fn rest() -> (Rest, Vec<Waker>) {
+    let pmset = |args: &[&str]| run::output("/usr/bin/pmset", args);
+    let lid = run::output("/usr/sbin/ioreg", &["-r", "-k", "AppleClamshellState", "-d", "1"]);
+    of_mac(&pmset(&["-g"]), &pmset(&["-g", "assertions"]), &pmset(&["-g", "batt"]), &lid)
 }
 
 pub fn notify(text: &str) {

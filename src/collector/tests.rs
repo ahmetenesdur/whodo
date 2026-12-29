@@ -23,6 +23,7 @@ struct Facts {
     variables: Vec<(i32, &'static str, String)>,
     /// Where processes work, if not in the shop.
     folders: Vec<(i32, &'static str)>,
+    rest: (Rest, Vec<sys::rest::Waker>),
 }
 
 #[derive(Clone, Default)]
@@ -57,6 +58,9 @@ impl World for Fake {
     }
     fn memory_free(&self) -> Option<i64> {
         Some(50)
+    }
+    fn rest(&self) -> (Rest, Vec<sys::rest::Waker>) {
+        self.0.lock().unwrap().rest.clone()
     }
     fn paseo(&self, args: &[&str]) -> Answer {
         let mut facts = self.0.lock().unwrap();
@@ -802,6 +806,9 @@ fn a_real_snapshot_of_this_computer_is_whole() {
         fn memory_free(&self) -> Option<i64> {
             Here.memory_free()
         }
+        fn rest(&self) -> (Rest, Vec<sys::rest::Waker>) {
+            Here.rest()
+        }
         fn paseo(&self, _: &[&str]) -> Answer {
             Answer::Missing
         }
@@ -1378,4 +1385,97 @@ fn what_is_missing_or_borrowed_is_told() {
     assert_eq!((look.mute, look.off), (vec!["Paseo".to_owned()], Off::No));
     // Codex gives no title, so the name is the user's.
     assert!(look.agents[0].untitled && look.agents[0].name == "Fix the cart");
+}
+
+#[test]
+fn whether_it_may_stop_for_a_permission() {
+    let claude_in = |mode: &str| {
+        let mut said = claude("user", 5, json!("Go on"), json!({}));
+        said["permissionMode"] = json!(mode);
+        only_claude(json!({"status": "busy"}), &[said]).agent().may_ask
+    };
+    let modes =
+        [("default", true), ("acceptEdits", true), ("plan", true), ("auto", false), ("bypassPermissions", false), ("dontAsk", false)];
+    for (mode, asks) in modes {
+        assert_eq!(claude_in(mode), Some(asks), "{mode}");
+    }
+    assert_eq!((claude_in("dreaming"), only_claude(json!({"status": "busy"}), &[]).agent().may_ask), (None, None));
+
+    let codex_with = |policy: &str, reviewer: &str| {
+        let turn =
+            json!({"timestamp": at(20), "type": "turn_context", "payload": {"approval_policy": policy, "approvals_reviewer": reviewer}});
+        codex("codex", false, &[turn]).agent().may_ask
+    };
+    assert_eq!(codex_with("on-request", "user"), Some(true));
+    assert_eq!((codex_with("on-request", "auto_review"), codex_with("never", "user")), (Some(false), Some(false)));
+    assert_eq!(codex("codex", false, &[]).agent().may_ask, None);
+
+    // omp asks for nothing by itself; its settings, how it was started and what it has asked already tell.
+    let omp = |args: &str, settings: &str, log: &[Value]| {
+        let mut home = home(&[&[task()], log].concat());
+        fs::write(home.folder.0.join(".omp/agent/config.yml"), settings).unwrap();
+        home.facts().procs = vec![(10, proc(args, 600.0))];
+        home.agent().may_ask
+    };
+    let write = "theme:\n  dark: x\ntools:\n  approvalMode: write\n";
+    assert_eq!((omp("omp", "", &[]), omp("omp", write, &[])), (Some(false), Some(true)));
+    assert_eq!((omp("omp --approval-mode yolo", write, &[]), omp("omp --auto-approve", write, &[])), (Some(false), Some(false)));
+    assert_eq!(omp("omp --approval-mode=always-ask", "", &[]), Some(true));
+    assert_eq!(omp("omp", "", &[event("tool_approval_requested", 9, json!({"toolCallId": "a", "toolName": "bash"}))]), Some(true));
+
+    let paseo = |provider: &str, mode: Value| {
+        let mut home = home(&[]);
+        home.facts().procs.clear();
+        home.paseo("p1", provider, json!({"provider": provider, "lastModeId": mode}));
+        home.agent().may_ask
+    };
+    let modes = [
+        ("claude", "plan", true),
+        ("claude", "auto", false),
+        ("codex", "auto", true),
+        ("codex", "full-access", false),
+        ("omp", "ask", true),
+        ("omp", "full", false),
+    ];
+    for (provider, mode, asks) in modes {
+        assert_eq!(paseo(provider, json!(mode)), Some(asks), "{provider} {mode}");
+    }
+    assert_eq!((paseo("claude", Value::Null), paseo("opencode", json!("build"))), (None, None)); // nobody knows
+}
+
+#[test]
+fn who_keeps_the_computer_awake() {
+    let mut home = home(&[task(), said(9, "toolUse", "")]);
+    let nap = Rest { nap: crate::model::Nap::After(10), ..Rest::default() };
+    let mut see = |procs: &[(i32, i32, &str)], wakers: &[(i32, &str)]| {
+        let mut facts = home.facts();
+        facts.procs = procs.iter().map(|(pid, ppid, args)| (*pid, Proc { ppid: *ppid, ..proc(args, 600.0) })).collect();
+        facts.rest = (nap.clone(), wakers.iter().map(|(pid, name)| (*pid, name.to_string())).collect());
+        drop(facts);
+        home.collector.rest_at = None;
+        let look = home.look();
+        assert_eq!((look.agents.len(), look.rest.nap), (1, nap.nap));
+        (look.agents[0].awake, look.agents[0].over_ssh, look.rest.held)
+    };
+    let none = || Vec::<String>::new();
+    let omp = (10, 1, "omp");
+    assert_eq!(see(&[omp], &[]), (false, false, none()));
+    assert_eq!(see(&[omp], &[(10, "omp")]), (true, false, none()));
+    assert_eq!(see(&[omp, (11, 10, "caffeinate -i -t 300")], &[(11, "caffeinate")]), (true, false, none()));
+    // `caffeinate omp` holds it for as long as omp runs; a terminal that does so for itself may stop any time.
+    let above = |args| [(9, 1, args), (10, 9, "omp")];
+    assert!(see(&above("/usr/bin/caffeinate -i omp"), &[(9, "caffeinate")]).0);
+    let of_others = (false, false, vec!["Music".to_owned(), "Terminal".to_owned()]);
+    let music = [(9, "Terminal"), (12, "Music"), (12, "Music"), (13, "powerd"), (99, "gone")];
+    let procs = [
+        (9, 1, "/Applications/Terminal.app/Contents/MacOS/Terminal"),
+        (10, 9, "omp"),
+        (12, 1, "/Applications/Music.app/Contents/MacOS/Music"),
+        (13, 1, "/System/Library/CoreServices/powerd.bundle/powerd"),
+    ];
+    assert_eq!(see(&procs, &music), of_others);
+    // What was started over SSH ends with the connection, unless something like tmux is between them.
+    let ssh = |parent| [(7, 1, "sshd-session: me@ttys001"), (8, 7, "-zsh"), (9, parent, "tmux new"), (10, 9, "omp")];
+    assert_eq!((see(&ssh(8), &[]).1, see(&ssh(1), &[]).1), (true, false));
+    assert!(see(&[(8, 1, "/usr/libexec/sshd-session: me@ttys001"), (10, 8, "omp")], &[]).1);
 }

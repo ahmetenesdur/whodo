@@ -98,6 +98,15 @@ pub struct Agent {
     pub shared: Vec<Shared>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub machine: Option<String>,
+    /// Whether it may stop to ask for a permission, if its mode is known.
+    #[serde(default)]
+    pub may_ask: Option<bool>,
+    /// It keeps its computer from going to sleep by itself.
+    #[serde(default)]
+    pub awake: bool,
+    /// It runs in an SSH connection and ends with that.
+    #[serde(default)]
+    pub over_ssh: bool,
     /// Its machine cannot be reached now; this is the last that was known.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub lost: bool,
@@ -152,6 +161,42 @@ pub enum Off {
     Broken,
 }
 
+/// When a computer goes to sleep by itself, unless something keeps it awake.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Nap {
+    #[default]
+    Unknown,
+    Never,
+    /// So many minutes after somebody used it last.
+    After(i64),
+    /// Once its display is off, which does not happen by itself.
+    Dark,
+}
+
+/// What closing its lid does.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Lid {
+    /// It has none, or it is closed already.
+    #[default]
+    None,
+    Unknown,
+    Sleeps,
+    Stays,
+}
+
+/// What may stop a computer while its user is away.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Rest {
+    pub nap: Nap,
+    pub lid: Lid,
+    /// How full its battery is, in percent, and for how many minutes, while it runs on it.
+    pub battery: Option<(i64, Option<i64>)>,
+    /// Other programs that keep it awake now.
+    pub held: Vec<String>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Snapshot {
     pub time: String,
@@ -173,6 +218,8 @@ pub struct Snapshot {
     pub mem_free: Option<i64>,
     pub disk_free: f64,
     pub disk_total: f64,
+    #[serde(default)]
+    pub rest: Rest,
     pub agents: Vec<Agent>,
     pub others: Vec<Other>,
     /// Seconds that its computer's clock is ahead of the one here, if that is more than a few.

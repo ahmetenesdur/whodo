@@ -100,7 +100,7 @@ impl Screen {
             self.type_query(key);
         } else if key == Key::Opened {
             // The tap has done it all.
-        } else if self.menu && !self.help {
+        } else if self.menu && !self.help && !self.leaving {
             return self.choose(key, h);
         } else {
             return self.command(key, h);
@@ -121,7 +121,7 @@ impl Screen {
 
     /// The page of a phone that an arrow leads to: the three of them stand beside each other.
     fn beside(&self, key: &Key) -> Option<Hit> {
-        let deeper = self.ask.is_some() || self.typing || self.help || self.detail.is_some() || self.folder.is_some();
+        let deeper = self.ask.is_some() || self.typing || self.help || self.leaving || self.detail.is_some() || self.folder.is_some();
         if !self.phone || deeper || self.view.is_none() {
             return None;
         }
@@ -180,7 +180,7 @@ impl Screen {
     }
 
     fn command(&mut self, key: Key, h: i32) -> Flow {
-        let open = self.help || self.detail.is_some() || self.summary.is_some();
+        let open = self.help || self.leaving || self.detail.is_some() || self.summary.is_some();
         let step = step_of(&key);
         match (&key, step) {
             (Key::Char('q' | 'Q'), _) => {
@@ -190,12 +190,12 @@ impl Screen {
                 self.close();
             }
             // On a phone the arrows read on in the details, for nothing else might.
-            (_, Some((step, line))) if open && (!line || self.help || self.summary.is_some() || self.phone) => {
+            (_, Some((step, line))) if open && (!line || self.help || self.leaving || self.summary.is_some() || self.phone) => {
                 let page = (h - if self.phone { 4 } else { 3 }).max(1);
                 self.scroll += if step.abs() == 10 { step.clamp(-page, page) } else { step };
                 self.scroll = self.scroll.clamp(0, 1_000_000);
             }
-            _ if self.help || (key != Key::Char('?') && self.summary.is_some()) => self.close(),
+            _ if self.help || (key != Key::Char('?') && (self.leaving || self.summary.is_some())) => self.close(),
             (Key::Char('?'), _) => (self.help, self.scroll) = (true, 0),
             (Key::Char('l' | 'L'), _) => {
                 let other = lang().other();
@@ -224,6 +224,10 @@ impl Screen {
             (Key::Char('o' | 'O'), _) => {
                 self.summary = Some(self.away.take().unwrap_or_else(|| clock::now() - 3600.0));
                 self.scroll = 0;
+            }
+            (Key::Char('w' | 'W'), _) => {
+                (self.leaving, self.scroll) = (true, 0);
+                self.tasks.push(Task::Refresh); // what keeps a computer awake is not looked at every time
             }
             (Key::Enter, _) => {
                 (self.moved, self.scroll) = (true, 0);
@@ -259,6 +263,8 @@ impl Screen {
     fn close(&mut self) {
         if self.help {
             self.help = false;
+        } else if self.leaving {
+            self.leaving = false;
         } else if self.summary.take().is_none() && (self.leave_details() || self.leave_folder()) {
             return;
         }
@@ -335,7 +341,7 @@ impl Screen {
     fn tap(&mut self, key: &Key) -> Option<Key> {
         self.finger = None;
         let (x, y) = match key {
-            Key::Wheel(turn) if (self.detail.is_some() || self.summary.is_some() || self.help) && self.ask.is_none() => {
+            Key::Wheel(turn) if (self.detail.is_some() || self.summary.is_some() || self.help || self.leaving) && self.ask.is_none() => {
                 self.scroll = (self.scroll + 3 * turn).clamp(0, 1_000_000);
                 return None;
             }
@@ -388,7 +394,7 @@ impl Screen {
                 Some(Key::Opened)
             }
             Hit::Tab(place) => {
-                (self.help, self.summary, self.from, self.detail, self.typing) = (false, None, None, None, false);
+                (self.help, self.leaving, self.summary, self.from, self.detail, self.typing) = (false, false, None, None, None, false);
                 (self.menu, self.choice, self.scroll) = (place == 2, None, 0);
                 self.leave_folder();
                 Some(if place == 1 { Key::Char('o') } else { Key::Opened })

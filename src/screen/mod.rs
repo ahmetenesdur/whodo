@@ -15,6 +15,7 @@ use crate::{clock, tf, words};
 mod details;
 mod header;
 mod keys;
+mod leave;
 mod list;
 mod overview;
 mod phone;
@@ -350,6 +351,8 @@ pub struct Screen {
     /// The overview that the open details were reached from, and how far it was scrolled.
     from: Option<(f64, i32)>,
     help: bool,
+    /// What becomes of the agents when the user goes.
+    leaving: bool,
     /// Start of the time that the open overview covers.
     summary: Option<f64>,
     scroll: i32,
@@ -428,6 +431,7 @@ impl Screen {
             keys_only: std::env::var_os("PASEO_TERMINAL_ID").is_some(),
             from: None,
             help: false,
+            leaving: false,
             summary: None,
             scroll: 0,
             query: String::new(),
@@ -599,7 +603,7 @@ impl Screen {
             self.page = page;
             self.read.extend(self.reading.drain());
         }
-        let Some(view) = self.view.clone().filter(|_| !self.help && self.summary.is_none()) else { return };
+        let Some(view) = self.view.clone().filter(|_| !self.help && !self.leaving && self.summary.is_none()) else { return };
         let ids: Vec<String> = self.rows_here(&view).iter().map(|row| row.id().to_owned()).collect();
         let place = |id: &Option<String>| ids.iter().position(|known| Some(known) == id.as_ref());
         if let Some(open) = &self.detail {
@@ -934,7 +938,9 @@ impl Screen {
             return self.help_view(c);
         }
         let Some(view) = self.view.clone() else { return self.first_view(c) };
-        if let Some(since) = self.summary {
+        if self.leaving {
+            self.leave_view(c, &view);
+        } else if let Some(since) = self.summary {
             self.summary_view(c, &view, since);
         } else if let Some(open) = self.detail.clone() {
             self.detail_view(c, &view, open.row());

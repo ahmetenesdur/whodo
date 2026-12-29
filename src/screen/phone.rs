@@ -687,6 +687,7 @@ impl Screen {
         let sorted = [tx("name"), tx("load"), tx("cost")][self.kept.sort];
         vec![
             (Key::Char('/'), tx("Search"), "", tx("By name, project or activity")),
+            (Key::Char('w'), tx("Before you go"), "", tx("What could stop your agents meanwhile")),
             (Key::Char('s'), tx("Sort by"), sorted, tx("By name, load or cost")),
             (Key::Char('i'), tx("Show all idle agents"), on(self.kept.idle), tx("Older ones are hidden otherwise")),
             (Key::Char('n'), tx("Notifications"), on(self.kept.alerts), tx("On the computer whodo runs on")),

@@ -9,7 +9,7 @@ use crate::act::Outcome;
 use crate::app::{Event, Latest, World, show};
 use crate::lang::{ago, lasted, tx};
 use crate::machine::merged;
-use crate::model::{Account, Agent, Group, Job, MachineLook, Off, Other, Provider, Request, Snapshot, View, Window, sum};
+use crate::model::{Account, Agent, Group, Job, Lid, MachineLook, Nap, Off, Other, Provider, Request, Rest, Snapshot, View, Window, sum};
 use crate::screen::{EVERY, Kind, Task};
 use crate::state::State;
 use crate::{clock, tf};
@@ -130,6 +130,9 @@ fn agent(number: i32, name: &str, project: &str, group: Group, doing: impl Into<
         subagents: vec![],
         subs_total: 0,
         shared: vec![],
+        may_ask: Some(false),
+        awake: group != Group::Idle,
+        over_ssh: false,
         machine: None,
         lost: false,
         untitled: false,
@@ -385,6 +388,7 @@ fn snapshot(orders: &Orders) -> Snapshot {
         mem_free: Some(48),
         disk_free: 212.0,
         disk_total: 994.0,
+        rest: Rest { nap: Nap::After(10), lid: Lid::Sleeps, ..Rest::default() },
         agents,
         others,
         ahead: 0,

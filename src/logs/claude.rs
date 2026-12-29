@@ -52,6 +52,7 @@ pub fn add(s: &mut Session, d: &Value) {
     keep(&mut s.cwd, str_of(d, "cwd"));
     keep(&mut s.title, str_of(d, "aiTitle"));
     keep(&mut s.title, str_of(d, "customTitle"));
+    keep(&mut s.mode, str_of(d, "permissionMode"));
     s.usd = d["totalCostUSD"].as_f64().filter(|usd| *usd != 0.0).or(s.usd);
     let msg = &d["message"];
     let parts = |kind: &'static str| list(&msg["content"]).filter(move |c| c["type"] == kind);

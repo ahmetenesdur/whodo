@@ -210,7 +210,8 @@ impl Screen {
             keys.push(("Enter", tx("details").into()));
         }
         keys.extend(self.agent_keys(agent));
-        keys.extend([("o", tx("overview").into()), ("/", tx("search").into()), ("q", tx("quit").into())]);
+        let before = ("w", tx("before you go").to_owned());
+        keys.extend([("o", tx("overview").into()), before, ("/", tx("search").into()), ("q", tx("quit").into())]);
         keys.extend(Self::visit_key(agent));
         keys.push(("?", tx("all keys").into()));
         self.footer(c, keys);

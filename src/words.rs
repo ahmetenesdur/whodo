@@ -402,18 +402,25 @@ pub struct Notice {
     pub text: String,
 }
 
-/// The notices that are about no single agent, so no row of the list tells them.
-pub fn alarms(view: &View) -> Vec<Notice> {
+/// What the computers are short of, and whether that is room on the disk or memory.
+pub fn short_of(view: &View) -> Vec<(Notice, bool)> {
     let mut out = vec![];
-    let mut tell = |urgent, what: String, text: String| out.push(Notice { urgent, what, text });
+    let mut tell = |disk, what: &str, place: &str, text| out.push((Notice { urgent: true, what: what.to_owned() + place, text }, disk));
     for (s, place) in view.computers() {
         if s.mem_free.is_some_and(|free| free < 15) {
-            tell(true, tx("Memory is low").to_owned() + &place, tx("The computer may slow down").into());
+            tell(false, tx("Memory is low"), &place, tx("The computer may slow down").into());
         }
         if s.disk_free < (s.disk_total / 10.0).min(30.0) {
-            tell(true, tx("Disk space is low").to_owned() + &place, tf!("%.0f GB left", s.disk_free));
+            tell(true, tx("Disk space is low"), &place, tf!("%.0f GB left", s.disk_free));
         }
     }
+    out
+}
+
+/// The notices that are about no single agent, so no row of the list tells them.
+pub fn alarms(view: &View) -> Vec<Notice> {
+    let mut out: Vec<Notice> = short_of(view).into_iter().map(|(notice, _)| notice).collect();
+    let mut tell = |urgent, what: String, text: String| out.push(Notice { urgent, what, text });
     for p in &view.now.limits {
         for t in together(p).iter().filter(|t| t.used >= 90.0) {
             let tier = if t.tier.is_empty() { String::new() } else { format!(" {}", titled(&t.tier)) };

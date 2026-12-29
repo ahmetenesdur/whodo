@@ -45,6 +45,8 @@ pub fn add(s: &mut Session, d: &Value) {
         keep(&mut s.model, str_of(p, "model"));
         s.asks_user = str_of(p, "approvals_reviewer") == "user";
         s.never_asks = str_of(p, "approval_policy") == "never";
+        let mode = if s.asks_user { "auto" } else { "auto-review" };
+        s.mode = if s.never_asks { "full-access" } else { mode }.into();
         return;
     }
     match str_of(p, "type") {
