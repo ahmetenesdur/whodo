@@ -1,7 +1,7 @@
 //! Every agent has a window. A light is on, with a cat in it, where one needs the user, and a question mark stands where one
 //! may. The windows keep their places; only the light moves.
 
-use super::{Group, Hit, Screen, wrapped};
+use super::{Hit, Screen, Section, wrapped};
 use crate::canvas::{Canvas, Color, Parts, part, wide};
 use crate::lang::tx;
 use crate::model::{Agent, View};
@@ -112,15 +112,17 @@ pub(super) struct Window<'a> {
 
 /// Where the windows are in columns 2 to `end` and `high` lines from the first one. `agents`: whoever needs the user first, as
 /// (id, its own name for good, light). As different as the houses of a street, and the same every day. With many agents they
-/// get smaller, and then there are two or three floors of them; whoever still finds no room has none.
+/// get smaller, and then the dark ones share two or three floors; whoever still finds no room has none.
 pub(super) fn places<'a>(agents: &[(&'a str, &str, Light)], end: i32, high: i32) -> Vec<Window<'a>> {
     let (tall, room) = (high == TALLEST, end - 2);
     let lit = if tall { WIDTH } else { HEAD[0].len() as i32 };
-    let on = agents.iter().filter(|(.., light)| *light == Light::On).count() as i32;
-    let dark = agents.len() as i32 - on;
-    let size = |on: i32, floors: i32, gap: i32| (room + gap - on * (lit + gap)) / ((dark + floors - 1) / floors).max(1) - gap;
+    let count = |light| agents.iter().filter(|(.., other)| *other == light).count() as i32;
+    let (on, marked) = (count(Light::On), count(Light::Maybe));
+    let others = agents.len() as i32 - on;
+    let stacked = |count: i32, floors: i32| (count + floors - 1) / floors;
+    let size = |on: i32, houses: i32, gap: i32| (room + gap - on * (lit + gap)) / houses.max(1) - gap;
     // The others stay on their floor when the first light goes on.
-    let fits = |floors, gap, least| size(on.max(1), floors, gap) >= least;
+    let fits = |floors, gap, least| size(on.max(1), stacked(others, floors), gap) >= least;
     let (floors, gap) = match tall {
         _ if fits(1, 2, 5) => (1, 2),
         true if fits(2, 1, 4) => (2, 1),
@@ -128,22 +130,26 @@ pub(super) fn places<'a>(agents: &[(&'a str, &str, Light)], end: i32, high: i32)
         false if fits(1, 1, 4) => (1, 1),
         false => (2, 1),
     };
-    let size = size(on, floors, gap).max(2);
+    // A question mark is better seen in a house of its own, if all of them have room.
+    let apart = marked + stacked(others - marked, floors);
+    let is_apart = floors > 1 && size(on, apart, gap) >= 3;
+    let size = size(on, if is_apart { apart } else { stacked(others, floors) }, gap).max(2);
     // Of the houses in a street with room, some are large.
     let more = if floors == 1 { ((size - 7) / 2).clamp(0, 4) } else { 0 };
 
     let (mut left, mut seen) = (room, 0);
     let mut windows: Vec<(u32, &str, Light)> = vec![];
     for (id, full, light) in agents {
+        let alone = *light == Light::On || is_apart && *light == Light::Maybe;
         let needs = match light {
             Light::On => lit + gap,
-            _ if seen % floors == 0 => size + gap,
+            _ if alone || seen % floors == 0 => size + gap,
             _ => 0, // it is below another one
         };
         if needs > left + gap {
             break;
         }
-        seen += i32::from(*light != Light::On);
+        seen += i32::from(!alone);
         left -= needs;
         windows.push((full.bytes().fold(0x811c_9dc5_u32, |sum, b| (sum ^ u32::from(b)).wrapping_mul(0x0100_0193)), id, *light));
     }
@@ -157,9 +163,14 @@ pub(super) fn places<'a>(agents: &[(&'a str, &str, Light)], end: i32, high: i32)
             x += lit + gap;
             return Window { id, light, x: x - lit - gap, top: 0, w: lit, h: 2 * high };
         }
+        let w = size.min(if tall { 5 } else { 4 } + kind % 3 + more);
+        if light == Light::Maybe && is_apart {
+            x += w + gap;
+            return Window { id, light, x: x - w - gap, top: 0, w, h: 2 * high };
+        }
         if house.2 == floors {
-            house = (x, size.min(if tall { 5 } else { 4 } + kind % 3 + more), 0);
-            x += house.1 + gap;
+            house = (x, w, 0);
+            x += w + gap;
         }
         let (x, w, floor) = house;
         house.2 += 1;
@@ -210,10 +221,10 @@ impl Window<'_> {
 impl Screen {
     /// What is seen in the window of an agent.
     pub(super) fn light(&self, a: &Agent) -> Light {
-        match a.group {
+        match self.section(a) {
             _ if self.stale() => Light::Off, // nobody knows how it is now
-            Group::Needs if !a.lost => Light::On,
-            _ if self.maybe(a) => Light::Maybe,
+            Section::Needs => Light::On,
+            Section::Maybe => Light::Maybe,
             _ => Light::Off,
         }
     }
@@ -277,23 +288,34 @@ impl Screen {
         }
     }
 
-    /// All there is in a window that is too small for anything else: the words, and the windows if both have room.
+    /// All there is in a window that is too small for anything else: the words, the windows if both have room, and where even
+    /// more is left, how many do what.
     pub(super) fn only_street(&mut self, c: &mut Canvas) {
         let (h, w) = (c.grid.h, c.grid.w);
         let view = self.view.clone();
-        let (text, color) = match &view {
-            Some(view) => {
-                let says = self.verdict(view, w - 4);
-                (says.text, says.color)
+        let said = view.as_deref().map(|view| (self.verdict(view, i32::MAX), self.verdict(view, w - 4)));
+        let (whole, short, color) = match said {
+            Some((whole, short)) => (whole.text, short.text, short.color),
+            None => {
+                let (text, color) = self.first_words(false);
+                (text.clone(), text, color)
             }
-            None => self.first_words(false),
         };
-        let lines = wrapped(2, &text, h as usize, w);
+        let lines = |text: &str| wrapped(2, text, h as usize, w);
+        let has_room = |lines: &Vec<String>| h - lines.len() as i32 >= LOW;
+        // A shorter name rather than no window, but nothing that the words say is left out.
+        let short = lines(&short);
+        let lines = Some(lines(&whole)).filter(|whole| has_room(whole) || short.len() > 1 || !has_room(&short)).unwrap_or(short);
         for (y, line) in lines.iter().enumerate() {
             c.put_bold(y as i32, 2, line, color);
         }
-        let y = lines.len() as i32;
+        let mut y = lines.len() as i32;
         if let Some(high) = [TALLEST, LOW].into_iter().find(|high| h - y >= *high) {
+            let spare = h - y - high;
+            if let Some(view) = view.as_deref().filter(|_| spare > 0 && !self.stale()) {
+                self.counts(c, view, self.verdict(view, w).about, y, 2, w - 2);
+                y += spare.min(2);
+            }
             self.street(c, view.as_deref(), y, w - 2, high);
         }
         self.zones.clear(); // a tap would open what has no room here

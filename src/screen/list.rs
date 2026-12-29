@@ -1,6 +1,6 @@
 //! The list as a table, with the details of the selected row beside or below it.
 
-use super::{GROUPS, Group, Key, Row, SPLIT, Screen, TALL, lately, wrapped};
+use super::{Group, Key, Row, SPLIT, Screen, Section, TALL, lately, wrapped};
 use crate::canvas::{Canvas, Color, Parts, Style, heading, load, part, wide};
 use crate::lang::{ago, gigabytes, money, tx};
 use crate::model::View;
@@ -121,10 +121,10 @@ impl Screen {
         table.titles(c, y, self.kept.sort);
         y += 1;
         let mut lines: Vec<Line> = vec![];
-        for group in GROUPS {
-            if let Some(title) = self.group_heading(view, group, &shown, w) {
+        for section in Section::ALL {
+            if let Some(title) = self.heading_of(view, section, &shown, w) {
                 lines.push(Line::Parts(title));
-                for a in shown.iter().filter(|a| a.group == group) {
+                for a in shown.iter().filter(|a| self.section(a) == section) {
                     lines.push(Line::Row(Row::Agent(a)));
                     let selected = Some(&a.id) == self.selected.as_ref();
                     if let Some(asked) = table.cut(a).filter(|_| selected && !split) {
@@ -145,6 +145,7 @@ impl Screen {
             lines.push(Line::Parts(heading(tx("OTHER LOAD"), Color::Dim, "", w)));
             lines.extend(others.iter().map(|o| Line::Row(Row::Other(o))));
         }
+        lines.pop_if(|line| matches!(line, Line::Parts(parts) if parts.is_empty()));
         // One scale for all rows.
         let loads = shown.iter().map(|a| &a.history).chain(others.iter().map(|o| &o.history));
         let peak = loads.flat_map(|history| lately(history, 10)).copied().fold(25.0, f64::max);
@@ -177,7 +178,9 @@ impl Screen {
             }
             y += 1;
         }
-        let below = if count > room { super::below(count - room - self.top) } else { String::new() };
+        // How many rows follow, not how many lines.
+        let after = lines.iter().skip((self.top + room) as usize).filter(|line| is_row(line)).count() as i32;
+        let below = if count > room { super::below(after) } else { String::new() };
         c.put_right(h - 2, w - 2, &below, Color::Dim);
         self.last_note(c, view, h - 2, w - 2 - wide(&below), w);
         let chosen = chosen.map(|i| match &lines[i] {

@@ -2,7 +2,7 @@
 //! user decides changes only the made-up ones.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{Arc, LazyLock, Mutex, mpsc};
 use std::time::Duration;
 
 use crate::act::Outcome;
@@ -68,8 +68,14 @@ impl World for Demo {
     fn leave(&mut self, _: f64) {}
 }
 
+/// This long before the demo began: what is over does not move.
 fn at(seconds: i64) -> String {
-    clock::stamp_of(clock::now() as i64 - seconds) + ".000Z"
+    static START: LazyLock<i64> = LazyLock::new(|| clock::now() as i64);
+    stamp(*START - seconds)
+}
+
+fn stamp(at: i64) -> String {
+    clock::stamp_of(at) + ".000Z"
 }
 
 /// A plausible load curve that ends at `level`.
@@ -325,7 +331,7 @@ fn follow(a: &mut Agent, orders: &Orders) {
     let Some((kind, at)) = orders.get(&a.full) else { return };
     let since = clock::now() as i64 - at;
     (a.requests, a.question, a.asks, a.stuck, a.new) = (vec![], String::new(), String::new(), false, false);
-    (a.quiet, a.ended) = (since, Some(self::at(since)));
+    (a.quiet, a.ended) = (since, Some(stamp(*at)));
     (a.group, a.doing) = match kind {
         Kind::Stop => (Group::Idle, tf!("Idle (%s)", ago(since))),
         _ => (Group::Working, tx("Thinking").into()),

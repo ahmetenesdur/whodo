@@ -20,6 +20,15 @@ def plain(screen):
     return re.sub(r"\x1b\[[0-9;:]*m", "", screen).split("\n")
 
 
+def cut(line, columns):
+    """The first columns of a line of a screen, with their colors."""
+    out, left = [], columns
+    for token in re.split(r"(\x1b\[[0-9;:]*m)", line):
+        out.append(token if token.startswith("\x1b") else token[:left])
+        left -= 0 if token.startswith("\x1b") else len(out[-1])
+    return "".join(out)
+
+
 def line(rows, words, after=0):
     """The number of the first line that has these words."""
     for number in range(after, len(rows)):
@@ -66,24 +75,29 @@ class Parts:
         svg, height = part(screen, theme, pieces, columns, PHONE, 14, 16, 12, gap, COLORS["dark"]["page"])
         return save(picture(svg, PHONE, height, 3), self.file(name + "-narrow"))
 
-    # Who needs you? The row of windows, all dark and with a light
+    # Who needs you? The first line and the windows, all dark and with a light
 
     def windows(self, name, mode, keys, words):
         screen, theme = self.screen("dark" if mode == "narrow" else mode, (142, 48), keys)
-        rows = plain(screen)
-        last = line(rows, words)
-        first = last
-        while last - first < 7 and re.search("[▀▄█]", rows[first - 1 if first < last else first - 2][:82]):
-            first -= 1 if first < last else 2
-        pieces = [(first, last - first + 1)]
+        rows, lines = plain(screen), screen.split("\n")
+        first = line(rows, words)
+        end = rows[first].index(words) + len(words)
+        lines[first] = cut(lines[first], end)  # without the numbers behind it
+        last = first + 2
+        while re.search("[▀▄█]", rows[last][:84]):
+            last += 1
+        # As far as the windows go, and not beyond the computer beside them.
+        edge = max(end, *(len(row[:86].rstrip()) for row in rows[first + 2:last]))
+        screen, pieces = "\n".join(lines), [(first, last - first)]
         if mode != "narrow":
-            return self.bare(name, mode, screen, theme, pieces, (2, 82), above=16, below=40 if keys == () else 14)
+            return self.bare(name, mode, screen, theme, pieces, (2, max(edge + 1, 76)), above=16, below=40 if keys == () else 14)
         # Cut between two windows, where the words still fit.
-        edge = max(c for c in range(2 + len(words), 46) if not any(row[c:c + 1].strip() for row in rows[first:last - 1]))
+        edge = max(c for c in range(end + 1, 46) if not any(row[c:c + 1].strip() for row in rows[first + 2:last]))
         return self.card(name, screen, pieces, (2, edge))
 
     def nobody(self, mode):
-        return self.windows("nobody", mode, ("a", "y"), "All dark. Nobody needs you.")
+        # The overview tells what one asks at the end; then it is read.
+        return self.windows("nobody", mode, ("o", "o", "a", "y"), "All dark. Nobody needs you.")
 
     def needs_you(self, mode):
         return self.windows("needs-you", mode, (), " needs you.")
@@ -154,7 +168,8 @@ class Parts:
                     left + bezel + (18 - S.PAD) * k, bezel + top - S.TOP * k, k, S.frame(screen, theme)))
 
         height = round(head + high * small + (24 if mode == "narrow" else 40))
-        two = phone(0, ()) + phone(PAGE - outside, ("a", "y")) if mode != "narrow" else phone(0, ("a", "y"))
+        dark = ("o", "o", "a", "y")
+        two = phone(0, ()) + phone(PAGE - outside, dark) if mode != "narrow" else phone(0, dark)
         ground = '<rect class="soft" width="%d" height="%d" rx="20" fill="%s"/>' % (width, height, COLORS["dark"]["page"]) if mode == "narrow" else ""
         svg = S.opened(width, height) + ground + (
             '<defs><linearGradient id="edge" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="%s"/><stop offset="1" stop-color="%s"/>'

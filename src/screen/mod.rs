@@ -36,32 +36,51 @@ const NOTE: f64 = 20.0;
 /// Seconds between two looks.
 pub const EVERY: f64 = 3.0;
 
-const GROUPS: [Group; 4] = [Group::Needs, Group::Working, Group::Waiting, Group::Idle];
-
-fn label(group: Group) -> &'static str {
-    match group {
-        Group::Needs => tx("NEEDS YOU"),
-        Group::Working => tx("WORKING"),
-        Group::Waiting => tx("WAITING"),
-        Group::Idle => tx("IDLE"),
-    }
+/// A part of the list. Whoever may need the user stands right below those who do, whatever else it is doing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Section {
+    Needs,
+    Maybe,
+    Working,
+    Waiting,
+    Idle,
 }
 
-fn color_of(group: Group) -> Color {
-    match group {
-        Group::Needs => Color::Bad,
-        Group::Working => Color::Ok,
-        Group::Waiting => Color::Wait,
-        Group::Idle => Color::Dim,
-    }
-}
+impl Section {
+    const ALL: [Section; 5] = [Section::Needs, Section::Maybe, Section::Working, Section::Waiting, Section::Idle];
 
-fn mark(group: Group) -> &'static str {
-    match group {
-        Group::Needs => "▲",
-        Group::Working => "●",
-        Group::Waiting => "◐",
-        Group::Idle => "○",
+    fn label(self) -> &'static str {
+        match self {
+            Section::Needs => tx("NEEDS YOU"),
+            Section::Maybe => tx("MAY NEED YOU"),
+            Section::Working => tx("WORKING"),
+            Section::Waiting => tx("WAITING"),
+            Section::Idle => tx("IDLE"),
+        }
+    }
+
+    fn color(self) -> Color {
+        match self {
+            Section::Needs => Color::Bad,
+            Section::Maybe | Section::Waiting => Color::Wait,
+            Section::Working => Color::Ok,
+            Section::Idle => Color::Dim,
+        }
+    }
+
+    fn mark(self) -> &'static str {
+        match self {
+            Section::Needs => "▲",
+            Section::Maybe => "?",
+            Section::Working => "●",
+            Section::Waiting => "◐",
+            Section::Idle => "○",
+        }
+    }
+
+    /// `▲ NEEDS YOU`
+    fn title(self) -> String {
+        format!("{} {}", self.mark(), self.label())
     }
 }
 
@@ -113,7 +132,7 @@ enum Hit {
 /// What a phone opens on a page of its own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Folder {
-    Group(Group),
+    Section(Section),
     Others,
 }
 
@@ -358,10 +377,14 @@ pub struct Screen {
     drafts: HashMap<Who, String>,
     /// Start of an absence not looked at yet.
     away: Option<f64>,
-    /// When the last absence began and ended.
-    gone: (f64, f64),
-    /// Which end of an agent's work the user has read about here, in its details or in the overview.
-    read: HashMap<Who, Option<String>>,
+    /// When every absence began and ended.
+    absences: Vec<(f64, f64)>,
+    /// The questions at the end that the user has read here, until they are answered, and those on the open page: they are
+    /// read once it is left, for nothing may move under the user's eyes.
+    read: HashMap<Who, String>,
+    reading: HashMap<Who, String>,
+    /// The page: the row whose details are open, and whether the overview is.
+    page: (Option<String>, bool),
     /// The very first time, until a key is pressed.
     welcome: bool,
     /// The group of every agent so far, and until when one counts as just finished.
@@ -421,8 +444,10 @@ impl Screen {
             pressed: None,
             drafts: HashMap::new(),
             away: Some(kept.last).filter(|last| *last != 0.0 && now - last > AWAY),
-            gone: if kept.last != 0.0 && now - kept.last > AWAY { (kept.last, now) } else { (0.0, 0.0) },
+            absences: Some((kept.last, now)).filter(|(left, back)| opened && *left != 0.0 && back - left > AWAY).into_iter().collect(),
             read: HashMap::new(),
+            reading: HashMap::new(),
+            page: (None, false),
             welcome: kept.last == 0.0,
             groups: HashMap::new(),
             fresh: HashMap::new(),
@@ -497,6 +522,7 @@ impl Screen {
         self.urgent.extend(now.into_iter().map(|(key, _)| key));
         self.met.extend(view.machines.iter().filter(|m| m.look.is_some()).map(|m| m.name.clone()));
         self.looks = self.looks.saturating_add(1);
+        self.read.retain(|who, asks| view.now.agents.iter().any(|a| a.asks == *asks && whose(a) == *who));
         self.finished(&view);
         self.check_request(&view);
         self.view = Some(Arc::new(view));
@@ -735,13 +761,14 @@ impl Screen {
                 words.iter().all(|word| about.contains(word))
             }
         };
-        let mut found: Vec<&Agent> = view.now.agents.iter().filter(shown).filter(matches).collect();
+        let found = view.now.agents.iter().filter(shown).filter(matches);
+        let mut found: Vec<(Section, &Agent)> = found.map(|a| (self.section(a), a)).collect();
         // Load is averaged over half a minute, so rows do not trade places at every refresh.
         let mean = |a: &Agent| {
             let lately = lately(&a.history, 10);
             (sum(lately.iter().copied()) / lately.len().max(1) as f64).round_ties_even()
         };
-        found.sort_by(|a, b| {
+        found.sort_by(|(section, a), (other, b)| {
             let order = match self.kept.sort {
                 // Sorted by name, idle ones still start with the latest to finish.
                 0 if a.group == Group::Idle && b.group == Group::Idle => last(a).cmp(&last(b)),
@@ -750,9 +777,9 @@ impl Screen {
                 _ => b.usd.unwrap_or(0.0).total_cmp(&a.usd.unwrap_or(0.0)),
             };
             // Those on a lost machine cannot be helped now.
-            a.group.cmp(&b.group).then(a.lost.cmp(&b.lost)).then(order).then_with(|| a.id.cmp(&b.id))
+            section.cmp(other).then(a.lost.cmp(&b.lost)).then(order).then_with(|| a.id.cmp(&b.id))
         });
-        found
+        found.into_iter().map(|(_, a)| a).collect()
     }
 
     fn rows<'a>(&self, view: &'a View) -> Vec<Row<'a>> {
@@ -763,11 +790,11 @@ impl Screen {
         rows
     }
 
-    /// The rows of the opened group, or all.
+    /// The rows of the opened section, or all.
     fn rows_here<'a>(&self, view: &'a View) -> Vec<Row<'a>> {
         let mut rows = self.rows(view);
         match self.folder {
-            Some(Folder::Group(group)) => rows.retain(|row| row.agent().is_some_and(|a| a.group == group)),
+            Some(Folder::Section(section)) => rows.retain(|row| row.agent().is_some_and(|a| self.section(a) == section)),
             Some(Folder::Others) => rows.retain(|row| row.agent().is_none()),
             None => {}
         }
@@ -805,8 +832,10 @@ impl Screen {
         ended
     }
 
-    fn stuck(view: &View) -> Vec<&Agent> {
-        view.now.agents.iter().filter(|a| (a.stuck || a.failing) && a.group != Group::Needs).collect()
+    /// Those that may be stuck. Whoever asks something only waits for the answer.
+    fn stuck<'a>(&self, view: &'a View) -> Vec<&'a Agent> {
+        let waits = |a: &Agent| a.group == Group::Needs || self.asks(a);
+        view.now.agents.iter().filter(|a| (a.stuck || a.failing) && !waits(a)).collect()
     }
 
     /// It looks as if it waited for the user, but nobody can tell for sure.
@@ -815,32 +844,37 @@ impl Screen {
         a.group == Group::Waiting && !a.stuck && (!a.question.is_empty() || unsure())
     }
 
-    /// Whether it ended with a question that the user may not have read: here, where the overview tells of it as long as it is
-    /// open, or in Paseo, which tells whether a result was opened. It counts for an hour, without the time that the user was
-    /// away from whodo.
+    /// Whether it ended with a question that the user may not have read, here or in Paseo, which tells whether a result was
+    /// opened. After an hour with the user nobody will answer it.
     fn asks(&self, a: &Agent) -> bool {
         if a.asks.is_empty() || a.lost || !a.alone && a.group == Group::Idle && !a.new {
             return false;
         }
-        let now = clock::now();
-        let asked = now - a.quiet as f64;
-        if self.summary.is_some_and(|since| asked >= since) {
-            return true;
-        }
-        let (left, back) = if now - self.kept.last > AWAY { (self.kept.last, now) } else { self.gone };
-        let here = now - asked - (back - left.max(asked)).max(0.0);
-        here < 3600.0 && (self.summary.is_some() || self.read.get(&whose(a)) != Some(&a.ended))
+        self.here_since(clock::now() - a.quiet as f64) < 3600.0 && self.read.get(&whose(a)) != Some(&a.asks)
     }
 
-    /// All that these ask was on the screen.
-    fn has_read<'a>(&mut self, agents: impl IntoIterator<Item = &'a Agent>) {
-        self.read.extend(agents.into_iter().filter(|a| !a.asks.is_empty()).map(|a| (whose(a), a.ended.clone())));
+    /// How many seconds the user was at whodo since then.
+    fn here_since(&self, then: f64) -> f64 {
+        let now = clock::now();
+        let still = Some((self.kept.last, now)).filter(|(left, now)| now - left > AWAY);
+        let away = self.absences.iter().copied().chain(still).map(|(left, back)| (back - left.max(then)).max(0.0));
+        now - then - away.sum::<f64>()
     }
 
     /// Whether it may need the user: nobody can tell for sure, it ended with a question, or it needed the user when its
     /// machine was seen last.
     fn maybe(&self, a: &Agent) -> bool {
         a.lost && a.group == Group::Needs || Self::may_need(a) || self.asks(a)
+    }
+
+    fn section(&self, a: &Agent) -> Section {
+        match a.group {
+            _ if self.maybe(a) => Section::Maybe,
+            Group::Needs => Section::Needs,
+            Group::Working => Section::Working,
+            Group::Waiting => Section::Waiting,
+            Group::Idle => Section::Idle,
+        }
     }
 
     // ---- drawing
@@ -856,6 +890,11 @@ impl Screen {
 
     fn paint(&mut self, c: &mut Canvas) {
         let (h, w) = (c.grid.h, c.grid.w);
+        let page = (self.detail.as_ref().map(|open| open.row().id().to_owned()), self.summary.is_some());
+        if self.page != page {
+            self.page = page;
+            self.read.extend(self.reading.drain());
+        }
         if too_small(h, w) {
             if self.ask.is_none() && h > street::LOW && w >= 20 {
                 return self.only_street(c);
@@ -906,7 +945,7 @@ impl Screen {
         c.put_bold(0, 2, tx("MY AGENTS"), Color::Head);
         let mut y = if self.phone { 2 } else { self.no_street(c) + 1 };
         if self.error == Some(Trouble::Closed) && !self.phone {
-            c.put(y, 2, mark(Group::Idle), Color::Dim);
+            c.put(y, 2, Section::Idle.mark(), Color::Dim);
             c.put_bold(y, 4, tx("Paseo is not running"), Color::Plain);
             y += 1;
             for (text, color) in [
@@ -994,8 +1033,14 @@ impl Screen {
         }
     }
 
-    /// Draw lines, scrolled to fit. `links`: lines that lead to an agent.
-    fn page(&mut self, c: &mut Canvas, lines: Vec<Parts>, links: &[(usize, String)], mut keys: Vec<(&'static str, String)>) {
+    /// Draw lines, scrolled to fit; returns which ones are in sight. `links`: lines that lead to an agent.
+    fn page(
+        &mut self,
+        c: &mut Canvas,
+        lines: Vec<Parts>,
+        links: &[(usize, String)],
+        mut keys: Vec<(&'static str, String)>,
+    ) -> std::ops::Range<usize> {
         if self.phone {
             let view = self.view.clone();
             return self.phone_page(c, view.as_deref(), lines, links);
@@ -1015,6 +1060,7 @@ impl Screen {
             keys.push(("?", tx("all keys").into()));
         }
         self.footer(c, keys);
+        self.scroll as usize..(self.scroll + room) as usize
     }
 
     /// Whether there is something that `p` can bring to the front.
@@ -1054,23 +1100,23 @@ impl Screen {
         keys
     }
 
-    /// The mark left of a name, for the few that deserve a look.
+    /// The mark left of a name, for the few that deserve a look. Whoever may need the user has a place of its own.
     fn sign(&self, a: &Agent) -> Option<(&'static str, Color)> {
+        if self.maybe(a) {
+            return None;
+        }
         if a.failing || a.stuck {
             return Some(("!", if a.failing { Color::Bad } else { Color::Wait }));
-        }
-        if self.maybe(a) {
-            return Some(("?", Color::Wait));
         }
         self.fresh.get(&a.id).filter(|until| **until > clock::mono()).map(|_| ("✓", Color::Ok))
     }
 
-    /// The title line of a group, or None if it is empty. Hidden agents are counted, unseen results too.
-    fn group_heading(&self, view: &View, group: Group, shown: &[&Agent], w: i32) -> Option<Parts> {
-        let seen = shown.iter().filter(|a| a.group == group).count();
+    /// The title line of a section, or None if it is empty. Hidden agents are counted, unseen results too.
+    fn heading_of(&self, view: &View, section: Section, shown: &[&Agent], w: i32) -> Option<Parts> {
+        let seen = shown.iter().filter(|a| self.section(a) == section).count();
         let ids: HashSet<&str> = shown.iter().map(|a| a.id.as_str()).collect();
-        let hidden: Vec<&Agent> =
-            view.now.agents.iter().filter(|a| self.query.is_empty() && a.group == group && !ids.contains(a.id.as_str())).collect();
+        let is_hidden = |a: &&Agent| self.query.is_empty() && self.section(a) == section && !ids.contains(a.id.as_str());
+        let hidden: Vec<&Agent> = view.now.agents.iter().filter(is_hidden).collect();
         if hidden.is_empty() && seen == 0 {
             return None;
         }
@@ -1085,7 +1131,7 @@ impl Screen {
                 more += tx(", i to show");
             }
         }
-        Some(crate::canvas::heading(&format!("{} {}", mark(group), label(group)), color_of(group), &more, w))
+        Some(crate::canvas::heading(&section.title(), section.color(), &more, w))
     }
 
     /// What stands in the list when there is no agent to show.

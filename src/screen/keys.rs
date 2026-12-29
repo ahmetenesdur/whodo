@@ -114,7 +114,7 @@ impl Screen {
         let now = clock::now();
         self.away = self.absent();
         if now - self.kept.last > super::AWAY {
-            self.gone = (self.kept.last, now);
+            self.absences.push((self.kept.last, now));
         }
         self.kept.last = now;
     }
@@ -512,26 +512,29 @@ impl Screen {
         let Some(a) = self.with_selected(|row| row.agent().cloned()).flatten() else {
             return self.say(tx("Select an agent first"), false, 1.5);
         };
-        self.has_read([&a]); // the user is about to
         if a.alone {
             match (&a.machine, a.process()) {
                 (Some(machine), _) if machine != tx("here") && !a.app.is_empty() => {
-                    self.say(tf!("It runs in %s", &format!("{}, {machine}", a.app)), false, 4.0)
+                    return self.say(tf!("It runs in %s", &format!("{}, {machine}", a.app)), false, 4.0);
                 }
-                (Some(machine), _) if machine != tx("here") => self.say(tf!("It runs in a terminal on %s", machine), false, 4.0),
+                (Some(machine), _) if machine != tx("here") => {
+                    return self.say(tf!("It runs in a terminal on %s", machine), false, 4.0);
+                }
                 (_, Some(pid)) => self.tasks.push(Task::GoTo(pid)),
-                _ => self.say(tf!("Its terminal is not known. The agent works in: %s", &a.project), false, 5.0),
+                _ => return self.say(tf!("Its terminal is not known. The agent works in: %s", &a.project), false, 5.0),
             }
-            return;
-        }
-        if a.server.is_empty() {
+        } else if a.server.is_empty() {
             return self.say(tx("Could not open Paseo on this computer"), false, 4.0);
+        } else {
+            // The link is made here, so another machine cannot have anything else opened.
+            let link = format!("paseo://h/{}/agent/{}", escaped(&a.server), escaped(&a.full));
+            let text = tx("Opening in Paseo: ").to_owned() + &a.name;
+            self.say(text.as_str(), true, 3.0);
+            self.tasks.push(Task::Open(link, text));
         }
-        // The link is made here, so another machine cannot have anything else opened.
-        let link = format!("paseo://h/{}/agent/{}", escaped(&a.server), escaped(&a.full));
-        let text = tx("Opening in Paseo: ").to_owned() + &a.name;
-        self.say(text.as_str(), true, 3.0);
-        self.tasks.push(Task::Open(link, text));
+        if self.detail.is_none() {
+            self.read.insert(whose(&a), a.asks); // the user reads there what it asks
+        }
     }
 
     /// A key while a message, stop or permission is being prepared.

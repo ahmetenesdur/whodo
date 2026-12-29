@@ -319,7 +319,14 @@ fn a_call_that_was_never_answered_ends_with_the_next_turn() {
 
 #[test]
 fn the_question_that_a_reply_ends_with() {
-    let far = format!("Shall I push it? {}", "And so on. ".repeat(30));
+    let on = "And so on. ".repeat(30);
+    let far = format!("Is it ready? {on}");
+    let (offer, asks, turkish) = (
+        format!("1. **Name:** should I keep `whodo`? I would.\n2. **License:** MIT.\n\n{on}"),
+        format!("I cannot see the log. Can you send it? {on}"),
+        format!("1. **Ad:** `whodo` kalsın mı? Bence kalsın.\n2. **Lisans:** MIT.\n\n{on}"),
+    );
+    let (rhetoric, told) = (format!("**What can you do with it?** {on}"), format!("Can we keep the name? Yes, nobody else has it. {on}"));
     let choices = format!(
         "How would you like to proceed?\n1. {0}\n2. {0}\n3. {0}",
         "Move it to a job of its own, with its log beside it, ".repeat(3)
@@ -335,6 +342,11 @@ fn the_question_that_a_reply_ends_with() {
         ("Should I update the docs, the changelog, etc.?", "Should I update the docs, the changelog, etc.?"),
         ("Fine. Should I test Postgres vs. MySQL, e.g. in CI, first?", "Should I test Postgres vs. MySQL, e.g. in CI, first?"),
         ("The tests pass. Continue? (y/n)", "Continue?"),
+        ("Shall I push it?✅", "Shall I push it?"),
+        ("Shall I push it?\n1. Yes, push it\n2. No, wait", "Shall I push it?"),
+        (offer.as_str(), "Name: should I keep whodo?"),
+        (asks.as_str(), "Can you send it?"),
+        (turkish.as_str(), "Ad: whodo kalsın mı?"),
         ("Shall I answer [this one](https://example.com/3858)?", "Shall I answer this one?"),
         ("What should I do next? The queue is empty.", "What should I do next?"),
         (choices.as_str(), "How would you like to proceed?"),
@@ -347,6 +359,10 @@ fn the_question_that_a_reply_ends_with() {
         ("It is done.", ""),
         ("## Shall I?\nI did.", ""),
         ("**Why?** The cache was cold.", ""),
+        ("Did that fix it? Yes: all 40 tests pass now.", ""),
+        ("**Düzeldi mi?**\n\nEvet, bütün testler geçiyor.", ""),
+        (rhetoric.as_str(), ""),
+        (told.as_str(), ""),
         ("**What was wrong?** The token had expired.", ""),
         ("What changed?\n- Only the footer.", ""),
         ("They wrote “is it ready?” and left.", ""),

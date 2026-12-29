@@ -1351,59 +1351,123 @@ fn a_light_is_on_where_somebody_needs_the_user() {
     assert!(d.shows("Agent a needs you.") && seen(&mut d) == (false, 0, 0));
 }
 
-#[test]
-fn a_question_at_the_end_counts_until_it_was_read() {
+/// The third one, in a terminal, ended with a question so many minutes ago.
+fn asked(minutes: i64) -> Desk {
     let mut d = Desk::new();
-    let asks = |d: &mut Desk| {
-        d.look();
-        assert!(d.shows("Asks: Shall I push it?")); // the list tells it in any case
-        let (says, mark) = (d.shows("Agent c has a question for you."), d.shows("? Agent c"));
-        assert!(says == mark && says != d.shows("Nobody needs you"));
-        says
-    };
-    // Its next end is another matter.
-    let ends = |d: &mut Desk, minutes: i64| {
-        let a = &mut d.agents[2];
-        (a.ended, a.quiet) = (Some(clock::stamp_of(clock::now() as i64 - 60 * minutes) + ".000Z"), 60 * minutes);
-    };
+    let ended = clock::stamp_of(clock::now() as i64 - 60 * minutes) + ".000Z";
     let a = &mut d.agents[2];
-    (a.alone, a.asks, a.doing) = (true, "Shall I push it?".into(), "Done, your turn (now)".into());
-    ends(&mut d, 1);
-    assert!(asks(&mut d));
-    d.keys([Key::Down, Key::Enter]);
-    assert!(d.shows("ASKS YOU"));
+    (a.alone, a.pid, a.asks, a.doing) = (true, Some(5), "Shall I push it?".into(), "Done, your turn (now)".into());
+    (a.ended, a.quiet) = (Some(ended), 60 * minutes);
+    d.look();
+    d.screen.selected = Some("c".into());
+    d
+}
+
+/// Whether that one may need the user, which every part of the screen has to say.
+fn may_need(d: &mut Desk) -> bool {
+    d.look();
+    assert!(d.shows("Asks: Shall I push it?")); // the list tells it in any case
+    let (says, apart) = (d.shows("Agent c has a question for you."), d.shows("? MAY NEED YOU 1"));
+    assert!(says == apart && says != d.shows("Nobody needs you"), "{}", d.draw());
+    says
+}
+
+#[test]
+fn a_question_counts_until_it_was_read() {
+    let mut d = asked(1);
+    assert!(may_need(&mut d));
+    d.keys([Key::Enter]);
+    // Nothing moves while it is read, so the next one is still the one that follows it.
+    assert!(d.shows("ASKS YOU") && d.shows("? Done, your turn") && d.shows("1 / 3"));
+    d.keys([Key::Down]);
+    assert_eq!(d.screen.selected.as_deref(), Some("a"));
     d.keys([Key::Esc]);
-    assert!(!asks(&mut d));
-    ends(&mut d, 2);
-    assert!(asks(&mut d));
+    assert!(!may_need(&mut d));
+    // What it still does in the background does not make it a new one, but the same question after an answer does.
+    d.agents[2].ended = Some("2026-02-02T00:00:00Z".into());
+    assert!(!may_need(&mut d));
+    d.agents[2].asks.clear();
+    d.look();
+    d.agents[2].asks = "Shall I push it?".into();
+    assert!(may_need(&mut d));
     d.letters("o");
+    d.look();
     assert!(d.shows("? MAY NEED YOU 1") && d.shows("Shall I push it?"));
     d.letters("o");
-    assert!(!asks(&mut d));
-    // After an hour nobody will answer; the time that the user was away does not count.
-    ends(&mut d, 120);
-    assert!(!asks(&mut d));
-    let ago = |minutes: f64| clock::now() - 60.0 * minutes;
-    d.screen.kept.last = ago(150.0);
-    assert!(asks(&mut d));
-    d.keys([Key::Up]);
-    assert!(asks(&mut d) && clock::now() - d.screen.kept.last < 5.0);
-    d.screen.gone = (ago(150.0), ago(70.0));
-    assert!(!asks(&mut d));
-    d.screen.gone = (ago(500.0), ago(300.0)); // it asked long after that
-    assert!(!asks(&mut d));
-    d.screen.gone = (ago(150.0), ago(30.0));
-    assert!(asks(&mut d));
-    d.letters("o");
-    assert!(d.shows("? MAY NEED YOU 1"));
-    d.letters("o");
-    assert!(!asks(&mut d));
+    assert!(!may_need(&mut d));
     // Paseo knows whether its result was opened there.
-    ends(&mut d, 3);
+    d = asked(3);
     d.agents[2].alone = false;
-    assert!(!asks(&mut d));
+    assert!(!may_need(&mut d));
     d.agents[2].new = true;
-    assert!(asks(&mut d));
+    assert!(may_need(&mut d));
+}
+
+#[test]
+fn a_question_is_read_only_where_it_was_in_sight() {
+    // Far below in the overview.
+    let mut d = asked(1);
+    d.size = (12, 100);
+    d.agents.extend((0..9).map(|i| agent(&format!("{i}"), "needs")));
+    d.look();
+    let waits = |d: &Desk| d.screen.section(&d.agents[2]) == Section::Maybe;
+    d.letters("oo");
+    assert!(waits(&d));
+    d.agents.extend((0..9).map(|i| Agent { note: "Done.".into(), quiet: 99, ..agent(&format!("i{i}"), "idle") }));
+    d.agents.iter_mut().filter(|a| a.id.starts_with('i')).for_each(|a| a.ended.clone_from(&asked(2).agents[2].ended));
+    d.look();
+    d.letters("o");
+    d.keys([Key::End]); // past it
+    d.letters("o");
+    assert!(waits(&d));
+    d.letters("o");
+    d.keys([Key::PageDown, Key::PageDown, Key::PageDown]);
+    d.letters("o");
+    assert!(!waits(&d));
+    // The reason why it looks stuck does not take the place of what it asks.
+    let mut d = asked(1);
+    (d.agents[2].group, d.agents[2].stuck, d.agents[2].doing) = (Group::Waiting, true, "Turn ended, no jobs running".into());
+    d.look();
+    d.letters("o");
+    assert!(d.shows("Shall I push it?") && !d.shows("MAY BE STUCK"));
+    d.letters("o");
+    assert!(!waits(&d));
+    d.letters("o");
+    assert!(d.shows("! MAY BE STUCK 1"));
+    // Only a key that leads to it.
+    let mut d = asked(1);
+    d.agents[2].machine = Some("studio".into());
+    d.look();
+    d.letters("p");
+    assert!(d.shows("It runs in a terminal on studio") && waits(&d));
+    d.agents[2].machine = None;
+    d.look();
+    d.letters("p");
+    assert!(matches!(d.screen.tasks[..], [Task::GoTo(5)]) && !waits(&d));
+}
+
+#[test]
+fn nobody_answers_after_an_hour_at_whodo() {
+    let ago = |minutes: f64| clock::now() - 60.0 * minutes;
+    // (when the user was away, when the last key was pressed), in minutes before now
+    for (absences, last, counts) in [
+        (vec![], 0.0, false),
+        (vec![], 150.0, true),
+        (vec![(150.0, 0.0)], 0.0, true),
+        (vec![(150.0, 70.0)], 0.0, false),
+        (vec![(500.0, 300.0)], 0.0, false), // it asked long after that
+        (vec![(150.0, 60.0)], 50.0, true),  // here for ten minutes between two absences
+        (vec![(150.0, 100.0), (90.0, 30.0)], 0.0, true),
+    ] {
+        let mut d = asked(120);
+        d.screen.absences = absences.iter().map(|(left, back)| (ago(*left), ago(*back))).collect();
+        d.screen.kept.last = ago(last);
+        assert_eq!(may_need(&mut d), counts, "{absences:?} {last}");
+    }
+    let mut d = asked(120);
+    d.screen.kept.last = ago(150.0);
+    d.keys([Key::Up]); // back again
+    assert!(may_need(&mut d) && d.screen.absences.len() == 1);
 }
 
 #[test]
@@ -1461,12 +1525,13 @@ fn only_the_light_moves() {
         for count in [1, 2, 3, 5, 8, 13, 21, 40, 90] {
             for end in [30, 50, 64, 82, 106, 120] {
                 let ids: Vec<String> = (0..count).map(|i| format!("agent-{i}")).collect();
-                let street = |on: usize| {
-                    let agents: Vec<_> = ids
-                        .iter()
-                        .enumerate()
-                        .map(|(i, id)| (id.as_str(), id.as_str(), if i < on { Light::On } else { Light::Off }))
-                        .collect();
+                let street = |on: usize, marked: usize| {
+                    let light = |i: usize| match i {
+                        _ if i < on => Light::On,
+                        _ if i < on + marked => Light::Maybe,
+                        _ => Light::Off,
+                    };
+                    let agents: Vec<_> = ids.iter().enumerate().map(|(i, id)| (id.as_str(), id.as_str(), light(i))).collect();
                     let windows = places(&agents, end, high);
                     for (i, a) in windows.iter().enumerate() {
                         assert!(a.x >= 2 && a.w >= 2 && a.x + a.w <= end && a.top >= 0 && a.top + a.h <= 2 * high, "{high} {count} {end}");
@@ -1476,11 +1541,13 @@ fn only_the_light_moves() {
                         assert!(windows[i + 1..].iter().all(apart), "{high} {count} {end}");
                     }
                     // Nobody who needs the user is left out for one who does not.
-                    let lit = windows.iter().filter(|a| a.light == Light::On).count();
+                    let count_of = |light| windows.iter().filter(|a| a.light == light).count();
+                    let (lit, marks) = (count_of(Light::On), count_of(Light::Maybe));
                     assert!(lit == on.min(count) || lit == windows.len(), "{high} {count} {end}");
+                    assert!(marks == marked.min(count - lit) || lit + marks == windows.len(), "{high} {count} {end}");
                     windows.into_iter().map(|a| (a.id.to_owned(), a.light, a.h)).collect::<Vec<_>>()
                 };
-                let (dark, one) = (street(0), street(1));
+                let (dark, one) = (street(0, 0), street(1, 0));
                 assert!(!dark.is_empty());
                 let rest = |windows: &[(String, Light, i32)]| {
                     windows
@@ -1493,7 +1560,11 @@ fn only_the_light_moves() {
                     assert_eq!(rest(&dark).len(), rest(&one).len());
                     assert!(rest(&dark).iter().map(|(id, _)| id).eq(rest(&one).iter().map(|(id, _)| id)), "{high} {count} {end}");
                 }
-                street(3);
+                for (on, marked) in [(3, 0), (0, 1), (1, 1), (2, 4), (0, 40)] {
+                    let marks = street(on, marked);
+                    // A mark never costs anybody a window.
+                    assert!(marks.len() >= street(on, 0).len(), "{high} {count} {end} {on} {marked}");
+                }
             }
         }
     }

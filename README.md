@@ -32,14 +32,14 @@ The demo shows made-up agents and touches none of yours; <kbd>q</kbd> quits. The
 
 ### Who needs you?
 
-The first line tells you. Below it are the windows of your agents, also in a small terminal. A window stays dark while its agent runs by itself. Dark is
-good news. When nobody needs you, only two eyes look out.
+The first line tells you. Below it are the windows of your agents. A dark one is good news: its agent runs by itself. When nobody needs you, only two
+eyes look out.
 
 <p>
 <picture>
   <source media="(max-width: 600px)" srcset="docs/readme/nobody-narrow.webp">
   <source media="(prefers-color-scheme: light)" srcset="docs/readme/nobody-light.webp">
-  <img src="docs/readme/nobody-dark.webp" width="838" alt="A row of dark windows. In one of them two eyes. Below: All dark. Nobody needs you.">
+  <img src="docs/readme/nobody-dark.webp" width="838" alt="All dark. Nobody needs you. Below: a row of dark windows, with two eyes in one of them.">
 </picture>
 </p>
 
@@ -51,7 +51,7 @@ whodo cannot be sure. In a terminal whodo only watches, and you answer there. Ag
 <picture>
   <source media="(max-width: 600px)" srcset="docs/readme/needs-you-narrow.webp">
   <source media="(prefers-color-scheme: light)" srcset="docs/readme/needs-you-light.webp">
-  <img src="docs/readme/needs-you-dark.webp" width="838" alt="The same row. The first window is lit, with a black cat in it. Below: Release notes for 2.4 needs you.">
+  <img src="docs/readme/needs-you-dark.webp" width="838" alt="Release notes for 2.4 needs you. Below: the same row, but the first window is lit, with a black cat in it, and another one has a question mark.">
 </picture>
 </p>
 
@@ -64,7 +64,7 @@ Press <kbd>o</kbd> after a break. You see which agents have finished since you l
 <picture>
   <source media="(max-width: 600px)" srcset="docs/readme/finished-narrow.webp">
   <source media="(prefers-color-scheme: light)" srcset="docs/readme/finished-light.webp">
-  <img src="docs/readme/finished-dark.webp" width="838" alt="Finished 3. 17:16 Tax rules for 2027, Ledger: All 31 rules are in, each with its source. One needs your decision: how to round split invoices. 17:02 Dark mode contrast, Shop: All text now meets the 4.5:1 contrast target. I changed seven colors and left the layout alone. 16:45 Faster start of the app, Atlas: It starts in 1.7 seconds now. Most of the time went into fonts that no screen used.">
+  <img src="docs/readme/finished-dark.webp" width="838" alt="Finished 3. 17:16 Tax rules for 2027, Ledger: All 31 rules are in, each with its source. One is left for you. Should a split invoice be rounded once, or each of its parts? 17:02 Dark mode contrast, Shop: All text now meets the 4.5:1 contrast target. I changed seven colors and left the layout alone. 16:45 Faster start of the app, Atlas: It starts in 1.7 seconds now. Most of the time went into fonts that no screen used.">
 </picture>
 </p>
 
@@ -207,7 +207,7 @@ https://github.com/user-attachments/assets/a3940753-d0c1-42a0-a3fe-77980f2d0dce
   changed it, that change is left out; decide in Paseo if you rely on such a hook. Other requests, including all of Codex, do not reach whodo in full. You can
   deny those, or decide in Paseo. This needs only the `paseo` command, not the plugin. Questions with several options are answered in Paseo or in the terminal.
 - **If whodo is not sure, it says so.** A Codex that runs by itself, as with `codex --no-daemon`, does not always tell whether it waits for you.
-  Then it is listed under *Waiting* with a `?`, and its light stays off.
+  Then it is listed under *May need you*, and its light stays off.
 - **Costs and usage limits** come mainly from omp. Costs are estimates at API prices; subscriptions are billed differently.
   [More about it](docs/guide.md#what-whodo-knows)
 

@@ -1,6 +1,6 @@
 //! All about one row: what it says before what it uses.
 
-use super::{EVERY, PHONE, Row, Screen, color_of, lately, mark, text_lines, whole, wrapped, wrapped_in};
+use super::{EVERY, PHONE, Row, Screen, lately, text_lines, whole, whose, wrapped, wrapped_in};
 use crate::canvas::{Canvas, Color, Parts, bold, curve, heading, load, part, wide};
 use crate::lang::{ago, gigabytes, lasted, money, percent, tx};
 use crate::model::{Agent, View};
@@ -10,7 +10,7 @@ use crate::{clock, tf};
 
 impl Screen {
     pub(super) fn detail_view(&mut self, c: &mut Canvas, view: &View, row: Row) {
-        self.has_read(row.agent());
+        self.reading.extend(row.agent().filter(|a| !a.asks.is_empty()).map(|a| (whose(a), a.asks.clone())));
         let lines = self.detail_lines(view, row, c.grid.w.min(150), false, c.grid.h);
         let mut keys = vec![("Esc", tx("back").into())];
         keys.extend(self.agent_keys(row.agent()));
@@ -119,7 +119,8 @@ impl Screen {
         let active = ago(a.quiet);
         let since = if since.is_empty() { tx("last active ").to_owned() + &active } else { since.into() };
         let since = if 6 + wide(text) + wide(&since) < w { since } else { active };
-        lines.push(vec![bold(2, format!("{} {text}", mark(a.group)), color_of(a.group)), part(6 + wide(text), since, Color::Dim)]);
+        let section = self.section(a);
+        lines.push(vec![bold(2, format!("{} {text}", section.mark()), section.color()), part(6 + wide(text), since, Color::Dim)]);
         lines
     }
 

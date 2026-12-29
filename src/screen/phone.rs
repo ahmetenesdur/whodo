@@ -2,7 +2,7 @@
 //! each screen, targets a finger can hit, and everything else one tap away. The keys work as everywhere.
 
 use super::street::{self, About, Light};
-use super::{Folder, GROUPS, Group, Hit, Key, Kind, Row, Screen, TALL, color_of, header, label, mark, text_lines, whole, wrapped, written};
+use super::{Folder, Group, Hit, Key, Kind, Row, Screen, Section, TALL, header, text_lines, whole, wrapped, written};
 use crate::canvas::{Canvas, Color, Parts, bold, heading, load, part, wide};
 use crate::lang::{ago, gigabytes, money, percent, tx};
 use crate::model::{Agent, Off, View};
@@ -112,7 +112,7 @@ impl Screen {
             c.put(0, 2, &format!("! {}", tx("Paseo is not responding")), Color::Bad);
         } else if let Some(folder) = self.folder {
             let (title, color) = match folder {
-                Folder::Group(group) => (format!("{} {}", mark(group), label(group)), color_of(group)),
+                Folder::Section(section) => (section.title(), section.color()),
                 Folder::Others => (tx("OTHER LOAD").to_owned(), Color::Dim),
             };
             c.parts(0, &heading(&title, color, &self.rows_here(view).len().to_string(), w));
@@ -173,18 +173,18 @@ impl Screen {
             lines.extend([line(Some(Hit::Key(Key::Esc)), parts), Line::default()]);
         }
         let above = lines.len() as i32;
-        let groups: Vec<(Group, Vec<&Agent>, Parts)> = GROUPS
+        let sections: Vec<(Section, Vec<&Agent>, Parts)> = Section::ALL
             .into_iter()
-            .filter(|group| *group != Group::Needs)
-            .filter_map(|group| {
-                let title = self.group_heading(view, group, &shown, w - 2)?;
-                Some((group, shown.iter().copied().filter(|a| a.group == group).collect(), title))
+            .filter(|section| !matches!(section, Section::Needs | Section::Maybe)) // they stand in front
+            .filter_map(|section| {
+                let title = self.heading_of(view, section, &shown, w - 2)?;
+                Some((section, shown.iter().copied().filter(|a| self.section(a) == section).collect(), title))
             })
             .collect();
-        let folded = 3 * groups.len() as i32;
+        let folded = 3 * sections.len() as i32;
         let mut front = self.front(view, &shown, w, true);
-        // The window goes before the groups do; only the idle ones may slip below the edge for it.
-        let kept = 3 * groups.iter().filter(|(group, ..)| *group != Group::Idle).count() as i32;
+        // The window goes before the sections do; only the idle ones may slip below the edge for it.
+        let kept = 3 * sections.iter().filter(|(section, ..)| *section != Section::Idle).count() as i32;
         if above + front.len() as i32 + kept > room + 1 {
             front = self.front(view, &shown, w, false);
         }
@@ -202,7 +202,7 @@ impl Screen {
             let parts = vec![bold(2, "o", Color::Head), part(4, tf!("%d finished", ended), Color::Plain)];
             notes.push(line(Some(Hit::Key(Key::Char('o'))), parts));
         }
-        if !notes.is_empty() && self.query.is_empty() && notes.len() as i32 + 1 + 2 * i32::from(!groups.is_empty()) <= free {
+        if !notes.is_empty() && self.query.is_empty() && notes.len() as i32 + 1 + 2 * i32::from(!sections.is_empty()) <= free {
             free -= notes.len() as i32 + 1;
             lines.append(&mut notes);
             lines.push(Line::default());
@@ -210,9 +210,9 @@ impl Screen {
         if !self.query.is_empty() {
             free = i32::MAX; // what was searched for is shown whole
         }
-        for (group, agents, mut title) in groups {
+        for (section, agents, mut title) in sections {
             title.push(bold(w - 3, "›", Color::Head));
-            let open = Hit::Folder(Folder::Group(group));
+            let open = Hit::Folder(Folder::Section(section));
             lines.push(line(Some(open.clone()), title));
             let extra = agents.len() as i32 - 1;
             let (whole, some) = (extra <= free, (free >= 3).then_some(free));
@@ -234,7 +234,7 @@ impl Screen {
                 }
             } else {
                 let held = agents.iter().find(|a| mine(a));
-                let parts = held.map_or_else(|| self.folded(group, &agents, w), |a| self.brief(a, w));
+                let parts = held.map_or_else(|| self.folded(section, &agents, w), |a| self.brief(a, w));
                 lines.push(Line { hit: Some(open), parts, lit: held.is_some() });
             }
             lines.push(Line::default());
@@ -286,25 +286,21 @@ impl Screen {
 
     /// The window: lit, with the cat, and beside it who needs the user; or dark. `tall`: there is room for it.
     fn front(&self, view: &View, shown: &[&Agent], w: i32, tall: bool) -> Vec<Line> {
-        let needs: Vec<&Agent> = shown.iter().copied().filter(|a| a.group == Group::Needs).collect();
-        let maybe: Vec<&Agent> = shown.iter().copied().filter(|a| self.maybe(a)).collect(); // also those on a lost machine
-        let Some(a) = needs.iter().find(|a| !a.lost).or(maybe.first()).copied() else {
+        let waits: Vec<&Agent> = shown.iter().copied().filter(|a| matches!(self.section(a), Section::Needs | Section::Maybe)).collect();
+        let Some(a) = waits.first().copied() else {
             return if self.query.is_empty() || shown.is_empty() { self.quiet(view, shown, w, tall) } else { vec![] };
         };
-        let certain = a.group == Group::Needs && !a.lost;
+        let section = self.section(a);
         let row = Hit::Row(a.id.clone());
         let mine = self.moved && self.selected.as_ref() == Some(&a.id);
-        let color = if a.lost {
-            Color::Dim // it is only what the agent did last
-        } else if certain {
-            Color::Bad
-        } else {
-            Color::Wait
-        };
+        // From a lost machine it is only what the agent did last.
+        let color_of = |a: &Agent| if a.lost { Color::Dim } else { self.section(a).color() };
+        let color = color_of(a);
         let (doing, since) = split_time(&a.doing);
         let since = if since.is_empty() { ago(a.quiet) } else { since.to_owned() };
-        let title = if certain { tx("▲ NEEDS YOU") } else { tx("? MAY NEED YOU") };
-        let count = if certain { needs.iter().filter(|a| !a.lost).count() } else { maybe.len() };
+        let title = section.title();
+        let title = title.as_str();
+        let count = waits.iter().filter(|a| self.section(a) == section).count();
         let count = if count > 1 { count.to_string() } else { String::new() };
         let place = a.project.clone() + &a.at_machine();
         let from = [crate::words::program_of(a), program(&a.tool)]
@@ -362,15 +358,14 @@ impl Screen {
         }
         lines.push(Line::default());
         // Whoever else waits: two lines and a gap for each.
-        for other in needs.iter().filter(|other| other.id != a.id) {
+        for other in waits.iter().skip(1) {
             let hit = Some(Hit::Row(other.id.clone()));
             let lit = self.moved && self.selected.as_ref() == Some(&other.id);
             let place = clip(other.machine.as_deref().unwrap_or(&other.project), (w / 3) as usize).into_owned();
             let name = shorten(&other.name, (w - 8 - wide(&place)).max(1) as usize).into_owned();
-            let says = if other.question.is_empty() { &other.doing } else { &other.question };
-            let color = if other.lost { Color::Dim } else { Color::Bad };
-            let title =
-                vec![bold(2, mark(Group::Needs), color), bold(4, name, Color::Plain), part(w - 2 - wide(&place), place, Color::Dim)];
+            let says = [&other.question, &other.asks, &other.doing].into_iter().find(|text| !text.is_empty()).map_or("", |text| text);
+            let (mark, color) = (self.section(other).mark(), color_of(other));
+            let title = vec![bold(2, mark, color), bold(4, name, Color::Plain), part(w - 2 - wide(&place), place, Color::Dim)];
             lines.push(Line { hit: hit.clone(), parts: title, lit });
             lines.push(Line { hit: hit.clone(), parts: vec![part(4, clip(says, (w - 6).max(1) as usize), color)], lit });
             lines.push(line(hit, vec![]));
@@ -400,8 +395,8 @@ impl Screen {
             side.extend(crate::text::wrap(text, room, Some(4)).into_iter().map(|text| vec![bold(x, text, says.color)]));
         }
         if tall && nobody {
-            let count = |group| shown.iter().filter(|a| a.group == group).count();
-            let (working, waiting) = (count(Group::Working), count(Group::Waiting));
+            let count = |section| shown.iter().filter(|a| self.section(a) == section).count();
+            let (working, waiting) = (count(Section::Working), count(Section::Waiting));
             let counts = [(working, tf!("%d working", working)), (waiting, tf!("%d waiting", waiting))];
             let counts: Vec<String> = counts.into_iter().filter(|(count, _)| *count > 0).map(|(_, text)| text).collect();
             side.extend([vec![], vec![part(x, clip(&counts.join(", "), room), Color::Dim)]]);
@@ -416,8 +411,8 @@ impl Screen {
         lines.map(|(window, beside)| line(hit.clone(), window.into_iter().chain(beside).collect())).chain([Line::default()]).collect()
     }
 
-    /// A group in one line: whoever deserves a look, else the names.
-    fn folded(&self, group: Group, agents: &[&Agent], w: i32) -> Parts {
+    /// A section in one line: whoever deserves a look, else the names.
+    fn folded(&self, section: Section, agents: &[&Agent], w: i32) -> Parts {
         if let Some(a) = agents.iter().find(|a| self.sign(a).is_some()) {
             return self.brief(a, w);
         }
@@ -425,13 +420,14 @@ impl Screen {
             return self.brief(a, w);
         }
         let new = agents.iter().filter(|a| a.new).count();
-        if let (Group::Idle, Some(a), true) = (group, agents.first(), new > 0) {
+        if let (Section::Idle, Some(a), true) = (section, agents.first(), new > 0) {
             let when = ago(a.quiet);
             let text = clip(&tf!("%d done, not viewed", new), (w - 8 - wide(&when)).max(1) as usize).into_owned();
             return vec![part(4, text, Color::Plain), part(w - 2 - wide(&when), when, Color::Dim)];
         }
         let names: Vec<&str> = agents.iter().map(|a| a.name.as_str()).collect();
-        vec![part(4, clip(&names.join(", "), (w - 6).max(1) as usize), if group == Group::Idle { Color::Dim } else { Color::Plain })]
+        let color = if section == Section::Idle { Color::Dim } else { Color::Plain };
+        vec![part(4, clip(&names.join(", "), (w - 6).max(1) as usize), color)]
     }
 
     /// Someone who can wait: the name, and in a word or two what it does.
@@ -445,12 +441,10 @@ impl Screen {
                 let fits = since.is_empty() || wide(&a.name) + wide(&all) <= w - 8;
                 (if fits { all } else { since.to_owned() }, Color::Wait)
             }
-            _ if self.asks(a) => (tx("asks you").to_owned(), Color::Wait),
-            _ if Self::may_need(a) => (tx("may need you").to_owned(), Color::Wait),
             1 if a.found => (percent(a.cpu), Color::Dim),
             2 => (if a.priced { money(a.usd) } else { "–".into() }, Color::Dim),
             _ if a.group == Group::Idle && !since.is_empty() => (since.to_owned(), Color::Dim),
-            // The group says already that it waits.
+            // The section says already that it waits.
             _ => (
                 text.strip_prefix(tx("Waiting for ")).map_or(text, |rest| rest.strip_prefix("its ").unwrap_or(rest)).to_owned(),
                 Color::Dim,
@@ -467,7 +461,7 @@ impl Screen {
         parts
     }
 
-    /// The rows of an opened group, three lines each.
+    /// The rows of an opened section, three lines each.
     fn folder_lines(&self, view: &View, folder: Folder, w: i32) -> Vec<Line> {
         let mut lines = vec![];
         for row in self.rows_here(view) {
@@ -479,7 +473,7 @@ impl Screen {
                     let place = a.machine.clone().unwrap_or_else(|| a.project.clone());
                     let says = [split_time(&a.doing).0, split_time(&a.doing).1, &kind].map(str::to_owned);
                     let says = says.into_iter().filter(|text| !text.is_empty()).collect::<Vec<_>>().join(" · ");
-                    (place, says, if a.stuck || self.maybe(a) { Color::Wait } else { Color::Dim })
+                    (place, says, if a.stuck { Color::Wait } else { Color::Dim })
                 }
                 Row::Other(o) => (percent(o.cpu), gigabytes(o.mem) + &o.at_machine(), Color::Dim),
             };
@@ -494,7 +488,7 @@ impl Screen {
         if lines.is_empty() {
             lines.push(line(None, vec![part(2, tx("Nobody is here now."), Color::Dim)]));
         }
-        if folder == Folder::Group(Group::Idle) {
+        if folder == Folder::Section(Section::Idle) {
             let text = if self.kept.idle { tx("Hide older ones") } else { tx("Show all idle agents") };
             lines.extend(button(2, w - 4, text, Look::Plain).map(|parts| line(Some(Hit::Key(Key::Char(first_of(tx("i"))))), parts)));
         }
@@ -625,7 +619,14 @@ impl Screen {
     }
 
     /// A page of text: details, the overview or the help. `links`: lines that lead to an agent.
-    pub(super) fn phone_page(&mut self, c: &mut Canvas, view: Option<&View>, lines: Vec<Parts>, links: &[(usize, String)]) {
+    /// Returns which lines are in sight.
+    pub(super) fn phone_page(
+        &mut self,
+        c: &mut Canvas,
+        view: Option<&View>,
+        lines: Vec<Parts>,
+        links: &[(usize, String)],
+    ) -> std::ops::Range<usize> {
         let (h, open) = (c.grid.h, self.detail.clone().filter(|_| !self.help && self.summary.is_none()));
         let tabs = self.summary.is_some() && !self.help;
         let bottom = if tabs { h - 3 } else { h - 4 };
@@ -639,14 +640,16 @@ impl Screen {
             }
         }
         let left = (count - room - self.scroll).max(0);
+        let seen = self.scroll as usize..(self.scroll + room) as usize;
         if let (true, Some(view)) = (tabs, view) {
-            return self.tabs(c, view, 1, left);
+            self.tabs(c, view, 1, left);
+            return seen;
         }
         let back = match self.folder {
             _ if self.help && self.menu => tx("More").to_owned(),
             _ if self.help && self.detail.is_some() => capital(tx("back")),
             _ if self.from.is_some() => tx("Overview").to_owned(),
-            Some(Folder::Group(group)) => label(group).to_owned(),
+            Some(Folder::Section(section)) => section.label().to_owned(),
             Some(Folder::Others) => tx("OTHER LOAD").to_owned(),
             None => tx("MY AGENTS").to_owned(),
         };
@@ -673,6 +676,7 @@ impl Screen {
             }
         }
         self.bar(c, bar, left);
+        seen
     }
 
     // ---- More

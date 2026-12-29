@@ -234,9 +234,10 @@ pub(super) fn asked_in(content: &Value) -> String {
     said_in(content).map(|(text, _)| last_question(text)).unwrap_or_default()
 }
 
-/// The question that a reply ends with, or nothing. It stands in the last lines, or right before the list of choices at the
-/// end, and the agent asks it itself: code, headings, tables and what it quotes ask nobody, nor does what it goes on to
-/// answer, as in `Why? Because …` or `What changed? Only …`.
+/// The question that a reply leaves to the user, or nothing; of several the last one. It stands in the last lines, or right
+/// before the list of choices at the end, or anywhere if its words turn to the user, as in `Shall I push it?` The agent asks
+/// it itself: code, headings, tables and what it quotes ask nobody, nor does what it goes on to answer, as in
+/// `Why? Because …` or `Did it help? Yes, …`.
 pub(super) fn last_question(reply: &str) -> String {
     const LAST: usize = 280; // characters
     static ITEM: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:[-*+•]|\d+[.)])\s+").unwrap());
@@ -244,8 +245,17 @@ pub(super) fn last_question(reply: &str) -> String {
     static SHORT: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"(?i)(?:^|[\s(])(?:vs|e\.g|i\.e|cf|no|mr|mrs|ms|dr|st|örn|bkz)\.\s+$").unwrap());
     static LEAD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^(?:and |but |so )?(?:what|why|how|when|where|who)\b").unwrap());
-    static LINK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\[([^\]]*)\]\([^)\s]*\)").unwrap());
     static OURS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(?:i|me|my|we|us|our|you|your|should|shall)\b").unwrap());
+    static ANSWER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^(?:yes|yep|no|nope|evet|hayır)\s*[,.:;!–—-]").unwrap());
+    // `Can you …?`, but not `What can you …?`; an offer of its own in any case. In the languages of whodo itself.
+    static TO_USER: LazyLock<Regex> = LazyLock::new(|| {
+        let english =
+            r"(?:^|[:,;(–—][*_]* ?)(?:and |or |but |so |also |then )?(?:can|could|do|did|are|have|will|would|may|should) (?:i|we|you)\b";
+        let offers = r"\b(?:should|shall) i\b|\bshall we\b|\bwant me\b|\byou (?:like|want|prefer)\b";
+        let turkish = r"(?:[ae]y[ıi]m|[ae]l[ıi]m|s[ıiuü]n) m[ıiuü]\b|\bm[ıiuü](?:s[ıiuü]n(?:[ıiuü]z)?|y[ıiuü][mz])\b";
+        Regex::new(&format!("(?i){english}|{offers}|{turkish}")).unwrap()
+    });
+    static LINK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\[([^\]]*)\]\([^)\s]*\)").unwrap());
     // Paragraphs and items, each on one line, and whether it is an item.
     let mut blocks: Vec<(bool, String)> = vec![];
     let (mut code, mut goes_on) = (false, false);
@@ -268,11 +278,8 @@ pub(super) fn last_question(reply: &str) -> String {
     for (i, (item, block)) in blocks.iter().enumerate().rev() {
         let near = if left == 0 { block.len() } else { block.char_indices().rev().nth(left - 1).map_or(0, |(i, _)| i) };
         for (at, sign) in block.rmatch_indices(['?', '？', '؟']) {
-            let (before, rest) = (&block[..at], block[at + sign.len()..].trim_start_matches(['*', '_', ')', '?', '!']));
-            let ends = rest.trim().is_empty();
-            if at < near && !(ends && only_items && !item) {
-                break;
-            }
+            let (before, rest) = (&block[..at], &block[at + sign.len()..]);
+            let rest = rest.trim_start_matches(['*', '_', ')', '?', '!']);
             let count = |sign: char| before.matches(sign).count();
             let quoted = count('`') % 2 == 1
                 || count('"') % 2 == 1
@@ -282,7 +289,8 @@ pub(super) fn last_question(reply: &str) -> String {
                 || rest.starts_with(['"', '”', '“', '»', '\'', '’', '」', '』']);
             // `Press ? for help`, but not `Voulez-vous continuer ?`
             let key = before.ends_with(char::is_whitespace) && rest.trim_start().starts_with(char::is_lowercase);
-            if quoted || key || sign != "？" && !rest.is_empty() && !rest.starts_with(char::is_whitespace) {
+            let within = sign != "？" && rest.starts_with(|c: char| c.is_ascii() && !c.is_ascii_whitespace()); // a word or an address
+            if quoted || key || within {
                 continue;
             }
             let is_end = |end: &regex::Match| {
@@ -292,18 +300,19 @@ pub(super) fn last_question(reply: &str) -> String {
             let begin = SENTENCE.find_iter(before).filter(is_end).last().map_or(0, |end| end.end());
             let question = &block[begin..at + sign.len()];
             let question = question.trim_start_matches(|c| matches!(c, '*' | '_') || c == '(' && !question.contains(')'));
+            let (rest, ends) = (rest.trim_start(), rest.trim().is_empty());
+            let after = if ends { blocks.get(i + 1).filter(|(item, _)| !item).map_or("", |(_, block)| block) } else { rest };
             let one = question.split_whitespace().nth(1).is_none() && question.chars().all(|c| c < '\u{2e80}');
-            let answered = one && !rest.trim_start().starts_with(['(', '[']) || LEAD.is_match(question) && !OURS.is_match(question);
-            if answered && (!ends || i + 1 < blocks.len()) {
+            let leads = one && !rest.starts_with(['(', '[']) || LEAD.is_match(question) && !OURS.is_match(question);
+            if ANSWER.is_match(after) || leads && (!ends || i + 1 < blocks.len()) {
                 continue;
             }
-            return plain(&LINK.replace_all(question, "$1"));
+            if at >= near || ends && only_items && !item || TO_USER.is_match(question) {
+                return plain(&LINK.replace_all(question, "$1"));
+            }
         }
         only_items &= item;
         left = left.saturating_sub(block.chars().count() + 1);
-        if left == 0 && !only_items {
-            break;
-        }
     }
     String::new()
 }

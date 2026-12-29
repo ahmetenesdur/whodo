@@ -29,13 +29,13 @@ NARROW = {
     "view": "phone",
     "size": (44, 37),           # the view of a phone
     "seconds": 11.6,
-    "keys": [(3.0, "a"), (5.0, "y"), (8.2, "o")],  # allow or deny; allow: the light goes out; the overview
-    "words": [(0, "Who is doing what?"), (3.0, "Who is waiting for me?"), (5.5, "Nobody."), (8.2, "What is finished?")],
+    "keys": [(2.6, "o"), (5.4, "o"), (6.4, "a"), (8.2, "y")],  # the overview, and back; allow or deny; allow: the light goes out
+    "words": [(0, "Who is doing what?"), (2.6, "What is finished?"), (5.4, "Who is waiting for me?"), (8.7, "Nobody.")],
     "caps": False,
     "width": 328, "strip": 78, "scale": 3,
     "letters": 22, "left": 14, "under": 18,
-    "cat": {"x": 284, "tail": 1.6, "down": 1.8, "lower": None, "out": 5.0, "up": 5.8,
-            "half": [], "shut": [(5.35, 5.48), (6.9, 7.08)]},
+    "cat": {"x": 284, "tail": 1.6, "down": 1.8, "lower": None, "out": 8.2, "up": 9.0,
+            "half": [], "shut": [(4.1, 4.23), (8.55, 8.68), (10.1, 10.28)]},
 }
 STEP = .06    # seconds for each picture while the cat turns its head
 PRESSED = .18  # seconds that a key cap is amber

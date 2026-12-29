@@ -1,6 +1,6 @@
 //! The overview, the help, and the question before anything is sent.
 
-use super::{Ask, Group, Kind, PHONE, Screen, color_of, header, mark, text_lines, whole, wrapped, wrapped_in, written};
+use super::{Ask, Kind, PHONE, Screen, Section, header, text_lines, whole, whose, wrapped, wrapped_in, written};
 use crate::canvas::{Canvas, Color, Parts, bold, columns, heading, part, wide};
 use crate::lang::{lasted, money, tx};
 use crate::model::{Agent, View};
@@ -12,8 +12,9 @@ impl Screen {
     /// Who needs the user, what it cost, and who finished since then.
     pub(super) fn summary_view(&mut self, c: &mut Canvas, view: &View, since: f64) {
         let w = c.grid.w.min(150);
-        let (ended, stuck) = (Self::ended(view, since), Self::stuck(view));
-        let needs: Vec<&Agent> = view.now.agents.iter().filter(|a| a.group == Group::Needs).collect();
+        let of = |section| -> Vec<&Agent> { view.now.agents.iter().filter(|a| self.section(a) == section).collect() };
+        let (needs, maybe) = (of(Section::Needs), of(Section::Maybe));
+        let (ended, stuck) = (Self::ended(view, since), self.stuck(view));
         let time = tf!("since %s (%s)", clock::hour_minute(since as i64), lasted((clock::now() - since) as i64));
         let title = tx("OVERVIEW");
         let mut lines = vec![vec![bold(2, title, Color::Head), part(4 + wide(title), time, Color::Dim)]];
@@ -34,32 +35,26 @@ impl Screen {
                     .map(|(i, line)| vec![bold(2, if i == 0 { "!" } else { "" }, Color::Wait), part(4, line, Color::Wait)]),
             );
         }
-        let maybe: Vec<&Agent> = view.now.agents.iter().filter(|a| self.maybe(a)).collect();
         let nothing = maybe.is_empty() && needs.is_empty() && stuck.is_empty() && ended.is_empty();
-        self.has_read(maybe.iter().copied());
         let mut links = vec![];
-        let mut rows = |lines: &mut Vec<Parts>, label: &str, color, agents: &[&Agent], done: bool| {
+        let mut asked = vec![]; // which question stands in which lines
+        let mut rows = |lines: &mut Vec<Parts>, title: &str, color, agents: &[&Agent], says: &dyn Fn(&Agent) -> String| {
             if agents.is_empty() {
                 return;
             }
-            lines.extend([vec![], heading(label, color, &agents.len().to_string(), w)]);
+            lines.extend([vec![], heading(title, color, &agents.len().to_string(), w)]);
             for a in agents {
                 let at = a.ended.as_deref().map(|at| clock::hour_minute(clock::moment(at))).unwrap_or_default();
-                let what = match a.group {
-                    Group::Needs if a.question.is_empty() => &a.doing,
-                    _ if Self::may_need(a) && a.question.is_empty() => &a.doing,
-                    _ if Self::may_need(a) => &a.question,
-                    Group::Needs => &a.question,
-                    _ if a.failing => tx("Failing repeatedly"),
-                    _ if a.stuck => &a.doing,
-                    _ if !done && self.asks(a) => &a.asks,
-                    _ if a.note.is_empty() => tx("No final message"),
-                    _ => a.note.as_str(),
-                };
                 let first = lines.len();
                 let from = part(11 + wide(&a.name), a.project.clone() + &a.at_machine(), Color::Dim);
                 lines.push(vec![part(2, at, Color::Dim), bold(9, a.name.as_str(), Color::Plain), from]);
-                lines.extend(text_lines(9, wrapped(9, what, 2, w), Color::Dim));
+                let says = says(a);
+                // A question is shown whole, for then it counts as read.
+                let whole = !a.asks.is_empty() && says == a.asks;
+                lines.extend(text_lines(9, wrapped(9, &says, if whole { usize::MAX } else { 2 }, w), Color::Dim));
+                if whole {
+                    asked.push((first..lines.len(), whose(a), says));
+                }
                 if w < PHONE {
                     lines.push(vec![]); // room for a finger
                 }
@@ -67,20 +62,26 @@ impl Screen {
             }
             lines.pop_if(|last| last.is_empty()); // what follows brings its own
         };
-        rows(&mut lines, tx("▲ NEEDS YOU"), Color::Bad, &needs, false);
-        rows(&mut lines, tx("? MAY NEED YOU"), Color::Wait, &maybe, false);
-        rows(&mut lines, tx("! MAY BE STUCK"), Color::Wait, &stuck, false);
+        let wants = |a: &Agent| if a.question.is_empty() { a.doing.clone() } else { a.question.clone() };
+        let odd = |a: &Agent| if a.failing { tx("Failing repeatedly").into() } else { a.doing.clone() };
+        let said = |a: &Agent| if a.note.is_empty() { tx("No final message").into() } else { a.note.clone() };
+        let maybe_wants = |a: &Agent| if self.asks(a) { a.asks.clone() } else { wants(a) };
+        rows(&mut lines, &Section::Needs.title(), Section::Needs.color(), &needs, &wants);
+        rows(&mut lines, &Section::Maybe.title(), Section::Maybe.color(), &maybe, &maybe_wants);
+        rows(&mut lines, tx("! MAY BE STUCK"), Color::Wait, &stuck, &odd);
         if w < PHONE && view.machines.is_empty() {
             lines.extend([vec![], header::figures_line(&view.now, 2, w)]);
         }
         // What does not need the user comes after those who do.
         lines.extend(cost_lines(view, w));
         lines.extend(header::limit_lines(view, w));
-        rows(&mut lines, tx("○ FINISHED"), Color::Ok, &ended, true);
+        rows(&mut lines, tx("○ FINISHED"), Color::Ok, &ended, &said);
         if nothing {
             lines.extend([vec![], vec![part(2, tx("No agent has finished, and none seems stuck."), Color::Plain)]]);
         }
-        self.page(c, lines, &links, vec![("Esc", tx("back").into())]);
+        let seen = self.page(c, lines, &links, vec![("Esc", tx("back").into())]);
+        let in_sight = |lines: &std::ops::Range<usize>| seen.start <= lines.start && lines.end <= seen.end;
+        self.reading.extend(asked.into_iter().filter(|(lines, ..)| in_sight(lines)).map(|(_, who, asks)| (who, asks)));
     }
 
     /// The lines of a permission request that fit on the screen. A complete one can be allowed once its end was shown.
@@ -208,15 +209,10 @@ impl Screen {
                 lines.push(if key.is_empty() { vec![] } else { heading(key, Color::Head, "", w) });
                 continue;
             }
-            let group = [Group::Needs, Group::Working, Group::Waiting, Group::Idle].into_iter().zip([
-                tx("Needs you"),
-                tx("Working"),
-                tx("Waiting"),
-                tx("Idle"),
-            ]);
-            let group = group.into_iter().find(|(_, word)| *word == key).map(|(group, _)| group);
-            let word = group.map_or(key.to_owned(), |group| format!("{} {key}", mark(group)));
-            let color = group.map_or(Color::Plain, color_of);
+            let words = [tx("Needs you"), tx("May need you"), tx("Working"), tx("Waiting"), tx("Idle")];
+            let section = Section::ALL.into_iter().zip(words).find(|(_, word)| *word == key).map(|(section, _)| section);
+            let word = section.map_or(key.to_owned(), |section| format!("{} {key}", section.mark()));
+            let color = section.map_or(Color::Plain, Section::color);
             if w < PHONE {
                 // The explanation goes below its word.
                 lines.push(vec![bold(2, word, color)]);
@@ -302,8 +298,12 @@ fn help() -> Vec<(&'static str, &'static str)> {
         ("", ""),
         (tx("GROUPS"), ""),
         (tx("Needs you"), tx("Asks for permission, has a question, or failed and stopped. Look here first.")),
+        (
+            tx("May need you"),
+            tx("Ended with a question that you have not read yet, or whodo cannot tell for sure whether it waits for you"),
+        ),
         (tx("Working"), tx("Doing something right now")),
-        (tx("Waiting"), tx("Has a task, but is waiting for its turn, an update or another job, or whodo cannot tell its state")),
+        (tx("Waiting"), tx("Has a task, but is waiting for its turn, an update or another job")),
         (
             tx("Idle"),
             tx(
@@ -315,7 +315,6 @@ fn help() -> Vec<(&'static str, &'static str)> {
         ("", ""),
         (tx("MARKS"), ""),
         ("↳", tx("In a request: the line above goes on here")),
-        ("?", tx("May need you: it ended with a question, or its log cannot tell for sure whether it waits")),
         ("!", tx("May be stuck, or fails repeatedly")),
         ("✓", tx("Has just finished")),
         ("3/5", tx("How much of its own to-do list is done")),

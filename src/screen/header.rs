@@ -1,7 +1,7 @@
 //! The top of the screen: the windows of the agents, and beside them the computers and the subscriptions.
 
 use super::street::{self, About};
-use super::{EVERY, Group, Hit, Key, PHONE, Screen, TALL};
+use super::{EVERY, Hit, Key, PHONE, Screen, Section, TALL};
 use crate::canvas::{Canvas, Color, Part, Parts, Style, alarm, bold, curve, heading, part, trail, wide};
 use crate::lang::{lasted, money, percent, span, tx};
 use crate::limits::together;
@@ -84,7 +84,7 @@ impl Screen {
         let broken = format!("! {}", tx("Paseo is not responding"));
         let (text, color) = if s.off == Off::Broken { (broken.as_str(), Color::Bad) } else { (s.time.as_str(), Color::Dim) };
         c.put_right(0, w - 2, text, color);
-        self.counts(c, view, says.about, 5 + wide(&says.text), w - 6 - wide(text));
+        self.counts(c, view, says.about, 0, 5 + wide(&says.text), w - 6 - wide(text));
     }
 
     /// All about the computers in one line; returns the one after it.
@@ -147,11 +147,12 @@ impl Screen {
         at
     }
 
-    /// How many agents are in which state, as far as there is room between two columns; what is said already is left out.
-    fn counts(&self, c: &mut Canvas, view: &View, said: About, mut x: i32, end: i32) {
-        let agents = &view.now.agents;
-        let count = |group| agents.iter().filter(|a| a.group == group && (group != Group::Needs || !a.lost)).count();
-        let (needs, maybe, stuck) = (count(Group::Needs), agents.iter().filter(|a| self.maybe(a)).count(), Self::stuck(view).len());
+    /// How many agents are in which state, in line y and as far as there is room between two columns; what is said already is
+    /// left out.
+    pub(super) fn counts(&self, c: &mut Canvas, view: &View, said: About, y: i32, mut x: i32, end: i32) {
+        let count = |section| view.now.agents.iter().filter(|a| self.section(a) == section).count();
+        let (needs, maybe, stuck) = (count(Section::Needs), count(Section::Maybe), self.stuck(view).len());
+        let (working, waiting, idle) = (count(Section::Working), count(Section::Waiting), count(Section::Idle));
         for (n, text, color) in [
             (
                 if said == About::Needs { 0 } else { needs },
@@ -160,9 +161,9 @@ impl Screen {
             ),
             (if said == About::Maybe { 0 } else { maybe }, tf!("%d may need you", maybe), Color::Wait),
             (if said == About::Stuck && stuck == 1 { 0 } else { stuck }, tf!("%d may be stuck", stuck), Color::Wait),
-            (count(Group::Working), tf!("%d working", count(Group::Working)), Color::Ok),
-            (count(Group::Waiting), tf!("%d waiting", count(Group::Waiting)), Color::Plain),
-            (count(Group::Idle), tf!("%d idle", count(Group::Idle)), Color::Dim),
+            (working, tf!("%d working", working), Color::Ok),
+            (waiting, tf!("%d waiting", waiting), Color::Plain),
+            (idle, tf!("%d idle", idle), Color::Dim),
         ] {
             if n == 0 {
                 continue;
@@ -171,11 +172,11 @@ impl Screen {
                 break;
             }
             let strong = matches!(color, Color::Bad | Color::Wait);
-            c.draw(0, x, &text, Style { color, bold: strong, ..Style::default() }, None);
+            c.draw(y, x, &text, Style { color, bold: strong, ..Style::default() }, None);
             x += wide(&text) + 3;
         }
         if self.kept.alerts && x + wide(tx("notifications on")) <= end {
-            c.put_right(0, end, tx("notifications on"), Color::Dim);
+            c.put_right(y, end, tx("notifications on"), Color::Dim);
         }
     }
 }
