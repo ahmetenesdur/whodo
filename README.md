@@ -354,9 +354,7 @@ change. A [weekly check](.github/workflows/programs.yml) runs it with the latest
 </details>
 
 <details>
-<summary>Was it written by AI? Is it ready?</summary>
-
-Claude wrote most of the code, in omp, and other models reviewed it. I decided what it does and tried it on my own agents.
+<summary>Is it ready?</summary>
 
 It is new: the first release was in December 2026, and there were many since. Use the latest one. Earlier ones had
 mistakes in how they showed permission requests; [the release notes](https://github.com/ahmetenesdur/whodo/releases) name them.
