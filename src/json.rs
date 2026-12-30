@@ -1,11 +1,22 @@
 //! JSON that other programs wrote: whatever is missing or of another kind reads as nothing.
 
+use std::sync::LazyLock;
+
+use regex::Regex;
 use serde_json::Value;
 
 /// A record, or None if it is not JSON. JavaScript cuts texts between the halves of an emoji and writes the half that is
 /// left as `\ud83d`, which is no character; such a half becomes U+FFFD instead of costing the whole record.
 pub fn parse(bytes: &[u8]) -> Option<Value> {
     serde_json::from_slice(bytes).ok().or_else(|| serde_json::from_slice(&mended(bytes)?).ok())
+}
+
+/// The same of settings as people write them: with remarks, and with a comma after the last entry.
+pub fn parse_settings(text: &str) -> Option<Value> {
+    // A text comes first, so that nothing in it is taken for one of these.
+    static REMARKS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"("(?:[^"\\]|\\.)*")|//[^\n]*|(?s:/\*.*?\*/)"#).unwrap());
+    static COMMAS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"("(?:[^"\\]|\\.)*")|,(\s*[}\]])"#).unwrap());
+    parse(COMMAS.replace_all(&REMARKS.replace_all(text, "$1"), "$1$2").as_bytes())
 }
 
 /// The bytes with lone halves of surrogate pairs replaced, or None if there are none.
@@ -99,6 +110,16 @@ mod tests {
         let text = printed(&odd, false);
         assert_eq!(text, r#"{"a":"x\u009b31m\u202e\u007f – ş"}"#);
         assert_eq!(parse(text.as_bytes()).unwrap(), odd);
+    }
+
+    #[test]
+    fn settings_may_have_remarks() {
+        let text = r#"{ // mine
+            "$schema": "https://a.example/x", /* "a": 1,
+            "b": 2 */ "c": ["say \"//\", ok", 3,], // }
+        }"#;
+        assert_eq!(parse_settings(text).unwrap(), serde_json::json!({"$schema": "https://a.example/x", "c": ["say \"//\", ok", 3]}));
+        assert!(parse_settings("{ // }").is_none());
     }
 
     #[test]

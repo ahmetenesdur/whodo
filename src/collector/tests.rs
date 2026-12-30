@@ -1121,7 +1121,7 @@ fn opencode_in_a_terminal() {
     assert_eq!((a.pid, a.found, a.ends_with.as_deref()), (Some(40), true, Some(""))); // it goes on without its window
     let facts = home.facts();
     let window = &facts.wish.as_ref().unwrap().windows[0];
-    assert!((window.folder.as_str(), window.tabs) == ("/w/shop", true) && window.since <= (clock::now() - 600.0) * 1000.0);
+    assert!((window.folder.as_str(), window.several) == ("/w/shop", true) && window.since <= (clock::now() - 600.0) * 1000.0);
     drop(facts);
 
     let mut look = |more: Value| {
@@ -1225,25 +1225,22 @@ fn several_sessions_of_opencode() {
 
 #[test]
 fn which_window_of_opencode_it_is() {
-    let near = |args: &str, windows: Value, set: Option<(&'static str, &str)>| {
+    let near = |args: &str, windows: Value, set: &[(&'static str, &str)]| {
         let mut home = opencode(&[(40, "/w/shop"), (41, "/w/shop")], vec![opencode_says(json!({"windows": windows}), &[])]);
         home.facts().procs[0].1.args = args.into();
-        home.facts().variables.extend(set.map(|(name, value)| (40, name, value.to_owned())));
+        home.facts().variables = set.iter().map(|(name, value)| (40, *name, value.to_string())).collect();
         let a = home.agent();
-        let facts = home.facts();
-        let window = &facts.wish.as_ref().unwrap().windows[0];
-        (a.pid, a.process(), a.new, window.tabs, window.session.clone())
+        let window = home.facts().wish.as_ref().unwrap().windows[0].clone();
+        ((a.pid, a.process(), a.new), (window.several, window.herd, window.session))
     };
-    assert_eq!(near("opencode", json!([40]), None), (Some(40), Some(40), false, true, None));
-    assert_eq!(near("opencode", json!([40, 41]), None), (None, None, false, true, None)); // one of the two
-    assert_eq!(near("opencode", json!([]), None).1, None);
-    assert_eq!(near("opencode", json!([99]), None).1, None); // that one was closed
-    // These show only one, and it may be known which.
-    assert_eq!(near("opencode mini -s ses_a", json!([40]), None), (Some(40), Some(40), false, false, Some("ses_a".into())));
-    assert!(!near("opencode run Fix the cart", json!([40]), None).3);
-    // One that may show several was only opened with it. In some terminals it has no tabs.
-    assert_eq!(near("opencode -s ses_a", json!([40]), None).4, None);
-    assert!(!near("opencode", json!([40]), Some(("HERDR_ENV", "1"))).3 && near("opencode", json!([40]), Some(("HERDR_ENV", "0"))).3);
+    assert_eq!(near("opencode", json!([40]), &[]), ((Some(40), Some(40), false), (true, false, None)));
+    assert_eq!(near("opencode", json!([40, 41]), &[]).0, (None, None, false)); // one of the two
+    assert_eq!([json!([]), json!([99])].map(|windows| near("opencode", windows, &[]).0.1), [None, None]); // none, or it was closed
+    // This one shows a single session, and it is known which.
+    let single = ((Some(40), Some(40), false), (false, false, Some("ses_a".into())));
+    assert_eq!(near("opencode mini -s ses_a", json!([40]), &[]), single);
+    let herd = |value: &str| near("opencode", json!([40]), &[("HERDR_ENV", value)]).1.1;
+    assert_eq!((herd("1"), herd("0")), (true, false));
 
     // Its app shows any of them.
     let mut home = opencode(&[], vec![opencode_says(json!({"windows": [], "info": {"time": {"idle": ms(4)}}}), &[])]);

@@ -384,8 +384,8 @@ pub struct Collector {
     /// OpenCode's server, while it runs, and whether a window of OpenCode is open that this one knows nothing about.
     opencode: Option<(opencode::Service, Source)>,
     unasked: bool,
-    /// Window of OpenCode -> whether it may have tabs, if it is one of this user's; and command below the server -> the session
-    /// that it runs for.
+    /// Window of OpenCode -> whether its terminal shows all agents by itself, if it is one of this user's; and command below the
+    /// server -> the session that it runs for.
     windows: HashMap<i32, Option<bool>>,
     commands: HashMap<i32, String>,
     owners_at: Option<f64>,
@@ -1017,22 +1017,21 @@ impl Collector {
             return vec![];
         }
         let states = &self.folders.opencode;
-        for (pid, part) in &parts {
-            let Part::Window { tabs } = *part else { continue };
+        for (pid, _) in parts.iter().filter(|(_, part)| matches!(part, Part::Window { .. })) {
             let variable = |name: &str| self.world.variable(*pid, name);
             let state = |name: &str, below: &str| Some(PathBuf::from(variable(name)?).join(below));
             // One that was given another folder for its states has another server.
             let its = || state("XDG_STATE_HOME", "opencode").or_else(|| state("HOME", ".local/state/opencode"));
-            // In a terminal that shows all agents by itself it has no tabs.
-            let has_none = || variable("HERDR_ENV").is_some_and(|set| set == "1") || variable("HC_TERMINAL_ID").is_some();
-            let about = || its().is_none_or(|folder| folder == *states).then(|| tabs && !has_none());
+            let is_herd = || variable("HERDR_ENV").is_some_and(|set| set == "1") || variable("HC_TERMINAL_ID").is_some();
+            let about = || its().is_none_or(|folder| folder == *states).then(is_herd);
             self.windows.entry(*pid).or_insert_with(about);
         }
         let now = clock::now();
         let window = |(pid, part): &(i32, Part)| {
-            let (tabs, p) = ((*self.windows.get(pid)?)?, &procs[pid]);
-            let session = opencode::session_in(&p.args).filter(|_| *part == Part::Window { tabs: false }).map(str::to_owned);
-            Some(Window { pid: *pid, folder: self.world.folder(*pid)?, since: (now - p.age - 1.0) * 1000.0, tabs, session })
+            let (Part::Window { several }, herd) = (*part, (*self.windows.get(pid)?)?) else { return None };
+            let (folder, p) = (self.world.folder(*pid)?, &procs[pid]);
+            let session = opencode::session_in(&p.args).map(str::to_owned);
+            Some(Window { pid: *pid, folder, since: (now - p.age - 1.0) * 1000.0, several, herd, session })
         };
         let (own, windows): (Vec<_>, Vec<_>) = parts.iter().filter_map(window).partition(|window| {
             // It has a server to itself, or was told of one, which may be anywhere.
@@ -1110,7 +1109,7 @@ impl Collector {
             let mut commands: Vec<i32> = self.commands.iter().filter(|(_, of)| **of == id).map(|(pid, _)| *pid).collect();
             commands.sort();
             // One that shows a single session does not say that somebody has looked at it.
-            let tells = near.iter().all(|pid| parts.contains(&(*pid, Part::Window { tabs: true })));
+            let tells = near.iter().all(|pid| parts.contains(&(*pid, Part::Window { several: true })));
             let is_alone = near.len() == 1 && several.iter().filter(|pid| **pid == near[0]).count() == 1;
             let shown = near.is_empty().then_some(app).flatten();
             let about = Alone {

@@ -1,5 +1,7 @@
 //! Sessions of OpenCode. There is no log to follow: its server tells the latest messages, see `crate::opencode`.
 
+use std::path::{Component, Path, PathBuf};
+
 use serde_json::{Value, json};
 
 use super::session::{Command, Kind, Session, asked_in, files_of, keep, plan_of, reply_in, words_of};
@@ -152,13 +154,8 @@ fn call(s: &mut Session, part: &Value) {
     }
 }
 
-/// Without anything that a shell may write in another way.
-fn bare(text: &str) -> String {
-    text.chars().filter(|c| c.is_alphanumeric()).collect()
-}
-
-/// What a request is about, and whether that is surely all of it. `messages`: those of the session that asks.
-fn asked_for(ask: &Value, messages: &Value) -> (String, bool) {
+/// What a request is about, and whether that is surely all of it. `messages`: those of the session that asks, in this `folder`.
+fn asked_for(ask: &Value, messages: &Value, folder: &str) -> (String, bool) {
     let source = &ask["source"];
     let mut calls = list(messages).filter(|m| m["id"] == source["messageID"]).flat_map(|m| list(&m["content"]));
     let call = calls.rfind(|part| part["id"] == source["id"] && is_some(&source["id"])).unwrap_or(&Value::Null);
@@ -180,11 +177,10 @@ fn asked_for(ask: &Value, messages: &Value) -> (String, bool) {
     let (text, known) = match str_of(ask, "action") {
         "shell" => match command() {
             // The request names the parts of what is run. If one is not in the call, a plugin has changed the command since.
-            Some(text) => {
-                let all = bare(&text);
-                let known = resources().all(|part| all.contains(&bare(part)));
-                (if known { text } else { format!("{about}\n{text}") }, known)
-            }
+            Some(text) => match resources().all(|part| str_of(input, "command").contains(part)) {
+                true => (text, true),
+                false => (format!("{about}\n{text}"), false),
+            },
             None => (about, false),
         },
         // It would reach beyond its folder: where, and with what. An edit may follow without another question.
@@ -193,18 +189,18 @@ fn asked_for(ask: &Value, messages: &Value) -> (String, bool) {
             None if is_told => (format!("{about}\n{tool} {}", called(input)), true),
             None => (about, false),
         },
-        "edit" => match changes(list(&more["files"]), &resources().collect::<Vec<_>>()) {
-            Some(text) => (text, true),
-            None => (about, false),
-        },
-        "read" => {
+        "edit" => changes(list(&more["files"]), &resources().collect::<Vec<_>>(), folder).unwrap_or((about, false)),
+        // These say it themselves.
+        "read" | "websearch" | "skill" => {
             let known = !about.is_empty() && about != "*";
             (about, known)
         }
-        // Any other is known by what the tool was called with. What else comes with it may be only the beginning.
-        _ => {
-            let whole = [&more["input"], input].into_iter().zip([true, is_told]).find(|(with, is_whole)| *is_whole && !with.is_null());
-            let with = whole.map_or(more, |(with, _)| with);
+        action => {
+            // What OpenCode adds to a request for its own programs may be only the beginning.
+            let told = &more["input"];
+            let whole = if is_told { Some(input) } else { (!action.starts_with("opencode_")).then_some(told) };
+            let whole = whole.filter(|with| !with.is_null());
+            let with = whole.unwrap_or(more);
             let with = if with.is_null() { String::new() } else { called(with) };
             (format!("{}\n{with}", if about == "*" { "" } else { &about }).trim().to_owned(), whole.is_some())
         }
@@ -214,18 +210,31 @@ fn asked_for(ask: &Value, messages: &Value) -> (String, bool) {
     (if why.is_empty() { text } else { format!("{why}\n{text}") }, known)
 }
 
-/// The changes to files, each with its name and what becomes of it; nothing if they are not told of all `targets`.
-fn changes<'a>(files: impl Iterator<Item = &'a Value>, targets: &[&str]) -> Option<String> {
-    let (mut all, mut named) = (vec![], vec![]);
+/// The changes to files, each with its name and what becomes of it, and whether that is all; nothing if they are not told.
+fn changes<'a>(files: impl Iterator<Item = &'a Value>, targets: &[&str], folder: &str) -> Option<(String, bool)> {
+    // Where a path leads, without a look at the disk.
+    let full = |path: &str| {
+        let mut full = PathBuf::new();
+        for part in Path::new(folder).join(path).components() {
+            match part {
+                Component::ParentDir => drop(full.pop()),
+                part => full.push(part),
+            }
+        }
+        full
+    };
+    let (mut all, mut named, mut known) = (vec![], vec![], true);
     for file in files {
         let (name, patch, status) = (str_of(file, "file"), str_of(file, "patch"), str_of(file, "status"));
         // That names the file as it was called before, and often with its whole path.
-        let from = patch.lines().find_map(|line| line.strip_prefix("--- ")).unwrap_or("");
-        let is_it = |target: &&&str| from.strip_suffix(**target).is_some_and(|above| above.is_empty() || above.ends_with('/'));
-        let was = targets.iter().filter(is_it).max_by_key(|target| target.len())?;
-        named.extend([name, was]);
+        let from = patch.lines().find_map(|line| line.strip_prefix("--- "))?;
+        let is_moved = full(from) != full(name);
+        let from = from.strip_prefix(folder).and_then(|from| from.strip_prefix('/')).unwrap_or(from);
+        // Nobody tells what it is written over there.
+        known &= !is_moved;
+        named.push(full(name));
         let title = match status {
-            _ if *was != name => format!("{was} → {name}"),
+            _ if is_moved => format!("{from} → {name}"),
             "" | "modified" => name.to_owned(),
             status => format!("{name} ({status})"),
         };
@@ -233,16 +242,22 @@ fn changes<'a>(files: impl Iterator<Item = &'a Value>, targets: &[&str]) -> Opti
         let body = patch.find("\n@@").map_or("", |at| &patch[at..]);
         all.push(title + body.trim_end());
     }
-    (!all.is_empty() && targets.iter().all(|target| named.contains(target))).then(|| all.join("\n\n"))
+    if known && !targets.iter().all(|target| named.contains(&full(target))) {
+        all.insert(0, targets.join("\n"));
+        known = false;
+    }
+    (!named.is_empty()).then(|| (all.join("\n\n"), known))
 }
 
 /// A request in few words: of an edit only what it changes, and how much.
 fn brief(d: &Value, ask: &Request) -> String {
     let mut all = std::iter::once(d).chain(list(&d["children"])).flat_map(|d| list(&d["permissions"]));
     let same = |p: &&Value| p["action"] == "edit" && ask.id.rsplit('/').next() == p["id"].as_str();
-    let Some(edit) = all.find(same).filter(|_| ask.complete) else { return ask.text.clone() };
-    let files = list(&edit["metadata"]["files"]);
-    let files = files.map(|f| format!("{} (+{} −{})", str_of(f, "file"), json::text(&f["additions"]), json::text(&f["deletions"])));
+    let files = all.find(same).map(|edit| list(&edit["metadata"]["files"]).collect::<Vec<_>>()).unwrap_or_default();
+    if files.is_empty() {
+        return ask.text.clone();
+    }
+    let files = files.iter().map(|f| format!("{} (+{} −{})", str_of(f, "file"), json::text(&f["additions"]), json::text(&f["deletions"])));
     files.collect::<Vec<_>>().join(", ")
 }
 
@@ -258,7 +273,7 @@ fn requests_of(d: &Value) -> Vec<Request> {
     };
     let permissions = list(&d["permissions"]).map(|p| {
         let id = format!("{}/{}", str_of(p, "sessionID"), str_of(p, "id"));
-        ask(id, str_of(p, "action"), asked_for(p, &d["messages"]))
+        ask(id, str_of(p, "action"), asked_for(p, &d["messages"], str_of(&d["info"]["location"], "directory")))
     });
     let forms = list(&d["forms"]).map(|form| {
         let field = |field: &Value| Some(str_of(field, "description")).filter(|text| !text.is_empty()).map(str::to_owned);

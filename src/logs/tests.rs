@@ -734,10 +734,11 @@ fn what_opencode_asks_for_is_whole_or_not_to_be_allowed() {
     let command = "FORCE=1 npm test && rm -r dist";
     assert_eq!(asked(&shell, &of("shell", json!({"command": command, "timeout": 5}))), whole(command));
     let list = ask("shell", json!(["ls 'a b'"]), Value::Null);
-    let more = json!({"command": "ls \"a b\"", "workdir": "/etc", "background": true});
-    assert_eq!(asked(&list, &of("shell", more)), whole("ls \"a b\"\n(workdir: /etc, background: true)"));
+    let more = json!({"command": "ls 'a b'", "workdir": "/etc", "background": true});
+    assert_eq!(asked(&list, &of("shell", more)), whole("ls 'a b'\n(workdir: /etc, background: true)"));
     // A plugin has changed it since: then the call does not say what is run.
-    assert_eq!(asked(&shell, &of("shell", json!({"command": "npm test"}))), part("npm test\nrm -r dist\nnpm test"));
+    let print = ask("shell", json!(["ls > all"]), Value::Null);
+    assert_eq!(asked(&print, &of("shell", json!({"command": "ls >> all"}))), part("ls > all\nls >> all"));
     // A program that it wrote runs a command, or its call is not among the messages.
     assert_eq!(asked(&shell, &of("execute", json!({"code": "await tools.shell(…)"}))), part("npm test\nrm -r dist"));
     let mut elsewhere = shell.clone();
@@ -757,15 +758,18 @@ fn what_opencode_asks_for_is_whole_or_not_to_be_allowed() {
     };
     let edit = |targets: Value, files: Value| ask("edit", targets, json!({"files": files}));
     let call = of("patch", json!({"patchText": "x"}));
-    let two = edit(json!(["a.ts", "b.ts"]), json!([patch("a.ts", "a.ts", "modified"), patch("/w/shop/b.ts", "b.ts", "deleted")]));
+    let two = edit(json!(["a.ts", "../b.ts"]), json!([patch("a.ts", "a.ts", "modified"), patch("/w/b.ts", "../b.ts", "deleted")]));
     let (text, complete, brief) = asked(&two, &call);
-    assert_eq!((text.as_str(), complete), ("a.ts\n@@ -1 +1 @@\n-a\n+b\n\nb.ts (deleted)\n@@ -1 +1 @@\n-a\n+b", true));
-    assert_eq!(brief, "a.ts (+1 −1), b.ts (+1 −1)");
+    assert_eq!((text.as_str(), complete), ("a.ts\n@@ -1 +1 @@\n-a\n+b\n\n../b.ts (deleted)\n@@ -1 +1 @@\n-a\n+b", true));
+    assert_eq!(brief, "a.ts (+1 −1), ../b.ts (+1 −1)");
+    // One that is moved may take the place of another one, which nobody tells.
     let moved = edit(json!(["web/a.ts", "a.ts"]), json!([patch("/w/shop/web/a.ts", "a.ts", "modified")]));
-    assert_eq!(asked(&moved, &call).0, "web/a.ts → a.ts\n@@ -1 +1 @@\n-a\n+b");
+    let (text, complete, brief) = asked(&moved, &call);
+    assert_eq!((text.as_str(), complete, brief.as_str()), ("web/a.ts → a.ts\n@@ -1 +1 @@\n-a\n+b", false, "a.ts (+1 −1)"));
     // Not of all files, though there are as many; and nothing at all.
     let twice = json!([patch("/w/shop/b.ts", "b.ts", "modified"), patch("/w/shop/b.ts", "b.ts", "modified")]);
-    assert_eq!(asked(&edit(json!(["ab.ts", "b.ts"]), twice), &call), part("ab.ts\nb.ts"));
+    let (text, complete, _) = asked(&edit(json!(["web/b.ts", "b.ts"]), twice), &call);
+    assert!(!complete && text.starts_with("web/b.ts\nb.ts\n\nb.ts\n@@"), "{text}");
     assert_eq!(asked(&ask("edit", json!(["a.ts"]), Value::Null), &call), part("a.ts"));
     // Others say it themselves, or with what they were called with.
     assert_eq!(asked(&ask("read", json!(["/w/shop/.env"]), Value::Null), &of("execute", json!({}))), whole("/w/shop/.env"));
@@ -775,7 +779,12 @@ fn what_opencode_asks_for_is_whole_or_not_to_be_allowed() {
         asked(&ask("subagent", json!(["general"]), Value::Null), &of("subagent", json!({"agent": "general", "prompt": "Pay"})));
     assert!(complete && text.starts_with("general\n{") && text.contains("Pay"));
     assert_eq!(asked(&ask("subagent", json!(["general"]), Value::Null), &of("execute", json!({"code": "x"}))), part("general"));
+    // The whole of a search is what it looks for.
+    let search = ask("websearch", json!(["rust regex"]), json!({"query": "rust regex"}));
+    assert_eq!(asked(&search, &of("execute", json!({"code": "x"}))), whole("rust regex"));
     // What it tells of a program's request may be only the beginning.
+    let post = ask("opencode_api", json!(["POST /api/x"]), json!({"input": {"method": "POST", "body": "Delete all of th…"}}));
+    assert!(!asked(&post, &of("execute", json!({"code": "x"}))).1);
     let fetch = ask("webfetch", json!(["https://a.example"]), json!({"method": "POST", "url": "https://a.example"}));
     let (text, complete, _) = asked(&fetch, &of("execute", json!({"code": "x"})));
     assert!(!complete && text.starts_with("https://a.example\n{") && text.contains("POST"));
