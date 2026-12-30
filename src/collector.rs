@@ -1217,7 +1217,10 @@ impl Collector {
         let claude = |asks: Option<bool>| asks.map(|asks| asks || has_rule());
         let (log, args) = match (&row.alone, row.provider.split('/').next().unwrap_or(""), mode) {
             (Some(a), ..) if a.kind == Kind::Claude => return claude(s?.may_ask),
-            (Some(a), ..) if matches!(a.kind, Kind::Codex | Kind::OpenCode) => return s?.may_ask,
+            (Some(a), ..) if a.kind == Kind::Codex => return s?.may_ask,
+            (Some(a), ..) if a.kind == Kind::OpenCode => {
+                return (!self.frugal).then(|| opencode_asks(&self.folders.opencode_config, &row.cwd));
+            }
             (Some(a), ..) => (a.log.as_deref(), args),
             (_, "claude", Some(mode)) => return claude(claude_asks(mode)),
             (_, "codex", Some("auto")) | (_, "omp", Some("ask" | "write")) => return Some(true),
@@ -2234,6 +2237,9 @@ enum Part {
 }
 
 fn part_of(args: &str) -> Option<Part> {
+    if !args.contains("opencode") && !args.contains("OpenCode") {
+        return None;
+    }
     // What only answers or changes something, and is gone soon.
     const OTHERS: &str = " acp agent api auth completion db debug export github help import login logout machine mcp models pair plugin pr \
                           providers reload service session stats uninstall update upgrade web --help --version -h -v ";
@@ -2396,6 +2402,20 @@ fn omp_asks(args: &str, settings: &[String]) -> Option<bool> {
             None => (!settings.is_empty()).then_some(false),
         },
     }
+}
+
+/// Whether a rule of OpenCode's settings asks for a permission, those of the project included. Without one it asks for hardly
+/// anything: to read a file with passwords.
+fn opencode_asks(settings: &Path, cwd: &str) -> bool {
+    static ASKS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?m):\s*["']?ask["']?\s*(?:$|[,}])"#).unwrap());
+    let managed = Path::new(if sys::MAC { "/Library/Application Support/opencode" } else { "/etc/opencode" });
+    let within = |folder: &Path| {
+        let files = ["opencode.json", "opencode.jsonc"].map(|name| folder.join(name));
+        let agents = ["agent", "agents"].map(|name| crate::paths::entries(folder.join(name)));
+        files.into_iter().chain(agents.into_iter().flatten()).any(|file| fs::read_to_string(file).is_ok_and(|text| ASKS.is_match(&text)))
+    };
+    let own = Path::new(cwd).ancestors().flat_map(|folder| [folder.to_owned(), folder.join(".opencode")]);
+    [managed.to_owned(), settings.to_owned()].into_iter().chain(own).any(|folder| within(&folder))
 }
 
 /// A program that keeps the computer awake, for the one that it runs or that has started it.

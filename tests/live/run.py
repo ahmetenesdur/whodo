@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""See whether whodo still understands the real Claude Code, Codex, omp and Paseo, wherever they run and whatever they wait for.
+"""See whether whodo still understands the real Claude Code, Codex, OpenCode, omp and Paseo, wherever they run and whatever they
+wait for.
 
     python3 tests/live/run.py path/to/whodo [ssh-host] [--docker]
 
-Needs claude, codex, node and tmux; omp and Paseo are left out where they are missing. The programs run in a folder of their
-own, with a fake model, so this costs nothing and touches neither settings nor sessions of the user; Paseo has a daemon of its
-own there. With an SSH host that is this computer, whodo looks at them from there as well. With `--docker` each
-of the three also starts a container in the Docker of this computer, which has to run; these are gone at the end.
+Needs claude, codex, node and tmux; OpenCode, omp and Paseo are left out where they are missing. The programs run in a folder of
+their own, with a fake model, so this costs nothing and touches neither settings nor sessions of the user; OpenCode and Paseo
+have servers of their own there. With an SSH host that is this computer, whodo looks at them from there as well. With `--docker`
+each program also starts a container in the Docker of this computer, which has to run; these are gone at the end.
 """
 import json, os, pathlib, shutil, sqlite3, subprocess, sys, tempfile, time
 
@@ -56,7 +57,11 @@ TABLE = {
     "omp": SHARED + [
         ("RUN", RUN, "Escape", DONE), ("ASK", COLOR), ("CODE", PERMISSION), ("PLAN", MAYBE, "Escape", None), ("LIMIT", FAILED), DOCKER, CLOSED,
     ],
-    # In Paseo the key is one of whodo's: `y` allows what whodo shows.
+    # `y` is a key of whodo's: it allows what whodo shows.
+    "opencode": SHARED + [
+        ("RUN", RUN, "y", DONE), ("ASK", COLOR, "Escape", DONE), ("SUB", RUN, "y", DONE), ("LIMIT", FAILED), DOCKER,
+        (*CLOSED[:3], SEEN),  # it goes on in its server, and nobody has looked at it there
+    ],
     "claude in paseo": [
         ("HELLO", SEEN), ("SLOW", THINKS, "", SEEN), ("END", ENDED_SEEN), ("RUN", RUN, "y", SEEN), ("ASK", PERMISSION), ("SUB", PERMISSION), ("LIMIT", FAILED),
     ],
@@ -88,7 +93,7 @@ class Docker:
             sys.exit(f"That Docker is on another computer: {self.host}")
         self.ask("info")
         self.was_there = self.ask("images", "-q", self.IMAGE)
-        self.names = {name: f"whodo-live-{os.urandom(4).hex()}-{name}" for name in ("claude", "codex", "omp")}
+        self.names = {name: f"whodo-live-{os.urandom(4).hex()}-{name}" for name in ("claude", "codex", "opencode", "omp")}
         if not self.was_there:
             self.ask("pull", "-q", self.IMAGE)
 
@@ -137,8 +142,8 @@ class Lab:
                      if self.docker or row[0] != "DOCKER"}
         for name in self.rows:
             (self.home / name).mkdir()
-        claude, codex, omp = self.home / ".claude", self.home / ".codex", self.home / ".omp/agent"
-        for folder in (claude, codex, omp):
+        claude, codex, opencode, omp = (self.home / folder for folder in (".claude", ".codex", ".config/opencode", ".omp/agent"))
+        for folder in (claude, codex, opencode, omp):
             folder.mkdir(parents=True)
         key = "sk-ant-none-none-none-none-none-none"
         tool = {"command": shutil.which("node"), "args": [str(HERE / "tool.mjs")]}
@@ -169,6 +174,15 @@ command = {json.dumps(tool["command"])}
 args = {json.dumps(tool["args"])}
 {trust}
 """)
+        (opencode / "opencode.json").write_text(json.dumps({
+            "model": "fake/fake-1", "permissions": [{"action": "shell", "resource": "*", "effect": "ask"}],
+            "providers": {"fake": {
+                "package": "@opencode/ai/providers/anthropic-compatible",
+                "settings": {"baseURL": f"http://127.0.0.1:{PORT}/opencode/v1", "apiKey": "none"},
+                "models": {"fake-1": {"name": "Fake", "limit": {"context": 128000, "output": 8000}}}}}}))
+        # The usual port is that of the user's own server.
+        (opencode / "service.json").write_text(json.dumps({"port": PORT + 200}))
+        (opencode / "service.json").chmod(0o600)
         (omp / "config.yml").write_text("setupVersion: 3\nstartup:\n   setupWizard: false\n   quiet: true\nmodelRoles:\n   default: fake/fake-1\n")
         (omp / "models.yml").write_text(f"""providers:
    fake:
@@ -306,7 +320,7 @@ args = {json.dumps(tool["args"])}
     def leaves(self, name, one):
         """Whether whodo knows what this one does once the user is gone."""
         where, row = self.rows[name]
-        # All were started so that they ask for permissions, except for the one that shows a plan.
+        # All were started or set so that they ask for permissions, except for the one that shows a plan.
         asks = one[3] == (row[0] != "PLAN")
         # Whether it keeps a Mac awake while it works. Claude Code renews what does that, with a gap in between.
         awake = {"claude": "barely", "omp": "yes", "omp in paseo": "yes"}.get(where, "no")
@@ -415,11 +429,11 @@ args = {json.dumps(tool["args"])}
         self.expect({name: self.rows[name][1][1] for name in names}, "", 75)
         answered = [name for name in names if len(self.rows[name][1]) > 2]
         for name in answered:
-            if where.endswith("paseo"):
-                if self.rows[name][1][2]:
-                    self.allow(name)
-            elif self.rows[name][1][2]:
-                self.press(name, self.rows[name][1][2])
+            key = self.rows[name][1][2]
+            if key == "y":
+                self.allow(name)
+            elif key:
+                self.press(name, key)
         then = {name: self.rows[name][1][3] for name in answered if self.rows[name][1][3]}
         if then:
             self.expect(then, "then", 45)
@@ -447,6 +461,8 @@ args = {json.dumps(tool["args"])}
                 print("Paseo does not stop:", why)
         for app in self.apps:
             app.kill()
+        if (self.home / ".local/state/opencode/service.json").exists():
+            subprocess.run(["opencode", "service", "stop"], env=self.env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         subprocess.run(TMUX + ["kill-server"], stderr=subprocess.DEVNULL)
         # Codex leaves its server running, and that takes no gentle word.
         subprocess.run(["pkill", "-9", "-f", str(self.home)], stderr=subprocess.DEVNULL)
@@ -456,7 +472,7 @@ args = {json.dumps(tool["args"])}
 
 def main():
     whodo, ssh = ([arg for arg in sys.argv[1:] if arg != "--docker"] + [None])[:2]
-    programs = [name for name in ("claude", "codex", "omp", "paseo") if shutil.which(name)]
+    programs = [name for name in ("claude", "codex", "opencode", "omp", "paseo") if shutil.which(name)]
     print(*(run(name, "--version").strip() for name in programs), run(whodo, "--version").strip(), sep=" | ", end=f" | ssh: {ssh}\n")
     docker = Docker() if "--docker" in sys.argv else None
     try:
@@ -465,7 +481,7 @@ def main():
             lab.open("model", "node", str(HERE / "model.mjs"), str(PORT), *(docker.names.values() if docker else ()))
             time.sleep(1)
             for where in TABLE:
-                if all(name in programs or name not in where for name in ("omp", "paseo")):
+                if all(name in programs or name not in where for name in ("opencode", "omp", "paseo")):
                     lab.try_all(where)
         finally:
             lab.close()

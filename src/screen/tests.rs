@@ -1239,6 +1239,89 @@ fn no_answer_is_missing_on_the_smallest_window() {
 }
 
 #[test]
+fn an_agent_of_opencode_takes_orders() {
+    let mut d = Desk::new();
+    let a = &mut d.agents[1];
+    (a.alone, a.tool, a.full, a.pid) = (true, "opencode".into(), "ses_b".into(), Some(5));
+    d.size = (40, 170);
+    d.asks(&["touch one"]);
+    d.agents[1].requests[0].id = "ses_child/per_1".into(); // one of its subagents asks
+    d.agents[1].group = Group::Needs;
+    d.look();
+    d.keys([Key::Up, Key::Up]);
+    assert!(d.shows("a allow or deny") && d.shows("m message") && d.shows("x stop") && d.shows("p go to its terminal"));
+    d.letters("a");
+    d.later();
+    d.letters("y");
+    assert_eq!(d.sent(), ["opencode allow ses_child/per_1"]);
+    d.agents[1].requests.clear();
+    d.look();
+    d.letters("m/go on\n");
+    d.later();
+    d.letters("yx");
+    d.later();
+    d.letters("y");
+    assert_eq!(d.sent(), ["opencode queue ses_b --prompt=/go on", "opencode stop ses_b"]);
+    // What a question is answered with is chosen in its window. With two of them nobody knows in which.
+    d.agents[1].question = "Which color?".into();
+    d.screen.said_until = 0.0;
+    d.look();
+    assert!(d.shows("p answer in its terminal") && d.shows("m message") && !d.shows("a allow"));
+    d.letters("a");
+    assert!(d.screen.ask.is_none() && d.shows("Press p to go there"));
+    d.screen.said_until = 0.0;
+    (d.agents[1].pid, d.agents[1].near) = (None, vec![5, 6]);
+    d.look();
+    assert!(!d.shows("p answer"));
+    d.agents[1].near = vec![6];
+    d.look();
+    d.screen.tasks.clear();
+    d.letters("p");
+    assert!(matches!(d.screen.tasks[..], [Task::GoTo(6)]));
+    // Its app opens the very session; without a window it is told how to open one.
+    d.agents[1].app = "OpenCode".into();
+    d.look();
+    d.screen.tasks.clear();
+    d.letters("p");
+    let Some(Task::Open(link, text)) = d.screen.tasks.pop() else { panic!() };
+    assert_eq!(link, "opencode://session/ses_b");
+    d.screen.not_opened(&text);
+    assert!(d.shows("Could not open OpenCode on this computer"));
+    (d.agents[1].app, d.agents[1].near) = (String::new(), vec![]);
+    d.look();
+    d.letters("p");
+    assert!(d.shows("opencode -s ses_b"));
+}
+
+#[test]
+fn what_an_edit_changes_is_told_by_its_color() {
+    let mut d = Desk::new();
+    let change = "cart.ts\n@@ -1,2 +1,2 @@\n one\n-two\n+three";
+    let colors = |d: &mut Desk| {
+        let grid = d.grid();
+        let line = |text: &str| (0..d.size.0).rev().find(|y| grid.text(*y).trim_start().starts_with(text)).unwrap();
+        ["one", "-two", "+three"].map(|text| {
+            let row = grid.row(line(text));
+            row.iter().find(|cell| cell.sign[0] != ' ').unwrap().style.color
+        })
+    };
+    for size in [FULL, (30, 40)] {
+        d.size = size;
+        d.asks(&[change]);
+        d.letters("a");
+        let plain = colors(&mut d);
+        assert!(plain.iter().all(|color| *color == plain[0])); // a command may begin like that too
+        d.keys([Key::Esc]);
+        d.agents[1].requests[0].tool = "edit".into();
+        d.look();
+        d.letters("a");
+        let [same, gone, new] = colors(&mut d);
+        assert!(same != gone && gone != new && new != same, "{size:?}");
+        d.keys([Key::Esc]);
+    }
+}
+
+#[test]
 fn a_new_user_can_read_all_of_the_first_screen() {
     for size in [(12, 32), (20, 48), (24, 80), (40, 120), (40, 180)] {
         let mut d = Desk::new();

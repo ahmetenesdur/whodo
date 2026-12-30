@@ -699,8 +699,11 @@ fn restart(view: &View, here: &[&Agent], ends: &[&Agent], crew: &Crew, goes_on: 
             tx("Those in Paseo go on after your message, or by themselves with agents.resumeOnStartup.")
         }));
     }
-    // How each program opens a session again.
-    let again = [("claude", "claude --resume"), ("codex", "codex resume"), ("omp", "omp --restore"), ("opencode", "opencode --continue")];
+    if here.iter().any(|a| a.alone && a.tool == "opencode") {
+        notes.push(Note::plain(tx("OpenCode goes on with its work once it runs again.")));
+    }
+    // How each of the others opens a session again.
+    let again = [("claude", "claude --resume"), ("codex", "codex resume"), ("omp", "omp --restore")];
     let is_used = |tool: &str| here.iter().any(|a| a.alone && a.app.is_empty() && a.tool == tool);
     let again: Vec<&str> = again.into_iter().filter(|(tool, _)| is_used(tool)).map(|(_, command)| command).collect();
     if !again.is_empty() {

@@ -17,9 +17,9 @@
 
 See what each agent is doing, what has finished, which one needs you, and whether you can walk away.
 
-whodo finds [Claude Code](https://code.claude.com), [Codex](https://github.com/openai/codex) and [omp](https://omp.sh) in the terminals you
-already use, in the Claude and ChatGPT apps, and your agents in the [Paseo](https://paseo.sh) app. For macOS and Linux, also on your servers. No
-hooks, no special launcher, no telemetry. Free and open source.
+whodo finds [Claude Code](https://code.claude.com), [Codex](https://github.com/openai/codex), [OpenCode](https://opencode.ai) and
+[omp](https://omp.sh) in the terminals you already use, in the Claude and ChatGPT apps, and your agents in the [Paseo](https://paseo.sh) app. For
+macOS and Linux, also on your servers. No hooks, no special launcher, no telemetry. Free and open source.
 
 ```sh
 brew install ahmetenesdur/tap/whodo
@@ -41,7 +41,7 @@ eyes look out. If an agent may be stuck, they look out of its window.
 </p>
 
 A light means that you are needed. When you no longer are, the window is dark again. A `?` means that an agent may need you: it ended with a question, or
-whodo cannot be sure. In a terminal whodo only watches, and you answer there. Agents in Paseo you can also answer from whodo:
+whodo cannot be sure. OpenCode and your agents in Paseo you can answer from whodo. The others it only watches, and you answer in their terminals:
 [what you can allow](#what-works-with-what).
 
 <p>
@@ -147,7 +147,7 @@ runs it only while you are connected. It cannot find agents inside containers ye
 
 Connect to your computer with a terminal app, such as Rex, Paseo or any app for SSH, and run `whodo`. A narrow window has its own view. Tap
 if the app passes taps on; if not, the arrows turn the pages, <kbd>Tab</kbd> goes to the next button and <kbd>Enter</kbd> presses it.
-*Allow or deny* is there only for agents in Paseo.
+*Allow or deny* is there for OpenCode and for agents in Paseo.
 [Sizes, long requests and notifications](docs/guide.md#phone)
 
 <p>
@@ -213,6 +213,7 @@ https://github.com/user-attachments/assets/f733bddc-6116-426e-9be8-606dec5f70a8
 | | See&nbsp;it | Answer it |
 |---|:---:|---|
 | Claude Code, Codex or omp in a terminal | ✓ | in that terminal; <kbd>p</kbd> tries to go there, on this computer |
+| OpenCode 2 | ✓ | in whodo: message, stop, allow or deny; you answer its questions in its window |
 | Claude Code in the Claude app, Codex in the ChatGPT app | ✓ | in that app; <kbd>p</kbd> brings it to the front |
 | Your agents in Paseo | ✓ | in whodo: message, stop, deny; allow shell commands of Claude Code and omp |
 
@@ -220,9 +221,10 @@ https://github.com/user-attachments/assets/f733bddc-6116-426e-9be8-606dec5f70a8
 <summary>What whodo can allow, and what it cannot know for sure</summary>
 
 - **Who needs you** comes first in the list, with the command or the question if whodo knows it.
-- **Allowing** works once whodo knows the whole command, and then exactly the command you see is run. If a hook of Claude Code
+- **Allowing in Paseo** works once whodo knows the whole command, and then exactly the command you see is run. If a hook of Claude Code
   changed it, that change is left out; decide in Paseo if you rely on such a hook. Other requests, including all of Codex, do not reach whodo in full. You can
   deny those, or decide in Paseo. This needs only the `paseo` command, not the plugin. Questions with several options are answered in Paseo or in the terminal.
+- **OpenCode** tells whodo all that it asks for: the whole command, or what an edit would change, line by line. When you allow it, that is for this one time.
 - **If whodo is not sure, it says so.** A Codex that runs by itself, as with `codex --no-daemon`, does not always tell whether it waits for you.
   Then it is listed under *May need you*, with a `?` in its window.
 - **Costs and usage limits** come mainly from omp. Costs are estimates at API prices; subscriptions are billed differently.
@@ -274,8 +276,8 @@ your servers.
 | Key | |
 |---|---|
 | <kbd>↑</kbd> <kbd>↓</kbd> <kbd>Enter</kbd> | select an agent, open its details: its task, its latest reply and its last steps |
-| <kbd>a</kbd> | allow or deny what it asks for (in Paseo) |
-| <kbd>m</kbd> <kbd>x</kbd> | message it, stop it (in Paseo) |
+| <kbd>a</kbd> | allow or deny what it asks for (OpenCode, and in Paseo) |
+| <kbd>m</kbd> <kbd>x</kbd> | message it, stop it (OpenCode, and in Paseo) |
 | <kbd>p</kbd> | go to its terminal, or open it in the Paseo app |
 | <kbd>o</kbd> | overview: what happened, today's cost and your usage limits |
 | <kbd>w</kbd> | before you go: who would stop while you are away, and why |
@@ -295,7 +297,7 @@ whether the app you run whodo in may control Terminal or iTerm2. [Window sizes a
 - **No telemetry, no server of mine.** whodo connects only to machines you add. To check your usage limits it runs `omp usage`, which
   contacts your providers with the accounts you set up in omp.
 - **It acts only when you confirm.** To allow a long permission request, you have to scroll to its end first. If whodo cannot verify the
-  full request, you can only deny it or decide in Paseo: an agent's own description of a command is never taken for the command.
+  full request, you can only deny it or decide where the agent runs: its own description of a command is never taken for the command.
 - **It keeps** only its settings and when you last looked at it, nothing of what your agents do. The plugin for Tern also keeps which finished agents
   you have seen, by ID and time. From your servers, it gets what your agents do there over SSH.
 
@@ -306,13 +308,14 @@ whether the app you run whodo in may control Terminal or iTerm2. [Window sizes a
 <details>
 <summary>What it asks and what it reads</summary>
 
-- **It asks** `claude agents --json --all`, the `paseo` command, and the server that Codex runs on your computer for the state of their
-  sessions. It joins none of them and starts no server. When the computer goes to sleep and what keeps it awake it asks the system: with `pmset` and `ioreg` on
+- **It asks** `claude agents --json --all`, the `paseo` command, and the servers that Codex and OpenCode run on your computer for the state of their
+  sessions. It joins none of them and starts no server. OpenCode's server wants a password, which OpenCode keeps in a file for its own windows; whodo reads it
+  there and tells it only to that server. When the computer goes to sleep and what keeps it awake it asks the system: with `pmset` and `ioreg` on
   a Mac, with `loginctl`, `systemd-inhibit`, `systemd-detect-virt` and `gsettings` on Linux. It changes none of that.
 - **It asks Docker,** if that runs, for its running containers and how busy they are. It starts, stops and changes none. On Linux it first asks `systemctl`
   whether Docker is just being stopped, for then a question would start it again.
-- **It reads** the session logs of omp, Claude Code and Codex, the notes that these programs and Paseo keep about their sessions, omp's
-  history of your prompts for a session that has no log yet, the settings of omp and Claude Code for whether an agent may ask for a permission, those of Docker for where its engine is, and the system's list of processes, with their commands, folders, open files and environment, where it looks for
+- **It reads** the session logs of omp, Claude Code and Codex, the notes that these programs, OpenCode and Paseo keep about their sessions, omp's
+  history of your prompts for a session that has no log yet, the settings of omp, Claude Code and OpenCode for whether an agent may ask for a permission, those of Docker for where its engine is, and the system's list of processes, with their commands, folders, open files and environment, where it looks for
   a few variables that tell which agent each one belongs to and which Docker it uses.
 
 </details>
@@ -324,7 +327,7 @@ Found a security issue? See [SECURITY.md](SECURITY.md), which also tells how to 
 <details>
 <summary>How is it different from <code>claude agents</code>?</summary>
 
-That is a list of Claude Code's own sessions, and whodo asks it for them. whodo puts Codex, omp and
+That is a list of Claude Code's own sessions, and whodo asks it for them. whodo puts Codex, OpenCode, omp and
 Paseo's agents beside them, from your servers as well, and tells what keeps the computer busy. If you only use Claude Code on one computer, it may be all you need.
 
 </details>
@@ -341,12 +344,12 @@ finished and what each one uses.
 <summary>Do I have to start my agents through whodo?</summary>
 
 No, start them as always. Tools like herdr, claude-squad or agent-deck run your agents for you. whodo looks at those
-that already run; only agents in Paseo you can also message, stop, or answer from it.
+that already run; only OpenCode and agents in Paseo you can also message, stop, or answer from it.
 
 </details>
 
 <details>
-<summary>Does it work with Gemini, OpenCode or Cursor?</summary>
+<summary>Does it work with Gemini or Cursor?</summary>
 
 Only if they run in Paseo. There is no version for Windows.
 
@@ -356,13 +359,14 @@ Only if they run in Paseo. There is no version for Windows.
 <summary>An agent is missing, or something looks wrong.</summary>
 
 **An agent is missing.** Most idle agents are hidden until you press <kbd>i</kbd>; the latest results stay. Look whether
-`claude agents --json --all` names the session of Claude Code, or `paseo ls` the agent in Paseo: whodo asks them.
+`claude agents --json --all` names the session of Claude Code, or `paseo ls` the agent in Paseo: whodo asks them. Of OpenCode it needs version 2;
+[which of its sessions are listed](docs/guide.md#what-whodo-knows)
 
 **It says "may be stuck," but the agent is waiting for something real.** whodo saw no running job. If your project has a command that
 waits for its turn, give it a name in the [configuration](docs/guide.md#scripts-and-settings).
 
 **Something looks wrong after an update of an agent.** whodo also reads files that these programs keep for themselves, and their format can
-change. A [weekly check](.github/workflows/programs.yml) runs it with the latest Claude Code, Codex, omp and Paseo, but
+change. A [weekly check](.github/workflows/programs.yml) runs it with the latest Claude Code, Codex, OpenCode, omp and Paseo, but
 [tell me](https://github.com/ahmetenesdur/whodo/issues) if you see it first.
 
 </details>

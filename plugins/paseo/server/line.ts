@@ -8,7 +8,7 @@ const agent = z.object({
   /** Its title, or its project if it has none. */
   name: z.string(),
   project: z.string(),
-  /** `claude`, `codex`, `omp`, … */
+  /** `claude`, `codex`, `opencode`, `omp`, … */
   tool: z.string(),
   /** Where it is answered: `Paseo`, `Terminal`, `tmux`, … */
   place: z.string(),
@@ -75,7 +75,7 @@ export const isFollowed = (one: Agent) => one.place === "a Paseo terminal" && FO
 /** Paseo tells about its own agents itself. */
 export const isOutside = (one: Agent) => one.place !== "Paseo";
 
-const TOOLS: Record<string, string> = { claude: "Claude Code", codex: "Codex" };
+const TOOLS: Record<string, string> = { claude: "Claude Code", codex: "Codex", opencode: "OpenCode" };
 
 export const toolName = (one: Agent) => TOOLS[one.tool] ?? one.tool;
 

@@ -1,4 +1,4 @@
-// A fake model: it answers Claude Code, Codex and omp the same way every time, without an account or a network.
+// A fake model: it answers Claude Code, Codex, OpenCode and omp the same way every time, without an account or a network.
 // The latest word after PLEASE says what it does, see `run.py`; without one it says "All done.".
 import http from "node:http";
 
@@ -106,6 +106,21 @@ function omp(asked, response) {
   answer(asked, response, plan ? [plan] : (content ?? DONE), SLOW.includes(wants));
 }
 
+function opencode(asked, response) {
+  const users = said(asked);
+  const wants = asked.tools?.length ? wish(users) : ""; // else it asks for a title
+  if (refused(wants, response)) return;
+  const options = [{ label: "Red", description: "r" }, { label: "Blue", description: "b" }];
+  const content = {
+    RUN: [use("shell", { command: COMMAND })],
+    DOCKER: [use("shell", { command: container("opencode") })],
+    SUB: [use("subagent", { agent: "general", description: "helper", prompt: "PLEASE RUN" })],
+    ASK: [use("question", { questions: [{ question: "Which color?", header: "Color", options }] })],
+    END: ENDS,
+  }[wants];
+  answer(asked, response, content ?? DONE, SLOW.includes(wants));
+}
+
 function codex(asked, response) {
   const id = `x${++count}`;
   const input = Array.isArray(asked.input) ? asked.input : [];
@@ -151,6 +166,7 @@ http
         asked = JSON.parse(body);
       } catch {}
       if (request.url.startsWith("/omp/")) return omp(asked, response);
+      if (request.url.startsWith("/opencode/")) return opencode(asked, response);
       if (request.url.startsWith("/v1/messages") && !request.url.includes("count")) return claude(asked, response);
       if (request.url.includes("/responses")) return codex(asked, response);
       refuse(response, 200, {});

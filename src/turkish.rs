@@ -246,6 +246,7 @@ pub const TURKISH: &[(&str, &str)] = &[
     ("works in /tmp, which a restart empties", "/tmp içinde çalışıyor, yeniden başlatma orayı boşaltır"),
     ("work in /tmp, which a restart empties", "/tmp içinde çalışıyor, yeniden başlatma orayı boşaltır"),
     ("Paseo tells its agents to go on once it runs again.", "Paseo yeniden açılınca agent'larına devam etmelerini söyler."),
+    ("OpenCode goes on with its work once it runs again.", "OpenCode yeniden açılınca işine kaldığı yerden devam eder."),
     ("Those in Paseo go on after your message, or by themselves with agents.resumeOnStartup.", "Paseo'dakiler senden mesaj gelince devam eder, agents.resumeOnStartup açıksa kendiliğinden."),
     ("Those in a terminal can be opened again: %s", "Terminaldekiler yeniden açılabilir: %s"),
     ("You can go, but %s waits for your answer.", "Gidebilirsin ama %s cevabını bekliyor."),

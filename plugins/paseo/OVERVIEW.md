@@ -1,4 +1,4 @@
-A light in Paseo's sidebar goes on when one of your AI coding agents needs you: those in Paseo, and also Claude Code, Codex and omp in any terminal on this computer and on servers you reach over SSH. One press opens [whodo](https://github.com/ahmetenesdur/whodo), a program for the terminal that shows on one screen what each of them is doing.
+A light in Paseo's sidebar goes on when one of your AI coding agents needs you: those in Paseo, and also Claude Code, Codex, OpenCode and omp in any terminal on this computer and on servers you reach over SSH. One press opens [whodo](https://github.com/ahmetenesdur/whodo), a program for the terminal that shows on one screen what each of them is doing.
 
 ## The light
 

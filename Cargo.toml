@@ -3,11 +3,11 @@ name = "whodo"
 version = "1.10.0"
 edition = "2024"
 rust-version = "1.89"
-description = "Who's doing what? Your AI coding agents on one terminal screen: Claude Code, Codex, omp and Paseo"
+description = "Who's doing what? Your AI coding agents on one terminal screen: Claude Code, Codex, OpenCode, omp and Paseo"
 license = "MIT"
 repository = "https://github.com/ahmetenesdur/whodo"
 readme = "README.md"
-keywords = ["tui", "dashboard", "agents", "claude-code", "codex"]
+keywords = ["dashboard", "agents", "claude-code", "codex", "opencode"]
 categories = ["command-line-utilities", "development-tools"]
 exclude = ["docs/*.svg", "docs/*.png", "docs/readme", "docs/how", "plugins", ".github"]
 

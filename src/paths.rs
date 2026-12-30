@@ -13,8 +13,9 @@ pub struct Folders {
     pub paseo: PathBuf,
     pub claude: PathBuf,
     pub codex: PathBuf,
-    /// Where OpenCode keeps its states.
+    /// Where OpenCode keeps its states, and its settings.
     pub opencode: PathBuf,
+    pub opencode_config: PathBuf,
     /// The settings of Paseo's app, which has its daemon in the folder above.
     pub app: PathBuf,
 }
@@ -31,6 +32,7 @@ impl Folders {
             claude: set("CLAUDE_CONFIG_DIR", ".claude"),
             codex: set("CODEX_HOME", ".codex"),
             opencode: xdg(&HOME, "XDG_STATE_HOME", ".local/state").join("opencode"),
+            opencode_config: xdg(&HOME, "XDG_CONFIG_HOME", ".config").join("opencode"),
             app: if crate::sys::MAC { HOME.join("Library/Application Support") } else { xdg(&HOME, "XDG_CONFIG_HOME", ".config") }
                 .join("Paseo/desktop-settings.json"),
         }

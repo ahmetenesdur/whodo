@@ -29,18 +29,25 @@ the [Program Status Protocol](https://www.superlogical.com/rex/docs/build/progra
 - **Codex in the ChatGPT app** has a server of its own that nobody else can ask, so whodo reads the logs of the chats that are open there.
   With several chats in one folder it may not be able to tell whose command runs; then it says so. Apps and editors that start Codex the
   same way should show up too, but only the ChatGPT app has been tried.
+- **OpenCode 2** has one server in the background for all its windows, and whodo asks that one. The list has every session with a tab in an open window, every
+  one at work, with a window or without, and for a day those that have finished without anybody looking. OpenCode knows which ones you have looked at.
+  With several sessions whodo cannot tell which of them causes the load of the server, only that of their commands. Version 1 has no such server, and a window
+  that was started with `--standalone` or `--server` uses another one: then whodo says that OpenCode does not tell its state. Its app should show up too, but
+  whodo has not been tried with it yet.
 - **Claude Code in the Claude app** is told by Claude Code itself, like one in a terminal. Without the `claude` command, whodo reads its notes.
 - **A light also goes on** when an agent stopped because a usage limit is reached, credit is missing or a login failed, and for what a subagent asks.
   A plan that omp shows you, and a tool that a Codex without a server may have to ask for, appear with a `?`: their logs do not tell for sure.
 - **A question at the end,** as in *Shall I push it?*, puts a `?` in the agent's window, and the list shows the question under *May need you*. The
   light is only faint, because the agent has finished. whodo finds the question by its question mark: in the last lines of the reply, or anywhere in it if
   the words turn to you, in English or Turkish. The `?` goes when you answer, when you have opened the question in the overview (`o`), in the agent's
-  details (`Enter`) or in Paseo, when `p` has brought you to its terminal, or after an hour, not counting the time you were away. Until then `w` still
+  details (`Enter`), in OpenCode or in Paseo, when `p` has brought you to its terminal, or after an hour, not counting the time you were away. Until then `w` still
   tells you about a question that you have read but not answered. What an agent in Paseo tells the agent that started it is not counted.
-- **Allowing and denying** need only the `paseo` command, not the plugin. When you allow a command of Claude Code, whodo tells Paseo to run exactly
-  what you saw: a hook may have changed it on the way, and that change is then left out. [What can be allowed](../README.md#what-works-with-what)
+- **Allowing and denying** in Paseo need only the `paseo` command, not the plugin. When you allow a command of Claude Code, whodo tells Paseo to run exactly
+  what you saw: a hook may have changed it on the way, and that change is then left out. In OpenCode whodo allows what you saw once; a rule for the next
+  times you make there. [What can be allowed](../README.md#what-works-with-what)
+- **Stopping** an agent of OpenCode also stops its subagents.
 - **Questions** with several options are answered in the Paseo app or in the terminal.
-- **Costs** are known for omp, and for other agents if Paseo or their log tells them; the total of the day counts omp only. They are
+- **Costs** are known for omp and OpenCode, and for other agents if Paseo or their log tells them; the total of the day counts omp only. They are
   estimates at API prices; subscriptions are billed differently.
 - **omp** keeps its sessions in `~/.omp`, or where `omp config init-xdg` or `PI_CODING_AGENT_DIR` puts them; whodo looks there too, if that variable is also
   set where you start whodo.
@@ -81,24 +88,25 @@ laptop, quit the apps that they run in or restart the computer, and, for agents 
 | omp in a terminal | yes, also while it waits for you | yes |
 | Claude Code in a terminal | yes, but [with a gap every four minutes](https://github.com/anthropics/claude-code/issues/81832) in which the Mac can fall asleep once its display is off, and only until half a minute after it is done or begins to wait for you | yes |
 | Codex in a terminal | no | no, it finishes in its own server; with `--no-daemon` it stops |
+| OpenCode in a terminal | no | no, it finishes in its own server |
 | Agents in Paseo | only omp | no, but when you quit Paseo they do |
 
-That is how Claude Code 2.1, Codex 0.180, omp 19.8 and Paseo 0.23 behave with their default settings; [a test with the real programs](../tests/live/run.py)
+That is how Claude Code 2.1, Codex 0.180, OpenCode 2.7, omp 19.9 and Paseo 0.23 behave with their default settings; [a test with the real programs](../tests/live/run.py)
 checks every week who keeps a Mac awake at work, and who stops with a window. To see what keeps the computer awake now, whodo does not rely on the table but asks
 the system; only the gap is something it knows about Claude Code.
 
 - **Permissions:** whodo looks at how each agent is set. Claude Code may stop to ask you in *default*, *accept edits* and *plan*, Codex if you are its reviewer,
-  and omp if its settings or the way you started it say so; by itself omp asks for nothing, except in an editor. Where a model decides instead of you, as in the *auto* mode of
+  and omp and OpenCode if their settings or the way you started omp say so; by themselves both ask for hardly anything, except omp in an editor. Where a model decides instead of you, as in the *auto* mode of
   Claude Code, whodo expects the agent to go on, although it can still turn to you now and then. An agent whose setting is not known is listed with a `?`.
 - **Sleep:** agents on a computer that sleeps pause until it wakes up, and one that was in the middle of a reply may end with an error then. If nothing
   keeps your Mac awake, `caffeinate -i` in a terminal does, for as long as it runs. Locking the screen stops nobody; what counts is whether the computer sleeps.
 - **The lid:** a laptop normally sleeps when you close it, also with `caffeinate`. A Mac stays awake if a display and power are connected.
 - **SSH:** an agent that you started in an SSH connection ends with it, and the connection may end when the computer you connect from goes to sleep. In tmux it goes
-  on, and so does Codex in its own server.
+  on, and so do Codex and OpenCode in their own servers.
 - **Quitting an app:** in tmux, screen or zellij, and in the terminals of Rex and Tern, agents go on without a window. When you quit Paseo, it stops the
   agents it runs, unless *Keep daemon running after quit* is on in its settings or you have started its daemon yourself. If whodo does not know the app
   around an agent, it says so.
-- **A restart** stops every agent on that computer. You can open the sessions again: `claude --resume`, `codex resume`, `omp --restore`. Agents in Paseo go on when you send
+- **A restart** stops every agent on that computer. You can open the sessions again: `claude --resume`, `codex resume`, `omp --restore`. OpenCode goes on by itself once you open it again. Agents in Paseo go on when you send
   them a message, or by themselves if `agents.resumeOnStartup` is `true` in `~/.paseo/config.json`. A Mac also empties `/tmp`, as many Linux systems do: whodo
   names the agents that were started there, and those whose commands and edits are about a Git repository there.
 - **Usage limits:** whodo warns you from 80% of a five-hour limit and 95% of a weekly one; if only omp uses it, the average of your accounts counts, for omp
@@ -138,7 +146,7 @@ whodo cannot find agents inside containers yet.
 ## Phone
 
 - **At the top** is the agent that needs you, with what it asks for, and one large button if whodo can go to its terminal or answer it. It says *Allow or deny*
-  only for agents in Paseo.
+  for OpenCode and for agents in Paseo.
 - **Tap** a group to open it, an agent for its details, or the bar at the bottom. This needs an app that passes taps on.
 - **Without taps,** as in Paseo's app on a phone, `←` and `→` turn the pages, `Tab` goes to the next button and `Enter` presses it. An amber mark stands in
   front of that button. `↑` and `↓` choose an agent or scroll, `Esc` goes back. In Paseo whodo then leaves out what would open on the computer.

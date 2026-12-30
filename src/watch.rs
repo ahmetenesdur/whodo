@@ -159,6 +159,9 @@ fn place(a: &Agent, variable: &impl Fn(i32, &str) -> Option<String>) -> String {
     if !a.app.is_empty() {
         return a.app.clone();
     }
+    if a.tool == "opencode" && a.pid.is_none() && a.near.is_empty() && machine(a).is_empty() {
+        return "OpenCode".into(); // it has no window now, and any can open it
+    }
     let pids = a.pid.as_ref().map_or(&a.near[..], std::slice::from_ref);
     let mut places = pids.iter().filter(|_| machine(a).is_empty()).map(|pid| terminal(&|name| variable(*pid, name)));
     // Whichever it is of several, where all of them are is where it is.
@@ -641,6 +644,11 @@ mod tests {
         let mut b = a.clone();
         (b.pid, b.near) = (None, vec![7, 8]);
         assert_eq!(place(&b, &tern), "Tern");
+        // A session of OpenCode goes on without any.
+        (b.tool, b.near) = ("opencode".into(), vec![]);
+        assert_eq!(place(&b, &tern), "OpenCode");
+        b.machine = Some("studio".into()); // nobody told about the windows there
+        assert_eq!(place(&b, &tern), "a terminal");
         let kitty = |name: &str| (name == "TERM_PROGRAM").then(|| "kitty".to_owned());
         assert_eq!(terminal(&kitty), "kitty");
         for odd in ["token=private123", "/Users/me/term", "Bearer private123", "--password example1", "sk-abcdefghijkl"] {

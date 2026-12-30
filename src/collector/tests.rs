@@ -122,6 +122,7 @@ fn home(log: &[Value]) -> Home {
         claude: folder.0.join("claude"),
         codex: folder.0.join("codex"),
         opencode: folder.0.join("opencode"),
+        opencode_config: folder.0.join("opencode-config"),
         app: folder.0.join("app.json"),
     };
     let path = folder.write(&session_file(), &[&[json!({"type": "session", "cwd": "/w/shop"})], log].concat());
@@ -385,6 +386,7 @@ impl Guess {
             claude: folder.0.clone(),
             codex: folder.0.clone(),
             opencode: folder.0.clone(),
+            opencode_config: folder.0.clone(),
             app: folder.0.join("app.json"),
         };
         let mut guess = Guess {
@@ -765,6 +767,7 @@ fn rounds(rounds: &[&[(i32, i32, f64, f64)]]) -> Vec<Vec<(i32, i64)>> {
         claude: folder.0.clone(),
         codex: folder.0.clone(),
         opencode: folder.0.clone(),
+        opencode_config: folder.0.clone(),
         app: folder.0.join("app.json"),
     };
     let mut collector = Collector::new(Box::new(Fake::default()), folders);
@@ -820,6 +823,7 @@ fn a_real_snapshot_of_this_computer_is_whole() {
         claude: folder.0.clone(),
         codex: folder.0.clone(),
         opencode: folder.0.clone(),
+        opencode_config: folder.0.clone(),
         app: folder.0.join("app.json"),
     };
     struct Mostly;
@@ -1244,6 +1248,22 @@ fn an_opencode_that_nobody_can_ask() {
         facts.variables = vec![(40, "HOME", "/tmp/elsewhere".into())];
     };
     assert_eq!(mute("opencode", &away), 0);
+}
+
+#[test]
+fn whether_opencode_asks_first() {
+    let asks = |path: &str, text: &str| {
+        let folder = Folder::new();
+        fs::create_dir_all(folder.0.join(path).parent().unwrap()).unwrap();
+        fs::write(folder.0.join(path), text).unwrap();
+        opencode_asks(&folder.0.join("settings"), folder.0.join("w/shop/web").to_str().unwrap())
+    };
+    let rule = |effect: &str| format!(r#"{{"permissions": [{{"action": "shell", "resource": "*", "effect": "{effect}"}}]}} // mine"#);
+    for path in ["settings/opencode.json", "w/shop/opencode.jsonc", "w/shop/.opencode/opencode.json", "w/shop/web/opencode.json"] {
+        assert_eq!((asks(path, &rule("ask")), asks(path, &rule("allow"))), (true, false), "{path}");
+    }
+    assert!(asks("settings/agents/careful.md", "---\npermission:\n  bash: ask\n---\nBe careful"));
+    assert!(!asks("settings/agents/kind.md", "---\nmode: primary\n---\nNever ask, act") && !asks("w/blog/opencode.json", &rule("ask")));
 }
 
 #[test]
