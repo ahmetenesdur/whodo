@@ -7,8 +7,9 @@ The [README](../README.md) tells what whodo is for and how to install it. This i
 ## Windows and terminals
 
 The first line says who needs you. At the bottom are the windows of your agents, as many as fit. The one that needs you is lit, with a cat in it.
-Where one may need you the light is faint: the cat sits there and wonders, or a `?` stands there if there are several. When all is well, and whodo is
-sure about everybody, you see only the cat's eyes. Each agent keeps its place in the row.
+Where one may need you the light is faint: the cat sits there and wonders, or a `?` stands there if there are several. When all is dark, you see only the
+cat's eyes: in the window of an agent that may be stuck, or in any if all is well. They are gone while whodo does not know everything. Each agent keeps
+its place in the row.
 
 With at least 140 columns and 20 lines, the details of the selected agent are beside the list. The list itself needs 76 columns by 10 lines, or 32 by 12.
 A smaller pane, down to 20 columns by 4 lines, shows who needs you, and the windows where they fit, for a corner of your screen. No key works there

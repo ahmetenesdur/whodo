@@ -1325,7 +1325,13 @@ fn a_light_is_on_where_somebody_needs_the_user() {
         };
         is(&mut d, "All dark. Nobody needs you.", ("only its eyes", 0));
         d.agents[0].stuck = true;
-        is(&mut d, &format!("All dark, but have a look at {first}."), ("", 0));
+        is(&mut d, &format!("All dark, but have a look at {first}."), ("only its eyes", 0));
+        // They look out of the window of that one.
+        let grid = d.grid();
+        let eye = (0..grid.h).find_map(|y| Some((y, grid.row(y).iter().position(|cell| cell.style.color == Color::Eyes)? as i32)));
+        let (y, x) = eye.unwrap();
+        let whose = d.screen.zones.iter().find(|(line, from, to, _)| *line == y && (*from..*to).contains(&x));
+        assert!(whose.is_none_or(|(.., hit)| *hit == Hit::Row("a".into())), "{size:?}"); // the smallest one takes no taps
         (d.agents[1].group, d.agents[1].doing) = (Group::Waiting, "State unknown".into());
         is(&mut d, &format!("{second} may need you."), ("wonders", 0));
         d.agents[2].asks = "Shall I push it?".into();
@@ -1629,6 +1635,13 @@ fn only_the_light_moves() {
                     }
                 }
                 street(0, 0, 0, true);
+                // Whoever deserves a look comes first and so has a window, with room for two eyes.
+                let odd = (0..count).map(|i| (format!("agent-{i}"), if i == 0 { Light::Eyes } else { Light::Off })).collect::<Vec<_>>();
+                let odd = odd.iter().map(|(id, light)| (id.as_str(), id.as_str(), *light)).collect::<Vec<_>>();
+                let windows = places(&odd, end, high, false);
+                let eyes = windows.iter().filter(|a| a.light == Light::Eyes).map(|a| (a.id, a.w >= 3)).collect::<Vec<_>>();
+                assert_eq!(eyes, [("agent-0", true)], "{high} {count} {end}");
+                assert!(windows.iter().all(|a| a.x + a.w <= end), "{high} {count} {end}");
                 // Copies of a computer share the ids of their agents.
                 let ids: Vec<String> = (0..count).map(|i| format!("{}/agent-{}", if i % 2 == 0 { "one" } else { "two" }, i / 2)).collect();
                 let twins = ids.iter().map(|id| (id.as_str(), id.split_once('/').unwrap().1, Light::Off));

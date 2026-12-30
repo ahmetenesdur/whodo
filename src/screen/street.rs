@@ -1,6 +1,6 @@
 //! Every agent has a window, and at the bottom of the screen they stand side by side like the houses of a street. A light is
-//! on, with a cat in it, where one needs the user. Where one may, the light is faint and the cat wonders. Every agent keeps its
-//! place in the row.
+//! on, with a cat in it, where one needs the user. Where one may, the light is faint and the cat wonders. Where all are dark, only
+//! its eyes are seen. Every agent keeps its place in the row.
 
 use super::{Hit, Screen, Section, TALL, wrapped};
 use crate::canvas::{Canvas, Color, Parts, part, wide};
@@ -178,7 +178,7 @@ pub enum Light {
     /// Its agent may need the user.
     Maybe,
     Off,
-    /// Dark, and nobody needs the user: only the eyes of the cat are seen.
+    /// Dark, but the eyes of the cat are seen: where one deserves a look, or anywhere if all is well.
     Eyes,
 }
 
@@ -247,7 +247,7 @@ pub(super) struct Window<'a> {
 }
 
 /// Where the windows are in columns 2 to `end`, `high` lines at most. `agents`: whoever needs the user first, as (id, its own
-/// name for good, light). `calm`: nobody needs the user, that is sure. They are as different as the houses of a street, and the
+/// name for good, light). `calm`: all is well, that is sure. They are as different as the houses of a street, and the
 /// same every day. With many agents they get narrower, down to two columns; whoever still finds no room has none.
 pub(super) fn places<'a>(agents: &[(&'a str, &str, Light)], end: i32, high: i32, calm: bool) -> Vec<Window<'a>> {
     const SHY: i32 = 3; // columns that two eyes need
@@ -301,9 +301,11 @@ pub(super) fn places<'a>(agents: &[(&'a str, &str, Light)], end: i32, high: i32,
         let middle = windows.len() / 2;
         let far = |i: usize| i.abs_diff(middle) as i32 - 2 * windows[i].1.h;
         if let Some(i) = (0..windows.len()).min_by_key(|i| far(*i)) {
-            let window = &mut windows[i].1;
-            (window.light, window.w) = (Light::Eyes, window.w.max(SHY.min(room)));
+            windows[i].1.light = Light::Eyes;
         }
+    }
+    if let Some((_, window)) = windows.iter_mut().find(|(_, window)| window.light == Light::Eyes) {
+        window.w = window.w.max(SHY.min(room));
         while windows.iter().map(|(_, window)| window.w + gap).sum::<i32>() > room + gap {
             let Some(last) = windows.iter().rposition(|(_, window)| window.light != Light::Eyes) else { break };
             windows.remove(last);
@@ -372,6 +374,11 @@ fn marked(w: i32, high: i32) -> Option<Vec<String>> {
     (left >= 1 && above + tall <= high).then(|| (0..high).map(row).collect())
 }
 
+/// Whoever deserves a look though nobody needs the user.
+pub(super) fn odd<'a>(agents: &[&'a Agent]) -> Option<&'a Agent> {
+    agents.iter().find(|a| a.stuck || a.failing).copied()
+}
+
 /// How many lines the windows have at the bottom of a window of `h` lines. A very low one has none for them.
 pub(super) fn high(h: i32) -> i32 {
     match h {
@@ -396,13 +403,15 @@ impl Screen {
     /// looked yet.
     pub(super) fn street(&mut self, c: &mut Canvas, view: Option<&View>, ground: i32, end: i32, high: i32) {
         let agents = view.map_or(vec![], |view| self.everybody(view));
-        let mut lights: Vec<_> = agents.iter().map(|a| (a.id.as_str(), a.full.as_str(), self.light(a))).collect();
-        lights.sort_by_key(|(.., light)| [Light::On, Light::Maybe].iter().position(|first| first == light).unwrap_or(2));
+        let about = view.map(|view| self.verdict(view, 0).about);
+        let odd = odd(&agents).filter(|_| about == Some(About::Stuck)).map(|a| &a.id);
+        let light = |a: &Agent| if odd == Some(&a.id) { Light::Eyes } else { self.light(a) };
+        let mut lights: Vec<_> = agents.iter().map(|a| (a.id.as_str(), a.full.as_str(), light(a))).collect();
+        lights.sort_by_key(|(.., light)| [Light::On, Light::Maybe, Light::Eyes].iter().position(|first| first == light).unwrap_or(3));
         if lights.is_empty() {
             lights = ["one", "two", "three", "four", "five", "six"].map(|name| ("", name, Light::Off)).into();
         }
-        let calm = view.is_some_and(|view| self.verdict(view, 0).about == About::Nobody);
-        for window in places(&lights, end, high, calm) {
+        for window in places(&lights, end, high, about == Some(About::Nobody)) {
             window.draw(c, ground, high);
             if !window.id.is_empty() {
                 let lines = ground - window.h..ground;
@@ -437,7 +446,7 @@ impl Screen {
         if !Self::is_sure(view, &agents) {
             return unknown();
         }
-        match agents.iter().find(|a| a.stuck || a.failing) {
+        match odd(&agents) {
             Some(odd) => is(named(odd, |name| tf!("All dark, but have a look at %s.", name)), Color::Wait, About::Stuck),
             None => is(tx("All dark. Nobody needs you.").into(), Color::Plain, About::Nobody),
         }

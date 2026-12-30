@@ -392,7 +392,7 @@ impl Screen {
         }
         let x = if tall { 4 + street::WIDTH } else { 2 };
         let room = (w - x - 2).max(8) as usize;
-        let says = self.verdict(view, 2 * room as i32);
+        let says = self.verdict(view, if tall { 3 } else { 2 } * room as i32);
         let nobody = says.about == About::Nobody;
         let mut side: Vec<Parts> = if tall { vec![vec![]] } else { vec![] };
         let end = if nobody { ". " } else { "\n" };
@@ -406,13 +406,14 @@ impl Screen {
             let counts: Vec<String> = counts.into_iter().filter(|(count, _)| *count > 0).map(|(_, text)| text).collect();
             side.extend([vec![], vec![part(x, clip(&counts.join(", "), room), Color::Dim)]]);
         }
-        let odd = shown.iter().find(|a| says.about == About::Stuck && (a.stuck || a.failing));
+        let odd = street::odd(shown).filter(|_| says.about == About::Stuck);
         let hit = odd.map(|a| Hit::Row(a.id.clone()));
         if !tall {
             return side.into_iter().map(|parts| line(hit.clone(), parts)).chain([Line::default()]).collect();
         }
         let beside = side.into_iter().chain(std::iter::repeat(vec![]));
-        let lines = street::painted(2, street::window(if nobody { Light::Eyes } else { Light::Off })).into_iter().zip(beside);
+        let light = if says.about == About::Nothing { Light::Off } else { Light::Eyes };
+        let lines = street::painted(2, street::window(light)).into_iter().zip(beside);
         lines.map(|(window, beside)| line(hit.clone(), window.into_iter().chain(beside).collect())).chain([Line::default()]).collect()
     }
 

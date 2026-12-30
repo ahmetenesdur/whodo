@@ -31,7 +31,7 @@ The demo shows made-up agents and touches none of yours; <kbd>q</kbd> quits. The
 ### Who needs you?
 
 The first line tells you. At the bottom are the windows of your agents. A dark one is good news: its agent runs by itself. When all is well, only two
-eyes look out.
+eyes look out. If an agent may be stuck, they look out of its window.
 
 <p>
 <picture>
