@@ -292,8 +292,9 @@ impl Work {
 /// What a process of Claude Code or Codex was started with.
 #[derive(Clone, Debug)]
 struct Started {
-    /// By Paseo, or by an agent that Paseo started.
-    paseo: Option<String>,
+    /// Somebody else tells about it: Paseo has started it, or an agent of Paseo's, or OpenCode, which has Claude Code answer for
+    /// it where that is what the user subscribed to.
+    apart: bool,
     set: Option<PathBuf>,
     /// In a pane of the Tern terminal, whose own chats run Codex as a server.
     tern: bool,
@@ -837,11 +838,11 @@ impl Collector {
             let folder = if *kind == Kind::Claude { "CLAUDE_CONFIG_DIR" } else { "CODEX_HOME" };
             let set = self.world.variable(*pid, folder).map(PathBuf::from).filter(|path| path.is_absolute());
             let tern = self.world.variable(*pid, "TERN_PANE").is_some();
-            self.started.insert(*pid, Started { paseo: self.world.variable(*pid, "PASEO_AGENT_ID"), set, tern });
+            let of_opencode = || self.world.variable(*pid, "CLAUDE_CODE_ENTRYPOINT").is_some_and(|entry| entry == "opencode");
+            let apart = self.world.variable(*pid, "PASEO_AGENT_ID").is_some() || *kind == Kind::Claude && of_opencode();
+            self.started.insert(*pid, Started { apart, set, tern });
         }
-        // Paseo tells about its own.
-        let own: Vec<(i32, Kind)> =
-            running.into_iter().filter(|(pid, _)| self.started.get(pid).is_some_and(|s| s.paseo.is_none())).collect();
+        let own: Vec<(i32, Kind)> = running.into_iter().filter(|(pid, _)| self.started.get(pid).is_some_and(|s| !s.apart)).collect();
         let wanted: Vec<(Kind, Option<PathBuf>)> = own.iter().map(|(pid, kind)| (*kind, self.started[pid].set.clone())).collect();
         let runs = |source: &Source| wanted.iter().any(|(kind, set)| (*kind, set) == (source.kind, &source.set));
         self.sources.retain(|source| runs(source) || source.has_background());
@@ -865,9 +866,9 @@ impl Collector {
         for source in &mut self.sources {
             source.listen(end);
             for mut session in source.sessions() {
-                // Claude Code also names those that Paseo started.
-                let paseo = session.pid.and_then(|pid| self.started.get(&pid)).is_some_and(|s| s.paseo.is_some());
-                if paseo || sessions.contains(&session.id) || told.iter().any(|(known, _)| known.id == session.id) {
+                // Claude Code also names those that others started.
+                let apart = session.pid.and_then(|pid| self.started.get(&pid)).is_some_and(|s| s.apart);
+                if apart || sessions.contains(&session.id) || told.iter().any(|(known, _)| known.id == session.id) {
                     continue;
                 }
                 if session.kind == Kind::Claude {

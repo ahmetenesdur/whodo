@@ -1143,7 +1143,6 @@ fn opencode_in_a_terminal() {
     assert_eq!((a.group, a.new, a.doing.starts_with("Done, not viewed")), (Group::Idle, true, true));
     let a = look(json!({}));
     assert_eq!((a.group, a.new, a.doing.starts_with("Done, your turn")), (Group::Idle, false, true));
-    assert_eq!(look(json!({"info": {"outcome": "failed"}})).doing, "Failed and stopped");
 
     // Once it does not answer any more nobody knows.
     home.facts().opencode = None;
@@ -1188,6 +1187,12 @@ fn several_sessions_of_opencode() {
     home.facts().procs.extend([(65, job(61, "claude -p pay", 1.0))]);
     home.facts().claude = Some(vec![json!({"pid": 65, "sessionId": CLAUDE, "cwd": "/w/shop", "status": "busy", "name": "Pay"})]);
     home.collector.sources.clear();
+    assert_eq!(home.look().agents.len(), 3);
+    // Nor is one that gives OpenCode its answers.
+    home.facts().procs.push((65, job(50, "/opt/bin/claude --output-format stream-json", 1.0)));
+    home.facts().variables.push((65, "CLAUDE_CODE_ENTRYPOINT", "opencode".into()));
+    home.collector.sources.clear();
+    home.collector.started.clear();
     assert_eq!(home.look().agents.len(), 3);
 }
 

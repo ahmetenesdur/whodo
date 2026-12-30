@@ -8,6 +8,7 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io;
 use std::path::Path;
+use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 use indexmap::{IndexMap, IndexSet};
@@ -134,9 +135,15 @@ impl Server {
 
     /// Whether there is a session with this id; then it is known now.
     fn knows(&mut self, id: &str) -> io::Result<bool> {
+        // One that was deleted does not come back, and the server notes down each question that it cannot answer.
+        static GONE: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Mutex::default);
         if !self.all.contains_key(id) {
-            let asked = if is_id(id) { self.get(&format!("/api/session/{id}"))? } else { None };
-            let Some(info) = asked.filter(|info| info["id"] == id) else { return Ok(false) };
+            let is_gone = || GONE.lock().unwrap().contains(id);
+            let asked = if is_id(id) && !is_gone() { self.get(&format!("/api/session/{id}"))? } else { None };
+            let Some(info) = asked.filter(|info| info["id"] == id) else {
+                GONE.lock().unwrap().insert(id.into());
+                return Ok(false);
+            };
             self.apart.insert(id.into());
             self.all.insert(id.into(), info);
         }
@@ -412,7 +419,7 @@ impl Server {
 mod tests {
     use std::io::{Read, Write};
     use std::net::{TcpListener, TcpStream};
-    use std::sync::{Arc, Mutex};
+    use std::sync::Arc;
 
     use super::*;
     use crate::logs::tests::Folder;
@@ -599,6 +606,9 @@ mod tests {
         home.tabs(json!({"/w/shop": ["ses_tab", "ses_gone"], "/w/blog": ["ses_news", "ses_old"]}));
         // Those in a tab of an open window. Of a closed one only what was not looked at, and not for ever.
         assert_eq!(home.ids(windows(&[("/w/shop", 100.0, true)])), ["ses_news", "ses_tab"]);
+        assert!(home.facts().asked.iter().any(|asked| asked.contains("ses_gone")));
+        home.ids(windows(&[("/w/shop", 100.0, true)]));
+        assert!(!home.facts().asked.iter().any(|asked| asked.contains("ses_gone"))); // once is enough
         assert_eq!(home.ids(Wish::default()), ["ses_news"]);
         // One without tabs shows the latest since it was opened.
         assert_eq!(home.ids(windows(&[("/w/shop", 100.0, false)])), ["ses_news", "ses_other"]);

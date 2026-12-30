@@ -680,6 +680,10 @@ fn a_session_of_opencode() {
     // It gave up, and the user stopped it.
     let one = told(&opencode(json!({"info": {"outcome": "failed"}}), &[user.clone(), over("failed")]));
     assert_eq!((one.state, one.session.error.as_str()), (crate::words::State::Failed, "No credit"));
+    let then = |viewed: i64| json!({"info": {"outcome": "failed", "time": {"idle": ms(7200), "viewed": ms(viewed)}}});
+    let old = told(&opencode(then(7200), &[user.clone(), over("failed")]));
+    assert_eq!((old.state, old.session.note.as_str()), (crate::words::State::Idle, "No credit")); // the user has seen it long ago
+    assert_eq!(told(&opencode(then(9000), &[user.clone(), over("failed")])).state, crate::words::State::Failed);
     let one = told(&opencode(json!({"info": {"outcome": "interrupted"}}), &[user.clone(), text(5, "Shall I?"), over("interrupted")]));
     assert_eq!((one.state, one.session.asks.as_str(), one.session.error.as_str()), (crate::words::State::Idle, "", ""));
     // It tries again by itself, so that is no end.

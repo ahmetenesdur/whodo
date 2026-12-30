@@ -268,12 +268,17 @@ pub fn told(d: &Value) -> Told {
     requests.sort_by_key(|ask| ask.id.is_empty());
     let working: Vec<&Value> = children().filter(works).collect();
     let time = |key: &str| info["time"][key].as_f64().unwrap_or(0.0);
+    let new = time("idle") > time("viewed");
+    // Its tab may stay open for weeks: once somebody has looked at it, an hour later it calls nobody any more.
+    if !new && clock::now() * 1000.0 - time("idle") > 3_600_000.0 {
+        keep(&mut s.note, std::mem::take(&mut s.error));
+    }
     let state = match requests.first().map(|ask| !ask.id.is_empty()) {
         Some(true) => State::Permission,
         Some(false) => State::Question,
         None if works(&d) => State::Working,
         None if !working.is_empty() => State::Between,
-        None if info["outcome"] == "failed" => State::Failed,
+        None if !s.error.is_empty() => State::Failed,
         None => State::Idle,
     };
     let mut commands: Vec<String> = s.commands.values().map(|command| command.text.clone()).collect();
@@ -292,7 +297,7 @@ pub fn told(d: &Value) -> Told {
         session: s,
         state,
         child,
-        new: time("idle") > time("viewed"),
+        new,
         asks: requests.first().map(|ask| brief(d, ask)).unwrap_or_default(),
         requests,
         subagents: working.iter().map(name).collect(),
