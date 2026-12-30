@@ -6,7 +6,7 @@ use std::io::{self, ErrorKind, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -48,7 +48,8 @@ pub struct Source {
     asked: Option<f64>,
     heard: Option<f64>,
     failed: bool,
-    said: Vec<Value>,
+    /// What it has told last.
+    pub said: Arc<Vec<Value>>,
     /// What the folder looked like when it was asked.
     seen: Vec<(PathBuf, u64, Option<std::time::SystemTime>)>,
 }
@@ -56,7 +57,7 @@ pub struct Source {
 impl Source {
     pub fn new(kind: Kind, set: Option<PathBuf>, home: &Path) -> Source {
         let folder = set.clone().unwrap_or_else(|| home.join(if kind == Kind::Claude { ".claude" } else { ".codex" }));
-        Source { kind, set, folder, asking: None, asked: None, heard: None, failed: false, said: vec![], seen: vec![] }
+        Source { kind, set, folder, asking: None, asked: None, heard: None, failed: false, said: Arc::default(), seen: vec![] }
     }
 
     /// The processes of the sessions that Claude Code has a note about here, however they were started; some may have ended.
@@ -71,10 +72,10 @@ impl Source {
     }
 
     /// Starting `claude` costs a tenth of a second of processor time, so it is asked when its notes change, and now and then.
-    /// Codex's server answers for next to nothing.
+    /// The servers of Codex and OpenCode answer for next to nothing.
     fn is_due(&mut self, running: bool) -> bool {
         let since = self.asked.map_or(f64::INFINITY, |at| clock::mono() - at);
-        if self.kind == Kind::Codex {
+        if self.kind != Kind::Claude {
             return since > 1.0;
         }
         let about = |path: PathBuf| path.metadata().ok().map(|m| (path, m.len(), m.modified().ok()));
@@ -111,7 +112,7 @@ impl Source {
         self.asking = None;
         self.failed = answer.is_none();
         if let Some(said) = answer {
-            (self.said, self.heard) = (said, Some(clock::mono()));
+            (self.said, self.heard) = (said.into(), Some(clock::mono()));
         }
     }
 
@@ -120,7 +121,17 @@ impl Source {
         self.asked.is_some() && !self.is_heard()
     }
 
-    fn is_heard(&self) -> bool {
+    /// What was told before may no longer hold: ask again, however short ago that was.
+    pub fn hurry(&mut self) {
+        self.asked = None;
+    }
+
+    #[cfg(test)]
+    pub fn heard_ago(&mut self, seconds: f64) {
+        self.heard = Some(clock::mono() - seconds);
+    }
+
+    pub fn is_heard(&self) -> bool {
         self.heard.is_some_and(|at| clock::mono() - at < OLD)
     }
 

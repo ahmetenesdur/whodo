@@ -98,9 +98,11 @@ fn a_clock_that_is_wrong_over_there_is_no_news() {
 
 #[test]
 fn problems_from_over_there() {
-    for (sent, expected) in
-        [("closed", "Paseo is not running"), ("missing", "no Claude Code, Codex, omp or Paseo found"), ("x", "Paseo is not responding.")]
-    {
+    for (sent, expected) in [
+        ("closed", "Paseo is not running"),
+        ("missing", "no Claude Code, Codex, OpenCode, omp or Paseo found"),
+        ("x", "Paseo is not responding."),
+    ] {
         let mut one = machine();
         one.link.hear(&look(json!([]))).unwrap();
         one.link.hear(json!({"problem": sent}).to_string().as_bytes()).unwrap();

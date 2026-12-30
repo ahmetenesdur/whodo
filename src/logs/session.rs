@@ -1,4 +1,5 @@
-//! What a session is doing now, from the end of its log. omp.rs, claude.rs and codex.rs know the three kinds of logs.
+//! What a session is doing now, from the end of its log. omp.rs, claude.rs and codex.rs know the three kinds of logs; what
+//! opencode.rs knows comes from a server.
 
 use std::collections::VecDeque;
 use std::fs::File;
@@ -24,6 +25,7 @@ pub enum Kind {
     Omp,
     Claude,
     Codex,
+    OpenCode,
 }
 
 impl Kind {
@@ -33,6 +35,7 @@ impl Kind {
             Kind::Omp => "omp",
             Kind::Claude => "claude",
             Kind::Codex => "codex",
+            Kind::OpenCode => "opencode",
         }
     }
 }
@@ -184,6 +187,7 @@ impl Session {
             Kind::Omp => omp::add(self, d),
             Kind::Claude => claude::add(self, d),
             Kind::Codex => codex::add(self, d),
+            Kind::OpenCode => {}
         }
     }
 
@@ -260,6 +264,7 @@ impl Session {
             Kind::Omp => omp::opening(self, line),
             Kind::Claude => claude::opening(self, line),
             Kind::Codex => codex::opening(self, line),
+            Kind::OpenCode => None,
         }
     }
 }

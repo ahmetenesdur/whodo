@@ -1,6 +1,6 @@
 //! All about one row: what it says before what it uses.
 
-use super::{EVERY, PHONE, Row, Screen, beside, lately, text_lines, told, whole, whose, wrapped, wrapped_in};
+use super::{EVERY, PHONE, Row, Screen, beside, colored, lately, text_lines, told, whose, wrapped, wrapped_in};
 use crate::canvas::{Canvas, Color, Part, Parts, bold, curve, heading, load, part, wide};
 use crate::lang::{ago, gigabytes, lasted, money, percent, tx};
 use crate::model::{Agent, Container, Health, View};
@@ -95,7 +95,7 @@ impl Screen {
             lines.extend(head(tx("ASKS FOR"), &request.tool));
             // Beside the list nobody opened it, so passwords stay hidden.
             let text = if pane { discreet(&request.text) } else { request.text.as_str().into() };
-            lines.extend(text_lines(2, whole(&text, w), Color::Plain));
+            lines.extend(colored(&text, &request.tool, w).into_iter().map(|(line, color)| vec![part(2, line, color)]));
         }
         if Self::asks_more(a) && !a.question.is_empty() {
             lines.extend(head(tx("ASKS FOR"), ""));

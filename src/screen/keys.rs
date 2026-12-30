@@ -1,6 +1,6 @@
 //! What the keys do. Nothing here sends anything: a confirmed action becomes a `Task`.
 
-use super::{Ask, Choice, Flow, Group, Hit, Key, Kind, Row, Screen, Task, whose};
+use super::{Agent, Ask, Choice, Flow, Group, Hit, Key, Kind, Row, Screen, Task, whose};
 use crate::canvas::{Canvas, Color};
 use crate::lang::{Lang, lang, tx};
 use crate::state::SORTS;
@@ -454,7 +454,9 @@ impl Screen {
         let Some(agent) = self.with_selected(|row| row.agent().cloned()).flatten() else {
             return self.say(tx("Select an agent first"), false, 1.5);
         };
-        if agent.alone {
+        // OpenCode's server takes a yes or no, but what a question is answered with is chosen in its window.
+        let asks = |a: &Agent| kind == Kind::Permit && self.requests(a).is_empty() && Self::asks_more(a);
+        if agent.alone && (!agent.takes_orders() || asks(&agent)) {
             let there = super::near(&agent) && Self::has_place(&agent) && !self.is_held();
             let text = match (agent.app.as_str(), there) {
                 ("", true) => tx("Reply in its own terminal. Press p to go there").into(),
@@ -525,7 +527,15 @@ impl Screen {
                     self.say(tf!("It runs in %s", &format!("{}, {machine}", a.app)), false, 4.0)
                 }
                 (Some(machine), _) if machine != tx("here") => self.say(tf!("It runs in a terminal on %s", machine), false, 4.0),
+                (_, Some(_)) if a.tool == "opencode" && !a.app.is_empty() => {
+                    let text = tx("Opening in OpenCode: ").to_owned() + &a.name;
+                    self.say(text.as_str(), true, 3.0);
+                    self.tasks.push(Task::Open(format!("opencode://session/{}", escaped(&a.full)), text));
+                }
                 (_, Some(pid)) => self.tasks.push(Task::GoTo(pid)),
+                _ if a.tool == "opencode" && a.near.is_empty() => {
+                    self.say(tf!("No window shows it. To open one: opencode -s %s", &a.full), false, 12.0)
+                }
                 _ => self.say(tf!("Its terminal is not known. The agent works in: %s", &a.project), false, 5.0),
             }
             return;
@@ -572,7 +582,10 @@ impl Screen {
                     self.answered.insert((whose(&ask.agent), request.id.clone()), false); // not asked again while Paseo still lists it
                     self.say(tx("Sending…"), true, 1.5);
                     let verb = if yes { "allow" } else { "deny" };
-                    let mut command = ["paseo", "permit", verb, &ask.agent.full, &request.id].map(str::to_owned).to_vec();
+                    let mut command = match ask.agent.alone {
+                        true => ["opencode", verb, &request.id].map(str::to_owned).to_vec(),
+                        false => ["paseo", "permit", verb, &ask.agent.full, &request.id].map(str::to_owned).to_vec(),
+                    };
                     if yes && !request.input.is_empty() {
                         command.push(format!("--input={}", request.input));
                     }
@@ -587,14 +600,20 @@ impl Screen {
                     ask.top = if key == Key::Home { 0 } else { ask.top + step.clamp(-page, page) };
                 } else if yes && settled {
                     let full = ask.agent.full.clone();
+                    let program = if ask.agent.alone { "opencode" } else { "paseo" };
                     let command = if ask.kind == Kind::Stop {
                         self.say(tx("Stopping…"), true, 1.5);
-                        vec!["paseo".into(), "stop".into(), full]
+                        vec![program.into(), "stop".into(), full]
                     } else {
                         self.say(tx("Sending…"), true, 1.5);
                         let how = if ask.joins() { "steer" } else { "queue" }; // Paseo's default would cut a running turn off
-                        let words = ["paseo", "send", "--no-wait", "--behavior", how].map(str::to_owned);
-                        words.into_iter().chain([format!("--prompt={}", ask.text.trim()), full]).collect()
+                        let text = format!("--prompt={}", ask.text.trim());
+                        if ask.agent.alone {
+                            vec![program.into(), how.into(), full, text]
+                        } else {
+                            let words = [program, "send", "--no-wait", "--behavior", how].map(str::to_owned);
+                            words.into_iter().chain([text, full]).collect()
+                        }
                     };
                     return self.tasks.push(Task::Act(Box::new(ask), command));
                 }

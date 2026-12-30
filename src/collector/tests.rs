@@ -3,7 +3,7 @@ use std::sync::Mutex;
 use serde_json::json;
 
 use super::*;
-use crate::logs::tests::{Folder, at, claude, event, message, said, started, task};
+use crate::logs::tests::{Folder, at, called, claude, event, message, ms, opencode as opencode_says, said, started, task};
 use crate::sys::Proc;
 
 const ID: &str = "01a2b3a6-fe7e-727d-8b76-732b8c883830";
@@ -19,6 +19,9 @@ struct Facts {
     /// What Claude Code and Codex answer.
     claude: Option<Vec<Value>>,
     codex: Vec<Value>,
+    /// What OpenCode's server answers, and what was asked for.
+    opencode: Option<Vec<Value>>,
+    wish: Option<Wish>,
     files: Vec<(i32, String)>,
     variables: Vec<(i32, &'static str, String)>,
     /// Where processes work, if not in the shop.
@@ -53,6 +56,12 @@ impl World for Fake {
     fn codex(&self, _: PathBuf) -> direct::Question {
         let said = self.0.lock().unwrap().codex.clone();
         Box::new(|| Some(said))
+    }
+    fn opencode(&self, _: opencode::Service, _: PathBuf, wish: Wish, _: Arc<Vec<Value>>) -> direct::Question {
+        let mut facts = self.0.lock().unwrap();
+        facts.wish = Some(wish);
+        let said = facts.opencode.clone();
+        Box::new(|| said)
     }
     fn terminal(&self, pid: i32) -> Option<String> {
         (pid == 10).then(|| "ttys001".into())
@@ -112,6 +121,7 @@ fn home(log: &[Value]) -> Home {
         paseo: folder.0.join(".paseo"),
         claude: folder.0.join("claude"),
         codex: folder.0.join("codex"),
+        opencode: folder.0.join("opencode"),
         app: folder.0.join("app.json"),
     };
     let path = folder.write(&session_file(), &[&[json!({"type": "session", "cwd": "/w/shop"})], log].concat());
@@ -374,6 +384,7 @@ impl Guess {
             paseo: folder.0.clone(),
             claude: folder.0.clone(),
             codex: folder.0.clone(),
+            opencode: folder.0.clone(),
             app: folder.0.join("app.json"),
         };
         let mut guess = Guess {
@@ -753,6 +764,7 @@ fn rounds(rounds: &[&[(i32, i32, f64, f64)]]) -> Vec<Vec<(i32, i64)>> {
         paseo: folder.0.clone(),
         claude: folder.0.clone(),
         codex: folder.0.clone(),
+        opencode: folder.0.clone(),
         app: folder.0.join("app.json"),
     };
     let mut collector = Collector::new(Box::new(Fake::default()), folders);
@@ -807,6 +819,7 @@ fn a_real_snapshot_of_this_computer_is_whole() {
         paseo: folder.0.clone(),
         claude: folder.0.clone(),
         codex: folder.0.clone(),
+        opencode: folder.0.clone(),
         app: folder.0.join("app.json"),
     };
     struct Mostly;
@@ -830,6 +843,9 @@ fn a_real_snapshot_of_this_computer_is_whole() {
             Box::new(|| None)
         }
         fn codex(&self, _: PathBuf) -> direct::Question {
+            Box::new(|| None)
+        }
+        fn opencode(&self, _: opencode::Service, _: PathBuf, _: Wish, _: Arc<Vec<Value>>) -> direct::Question {
             Box::new(|| None)
         }
         fn terminal(&self, _: i32) -> Option<String> {
@@ -1061,6 +1077,184 @@ fn codex(args: &str, held: bool, log: &[Value]) -> Home {
     }
     drop(facts);
     home
+}
+
+/// OpenCode in terminals, with the server that they share, and what that says.
+fn opencode(windows: &[(i32, &'static str)], said: Vec<Value>) -> Home {
+    let home = home(&[]);
+    home.folder.write("opencode/service.json", &[json!({"url": "http://127.0.0.1:1", "pid": 50, "password": "x"})]);
+    let mut facts = home.facts();
+    // The first window has started it.
+    let server = Proc { ppid: windows.first().map_or(1, |(pid, _)| *pid), ..proc("/opt/bin/opencode serve --service", 500.0) };
+    facts.procs = windows.iter().map(|(pid, _)| (*pid, proc("opencode", 600.0))).chain([(50, server)]).collect();
+    facts.folders = windows.to_vec();
+    facts.opencode = Some(said);
+    drop(facts);
+    home
+}
+
+fn ids(agents: &[Agent]) -> Vec<&str> {
+    agents.iter().map(|a| a.full.as_str()).collect()
+}
+
+/// One of several sessions, in a folder of its own.
+fn another(id: &str, folder: &str, more: Value, messages: &[Value]) -> Value {
+    let mut d = opencode_says(more, messages);
+    (d["info"]["id"], d["info"]["location"]["directory"], d["tabs"]) = (id.into(), folder.into(), json!([folder]));
+    d
+}
+
+#[test]
+fn opencode_in_a_terminal() {
+    let source = json!({"type": "tool", "messageID": "msg_1", "id": "call_1"});
+    let ask = json!({"id": "per_1", "sessionID": "ses_a", "action": "shell", "resources": ["git push"], "source": source});
+    let push = called("shell", 9, json!({"command": "git push && rm x"}), json!({}));
+    let mut home = opencode(&[(40, "/w/shop")], vec![opencode_says(json!({"active": true, "permissions": [ask]}), &[push])]);
+    let a = home.agent();
+    assert_eq!((a.tool.as_str(), a.full.as_str(), a.name.as_str(), a.project.as_str()), ("opencode", "ses_a", "Fix the cart", "Shop"));
+    assert_eq!((a.group, a.doing.as_str(), a.question.as_str()), (Group::Needs, "Needs your permission", "git push && rm x"));
+    assert_eq!((a.requests[0].id.as_str(), a.requests[0].complete, a.takes_orders()), ("ses_a/per_1", true, true)); // here too
+    assert_eq!((a.pid, a.found, a.ends_with.as_deref()), (Some(40), true, Some(""))); // it goes on without its window
+    let facts = home.facts();
+    let window = &facts.wish.as_ref().unwrap().windows[0];
+    assert!((window.folder.as_str(), window.tabs) == ("/w/shop", true) && window.since <= (clock::now() - 600.0) * 1000.0);
+    drop(facts);
+
+    let mut look = |more: Value| {
+        home.facts().opencode = Some(vec![opencode_says(more, &[])]);
+        home.collector.look_again.store(true, Ordering::Release); // not only once a second
+        home.agent()
+    };
+    assert_eq!(look(json!({"active": true})).group, Group::Working);
+    let form = json!({"id": "frm_1", "sessionID": "ses_a", "fields": [{"description": "Which color?"}]});
+    let a = look(json!({"active": true, "forms": [form]}));
+    assert_eq!((a.group, a.question.as_str(), a.requests.len()), (Group::Needs, "Which color?", 0)); // its window has the choices
+    let child = json!({"info": {"id": "ses_b", "title": "helper"}, "active": true, "messages": []});
+    let a = look(json!({"children": [child]}));
+    assert_eq!(
+        (a.group, a.doing.as_str(), a.subagents, a.subs_total),
+        (Group::Working, "Waiting for 1 subagent", vec!["helper".to_owned()], 1)
+    );
+    let a = look(json!({"info": {"time": {"idle": ms(4), "viewed": ms(50)}}}));
+    assert_eq!((a.group, a.new, a.doing.starts_with("Done, not viewed")), (Group::Idle, true, true));
+    let a = look(json!({}));
+    assert_eq!((a.group, a.new, a.doing.starts_with("Done, your turn")), (Group::Idle, false, true));
+    assert_eq!(look(json!({"info": {"outcome": "failed"}})).doing, "Failed and stopped");
+
+    // Once it does not answer any more nobody knows.
+    home.facts().opencode = None;
+    let source = home.collector.opencode.as_mut().unwrap();
+    source.hurry();
+    source.heard_ago(60.0);
+    let s = home.look();
+    assert_eq!((s.agents[0].doing.as_str(), s.mute), ("State unknown", vec!["OpenCode".to_owned()]));
+}
+
+#[test]
+fn several_sessions_of_opencode() {
+    let runs = |command: &str| called("shell", 9, json!({"command": command}), json!({}));
+    let one = another("ses_a", "/w/shop", json!({"active": true}), &[runs("npm test -- --all")]);
+    let two = another("ses_b", "/w/shop", json!({}), &[]);
+    let three = another("ses_c", "/w/blog", json!({"active": true}), &[runs("sleep 9000")]);
+    let mut home = opencode(&[(40, "/w/shop"), (41, "/w/blog")], vec![one, two, three]);
+    let job = |parent: i32, args: &str, cpu: f64| Proc { ppid: parent, cpu, ..proc(args, 5.0) };
+    home.facts().procs.extend([
+        (60, proc("/x/opencode-pty daemon --name x", 400.0)),
+        (61, job(60, "/bin/zsh +o nomatch -c npm test -- --all", 0.0)),
+        (62, job(61, "node cart.test.js", 80.0)),
+        (63, job(50, "sleep 9000", 0.0)),
+        (64, job(50, "node /x/tool-server.js", 100.0)), // whoever uses it, it is there for all
+    ]);
+    let s = home.look();
+    let of = |id: &str| s.agents.iter().find(|a| a.full == id).unwrap();
+    let (a, b, c) = (of("ses_a"), of("ses_b"), of("ses_c"));
+    // Two are in the tabs of one window, and it is known which one; the third has its own.
+    assert_eq!((a.pid, a.process(), b.pid, b.process(), c.pid), (None, Some(40), None, Some(40), Some(41)));
+    assert_eq!((a.jobs.len(), a.jobs[0].0.as_str(), b.jobs.len(), c.jobs.len()), (1, "node cart.test.js", 0, 0));
+    assert!(a.cpu > 5.0 && b.cpu + c.cpu < 1.0 && [a, b, c].iter().all(|a| !a.found));
+    assert!(s.others.iter().any(|o| o.name == "Other Node processes"));
+
+    // On Linux a command carries the name of its session, also of a subagent's.
+    home.collector.commands.clear();
+    home.facts().variables = vec![(61, "OPENCODE_SESSION_ID", "ses_c".into())];
+    let s = home.look();
+    assert_eq!(s.agents.iter().filter(|a| !a.jobs.is_empty()).map(|a| a.full.as_str()).collect::<Vec<_>>(), ["ses_c"]);
+
+    // An agent that one of its commands has started is one of its jobs.
+    home.facts().procs.extend([(65, job(61, "claude -p pay", 1.0))]);
+    home.facts().claude = Some(vec![json!({"pid": 65, "sessionId": CLAUDE, "cwd": "/w/shop", "status": "busy", "name": "Pay"})]);
+    home.collector.sources.clear();
+    assert_eq!(home.look().agents.len(), 3);
+}
+
+#[test]
+fn which_window_of_opencode_it_is() {
+    let near = |windows: &[(i32, &'static str)], args: &str, tabs: Value| {
+        let mut said = opencode_says(json!({}), &[]);
+        said["tabs"] = tabs;
+        let mut home = opencode(windows, vec![said]);
+        home.facts().procs[0].1.args = args.into();
+        let a = home.agent();
+        (a.pid, a.process(), a.new)
+    };
+    let shop = || json!(["/w/shop"]);
+    assert_eq!(near(&[(40, "/w/shop")], "opencode", shop()), (Some(40), Some(40), false));
+    // It was opened from elsewhere, and there the window with its tab is.
+    assert_eq!(near(&[(40, "/w/shop"), (41, "/w/blog")], "opencode", json!(["/w/blog"])).0, Some(41));
+    assert_eq!(near(&[(40, "/w/shop"), (41, "/w/shop")], "opencode", shop()), (None, None, false)); // one of the two
+    // The first has no tabs, so it cannot be the one.
+    assert_eq!(near(&[(40, "/w/shop"), (41, "/w/shop")], "opencode mini", shop()).0, Some(41));
+    assert_eq!(near(&[(40, "/w/shop")], "opencode run Fix the cart", json!([])).0, Some(40));
+    assert_eq!(near(&[(40, "/w/blog")], "opencode", json!([])), (None, None, false));
+
+    // Its app shows any of them.
+    let mut said = opencode_says(json!({"info": {"time": {"idle": ms(4)}}}), &[]);
+    said["tabs"] = json!([]);
+    let mut home = opencode(&[], vec![said]);
+    home.facts().procs.push((44, proc("/Applications/OpenCode.app/Contents/MacOS/OpenCode", 900.0)));
+    let a = home.agent();
+    assert_eq!((a.app.as_str(), a.process(), a.new, a.ends_with.as_deref()), ("OpenCode", Some(44), true, Some("")));
+    assert!(home.facts().wish.as_ref().unwrap().app);
+}
+
+#[test]
+fn an_opencode_that_nobody_can_ask() {
+    let mute = |args: &str, change: &dyn Fn(&mut Facts)| {
+        let mut home = opencode(&[(40, "/w/shop")], vec![]);
+        home.facts().procs[0].1.args = args.into();
+        change(&mut home.facts());
+        home.look().mute.len()
+    };
+    let no_server = |facts: &mut Facts| drop(facts.procs.pop());
+    assert_eq!((mute("opencode", &|_| ()), mute("opencode", &no_server)), (0, 1)); // version 1 has none
+    assert_eq!(mute("node /x/bin/opencode", &no_server), 0); // that only starts the real one
+    assert_eq!(mute("opencode serve --hostname 127.0.0.1 --port 0", &no_server), 0); // Paseo asks its own
+    assert_eq!(mute("opencode auth login", &no_server), 0);
+    assert_eq!(mute("opencode --server http://10.0.0.7:4096", &|_| ()), 1);
+    assert_eq!(mute("opencode", &|facts| facts.procs.push((43, Proc { ppid: 40, ..proc("/x/opencode serve --stdio --port 0", 5.0) }))), 1);
+    // It has just been opened, and may start the server yet.
+    let young = |facts: &mut Facts| {
+        facts.procs.pop();
+        facts.procs[0].1.age = 2.0;
+    };
+    assert_eq!(mute("opencode", &young), 0);
+    // Another home, as for a test, has another server.
+    let away = |facts: &mut Facts| {
+        facts.procs.pop();
+        facts.variables = vec![(40, "HOME", "/tmp/elsewhere".into())];
+    };
+    assert_eq!(mute("opencode", &away), 0);
+}
+
+#[test]
+fn what_paseo_runs_with_opencode() {
+    let push = called("shell", 9, json!({"command": "git push"}), json!({}));
+    let mut home = opencode(&[], vec![opencode_says(json!({}), &[push])]);
+    home.paseo("p1", "opencode", json!({"lastStatus": "running", "provider": "opencode", "persistence": {"nativeHandle": "ses_a"}}));
+    let s = home.look();
+    assert_eq!((ids(&s.agents), s.agents[0].alone), (vec!["p1"], false)); // it is there once
+    assert_eq!((s.agents[0].task.as_str(), s.agents[0].steps.len()), ("Fix the cart", 1)); // with what the shared server knows
+    assert_eq!(home.facts().wish.as_ref().unwrap().named, ["ses_a"]);
 }
 
 fn exec(ago: i64) -> Value {

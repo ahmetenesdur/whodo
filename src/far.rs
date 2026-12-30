@@ -63,7 +63,7 @@ pub fn serve() -> ! {
             std::thread::spawn(move || {
                 let command: Vec<String> = records::list(&order["command"]).map(records::text).collect();
                 // Whoever is on the other side: only what whodo does to agents.
-                let known = command.first().is_some_and(|program| program == "paseo");
+                let known = command.first().is_some_and(|program| ["paseo", "opencode"].contains(&program.as_str()));
                 let well = match if known { act::act(&command) } else { Outcome::Failed } {
                     Outcome::Done => Some(true),
                     Outcome::Failed => Some(false),

@@ -611,3 +611,169 @@ fn a_question_stands_until_somebody_answers() {
     assert_eq!(read(Kind::Omp, &[task(), said(5, "toolUse", "Is it the cache?")]).asks, "");
     assert_eq!(read(Kind::Claude, &[turn("tool_use")]).asks, "");
 }
+
+/// Milliseconds as OpenCode tells a time, so many seconds ago.
+pub fn ms(ago: i64) -> i64 {
+    (clock::now() as i64 - ago) * 1000
+}
+
+/// A session as `crate::opencode::ask` tells it, with these messages.
+pub fn opencode(more: Value, messages: &[Value]) -> Value {
+    let info = json!({"id": "ses_a", "title": "Fix the cart", "location": {"directory": "/w/shop"}, "cost": 0.5, "outcome": "succeeded",
+        "model": {"id": "gpt-7", "providerID": "openai", "variant": "default"}, "time": {"created": ms(90), "updated": ms(9), "idle": ms(9), "viewed": ms(9)}});
+    let mut d = json!({"info": info, "active": false, "messages": messages, "first": "Fix the cart", "asked": "Go on", "todos": null,
+        "permissions": [], "forms": [], "children": [], "tabs": ["/w/shop"]});
+    for (key, value) in more.as_object().unwrap() {
+        match value.as_object().filter(|_| key == "info") {
+            Some(more) => d["info"].as_object_mut().unwrap().extend(more.clone()),
+            None => d[key] = value.clone(),
+        }
+    }
+    d
+}
+
+/// A message of OpenCode with one call of a tool.
+pub fn called(name: &str, ago: i64, input: Value, state: Value) -> Value {
+    let mut all = json!({"status": "running", "input": input});
+    all.as_object_mut().unwrap().extend(state.as_object().unwrap().clone());
+    let time = json!({"created": ms(ago), "ran": ms(ago), "completed": (all["status"] != "running").then(|| ms(ago - 1))});
+    let model = json!({"id": "gpt-7", "providerID": "openai", "variant": "high"});
+    json!({"id": "msg_1", "type": "assistant", "model": model, "time": {"created": ms(ago)},
+        "content": [{"type": "tool", "id": "call_1", "name": name, "state": all, "time": time}]})
+}
+
+#[test]
+fn a_session_of_opencode() {
+    let tokens = json!({"input": 1000, "output": 200, "reasoning": 30, "cache": {"read": 4, "write": 5000}});
+    let text = |ago, text: &str| {
+        json!({"id": "msg_9", "type": "assistant", "model": {"id": "gpt-7", "providerID": "openai"}, "tokens": tokens,
+        "time": {"created": ms(ago), "completed": ms(ago - 1)}, "content": [{"type": "text", "text": text}]})
+    };
+    let over = |outcome: &str| json!({"id": "msg_10", "type": "idle", "outcome": outcome, "time": {"created": ms(4)}, "error": {"message": "No credit"}});
+    let user = json!({"id": "msg_0", "type": "user", "text": "Go on", "time": {"created": ms(60)}});
+    let done = |name: &str, input: Value| called(name, 20, input, json!({"status": "completed", "metadata": {}}));
+    let messages = [
+        user.clone(),
+        done("write", json!({"path": "cart.ts"})),
+        done("patch", json!({"patchText": "*** Begin Patch\n*** Update File: /w/shop/pay.ts\n*** Add File: tax.ts\n"})),
+        done("shell", json!({"command": "docker run --name shop-db postgres"})),
+        text(5, "All **done**.\n\nShall I push it?"),
+        over("succeeded"),
+    ];
+    let told = |d: &Value| opencode::told(d);
+    let todos = json!([{"content": "One", "status": "completed"}, {"content": "Two", "status": "in_progress"}, {"content": "Three", "status": "cancelled"}]);
+    let one = told(&opencode(json!({"todos": todos}), &messages));
+    let s = &one.session;
+    assert_eq!((one.state, one.new, one.requests.len()), (crate::words::State::Idle, false, 0));
+    assert_eq!((s.task.as_str(), s.asked.as_str(), s.title.as_str(), s.cwd.as_str()), ("Fix the cart", "Go on", "Fix the cart", "/w/shop"));
+    assert_eq!((s.note.as_str(), s.asks.as_str(), s.context), ("All done.\nShall I push it?", "Shall I push it?", 6234));
+    assert_eq!((s.model.as_str(), s.thinking.as_str(), s.usd), ("gpt-7", "high", Some(0.5)));
+    assert_eq!(s.edits.keys().collect::<Vec<_>>(), ["/w/shop/cart.ts", "/w/shop/pay.ts", "/w/shop/tax.ts"]);
+    assert_eq!((s.plan.clone(), s.containers[0].name.as_str()), (Some((1, 2, "Two".into())), "shop-db"));
+    assert_eq!(s.steps.iter().map(|(_, tool, _)| tool.as_str()).collect::<Vec<_>>(), ["write", "edit", "bash"]);
+    assert!(clock::seconds_since(s.ended.as_deref()) <= 5 && s.running.is_empty());
+    // What was not looked at yet, and what nobody has given a name.
+    let unseen = json!({"info": {"title": "New session - 2026-12-30T22:02:14.115Z", "time": {"idle": ms(4), "viewed": ms(50)}}});
+    let one = told(&opencode(unseen, &messages));
+    assert_eq!((one.new, one.session.title.as_str()), (true, ""));
+    assert_eq!(told(&opencode(json!({"info": {"title": "New session - of the choir"}}), &[])).session.title, "New session - of the choir");
+    // It gave up, and the user stopped it.
+    let one = told(&opencode(json!({"info": {"outcome": "failed"}}), &[user.clone(), over("failed")]));
+    assert_eq!((one.state, one.session.error.as_str()), (crate::words::State::Failed, "No credit"));
+    let one = told(&opencode(json!({"info": {"outcome": "interrupted"}}), &[user.clone(), text(5, "Shall I?"), over("interrupted")]));
+    assert_eq!((one.state, one.session.asks.as_str(), one.session.error.as_str()), (crate::words::State::Idle, "", ""));
+    // It tries again by itself, so that is no end.
+    let mut again = text(5, "");
+    again["retry"] = json!({"attempt": 2, "error": {"type": "provider.rate-limit", "message": "Too many requests"}});
+    let one = told(&opencode(json!({"active": true, "info": {"outcome": "failed"}}), &[user, again]));
+    assert_eq!((one.state, one.session.note.as_str(), one.session.error.as_str()), (crate::words::State::Working, "Too many requests", ""));
+}
+
+#[test]
+fn who_pays_for_opencode() {
+    let pays = |provider: &str, cost: f64| {
+        let s = opencode::told(&opencode(json!({"info": {"cost": cost, "model": {"id": "m", "providerID": provider}}}), &[])).session;
+        (s.provider, s.usd)
+    };
+    assert_eq!(pays("openai", 0.0), ("openai-codex".into(), None)); // the plan of ChatGPT
+    assert_eq!(pays("claude-agent", 0.0), ("anthropic".into(), None));
+    assert_eq!(pays("anthropic", 0.5), (String::new(), Some(0.5))); // each answer has its price
+    assert_eq!(pays("kimi-code", 0.0), ("kimi-code".into(), None));
+    // With what its subagents cost.
+    let child = json!({"info": {"id": "ses_b", "cost": 0.25}, "active": false});
+    assert_eq!(opencode::told(&opencode(json!({"children": [child]}), &[])).session.usd, Some(0.75));
+}
+
+#[test]
+fn what_opencode_asks_for_is_whole_or_not_to_be_allowed() {
+    let ask = |action: &str, resources: Value, metadata: Value| json!({"id": "per_1", "sessionID": "ses_a", "action": action, "resources": resources, "metadata": metadata, "source": {"type": "tool", "messageID": "msg_1", "id": "call_1"}});
+    let asked = |ask: &Value, message: &Value| {
+        let one = opencode::told(&opencode(json!({"active": true, "permissions": [ask]}), std::slice::from_ref(message)));
+        assert_eq!((one.state, one.child, one.requests.len()), (crate::words::State::Permission, false, 1));
+        assert_eq!((one.requests[0].id.as_str(), &one.requests[0].tool), ("ses_a/per_1", &ask["action"].as_str().unwrap().to_owned()));
+        (one.requests[0].text.clone(), one.requests[0].complete, one.asks)
+    };
+    let of = |name: &str, input: Value| called(name, 9, input, json!({}));
+    let whole = |text: &str| (text.to_owned(), true, text.to_owned());
+    let part = |text: &str| (text.to_owned(), false, text.to_owned());
+    // The request names the parts of a command; the call has all of it.
+    let shell = ask("shell", json!(["npm test", "rm -r dist"]), Value::Null);
+    let command = "FORCE=1 npm test && rm -r dist";
+    assert_eq!(asked(&shell, &of("shell", json!({"command": command, "timeout": 5}))), whole(command));
+    let more = json!({"command": "ls", "workdir": "/etc", "background": true});
+    assert_eq!(asked(&shell, &of("shell", more)), whole("ls\n(workdir: /etc, background: true)"));
+    // A program that it wrote runs a command, or its call is not among the messages.
+    assert_eq!(asked(&shell, &of("execute", json!({"code": "await tools.shell(…)"}))), part("npm test\nrm -r dist"));
+    let mut elsewhere = shell.clone();
+    elsewhere["source"] = json!({"type": "tool", "messageID": "msg_2", "id": "call_1"});
+    assert_eq!(asked(&elsewhere, &of("shell", json!({"command": "ls"}))), part("npm test\nrm -r dist"));
+    let mut outside = ask("external_directory", json!(["/etc/*"]), Value::Null);
+    assert_eq!(asked(&outside, &of("shell", json!({"command": "cat /etc/hosts"}))), whole("/etc/*\ncat /etc/hosts"));
+    outside["message"] = "Only for the release".into();
+    assert_eq!(asked(&outside, &of("execute", json!({"code": "x"}))).0, "Only for the release\n/etc/*\nx");
+    // An edit comes with its changes.
+    let patch = |file: &str| json!({"file": file, "patch": format!("Index: {file}\n===\n--- {file}\n+++ {file}\n@@ -1 +1 @@\n-a\n+b\n"), "additions": 1, "deletions": 1});
+    let edit = ask("edit", json!(["a.ts", "b.ts"]), json!({"files": [patch("a.ts"), patch("b.ts")]}));
+    let call = of("patch", json!({"patchText": "x"}));
+    let (text, complete, brief) = asked(&edit, &call);
+    assert_eq!((text.as_str(), complete), ("a.ts\n@@ -1 +1 @@\n-a\n+b\n\nb.ts\n@@ -1 +1 @@\n-a\n+b", true));
+    assert_eq!(brief, "a.ts (+1 −1), b.ts (+1 −1)");
+    assert_eq!(asked(&ask("edit", json!(["a.ts", "b.ts"]), json!({"files": [patch("a.ts")]})), &call), part("a.ts\nb.ts"));
+    assert_eq!(asked(&ask("edit", json!(["a.ts"]), Value::Null), &call), part("a.ts"));
+    // Others say it themselves, or with what they were called with.
+    assert_eq!(asked(&ask("read", json!(["/w/shop/.env"]), Value::Null), &of("execute", json!({}))), whole("/w/shop/.env"));
+    let (text, complete, _) = asked(&ask("shop_buy", json!(["*"]), json!({"input": {"count": 3}})), &of("execute", json!({"code": "x"})));
+    assert_eq!((text.as_str(), complete), ("{\n  \"count\": 3\n}", true));
+    let (text, complete, _) =
+        asked(&ask("subagent", json!(["general"]), Value::Null), &of("subagent", json!({"agent": "general", "prompt": "Pay"})));
+    assert!(complete && text.starts_with("general\n{") && text.contains("Pay"));
+    assert_eq!(asked(&ask("subagent", json!(["general"]), Value::Null), &of("execute", json!({"code": "x"}))), part("general"));
+}
+
+#[test]
+fn what_the_subagents_of_opencode_do() {
+    use crate::words::State;
+    let source = json!({"type": "tool", "messageID": "msg_1", "id": "call_1"});
+    let ask = json!({"id": "per_2", "sessionID": "ses_b", "action": "shell", "resources": ["git push"], "source": source});
+    let form = |session: &str| json!({"id": "frm_1", "sessionID": session, "title": "Questions", "fields": [{"title": "Color", "description": "Which color?"}, {"description": "How many?"}]});
+    let push = called("shell", 9, json!({"command": "git push"}), json!({}));
+    let child = |active: bool, permissions: Value, forms: Value| json!({"info": {"id": "ses_b", "title": "helper", "agent": "general"}, "active": active, "messages": [push], "permissions": permissions, "forms": forms});
+    let told = |more: Value| opencode::told(&opencode(more, &[]));
+    let waits = told(json!({"children": [child(true, json!([]), json!([]))]}));
+    assert_eq!((waits.state, waits.subagents, waits.all_subagents, waits.child), (State::Between, vec!["helper".to_owned()], 1, false));
+    assert_eq!((waits.ids, waits.commands), (vec!["ses_a".to_owned(), "ses_b".into()], vec!["git push".to_owned()]));
+    let over = told(json!({"children": [child(false, json!([]), json!([]))]}));
+    assert_eq!((over.state, over.subagents.len(), over.all_subagents), (State::Idle, 0, 1));
+    // What one asks is answered there, and before a question of its parent.
+    let asks = told(json!({"active": true, "forms": [form("ses_a")], "children": [child(true, json!([ask]), json!([]))]}));
+    assert_eq!(
+        (asks.state, asks.child, asks.asks.as_str(), asks.requests[0].id.as_str()),
+        (State::Permission, false, "git push", "ses_b/per_2")
+    );
+    assert_eq!(
+        (asks.requests[0].complete, asks.requests[1].id.as_str(), asks.requests[1].text.as_str()),
+        (true, "", "Which color? How many?")
+    );
+    let asks = told(json!({"children": [child(true, json!([]), json!([form("ses_b")]))]}));
+    assert_eq!((asks.state, asks.child, asks.requests[0].tool.as_str()), (State::Question, true, "ask"));
+}

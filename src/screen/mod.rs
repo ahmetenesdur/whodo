@@ -184,6 +184,8 @@ impl Ask {
     fn unsure(&self) -> &'static str {
         if self.request.as_ref().is_some_and(|r| r.checking) {
             tx("Checking for a few seconds whether this is the whole request…")
+        } else if self.agent.alone {
+            tx("whodo cannot verify the full request, so you cannot allow it here. Deny it, or decide where the agent runs.")
         } else {
             tx("whodo cannot verify the full request, so you cannot allow it here. Deny it, or decide in Paseo.")
         }
@@ -702,9 +704,9 @@ impl Screen {
         let text = if there { tf!("Switched to: %s", place) } else { tf!("It runs in %s", place) };
         self.say(text, there, if there { 5.0 } else { 12.0 });
         if there && !self.is_held() {
-            // Now the user reads there what it asks. Of its own agents Paseo tells that itself.
+            // Now the user reads there what it asks. Of their own agents Paseo and OpenCode tell that themselves.
             let agents = self.view.iter().flat_map(|view| &view.now.agents);
-            let agent = agents.filter(|a| a.alone && a.process() == Some(pid) && !a.asks.is_empty()).find(|a| Self::has_place(a));
+            let agent = agents.filter(|a| !a.takes_orders() && a.process() == Some(pid) && !a.asks.is_empty()).find(|a| Self::has_place(a));
             self.read.extend(agent.map(|a| (whose(a), a.asks.clone())));
         }
     }
@@ -718,7 +720,9 @@ impl Screen {
     /// A link could not be opened; not told over news of a later key.
     pub fn not_opened(&mut self, text: &str) {
         if self.said == text {
-            self.say(tx("Could not open Paseo on this computer"), false, 4.0);
+            let is_paseo = text.starts_with(tx("Opening in Paseo: "));
+            let text = if is_paseo { tx("Could not open Paseo on this computer") } else { tx("Could not open OpenCode on this computer") };
+            self.say(text, false, 4.0);
         }
     }
 
@@ -888,10 +892,10 @@ impl Screen {
         a.group == Group::Waiting && !a.stuck && (!a.question.is_empty() || unsure())
     }
 
-    /// Whether it ended with a question that the user may not have read, here or in Paseo, which tells whether a result was
-    /// opened.
+    /// Whether it ended with a question that the user may not have read, here or there: Paseo and OpenCode tell whether a result
+    /// was opened.
     fn asks(&self, a: &Agent) -> bool {
-        (a.alone || a.group != Group::Idle || a.new) && self.read.get(&whose(a)) != Some(&a.asks) && self.is_open(a)
+        (!a.takes_orders() || a.group != Group::Idle || a.new) && self.read.get(&whose(a)) != Some(&a.asks) && self.is_open(a)
     }
 
     /// Whether it ended with a question that nobody has answered. After an hour with the user nobody will.
@@ -1027,10 +1031,10 @@ impl Screen {
     fn first_words(&self, keys: bool) -> (String, Color) {
         match self.error {
             Some(Trouble::Missing) if keys => {
-                (tx("Nothing to watch yet: Claude Code, Codex, omp and Paseo were not found here. Install one, then press r. To look around first, run: whodo --demo").into(), Color::Plain)
+                (tx("Nothing to watch yet: Claude Code, Codex, OpenCode, omp and Paseo were not found here. Install one, then press r. To look around first, run: whodo --demo").into(), Color::Plain)
             }
             Some(Trouble::Missing) => {
-                (tx("Nothing to watch yet: Claude Code, Codex, omp and Paseo were not found here. Install one, then try again. To look around first, run: whodo --demo").into(), Color::Plain)
+                (tx("Nothing to watch yet: Claude Code, Codex, OpenCode, omp and Paseo were not found here. Install one, then try again. To look around first, run: whodo --demo").into(), Color::Plain)
             }
             Some(Trouble::Closed) => {
                 (format!("{}. {}", tx("Paseo is not running"), tx("Open the Paseo app or run: paseo start")), Color::Plain)
@@ -1134,18 +1138,19 @@ impl Screen {
         let Some(a) = a.filter(|a| !a.lost) else { return vec![] };
         let more = Self::asks_more(a);
         let mut keys = vec![];
-        if a.alone {
-            // Nobody but its own terminal or app can talk to it.
-            if more && near(a) && Self::has_place(a) {
-                let failed = a.question.is_empty() && a.doing == tx("Failed and stopped");
-                keys.push(("p", if failed { go_there(a) } else { answer_there(a, tx("answer in its terminal")) }));
-            }
-            return keys;
-        }
         if !self.requests(a).is_empty() {
             keys.push(("a", tx("allow or deny").into()));
-        } else if more && near(a) {
-            keys.push(("p", tx("answer in Paseo").into()));
+        } else if more && near(a) && Self::has_place(a) {
+            let failed = a.question.is_empty() && a.doing == tx("Failed and stopped");
+            let text = match () {
+                () if !a.alone => tx("answer in Paseo").into(),
+                () if failed => go_there(a),
+                () => answer_there(a, tx("answer in its terminal")),
+            };
+            keys.push(("p", text));
+        }
+        if !a.takes_orders() {
+            return keys; // nobody but its own terminal or app can talk to it
         }
         keys.push(("m", tx("message").into()));
         if a.group != Group::Idle {
@@ -1285,14 +1290,29 @@ fn told(x: i32, text: &str, limit: usize, width: i32) -> Vec<String> {
 /// had to be broken goes on behind a sign, in columns where no text of the request can stand: a shell takes a line that ends
 /// for something else.
 fn whole(text: &str, width: i32) -> Vec<String> {
+    colored(text, "", width).into_iter().map(|(line, _)| line).collect()
+}
+
+/// The same in colors where it is an edit of files that came with its changes: what is new, and what goes.
+fn colored(text: &str, tool: &str, width: i32) -> Vec<(String, Color)> {
+    let is_change = tool == "edit" && text.contains("\n@@");
     let room = (width.min(150) - 4).max(10) as usize;
     let text = crate::text::visible(text);
+    let color = |line: &str| match line.as_bytes().first() {
+        Some(b'+') if is_change => Color::Ok,
+        Some(b'-') if is_change => Color::Bad,
+        Some(b'@') if is_change => Color::Dim,
+        _ => Color::Plain,
+    };
     // The sign may stand in the request itself; then it must not pass for this one.
     if !text.contains('↳') && text.split('\n').all(|line| crate::text::broken(line, room).len() == 1) {
-        return text.split('\n').map(str::to_owned).collect();
+        return text.split('\n').map(|line| (line.to_owned(), color(line))).collect();
     }
-    let lines = text.split('\n').flat_map(|line| crate::text::broken(line, room - 2).into_iter().enumerate());
-    lines.map(|(i, part)| if i == 0 { "  " } else { "↳ " }.to_owned() + &part).collect()
+    let parts = |line| {
+        let parts = crate::text::broken(line, room - 2).into_iter().enumerate();
+        parts.map(move |(i, part)| (if i == 0 { "  " } else { "↳ " }.to_owned() + &part, color(line)))
+    };
+    text.split('\n').flat_map(parts).collect()
 }
 
 /// A message as it will be sent, spaces and all.

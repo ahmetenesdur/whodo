@@ -1,4 +1,5 @@
-use std::os::unix::net::UnixListener;
+use std::io::{Read, Write};
+use std::os::unix::net::{UnixListener, UnixStream};
 
 use serde_json::json;
 
@@ -440,51 +441,4 @@ fn what_another_engine_told_is_forgotten() {
     watch.seen(Some((b.into(), 2, Instant::now())));
     watch.tell((a, 1), all(), Instant::now(), true); // the last word of the other one
     assert_eq!((count(), watch.shared().told), (0, false));
-}
-
-#[test]
-fn an_answer_to_its_end() {
-    let said = |answer: &str| whole(answer.as_bytes()).ok();
-    let yes = |length: usize, said: &str| Some(Some((length, Some(said.as_bytes().to_vec()))));
-    let plain = "HTTP/1.1 200 OK\r\nServer: x\r\nContent-Length: 3\r\n\r\n[1]";
-    let parts = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\n[1\r\n1\r\n]\r\n0\r\n\r\n";
-    for answer in [plain, parts] {
-        assert_eq!(said(&format!("{answer}HTTP/1.1 200")), yes(answer.len(), "[1]"));
-        assert!((0..answer.len()).all(|end| said(&answer[..end]) == Some(None) || end < 9), "{answer}");
-    }
-    let no = "HTTP/1.1 404 Not Found\r\nContent-Length: 2\r\n\r\n{}";
-    assert_eq!(said(no), Some(Some((no.len(), None))));
-    for odd in [
-        "SSH-2.0-OpenSSH_9.9\r\n\r\n",
-        "HTTP/1.1 200 OK\r\n\r\n[1]",
-        "HTTP/1.1 200 OK\r\nContent-Length: 99999999999\r\n\r\n",
-        "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nffffffffffffffff\r\n",
-        "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n-1\r\n",
-    ] {
-        assert_eq!(said(odd), None, "{odd}");
-    }
-}
-
-#[test]
-fn it_waits_on_when_a_signal_comes() {
-    use std::os::unix::thread::JoinHandleExt;
-    extern "C" fn nothing(_: libc::c_int) {}
-    // SAFETY: nobody else here uses this signal, and the function does nothing.
-    unsafe { libc::signal(libc::SIGUSR2, nothing as *const () as libc::sighandler_t) };
-    let folder = Folder::new();
-    let path = folder.0.join("d.sock");
-    let engine = UnixListener::bind(&path).unwrap();
-    let asking =
-        std::thread::spawn(move || Talk::begin(&path).unwrap().answer("/containers/json", Instant::now() + Duration::from_secs(5)));
-    let mut from = engine.accept().unwrap().0;
-    let _ = from.read(&mut [0; 2000]);
-    for part in ["HTTP/1.1 200 OK\r\n", "Content-Length: 3\r\n\r\n[1", "]"] {
-        for _ in 0..3 {
-            std::thread::sleep(Duration::from_millis(10));
-            // SAFETY: the thread is there until it is joined.
-            unsafe { libc::pthread_kill(asking.as_pthread_t() as _, libc::SIGUSR2) };
-        }
-        from.write_all(part.as_bytes()).unwrap();
-    }
-    assert_eq!(asking.join().unwrap().unwrap(), Some(json!([1])));
 }

@@ -275,7 +275,7 @@ impl Link {
             state.data = None;
             state.problem = match problem {
                 "closed" => tx("Paseo is not running"),
-                "missing" => tx("no Claude Code, Codex, omp or Paseo found"),
+                "missing" => tx("no Claude Code, Codex, OpenCode, omp or Paseo found"),
                 _ => tx("Paseo is not responding."),
             }
             .into();

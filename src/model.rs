@@ -74,11 +74,11 @@ pub struct Agent {
     pub server: String,
     /// It runs without Paseo.
     pub alone: bool,
-    /// The program: `omp`, `claude`, `codex` or what Paseo calls it.
+    /// The program: `omp`, `claude`, `codex`, `opencode` or what Paseo calls it.
     #[serde(default)]
     pub tool: String,
     pub pid: Option<i32>,
-    /// Without `pid`: the processes on this computer that may be it, or the one of its app.
+    /// Without `pid`: the processes on this computer that may be it, or the one of its app or of the window with its tab.
     #[serde(skip)]
     pub near: Vec<i32>,
     /// The app it is a chat in, if it is in no terminal.
@@ -310,7 +310,7 @@ pub struct MachineLook {
 impl MachineLook {
     /// Whether it answers, and there is nothing: no agent, and Paseo is closed or not there at all.
     pub fn is_empty(&self) -> bool {
-        [tx("Paseo is not running"), tx("no Claude Code, Codex, omp or Paseo found")].contains(&self.problem.as_str())
+        [tx("Paseo is not running"), tx("no Claude Code, Codex, OpenCode, omp or Paseo found")].contains(&self.problem.as_str())
     }
 }
 
@@ -355,9 +355,16 @@ impl Agent {
         if self.untitled { &self.project } else { &self.name }
     }
 
+    /// Whether whodo can answer it, write to it and stop it: Paseo and the server of OpenCode take orders.
+    pub fn takes_orders(&self) -> bool {
+        !self.alone || self.tool == "opencode"
+    }
+
     /// The process on this computer that leads to where it is answered.
     pub fn process(&self) -> Option<i32> {
-        self.pid.or_else(|| self.near.first().copied().filter(|_| !self.app.is_empty()))
+        // OpenCode tells which window has a tab of it.
+        let known = |near: &[i32]| !self.app.is_empty() || self.tool == "opencode" && near.len() == 1;
+        self.pid.or_else(|| self.near.first().copied().filter(|_| known(&self.near)))
     }
 }
 

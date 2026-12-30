@@ -802,8 +802,8 @@ impl Screen {
                 let lines = ask.request.as_ref().map_or(vec![], |r| whole(&r.text, w));
                 let page = Self::request_page(&mut ask, (end - y).max(1), w);
                 let after = lines.len() as i32 - ask.top - page.len() as i32;
-                for (i, text) in page.iter().enumerate() {
-                    c.put_bold(y + i as i32, 2, text, Color::Plain);
+                for (i, (text, color)) in page.iter().enumerate() {
+                    c.put_bold(y + i as i32, 2, text, *color);
                 }
                 if lines.len() > page.len() {
                     // The whole text is the target, far from the button that allows.

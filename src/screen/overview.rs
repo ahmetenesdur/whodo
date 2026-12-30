@@ -1,6 +1,8 @@
 //! The overview, the help, and the question before anything is sent.
 
-use super::{Ask, Kind, PHONE, Screen, Section, Who, beside, header, text_lines, told, whole, whose, wrapped, wrapped_in, written};
+use super::{
+    Ask, Kind, PHONE, Screen, Section, Who, beside, colored, header, text_lines, told, whole, whose, wrapped, wrapped_in, written,
+};
 use crate::canvas::{Canvas, Color, Part, Parts, bold, columns, heading, part, wide};
 use crate::lang::{lasted, money, tx};
 use crate::model::{Agent, View};
@@ -111,13 +113,13 @@ impl Screen {
     }
 
     /// The lines of a permission request that fit on the screen. A complete one can be allowed once its end was shown.
-    pub(super) fn request_page(ask: &mut Ask, room: i32, w: i32) -> Vec<String> {
+    pub(super) fn request_page(ask: &mut Ask, room: i32, w: i32) -> Vec<(String, Color)> {
         ask.room = room;
         let Some(request) = &ask.request else { return vec![] };
         if ask.width != w {
             (ask.width, ask.top, ask.read) = (w, 0, false); // the pages are others now, so none of them counts as seen
         }
-        let lines = whole(&request.text, w);
+        let lines = colored(&request.text, &request.tool, w);
         let count = lines.len() as i32;
         ask.top = ask.top.min(count - room).max(0);
         if !ask.read && request.complete && ask.top + room >= count {
@@ -148,8 +150,9 @@ impl Screen {
         let question = wrapped(2, ask.question(), 5, w);
         let (title, color) = ask.title();
         let mut more = 0; // lines of a message that do not fit
-        let (text, hint) = match ask.kind {
-            Kind::Stop => (wrapped(2, &stopping(&ask.agent), 3, w), String::new()),
+        let plain = |lines: Vec<String>| lines.into_iter().map(|line| (line, Color::Plain)).collect();
+        let (text, hint): (Vec<(String, Color)>, String) = match ask.kind {
+            Kind::Stop => (plain(wrapped(2, &stopping(&ask.agent), 3, w)), String::new()),
             Kind::Permit => {
                 let page = Self::request_page(&mut ask, (h - 10).max(1), w);
                 (page, ask.request.as_ref().map(|r| r.tool.clone()).unwrap_or_default() + &ask.place)
@@ -162,8 +165,7 @@ impl Screen {
                 // While it is written its end is shown; before it is sent, all of it can be read.
                 ask.top = if ask.sure { ask.top.clamp(0, hidden as i32) } else { hidden as i32 };
                 more = if ask.sure { hidden as i32 } else { 0 };
-                let text = text.into_iter().skip(ask.top as usize).take(room).collect::<Vec<_>>();
-                (text, ask.arrives().into())
+                (plain(text.into_iter().skip(ask.top as usize).take(room).collect()), ask.arrives().into())
             }
         };
         let own = ask.own_lines(w);
@@ -185,8 +187,8 @@ impl Screen {
             c.put_bold(top + 2 + i as i32, 2, line, color);
         }
         let start = top + 2 + own.len() as i32;
-        for (i, line) in text.iter().enumerate() {
-            c.put(start + i as i32, 2, line, Color::Plain);
+        for (i, (line, color)) in text.iter().enumerate() {
+            c.put(start + i as i32, 2, line, *color);
         }
         if more > 0 {
             c.put_right(start + text.len() as i32, w - 2, &super::below(more - ask.top), Color::Dim);
@@ -348,7 +350,7 @@ fn help() -> Vec<(&'static str, &'static str)> {
         ("w", tx("Before you go: who would stop once you walk away, close the lid, quit an app or restart, and why")),
         ("", ""),
         (tx("AGENT ACTIONS"), ""),
-        ("a m x", tx("Only for agents in Paseo. Others are answered in their terminals; p goes there.")),
+        ("a m x", tx("Only for agents in Paseo and of OpenCode. Others are answered in their terminals; p goes there.")),
         ("a", tx("Review the selected agent's request, then allow or deny it.")),
         ("m", tx("Message the selected agent without interrupting it. You confirm before it is sent.")),
         ("x", tx("Stop the selected agent, after you confirm. It is not deleted; a message resumes it.")),
@@ -372,7 +374,7 @@ fn help() -> Vec<(&'static str, &'static str)> {
         (
             tx("Idle"),
             tx(
-                "Finished. 'Not viewed': you have not opened its result in Paseo yet. 'Your turn': it is waiting in its terminal for your next message.",
+                "Finished. 'Not viewed': you have not opened its result in Paseo or OpenCode yet. 'Your turn': it is waiting in its terminal for your next message.",
             ),
         ),
         (

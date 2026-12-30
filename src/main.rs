@@ -86,7 +86,7 @@ fn print(json: bool) -> i32 {
             let (what, how) = match why {
                 Trouble::Closed => (tx("Paseo is not running"), tx("Open the Paseo app or run: paseo start")),
                 Trouble::Missing => (
-                    tx("Nothing to watch yet: Claude Code, Codex, omp and Paseo were not found here."),
+                    tx("Nothing to watch yet: Claude Code, Codex, OpenCode, omp and Paseo were not found here."),
                     tx("Try it with made-up agents: whodo --demo"),
                 ),
                 Trouble::Broken => (tx("Paseo is not responding."), ""),

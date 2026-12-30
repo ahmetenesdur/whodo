@@ -13,17 +13,16 @@
 
 use std::collections::HashMap;
 use std::fs;
-use std::io::{self, ErrorKind, Read, Write};
+use std::io::{self, ErrorKind};
 use std::os::unix::fs::MetadataExt;
-use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::sync::{Condvar, LazyLock, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use memchr::memmem::find;
 use regex::Regex;
 use serde_json::Value;
 
+use crate::http::{Talk, head, is_late, is_yes, odd};
 use crate::json::{self, list, str_of};
 use crate::lang::tx;
 use crate::model::Health;
@@ -103,8 +102,6 @@ const MEASURING: Duration = Duration::from_millis(if cfg!(test) { 400 } else { 2
 const LATE: Duration = Duration::from_secs(60);
 /// How many are measured at a time; if there are more, they take turns.
 const MEASURED: usize = 40;
-/// Bytes; no list is longer.
-const MOST: usize = 32 << 20;
 
 /// `{"type":["container"],"event":["start","stop","die","pause","unpause","rename","health_status"]}`
 const EVENTS: &str = "/events?filters=%7B%22type%22%3A%5B%22container%22%5D%2C%22event%22%3A%5B%22start%22%2C%22stop%22%2C%22die%22%2C\
@@ -184,7 +181,7 @@ impl Watch {
     fn listen(&self, from: (&Path, u64), heard: &mut bool) -> io::Result<()> {
         let socket = from.0;
         // Both at once: later the engine may already be about to stop.
-        let (mut events, mut talk, mut busy) = (Talk::begin(socket)?, Some(Talk::begin(socket)?), None);
+        let (mut events, mut talk, mut busy) = (Talk::at_socket(socket, PATIENCE)?, Some(Talk::at_socket(socket, PATIENCE)?), None);
         // What happens between this and the list is told as well.
         events.ask(&format!("{EVENTS}&since={}", crate::clock::now() as i64 - 1))?;
         let end = Instant::now() + PATIENCE;
@@ -210,7 +207,7 @@ impl Watch {
                         let runs = list(&said).next().is_some();
                         busy = busy.filter(|busy: &Talk| runs && !busy.waits(PATIENCE));
                         if runs && busy.is_none() {
-                            busy = Some(Talk::begin(socket)?);
+                            busy = Some(Talk::at_socket(socket, PATIENCE)?);
                         }
                         let mut now = found_in(&said, crate::clock::now());
                         for c in &mut now {
@@ -337,147 +334,12 @@ pub fn machine_in(text: &str) -> Option<&'static str> {
         .map(|(_, name)| name)
 }
 
-/// A connection to the engine, on which one question follows the other.
-struct Talk {
-    stream: UnixStream,
-    /// What has come and was not looked at yet.
-    left: Vec<u8>,
-    /// What was asked for and has not been answered yet, and since when.
-    owed: Option<(String, Instant)>,
-}
-
-impl Talk {
-    fn begin(socket: &Path) -> io::Result<Talk> {
-        let stream = crate::direct::connected(socket)?;
-        stream.set_write_timeout(Some(PATIENCE))?;
-        Ok(Talk { stream, left: vec![], owed: None })
-    }
-
-    fn ask(&mut self, path: &str) -> io::Result<()> {
-        self.owed = Some((path.into(), Instant::now()));
-        self.stream.write_all(format!("GET {path} HTTP/1.1\r\nHost: docker\r\nUser-Agent: whodo\r\n\r\n").as_bytes())
-    }
-
-    /// Whether an answer has been due for longer than this.
-    fn waits(&self, time: Duration) -> bool {
-        self.owed.as_ref().is_some_and(|(_, since)| since.elapsed() > time)
-    }
-
-    /// Ask, unless that was done before, and wait for the whole answer; None if the engine says no.
-    fn answer(&mut self, path: &str, end: Instant) -> io::Result<Option<Value>> {
-        if self.owed.is_none() {
-            self.ask(path)?;
-        }
-        let Some(said) = self.heard(end)? else { return Ok(None) };
-        json::parse(&said).map(Some).ok_or_else(odd)
-    }
-
-    fn heard(&mut self, end: Instant) -> io::Result<Option<Vec<u8>>> {
-        loop {
-            if let Some((length, said)) = whole(&self.left)? {
-                self.left.drain(..length);
-                self.owed = None;
-                return Ok(said);
-            }
-            if self.left.len() > MOST {
-                return Err(odd());
-            }
-            self.read_on(end)?;
-        }
-    }
-
-    /// Whether events come within this time.
-    fn news(&mut self, wait: Duration) -> io::Result<bool> {
-        self.left.clear();
-        match self.read_on(Instant::now() + wait) {
-            // An engine that is about to stop says that there will be no more, before it ends the connection.
-            Ok(()) if self.left.ends_with(b"0\r\n\r\n") => Err(ErrorKind::UnexpectedEof.into()),
-            Ok(()) => Ok(true),
-            Err(e) if is_late(&e) => Ok(false),
-            Err(e) => Err(e),
-        }
-    }
-
-    /// Wait for more, until then.
-    fn read_on(&mut self, end: Instant) -> io::Result<()> {
-        let mut buffer = [0; 16384];
-        loop {
-            let left = end.saturating_duration_since(Instant::now());
-            if left.is_zero() {
-                return Err(ErrorKind::TimedOut.into());
-            }
-            // A Mac refuses this once the other end is closed; then nothing has to be waited for.
-            let _ = self.stream.set_read_timeout(Some(left));
-            match self.stream.read(&mut buffer) {
-                Ok(0) => return Err(ErrorKind::UnexpectedEof.into()),
-                Ok(n) => {
-                    self.left.extend_from_slice(&buffer[..n]);
-                    return Ok(());
-                }
-                // On Linux a wait with an end is over as soon as any program that whodo has started ends.
-                Err(e) if e.kind() == ErrorKind::Interrupted => {}
-                Err(e) => return Err(e),
-            }
-        }
-    }
-}
-
-/// The first answer in these bytes, if it is there to its end: how long it is, and what it says, unless that is a no.
-fn whole(all: &[u8]) -> io::Result<Option<(usize, Option<Vec<u8>>)>> {
-    let Some((head, mut at)) = head(all)? else { return Ok(None) };
-    let mut said = vec![];
-    if head.contains("\r\ntransfer-encoding: chunked") {
-        loop {
-            let Some(end) = find(&all[at..], b"\r\n") else { return Ok(None) };
-            let size = std::str::from_utf8(&all[at..at + end]).ok().and_then(|size| usize::from_str_radix(size, 16).ok());
-            let size = size.filter(|size| *size <= MOST && said.len() + size <= MOST).ok_or_else(odd)?;
-            let from = at + end + 2;
-            let Some(part) = all.get(from..from + size + 2) else { return Ok(None) }; // behind each part a line ends
-            said.extend_from_slice(&part[..size]);
-            at = from + size + 2;
-            if size == 0 {
-                break;
-            }
-        }
-    } else {
-        let length: Option<usize> = head.split("\r\n").find_map(|line| line.strip_prefix("content-length: ")?.parse().ok());
-        let length = length.filter(|length| *length <= MOST).ok_or_else(odd)?;
-        let Some(part) = all.get(at..at + length) else { return Ok(None) };
-        said.extend_from_slice(part);
-        at += length;
-    }
-    Ok(Some((at, is_yes(&head).then_some(said))))
-}
-
-/// The head of an answer in small letters, and where what it says begins.
-fn head(all: &[u8]) -> io::Result<Option<(String, usize)>> {
-    match find(all, b"\r\n\r\n") {
-        Some(at) if all.starts_with(b"HTTP/1.1 ") => Ok(Some((String::from_utf8_lossy(&all[..at]).to_ascii_lowercase(), at + 4))),
-        None if all.len() < 1 << 16 => Ok(None),
-        _ => Err(odd()),
-    }
-}
-
-fn is_yes(head: &str) -> bool {
-    head.starts_with("http/1.1 200 ")
-}
-
-/// This is no answer of an engine.
-fn odd() -> io::Error {
-    ErrorKind::InvalidData.into()
-}
-
-/// Nothing has come in time.
-fn is_late(e: &io::Error) -> bool {
-    matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut)
-}
-
 /// When the list was asked for, and what it says.
 fn ask_list(talk: &mut Option<Talk>, socket: &Path) -> io::Result<(Instant, Value)> {
     let talk = match talk {
         Some(talk) if talk.waits(LATE) => return Err(ErrorKind::UnexpectedEof.into()), // as good as gone
         Some(talk) => talk,
-        None => talk.insert(Talk::begin(socket)?),
+        None => talk.insert(Talk::at_socket(socket, PATIENCE)?),
     };
     let asked = talk.owed.as_ref().map_or_else(Instant::now, |(_, at)| *at);
     let said = talk.answer("/containers/json", Instant::now() + PATIENCE)?;

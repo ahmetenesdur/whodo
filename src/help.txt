@@ -1,8 +1,9 @@
-See what your AI coding agents are doing, what has finished and who needs you: Claude Code, Codex, omp and Paseo.
+See what your AI coding agents are doing, what has finished and who needs you: Claude Code, Codex, OpenCode, omp and
+Paseo.
 
 A session in a terminal appears after its first message. Paseo agents appear when Paseo is running and its paseo
-command is on your PATH. whodo only watches sessions in ordinary terminals. For agents in Paseo you can also send
-messages, stop work or answer permission requests; whodo asks you to confirm first.
+command is on your PATH. Agents in Paseo and of OpenCode 2 you can also send messages, stop, or allow what they ask for;
+whodo asks you to confirm first. The others it only watches.
 
 whodo                               open the screen (q quits, ? shows help); when piped, print a plain list of the
                                     agents on this computer

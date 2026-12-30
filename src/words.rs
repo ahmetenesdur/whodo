@@ -77,7 +77,7 @@ pub fn title(name: &str, project: &str) -> (String, String) {
 /// (`<defunct>`), which nobody has taken note of.
 pub fn helper(args: &str) -> bool {
     pattern!(concat!(
-        r"^(?:omp\b|(?:\S*/)?(?:claude|codex|(?:ba|z)?sh|sleep|tail|tee|lockf|flock|caffeinate|uv|npm|pnpm)(?:\s|$)|-\w*sh\b|(?:\[.*\] )?<defunct>|",
+        r"^(?:omp\b|(?:\S*/)?(?:claude|codex|opencode(?:2|-cli|-pty)?|(?:ba|z)?sh|sleep|tail|tee|lockf|flock|caffeinate|uv|npm|pnpm)(?:\s|$)|-\w*sh\b|(?:\[.*\] )?<defunct>|",
         r"\S*esbuild|npm exec|\S*[Pp]ython[\d.]*(?:\s*$|.*/runner-\w+\.py)|\S*python\S* -c from multiprocessing)"
     ))
     .is_match(args)
@@ -204,7 +204,7 @@ pub fn program(name: &str) -> String {
 /// The same with the app that an agent is a chat of. Without one it runs in a terminal, where it is answered too.
 pub fn program_of(a: &Agent) -> String {
     let (program, app) = (program(&a.tool), if a.alone { a.app.as_str() } else { "Paseo" });
-    if program.is_empty() || app.is_empty() { program } else { crate::tf!("%s in %s", program, app) }
+    if program.is_empty() || app.is_empty() || app == program { program } else { crate::tf!("%s in %s", program, app) }
 }
 
 /// What a tool call does.
@@ -284,9 +284,9 @@ pub fn doing(f: &Facts) -> (Group, String, bool) {
         Some(State::Question) => return told(Group::Needs, tx("Asking you a question")),
         Some(State::Blocked) => return told(Group::Needs, tx("Waiting for you")),
         Some(State::Failed) => return told(Group::Needs, tx("Failed and stopped")),
-        Some(State::Between) => return told(Group::Waiting, tx("Between two steps")),
+        Some(State::Between) if f.subagents == 0 => return told(Group::Waiting, tx("Between two steps")),
         Some(State::Unknown) => return told(Group::Waiting, tx("State unknown")),
-        Some(State::Working | State::Idle | State::Menu) | None => {}
+        Some(State::Working | State::Between | State::Idle | State::Menu) | None => {}
     }
     if f.attention == Some("permission") {
         return told(Group::Needs, tx("Needs your permission"));
@@ -336,7 +336,7 @@ pub fn doing(f: &Facts) -> (Group, String, bool) {
         return (Group::Working, action(tool, detail) + &long, false);
     }
     let waits = running().next().is_some();
-    if waits || f.told.is_none() && f.session.is_some_and(|s| s.turn_over) {
+    if waits || f.told == Some(State::Between) || f.told.is_none() && f.session.is_some_and(|s| s.turn_over) {
         return if f.subagents == 1 {
             (Group::Working, tf!("Waiting for %d subagent", 1), false)
         } else if f.subagents > 1 {
@@ -407,6 +407,7 @@ pub fn other_name(p: &Proc, procs: &Procs) -> String {
         "omp" => tx("omp (other sessions)").into(),
         "node" => tx("Other Node processes").into(),
         "codex" if p.args.contains(" app-server") => tx("Codex (all sessions)").into(),
+        "opencode" if p.args.contains(" serve") => tx("OpenCode (all sessions)").into(),
         base => base.into(),
     }
 }
@@ -480,6 +481,7 @@ pub fn alarms(view: &View) -> Vec<Notice> {
             let help = match name.as_str() {
                 "Paseo" => tx("Its paseo command is not on your PATH"),
                 "Claude Code" => tx("Is claude on your PATH? If so, updating it may help"),
+                "OpenCode" => tx("whodo needs version 2, and the server that its windows share"),
                 _ => tx("Updating it may help"),
             };
             tell(false, tf!("%s does not tell its state", name) + &place, help.into());
@@ -538,7 +540,9 @@ pub fn news(view: &View) -> Vec<(Matter, String)> {
 
 /// Before the first agent.
 pub fn no_agents() -> &'static str {
-    tx("No agents yet. Start Claude Code, Codex or omp in any terminal, or an agent in Paseo. They show up here after their first message.")
+    tx(
+        "No agents yet. Start Claude Code, Codex, OpenCode or omp in any terminal, or an agent in Paseo. They show up here after their first message.",
+    )
 }
 
 /// The list for a pipe, one line per agent.

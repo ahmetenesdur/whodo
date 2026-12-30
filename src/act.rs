@@ -27,9 +27,12 @@ pub enum Outcome {
     Unknown,
 }
 
-/// Run a paseo command that changes something.
+/// Run a paseo command that changes something, or tell the server of OpenCode.
 pub fn act(command: &[String]) -> Outcome {
     let Some((program, args)) = command.split_first() else { return Outcome::Failed };
+    if program == "opencode" {
+        return crate::opencode::act(args);
+    }
     // Everybody on the computer can read the arguments of a program, so a message is its input.
     const PROMPT: &str = "--prompt=";
     let input = match args.iter().find_map(|arg| arg.strip_prefix(PROMPT)).map(letter) {

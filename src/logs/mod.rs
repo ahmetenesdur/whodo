@@ -11,6 +11,7 @@ use crate::clock;
 mod claude;
 mod codex;
 mod omp;
+pub mod opencode;
 mod session;
 
 pub use claude::{asks as claude_asks, tool as claude_tool};
