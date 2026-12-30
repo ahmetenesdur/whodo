@@ -194,7 +194,7 @@ looking costs no tokens.
 
 The story in 32 seconds. Turn the sound on:
 
-https://github.com/user-attachments/assets/a3940753-d0c1-42a0-a3fe-77980f2d0dce
+https://github.com/user-attachments/assets/f733bddc-6116-426e-9be8-606dec5f70a8
 
 ### What works with what
 
