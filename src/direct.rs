@@ -121,9 +121,9 @@ impl Source {
         self.asked.is_some() && !self.is_heard()
     }
 
-    /// What was told before may no longer hold: ask again, however short ago that was.
+    /// What was told before may no longer hold, nor what is on its way: ask again, however short ago that was.
     pub fn hurry(&mut self) {
-        self.asked = None;
+        (self.asking, self.asked) = (None, None);
     }
 
     #[cfg(test)]

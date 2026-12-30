@@ -15,10 +15,12 @@ use indexmap::{IndexMap, IndexSet};
 use serde_json::{Value, json};
 
 use crate::act::Outcome;
-use crate::clock;
-use crate::http::Talk;
+use crate::collector::bundle;
+use crate::http::{Talk, is_late, is_yes, odd};
 use crate::json::{self, is_some, list, str_of};
 use crate::paths::{Folders, entries};
+use crate::words::program_name;
+use crate::{clock, sys};
 
 /// How long all answers together may take.
 const PATIENCE: Duration = Duration::from_secs(5);
@@ -27,6 +29,54 @@ const LATEST: usize = 40;
 const NEW: usize = 4;
 /// Milliseconds after which a result that nobody has looked at is no news any more.
 const NEWS: f64 = 24.0 * 3600.0 * 1000.0;
+
+/// What a process of OpenCode is there for.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Part {
+    /// It shows sessions in a terminal, or a single one.
+    Window {
+        tabs: bool,
+    },
+    Server,
+    /// What the commands of its sessions run in, so that they outlive the server.
+    Keeper,
+    App,
+}
+
+pub fn part_of(args: &str) -> Option<Part> {
+    if !args.contains("opencode") && !args.contains("OpenCode") {
+        return None;
+    }
+    // What only answers or changes something, and is gone soon.
+    const OTHERS: &str = " acp agent api auth completion db debug export github help import login logout machine mcp models pair plugin pr \
+                          providers reload service session stats uninstall update upgrade web --help --version -h -v ";
+    let args = args.replace("/Library/Application Support/", "/Library/Application-Support/");
+    if args.contains(".app/Contents/MacOS/") && bundle(&args).is_some_and(|(name, own)| own && name.starts_with("OpenCode")) {
+        return Some(Part::App);
+    }
+    let order = args.split(' ').nth(1).unwrap_or("");
+    match program_name(&args).trim_end_matches(".exe") {
+        "opencode-desktop" => Some(Part::App),
+        "opencode-pty" => Some(Part::Keeper),
+        "opencode" | "opencode2" | "opencode-cli" => match order {
+            "serve" => Some(Part::Server),
+            "mini" | "run" => Some(Part::Window { tabs: false }),
+            order if !order.is_empty() && OTHERS.contains(&format!(" {order} ")) => None,
+            _ => Some(Part::Window { tabs: true }),
+        },
+        _ => None,
+    }
+}
+
+/// The session that a window was opened with, if it was told one.
+pub fn session_in(args: &str) -> Option<&str> {
+    let mut words = args.split(' ');
+    let named = words.by_ref().find_map(|word| match word {
+        "-s" | "--session" => Some(None),
+        word => word.strip_prefix("--session=").map(Some),
+    })?;
+    named.or_else(|| words.next())
+}
 
 /// Where the server listens, as it has written it down for its windows.
 #[derive(Clone, Debug, PartialEq)]
@@ -72,89 +122,144 @@ pub struct Wish {
 /// One that is open.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Window {
+    pub pid: i32,
     pub folder: String,
     /// In Unix milliseconds.
     pub since: f64,
     /// Whether it may show several sessions.
     pub tabs: bool,
+    /// The one that it was told to show, if it shows no other.
+    pub session: Option<String>,
 }
 
-/// The sessions with an open tab: folder -> their ids. Without a folder they are those of every window.
-fn tabs(folder: &Path) -> (HashMap<String, Vec<String>>, Vec<String>) {
-    let ids = |tabs: &Value| list(&tabs["tabs"]).map(|tab| str_of(tab, "sessionID").to_owned()).collect::<Vec<_>>();
-    let (mut own, mut all) = (HashMap::new(), vec![]);
-    // One file for each channel that OpenCode was released on.
-    for channel in entries(folder) {
-        let Some(file) = fs::read(channel.join("tui/tabs.json")).ok().and_then(|text| json::parse(&text)) else { continue };
-        for (cwd, tabs) in file["cwd"].as_object().into_iter().flatten() {
-            own.entry(cwd.clone()).or_insert_with(Vec::new).extend(ids(tabs));
+/// Which sessions have a tab.
+struct Tabs {
+    /// Folder of a window -> their ids; or the same ones in all windows.
+    own: HashMap<String, Vec<String>>,
+    all: Vec<String>,
+    are_on: bool,
+}
+
+impl Tabs {
+    /// `states`: where OpenCode keeps them; `settings`: where the user turns them off, or shares them among all windows. What was
+    /// written down under another setting is not on any screen.
+    fn read(states: &Path, settings: &Path) -> Tabs {
+        let read = |path: &Path| fs::read(path).ok().and_then(|text| json::parse(&text)).unwrap_or_default();
+        let set = &read(&settings.join("cli.json"))["tabs"];
+        let are_on = if is_some(&set["mode"]) { set["mode"] != "off" } else { set["enabled"] != false };
+        let mut tabs = Tabs { own: HashMap::new(), all: vec![], are_on };
+        let ids = |tabs: &Value| list(&tabs["tabs"]).map(|tab| str_of(tab, "sessionID").to_owned()).collect::<Vec<_>>();
+        // One file for each channel that OpenCode was released on.
+        for channel in entries(states).iter().filter(|_| are_on) {
+            let file = read(&channel.join("tui/tabs.json"));
+            if set["scope"] == "global" {
+                tabs.all.extend(ids(&file["global"]));
+                continue;
+            }
+            for (folder, some) in file["cwd"].as_object().into_iter().flatten() {
+                tabs.own.entry(folder.clone()).or_default().extend(ids(some));
+            }
         }
-        all.extend(ids(&file["global"]));
+        tabs
     }
-    (own, all)
+
+    /// Those in a window that was opened in this folder.
+    fn of(&self, folder: &str) -> Vec<String> {
+        self.own.get(folder).unwrap_or(&self.all).clone()
+    }
 }
 
-struct Server {
+struct Server<'a> {
+    service: &'a Service,
     talk: Talk,
     end: Instant,
-    /// The sessions that are known so far, the latest first.
+    /// The sessions at work.
+    active: IndexSet<String>,
+    /// All that are known so far, the latest first.
     all: IndexMap<String, Value>,
-    /// Those that its list leaves out.
-    apart: HashSet<String>,
 }
 
-impl Server {
-    fn open(service: &Service) -> io::Result<Server> {
+impl Server<'_> {
+    fn open(service: &Service) -> io::Result<Server<'_>> {
         let talk = Talk::at_port(service.port, &service.key, PATIENCE)?;
-        Ok(Server { talk, end: Instant::now() + PATIENCE, all: IndexMap::new(), apart: HashSet::new() })
+        Ok(Server { service, talk, end: Instant::now() + PATIENCE, active: IndexSet::new(), all: IndexMap::new() })
     }
 
-    /// What it answers, or nothing if there is no such thing.
-    fn get(&mut self, path: &str) -> io::Result<Option<Value>> {
-        Ok(self.talk.answer(path, self.end)?.map(|mut said| said.get_mut("data").map(Value::take).unwrap_or_default()))
+    /// What it answers, or the status with which it refuses to; 0 if that is too much, as with many pictures.
+    fn get(&mut self, path: &str) -> io::Result<Result<Value, u16>> {
+        self.talk.ask(path)?;
+        match self.talk.heard(self.end) {
+            Ok((status, said)) if is_yes(status) => {
+                let mut said = json::parse(&said).ok_or_else(odd)?;
+                Ok(Ok(said.get_mut("data").map(Value::take).unwrap_or_default()))
+            }
+            Ok((status, _)) => Ok(Err(status)),
+            Err(e) if is_late(&e) => Err(e),
+            Err(_) => {
+                self.talk = Talk::at_port(self.service.port, &self.service.key, PATIENCE)?;
+                Ok(Err(0))
+            }
+        }
     }
 
-    /// The same where a no means that it is not ready yet.
-    fn must(&mut self, path: &str) -> io::Result<Value> {
-        self.get(path)?.ok_or_else(crate::http::odd)
+    /// The same of a session, which may have been deleted in the meantime: then it is nothing.
+    fn of(&mut self, id: &str, what: &str) -> io::Result<Value> {
+        match self.get(&format!("/api/session/{id}/{what}"))? {
+            Ok(said) => Ok(said),
+            Err(404) => Ok(Value::Null),
+            Err(_) => Err(odd()),
+        }
     }
 
-    fn active(&mut self) -> io::Result<IndexSet<String>> {
-        let active = self.must("/api/session/active")?;
-        active.as_object().map(|all| all.keys().cloned().collect()).ok_or_else(crate::http::odd)
+    /// Find out who is at work.
+    fn look(&mut self) -> io::Result<()> {
+        let active = self.get("/api/session/active")?.map_err(|_| odd())?;
+        self.active = active.as_object().ok_or_else(odd)?.keys().cloned().collect();
+        Ok(())
     }
 
     /// Get to know those that a list tells.
     fn list(&mut self, wish: &str) -> io::Result<()> {
-        let mut listed = self.must(&format!("/api/session?limit=100&{wish}"))?;
-        for info in listed.as_array_mut().ok_or_else(crate::http::odd)?.iter_mut().map(Value::take) {
-            self.all.entry(str_of(&info, "id").into()).or_insert(info);
+        let listed = self.get(&format!("/api/session?limit=100&{wish}"))?.map_err(|_| odd())?;
+        for info in list(&listed).filter(|info| is_id(str_of(info, "id"))) {
+            self.all.entry(str_of(info, "id").into()).or_insert_with(|| info.clone());
         }
         Ok(())
     }
 
     /// Whether there is a session with this id; then it is known now.
     fn knows(&mut self, id: &str) -> io::Result<bool> {
-        // One that was deleted does not come back, and the server notes down each question that it cannot answer.
+        // One that was deleted seldom comes back, and the server notes down each question that it cannot answer.
         static GONE: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Mutex::default);
-        if !self.all.contains_key(id) {
-            let is_gone = || GONE.lock().unwrap().contains(id);
-            let asked = if is_id(id) && !is_gone() { self.get(&format!("/api/session/{id}"))? } else { None };
-            let Some(info) = asked.filter(|info| info["id"] == id) else {
-                GONE.lock().unwrap().insert(id.into());
-                return Ok(false);
-            };
-            self.apart.insert(id.into());
-            self.all.insert(id.into(), info);
+        if self.all.contains_key(id) {
+            return Ok(true);
         }
+        if !is_id(id) || !self.active.contains(id) && GONE.lock().unwrap().contains(id) {
+            return Ok(false);
+        }
+        let mut info = match self.get(&format!("/api/session/{id}"))? {
+            Ok(info) => info,
+            Err(status) => {
+                if status == 404 {
+                    GONE.lock().unwrap().insert(id.into());
+                }
+                return Ok(false);
+            }
+        };
+        // A question that was asked aside is a copy, which no list tells, and has its answer in the tab of the first one.
+        if is_some(&info["fork"])
+            && let Ok(side) = self.get(&format!("/api/experimental/session/{id}/side/metadata"))?
+            && is_some(&side["mainSessionID"])
+        {
+            info["parentID"] = side["mainSessionID"].clone();
+        }
+        self.all.insert(id.into(), info);
         Ok(true)
     }
 
-    /// The session that has started this one. One that was opened beside another looks like a copy that no list tells.
+    /// The session that has started this one.
     fn above(&self, id: &str) -> Option<String> {
-        let info = self.all.get(id)?;
-        let copied = || self.apart.contains(id).then(|| str_of(&info["fork"], "sessionID"));
-        Some(str_of(info, "parentID")).filter(|id| !id.is_empty()).or_else(copied).filter(|id| !id.is_empty()).map(str::to_owned)
+        Some(str_of(self.all.get(id)?, "parentID")).filter(|id| !id.is_empty()).map(str::to_owned)
     }
 
     /// The first one above it that is known, or itself.
@@ -175,96 +280,110 @@ impl Server {
         Ok(top)
     }
 
+    /// The one that a window without tabs shows: most likely the latest there since it was opened, if it was not told which.
+    fn shown_in(&mut self, window: &Window) -> io::Result<Option<String>> {
+        if let Some(id) = &window.session
+            && self.knows(id)?
+        {
+            return Ok(Some(id.clone()));
+        }
+        let there = |info: &&Value| info["location"]["directory"] == window.folder && !is_some(&info["parentID"]);
+        let latest = self.all.values().filter(there).max_by(|a, b| time(a, "updated").total_cmp(&time(b, "updated")));
+        Ok(latest.filter(|info| time(info, "updated") >= window.since).map(|info| str_of(info, "id").to_owned()))
+    }
+
     /// Its latest messages, the oldest first.
     fn messages(&mut self, id: &str, count: usize) -> io::Result<Vec<Value>> {
-        let mut all = self.get(&format!("/api/session/{id}/message?order=desc&limit={count}"))?.unwrap_or_default();
+        let mut all = self.of(id, &format!("message?order=desc&limit={count}"))?;
         let mut all = all.as_array_mut().map(std::mem::take).unwrap_or_default();
         all.reverse();
         all.iter_mut().for_each(trim);
         Ok(all)
     }
 
-    /// The same with those that are known already.
+    /// The same with those that are `known` already.
     fn go_on(&mut self, id: &str, known: &Value) -> io::Result<Vec<Value>> {
-        let mut all = known.as_array().cloned().unwrap_or_default();
-        if !all.is_empty() {
+        let known = known.as_array().filter(|known| !known.is_empty());
+        if let Some(known) = known {
             let new = self.messages(id, NEW)?;
-            if let Some(at) = new.first().and_then(|first| all.iter().position(|m| m["id"] == first["id"])) {
-                all.truncate(at);
-                all.extend(new);
-                all.drain(..all.len().saturating_sub(LATEST));
-                return Ok(all);
+            if let Some(at) = new.first().and_then(|first| known.iter().position(|m| m["id"] == first["id"])) {
+                let kept = (at + new.len()).saturating_sub(LATEST).min(at);
+                return Ok(known[kept..at].iter().cloned().chain(new).collect());
             }
         }
-        self.messages(id, LATEST)
+        match self.messages(id, LATEST) {
+            Err(e) if !is_late(&e) => self.messages(id, NEW),
+            all => all,
+        }
     }
 
     /// What the user wrote first or last.
     fn wrote(&mut self, id: &str, order: &str) -> io::Result<Value> {
-        let said = self.get(&format!("/api/session/{id}/message?type=user&limit=1&order={order}"))?.unwrap_or_default();
+        let said = self.of(id, &format!("message?type=user&limit=1&order={order}"))?;
         Ok(list(&said).next().map(|m| m["text"].clone()).unwrap_or_default()) // it may have none yet
     }
 
-    /// What it waits for the user to allow and to answer.
-    fn asks(&mut self, id: &str) -> io::Result<(Value, Value)> {
-        let mut of = |what: &str| Ok::<_, io::Error>(self.get(&format!("/api/session/{id}/{what}"))?.unwrap_or(json!([])));
-        Ok((of("permission")?, of("form")?))
-    }
-
     /// Whether nothing has happened in a session since something was told about it.
-    fn is_same(&self, id: &str, active: &IndexSet<String>, known: &Value) -> bool {
+    fn is_same(&self, id: &str, known: &Value) -> bool {
         let same = |key: &str| self.all[id]["time"][key] == known["info"]["time"][key];
-        !active.contains(id) && known["active"] == false && ["updated", "idle"].into_iter().all(same)
+        !self.active.contains(id) && known["active"] == false && known["unsure"].is_null() && ["updated", "idle"].into_iter().all(same)
     }
 
-    /// What a session says now, without what it was asked first and what it has started.
-    fn one(&mut self, id: &str, active: &IndexSet<String>) -> io::Result<Value> {
-        let works = active.contains(id);
-        let (permissions, forms) = if works { self.asks(id)? } else { Default::default() };
-        Ok(json!({"info": self.all[id], "active": works, "permissions": permissions, "forms": forms}))
+    /// What a session is and what it waits for: the user has to allow something, or to answer. What it has left in the background
+    /// may ask too, when its own turn is over.
+    fn one(&mut self, id: &str) -> io::Result<Value> {
+        let (permissions, forms) = (self.of(id, "permission")?, self.of(id, "form")?);
+        Ok(json!({"info": self.all[id], "active": self.active.contains(id), "permissions": permissions, "forms": forms}))
     }
 
     /// All about one that nobody has started, with its `family`. `known`: what was told about it the last time.
-    fn whole(&mut self, id: &str, family: &[String], active: &IndexSet<String>, known: &Value) -> io::Result<Value> {
-        let mut about = self.one(id, active)?;
-        for key in ["messages", "first", "asked", "todos"] {
-            about[key] = known[key].clone();
-        }
-        if !self.is_same(id, active, known) {
-            let messages = self.go_on(id, &known["messages"])?;
+    fn whole(&mut self, id: &str, family: &[String], known: &Value) -> io::Result<Value> {
+        let mut about = self.one(id)?;
+        if self.is_same(id, known) {
+            ["messages", "first", "asked", "todos"].iter().for_each(|key| about[*key] = known[*key].clone());
+        } else {
+            let mut messages = self.go_on(id, &known["messages"])?;
+            // What the user took back stays there until he writes on.
+            let undone = self.all[id]["revert"]["messageID"].clone();
+            if let Some(at) = messages.iter().position(|m| is_some(&undone) && m["id"] == undone) {
+                messages.truncate(at);
+            }
             // Of a long turn the beginning, and of a list what is not told any more, is kept from before.
             let asked = messages.iter().rfind(|m| m["type"] == "user").map(|m| m["text"].clone());
-            let todos = messages.iter().rev().flat_map(|m| list(&m["content"]).rev()).filter(|part| part["name"] == "todowrite");
-            let todos = todos.map(|part| &part["state"]["input"]["todos"]).find(|todos| is_some(todos));
-            if let Some(todos) = todos {
-                about["todos"] = todos.clone();
-            }
-            if let Some(asked) = asked {
-                about["asked"] = asked;
-            } else if !is_some(&about["asked"]) {
-                about["asked"] = self.wrote(id, "desc")?;
-            }
-            if !is_some(&about["first"]) {
-                about["first"] = self.wrote(id, "asc")?;
-            }
+            let is_plan = |part: &&Value| part["name"] == "todowrite" && part["state"]["status"] == "completed";
+            let plan = messages.iter().rev().flat_map(|m| list(&m["content"]).rev()).find(is_plan);
+            about["todos"] = plan.map_or(&known["todos"], |part| &part["state"]["input"]["todos"]).clone();
+            about["asked"] = match asked {
+                Some(asked) => asked,
+                None if known["asked"].is_null() => self.wrote(id, "desc")?,
+                None => known["asked"].clone(),
+            };
+            about["first"] = if known["first"].is_null() { self.wrote(id, "asc")? } else { known["first"].clone() };
             about["messages"] = messages.into();
         }
         let mut children = vec![];
         for id in family {
-            let mut child = self.one(id, active)?;
-            if active.contains(id) {
-                child["messages"] = self.messages(id, NEW)?.into();
-            }
-            children.push(child);
+            children.push(match self.active.contains(id) {
+                true => {
+                    let mut child = self.one(id)?;
+                    child["messages"] = self.messages(id, NEW)?.into();
+                    child
+                }
+                false => json!({"info": self.all[id], "active": false}),
+            });
         }
         about["children"] = children.into();
         Ok(about)
     }
 }
 
-/// An id can be a part of an address.
+fn time(info: &Value, key: &str) -> f64 {
+    info["time"][key].as_f64().unwrap_or(0.0)
+}
+
+/// One that can be a part of an address, as OpenCode makes them.
 fn is_id(id: &str) -> bool {
-    !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric() || b"_-.".contains(&b)) && !id.starts_with('.')
+    !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))
 }
 
 /// Leave out what is long and not needed: what a tool has said, what was written to a file, and pictures.
@@ -288,43 +407,36 @@ fn trim(message: &mut Value) {
 }
 
 /// Ask the server about its sessions: those at work, those with a tab in an open window, and those whose result nobody has
-/// looked at yet. `folder`: where OpenCode keeps its states; `known`: what this has told before.
-pub fn ask(service: &Service, folder: &Path, wish: &Wish, known: &[Value]) -> Option<Vec<Value>> {
-    sessions(service, folder, wish, known).ok()
+/// looked at yet. `states` and `settings`: where OpenCode keeps these; `known`: what this has told before.
+pub fn ask(service: &Service, (states, settings): (&Path, &Path), wish: &Wish, known: &[Value]) -> Option<Vec<Value>> {
+    sessions(service, &Tabs::read(states, settings), wish, known).ok()
 }
 
-fn sessions(service: &Service, folder: &Path, wish: &Wish, known: &[Value]) -> io::Result<Vec<Value>> {
+fn sessions(service: &Service, tabs: &Tabs, wish: &Wish, known: &[Value]) -> io::Result<Vec<Value>> {
     let mut server = Server::open(service)?;
-    let active = server.active()?;
+    server.look()?;
     server.list("archived=false")?;
-    let time = |info: &Value, key: &str| info["time"][key].as_f64().unwrap_or(0.0);
-    let (own, all) = tabs(folder);
     let mut wanted: IndexSet<String> = wish.named.iter().cloned().collect();
+    // Session -> the windows that show it.
+    let mut windows: HashMap<String, Vec<i32>> = HashMap::new();
     for window in &wish.windows {
-        match own.get(&window.folder) {
-            Some(tabs) if window.tabs => wanted.extend(tabs.iter().cloned()),
-            None if window.tabs && !all.is_empty() => wanted.extend(all.iter().cloned()),
-            // It shows a single one, most likely the latest there since it was opened.
-            _ => {
-                let there = |info: &&Value| info["location"]["directory"] == window.folder && !is_some(&info["parentID"]);
-                let latest = server.all.values().filter(there).max_by(|a, b| time(a, "updated").total_cmp(&time(b, "updated")));
-                wanted.extend(latest.filter(|info| time(info, "updated") >= window.since).map(|info| str_of(info, "id").to_owned()));
-            }
-        }
+        let has_tabs = window.tabs && tabs.are_on;
+        let shown = if has_tabs { tabs.of(&window.folder) } else { server.shown_in(window)?.into_iter().collect() };
+        shown.iter().for_each(|id| windows.entry(id.clone()).or_default().push(window.pid));
+        wanted.extend(shown);
     }
-    let (tabs, now): (HashSet<&str>, f64) = (own.values().flatten().chain(&all).map(String::as_str).collect(), clock::now() * 1000.0);
+    let (have_tab, now): (HashSet<&String>, f64) = (tabs.own.values().flatten().chain(&tabs.all).collect(), clock::now() * 1000.0);
     for (id, info) in server.all.iter().filter(|(_, info)| !is_some(&info["parentID"])) {
-        let is_news = time(info, "idle") > time(info, "viewed").max(now - NEWS);
-        if is_news && (wish.app || tabs.contains(id.as_str())) {
+        if time(info, "idle") > time(info, "viewed").max(now - NEWS) && (wish.app || have_tab.contains(id)) {
             wanted.insert(id.clone());
         }
     }
     let mut roots = IndexSet::new();
-    for id in active.iter().chain(&wanted) {
+    for id in server.active.clone().iter().chain(&wanted) {
         if server.knows(id)? {
             let first = server.first(id)?;
             let archived = is_some(&server.all[&first]["time"]["archived"]);
-            if active.contains(id) || first == *id && !archived {
+            if server.active.contains(id) || first == *id && !archived {
                 roots.insert(first);
             }
         }
@@ -332,7 +444,7 @@ fn sessions(service: &Service, folder: &Path, wish: &Wish, known: &[Value]) -> i
     let nothing = Value::Null;
     let of = |id: &str| known.iter().find(|d| d["info"]["id"] == id).unwrap_or(&nothing);
     for id in &roots {
-        if server.is_same(id, &active, of(id)) {
+        if server.is_same(id, of(id)) {
             for child in list(&of(id)["children"]).map(|child| &child["info"]) {
                 server.all.entry(str_of(child, "id").into()).or_insert_with(|| child.clone());
             }
@@ -347,24 +459,35 @@ fn sessions(service: &Service, folder: &Path, wish: &Wish, known: &[Value]) -> i
             families.entry(top).or_default().push(id.clone());
         }
     }
-    let whole = |id: &String| {
-        let mut about = server.whole(id, families.get(id).map_or(&[], Vec::as_slice), &active, of(id))?;
-        let folders = own.iter().filter(|(_, tabs)| tabs.contains(id)).map(|(folder, _)| folder);
-        let everywhere = wish.windows.iter().filter(|_| all.contains(id)).map(|window| &window.folder);
-        about["tabs"] = folders.chain(everywhere).cloned().collect();
-        Ok(about)
-    };
-    roots.iter().map(whole).collect()
+    let mut told = vec![];
+    for id in &roots {
+        let mut about = match server.whole(id, families.get(id).map_or(&[], Vec::as_slice), of(id)) {
+            Err(e) if is_late(&e) => return Err(e),
+            // One that it cannot tell about hides no other.
+            Err(_) => {
+                let mut about = if of(id).is_object() { of(id).clone() } else { json!({}) };
+                (about["info"], about["unsure"]) = (server.all[id].clone(), true.into());
+                about
+            }
+            about => about?,
+        };
+        about["windows"] = windows.get(id).cloned().unwrap_or_default().into();
+        told.push(about);
+    }
+    Ok(told)
 }
 
 /// Carry out an order: `allow` or `deny` with a request, `steer` or `queue` with a session and `--prompt=…`, `stop` with a
 /// session.
 pub fn act(args: &[String]) -> Outcome {
-    carry_out(&Folders::own().opencode, args)
+    // A server that was killed leaves its note behind, and somebody else may listen there now.
+    let is_there = |pid: i32| part_of(&sys::arguments(pid).join(" ")) == Some(Part::Server);
+    let service = service(&Folders::own().opencode).filter(|service| is_there(service.pid));
+    service.map_or(Outcome::Failed, |service| carry_out(&service, args))
 }
 
-fn carry_out(folder: &Path, args: &[String]) -> Outcome {
-    let Some(mut server) = service(folder).and_then(|service| Server::open(&service).ok()) else { return Outcome::Failed };
+fn carry_out(service: &Service, args: &[String]) -> Outcome {
+    let Ok(mut server) = Server::open(service) else { return Outcome::Failed };
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let done = match args[..] {
         [verb @ ("allow" | "deny"), request] => {
@@ -388,30 +511,31 @@ fn carry_out(folder: &Path, args: &[String]) -> Outcome {
     }
 }
 
-impl Server {
+impl Server<'_> {
     fn tell(&mut self, path: &str, what: &Value) -> io::Result<bool> {
-        self.talk.tell(path, what, self.end).map(|(yes, _)| yes)
+        self.talk.tell(path, what, self.end)
     }
 
-    /// Stop a session and all that it has started. These go on by themselves once its own turn is over, and each tells it when it
-    /// ends, which starts it again.
+    /// Stop a session and all that it has started, until none of them is at work. Its subagents go on by themselves once its own
+    /// turn is over, and each tells it when it ends, which starts it again.
     fn stop(&mut self, id: &str) -> io::Result<bool> {
-        let interrupt = |id: &str| format!("/api/session/{id}/interrupt");
-        let mut done = self.tell(&interrupt(id), &json!({}))?;
-        let mut heard = 0;
-        for child in self.active()? {
-            if child != id && self.knows(&child)? && self.first(&child)? == id {
-                done &= self.tell(&interrupt(&child), &json!({}))?;
-                heard = 15;
+        const MOMENT: Duration = Duration::from_millis(100);
+        let (mut quiet, end) = (0, Instant::now() + 30 * MOMENT);
+        while quiet < 4 && Instant::now() < end {
+            self.look()?;
+            let mut at_work = vec![];
+            for one in self.active.clone() {
+                if one == id || self.knows(&one)? && self.first(&one)? == id {
+                    at_work.push(one);
+                }
             }
-        }
-        for _ in 0..heard {
-            std::thread::sleep(Duration::from_millis(100));
-            if self.active()?.contains(id) {
-                return self.tell(&interrupt(id), &json!({}));
+            for one in &at_work {
+                self.tell(&format!("/api/session/{one}/interrupt"), &json!({}))?;
             }
+            quiet = if at_work.is_empty() { quiet + 1 } else { 0 };
+            std::thread::sleep(MOMENT);
         }
-        Ok(done)
+        Ok(quiet > 0)
     }
 }
 
@@ -434,8 +558,12 @@ mod tests {
         asked: Vec<String>,
         /// Its key; without it nothing is answered.
         key: String,
+        /// They were told to stop, and are still at it.
+        ending: Vec<String>,
         /// A child that ends starts its parent again.
         wakes: Option<String>,
+        /// What it cannot tell now, and how it says so; with 0 it only hangs up.
+        broken: Option<(&'static str, u16)>,
     }
 
     type Fake = Arc<Mutex<Facts>>;
@@ -455,11 +583,19 @@ mod tests {
             let (path, query) = path.split_once('?').unwrap_or((path, ""));
             let of = |name: &str| query.split('&').find_map(|part| part.strip_prefix(name)?.strip_prefix('='));
             let parts: Vec<&str> = path.split('/').collect();
+            if let Some((_, status)) = self.broken.filter(|(what, _)| format!("{path}?{query}").contains(what)) {
+                return (status, Value::Null);
+            }
             match (verb, &parts[..]) {
-                ("GET", ["", "api", "session", "active"]) => (
-                    200,
-                    json!({"data": self.active.iter().map(|id| (id.clone(), json!({"type": "running"}))).collect::<serde_json::Map<_, _>>()}),
-                ),
+                ("GET", ["", "api", "session", "active"]) => {
+                    let ending = std::mem::take(&mut self.ending);
+                    let all = self.active.iter().chain(&ending).map(|id| (id.clone(), json!({"type": "running"})));
+                    let all = json!({"data": all.collect::<serde_json::Map<_, _>>()});
+                    if ending.iter().any(|id| Some(id) != self.wakes.as_ref()) {
+                        self.active.extend(self.wakes.take());
+                    }
+                    (200, all)
+                }
                 ("GET", ["", "api", "session"]) => {
                     let fits = |s: &&Value| match of("parentID") {
                         Some(id) => s["parentID"] == id,
@@ -471,6 +607,10 @@ mod tests {
                     Some(info) => (200, json!({"data": info})),
                     None => (404, json!({"message": "Session not found"})),
                 },
+                ("GET", ["", "api", "experimental", "session", id, "side", "metadata"]) => {
+                    let main = &self.sessions.iter().find(|s| s["id"] == *id).unwrap()["aside"];
+                    (200, json!({"data": is_some(main).then(|| json!({"mainSessionID": main}))}))
+                }
                 ("GET", ["", "api", "session", id, "message"]) => {
                     let mut all = self.messages.get(*id).cloned().unwrap_or_default();
                     all.retain(|m| of("type").is_none_or(|kind| m["type"] == kind));
@@ -484,10 +624,8 @@ mod tests {
                     (200, json!({"data": self.permissions.get(*id).filter(|_| *what == "permission").unwrap_or(&json!([]))}))
                 }
                 ("POST", ["", "api", "session", id, "interrupt"]) => {
-                    let was = self.active.len();
-                    self.active.retain(|active| active != id);
-                    self.active.extend(self.wakes.take_if(|_| was > self.active.len()));
-                    (200, json!({"interrupted": was > self.active.len()}))
+                    self.ending.extend(self.active.extract_if(.., |active| active == id));
+                    (200, json!({"interrupted": !self.ending.is_empty()}))
                 }
                 ("POST", ["", "api", "session", _, "permission", "per_gone", "reply"]) => (404, json!({"message": "not found"})),
                 ("POST", ["", "api", "session", _, "permission", _, "reply"]) => (204, Value::Null),
@@ -552,30 +690,58 @@ mod tests {
             self.folder.write("latest/tui/tabs.json", &[json!({"global": of(&tabs["*"]), "cwd": cwd})]);
         }
 
-        fn ask(&self, wish: Wish, known: &[Value]) -> Vec<Value> {
+        fn set(&self, tabs: Value) {
+            self.folder.write("settings/cli.json", &[json!({"tabs": tabs})]);
+        }
+
+        fn may_ask(&self, wish: &Wish, known: &[Value]) -> Option<Vec<Value>> {
             self.facts().asked.clear();
-            ask(&service(&self.folder.0).unwrap(), &self.folder.0, &wish, known).unwrap()
+            ask(&service(&self.folder.0).unwrap(), (&self.folder.0, &self.folder.0.join("settings")), wish, known)
+        }
+
+        fn ask(&self, wish: Wish, known: &[Value]) -> Vec<Value> {
+            self.may_ask(&wish, known).unwrap()
+        }
+
+        /// Which sessions it tells, each with the windows that show it.
+        fn shown(&self, wish: Wish) -> Vec<(String, Vec<i64>)> {
+            let windows = |d: &Value| list(&d["windows"]).filter_map(Value::as_i64).collect();
+            let mut all: Vec<_> = self.ask(wish, &[]).iter().map(|d| (str_of(&d["info"], "id").to_owned(), windows(d))).collect();
+            all.sort();
+            all
         }
 
         fn ids(&self, wish: Wish) -> Vec<String> {
-            let mut ids: Vec<String> = self.ask(wish, &[]).iter().map(|d| str_of(&d["info"], "id").to_owned()).collect();
-            ids.sort();
-            ids
+            self.shown(wish).into_iter().map(|(id, _)| id).collect()
         }
 
         fn act(&self, words: &str) -> (Outcome, Vec<String>) {
             self.facts().asked.clear();
             let words: Vec<String> = words.split('|').map(str::to_owned).collect();
-            let outcome = carry_out(&self.folder.0, &words);
+            let outcome = carry_out(&service(&self.folder.0).unwrap(), &words);
             let mut asked = std::mem::take(&mut self.facts().asked);
             asked.retain(|asked| asked.starts_with("POST"));
             (outcome, asked)
         }
     }
 
+    /// These are open: their folder, for how many seconds, and whether they have tabs. The first one is process 1.
     fn windows(all: &[(&str, f64, bool)]) -> Wish {
-        let one = |(folder, age, tabs): &(&str, f64, bool)| Window { folder: folder.to_string(), since: ago(*age), tabs: *tabs };
-        Wish { windows: all.iter().map(one).collect(), ..Wish::default() }
+        let one = |(pid, (folder, age, tabs)): (i32, &(&str, f64, bool))| Window {
+            pid,
+            folder: folder.to_string(),
+            since: ago(*age),
+            tabs: *tabs,
+            session: None,
+        };
+        Wish { windows: (1..).zip(all).map(one).collect(), ..Wish::default() }
+    }
+
+    #[test]
+    fn which_session_a_window_was_opened_with() {
+        let all = ["opencode mini -s ses_a", "opencode run --session ses_a Go on", "/x/opencode mini --session=ses_a"];
+        assert!(all.iter().all(|args| session_in(args) == Some("ses_a")));
+        assert_eq!([session_in("opencode mini"), session_in("opencode mini -s")], [None, None]);
     }
 
     #[test]
@@ -617,9 +783,6 @@ mod tests {
         // The app shows whatever is new. What Paseo runs is asked for by name.
         assert_eq!(home.ids(Wish { app: true, ..Wish::default() }), ["ses_news", "ses_run"]);
         assert_eq!(home.ids(Wish { named: vec!["ses_other".into(), "../x".into()], ..Wish::default() }), ["ses_news", "ses_other"]);
-        // Tabs may be the same in all windows.
-        home.tabs(json!({"*": ["ses_other"]}));
-        assert_eq!(home.ids(windows(&[("/w/any", 5.0, true)])), ["ses_other"]);
         // Whoever works is told in any case, by the first one above it. A copy that no list has belongs to where it was made.
         let child = |id: &str, more: Value| {
             let mut info = session(id, "/w/shop", 9.0, false);
@@ -631,19 +794,111 @@ mod tests {
             child("ses_child", json!({"parentID": "ses_root", "side": true})),
             below,
             child("ses_root", json!({"side": true})),
-            child("ses_aside", json!({"fork": {"sessionID": "ses_run"}, "side": true})),
+            child("ses_aside", json!({"fork": {"sessionID": "ses_run"}, "side": true, "aside": "ses_run"})),
+            child("ses_copy", json!({"fork": {"sessionID": "ses_run"}, "side": true})),
             child("ses_away", json!({"time": {"archived": 5, "updated": 5}})),
         ]);
+        home.tabs(json!({}));
         home.facts().active = vec!["ses_below".into(), "ses_aside".into()];
         assert_eq!(home.ids(Wish::default()), ["ses_root", "ses_run"]);
+        home.facts().active = vec!["ses_copy".into()]; // a copy to go on with stands for itself
+        assert_eq!(home.ids(Wish::default()), ["ses_copy"]);
         home.tabs(json!({"/w/shop": ["ses_away"]}));
         home.facts().active.clear();
         assert_eq!(home.ids(windows(&[("/w/shop", 5.0, true)])), [""; 0]);
         // Without its key it says nothing.
         home.facts().key = "other".into();
-        assert_eq!(ask(&service(&home.folder.0).unwrap(), &home.folder.0, &Wish::default(), &[]), None);
+        assert_eq!(home.may_ask(&Wish::default(), &[]), None);
         home.folder = Folder::new();
         assert_eq!(service(&home.folder.0), None);
+    }
+
+    #[test]
+    fn which_window_shows_which_session() {
+        let one = |id: &str, folder: &str, idle: f64| session(id, folder, idle, true);
+        let home = home(vec![one("ses_a", "/w/shop", 50.0), one("ses_b", "/w/shop", 20.0), one("ses_c", "/w/blog", 5000.0)]);
+        home.tabs(json!({"/w/shop": ["ses_a"], "/w/blog": ["ses_c", "ses_a"], "*": ["ses_b"]}));
+        let told = |all: &[(&str, &[i64])]| all.iter().map(|(id, windows)| (id.to_string(), windows.to_vec())).collect::<Vec<_>>();
+        let two = || windows(&[("/w/shop", 100.0, true), ("/w/blog", 100.0, true)]);
+        assert_eq!(home.shown(two()), told(&[("ses_a", &[1, 2]), ("ses_c", &[2])]));
+        // The user wants the same ones in all windows, or none; what was there before does not count.
+        home.set(json!({"scope": "global"}));
+        assert_eq!(home.shown(two()), told(&[("ses_b", &[1, 2])]));
+        for none in [json!({"mode": "off"}), json!({"enabled": false})] {
+            home.set(none);
+            assert_eq!(home.shown(two()), told(&[("ses_b", &[1])])); // the latest there, since the window was opened
+        }
+        home.set(json!({"mode": "on", "enabled": false}));
+        assert_eq!(home.shown(two()).len(), 2);
+        // One was told which, though another is the latest there.
+        let mut single = windows(&[("/w/shop", 100.0, false)]);
+        single.windows[0].session = Some("ses_a".into());
+        home.facts().active = vec!["ses_b".into()];
+        assert_eq!(home.shown(single), told(&[("ses_a", &[1]), ("ses_b", &[])]));
+    }
+
+    #[test]
+    fn what_it_cannot_tell_hides_nothing_else() {
+        let home = home(vec![session("ses_a", "/w/shop", 60.0, true), session("ses_b", "/w/shop", 60.0, true)]);
+        home.tabs(json!({"/w/shop": ["ses_a", "ses_b", "ses_far"]}));
+        let wish = || windows(&[("/w/shop", 100.0, true)]);
+        let ask = json!([{"id": "per_1", "sessionID": "ses_a"}]);
+        home.facts().permissions.insert("ses_a".into(), ask.clone());
+        home.facts().messages.insert("ses_a".into(), vec![json!({"id": "m1", "type": "user", "text": "Go"})]);
+        let first = home.ask(wish(), &[]);
+        assert_eq!((&first[0]["permissions"], &first[0]["active"]), (&ask, &json!(false))); // what it left in the background asks too
+        for broken in [("ses_a/permission", 500), ("ses_a/message", 500), ("ses_a/message", 0)] {
+            home.facts().broken = Some(broken);
+            home.facts().active = vec!["ses_a".into()];
+            let then = home.ask(wish(), &first);
+            assert_eq!(
+                (&then[0]["unsure"], &then[0]["messages"], &then[1]),
+                (&json!(true), &first[0]["messages"], &first[1]),
+                "{broken:?}"
+            );
+            home.facts().broken = None;
+            home.facts().active.clear();
+            assert_eq!(home.ask(wish(), &then), first); // it is asked for all of it once more
+        }
+        // Its latest messages are too much, with their pictures; the last ones are not.
+        home.facts().broken = Some(("limit=40", 0));
+        assert_eq!(home.ask(wish(), &[]), first);
+        // That one is not gone for good, and there is nothing to tell without these.
+        home.facts().sessions.push(session("ses_far", "/w/shop", 60.0, true));
+        home.facts().sessions[2]["side"] = true.into();
+        home.facts().broken = Some(("/ses_far", 500));
+        assert_eq!(home.ids(wish()), ["ses_a", "ses_b"]);
+        for broken in ["/active", "/session?"] {
+            home.facts().broken = Some((broken, 500));
+            assert_eq!(home.may_ask(&wish(), &[]), None);
+        }
+    }
+
+    #[test]
+    fn what_was_undone_and_what_is_planned() {
+        let home = home(vec![session("ses_a", "/w/shop", 60.0, true)]);
+        let says = |id: &str, text: &str| json!({"id": id, "type": "user", "text": text});
+        let plan = |id: &str, status: &str, todos: Value| json!({"id": id, "type": "assistant", "content": [{"name": "todowrite", "state": {"status": status, "input": {"todos": todos}}}]});
+        let mut all =
+            vec![says("m1", "Go"), plan("m2", "completed", json!(["one"])), plan("m3", "error", json!(["two"])), says("m4", "Oh")];
+        home.facts().messages.insert("ses_a".into(), all.clone());
+        home.facts().active = vec!["ses_a".into()];
+        let told = |known: &[Value]| {
+            let mut all = home.ask(Wish::default(), known);
+            let d = all.remove(0);
+            let ids: Vec<String> = list(&d["messages"]).map(|m| str_of(m, "id").to_owned()).collect();
+            (ids.join(" "), d["asked"].clone(), d["todos"].clone(), d)
+        };
+        let (ids, asked, todos, d) = told(&[]);
+        assert_eq!((ids.as_str(), &asked, &todos), ("m1 m2 m3 m4", &json!("Oh"), &json!(["one"])));
+        home.facts().sessions[0]["revert"] = json!({"messageID": "m3"});
+        let (ids, asked, _, d) = told(&[d]);
+        assert_eq!((ids.as_str(), &asked), ("m1 m2", &json!("Go")));
+        // All of it is done.
+        all.push(plan("m5", "completed", json!([])));
+        home.facts().messages.insert("ses_a".into(), all);
+        home.facts().sessions[0]["revert"] = Value::Null;
+        assert_eq!(told(&[d]).2, json!([]));
     }
 
     #[test]
@@ -693,14 +948,18 @@ mod tests {
         for odd in ["allow|ses_a", "allow|ses_a/../x", "stop|ses_a/x", "stop", "delete|ses_a", "steer|ses_a?x|--prompt=x"] {
             assert_eq!(home.act(odd), (Outcome::Failed, vec![]), "{odd}");
         }
-        // Its subagents go on without it, and what they report starts it again.
-        home.facts().active = vec!["ses_b".into(), "ses_c".into(), "ses_other".into()];
+        // Its subagents go on without it, and what they report starts it again. A copy of it is another one's work.
+        let mut copy = session("ses_copy", "/w/shop", 60.0, true);
+        copy["fork"] = json!({"sessionID": "ses_a"});
+        home.facts().sessions.push(copy);
+        home.facts().active = ["ses_a", "ses_b", "ses_c", "ses_copy", "ses_other"].map(str::to_owned).to_vec();
         home.facts().wakes = Some("ses_a".into());
         let (outcome, asked) = home.act("stop|ses_a");
-        let stopped: Vec<&str> = asked.iter().map(|asked| asked.split('/').nth(3).unwrap()).collect();
-        assert_eq!((outcome, stopped), (Outcome::Done, vec!["ses_a", "ses_b", "ses_c", "ses_a"]));
-        assert_eq!(home.facts().active, ["ses_other"]);
-        fs::remove_file(home.folder.0.join("service.json")).unwrap();
-        assert_eq!(home.act("stop|ses_a").0, Outcome::Failed);
+        let mut stopped: Vec<&str> = asked.iter().map(|asked| asked.split('/').nth(3).unwrap()).collect();
+        stopped.sort();
+        stopped.dedup();
+        assert_eq!((outcome, stopped), (Outcome::Done, vec!["ses_a", "ses_b", "ses_c"]));
+        let facts = home.facts();
+        assert_eq!((&facts.active, &facts.wakes), (&vec!["ses_copy".to_owned(), "ses_other".into()], &None));
     }
 }

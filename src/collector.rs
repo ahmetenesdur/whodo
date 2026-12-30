@@ -20,7 +20,7 @@ use crate::json::{self, is_some, list, str_of};
 use crate::lang::tx;
 use crate::logs::{self, BACKGROUND, Kind, Namings, Session, Tail, child_logs, claude_asks, claude_tool, is_open};
 use crate::model::{Agent, Awake, Container, Group, Health, Nap, Off, Other, Provider, Request, Rest, Snapshot, Trouble, sum};
-use crate::opencode::{self, Window, Wish};
+use crate::opencode::{self, Part, Window, Wish, part_of};
 use crate::paths::{Folders, base_name, is_repository};
 use crate::sys::{self, Procs, cores, kids, tree};
 use crate::text::{clip, joined};
@@ -57,8 +57,9 @@ pub trait World: Send {
     /// What Claude Code and Codex say about their sessions.
     fn claude(&self, folder: Option<PathBuf>) -> direct::Question;
     fn codex(&self, folder: PathBuf) -> direct::Question;
-    /// What the server of OpenCode says about its sessions. `folder`: that of its states; `known`: what it has told before.
-    fn opencode(&self, server: opencode::Service, folder: PathBuf, wish: Wish, known: Arc<Vec<Value>>) -> direct::Question;
+    /// What the server of OpenCode says about its sessions. `folders`: its states and its settings; `known`: what it has told
+    /// before.
+    fn opencode(&self, server: opencode::Service, folders: [PathBuf; 2], wish: Wish, known: Arc<Vec<Value>>) -> direct::Question;
     /// omp's report about the subscriptions. It may take a while, so it is asked from a thread.
     fn usage(&self) -> Box<dyn FnOnce() -> String + Send>;
     /// The words that a process was started with.
@@ -96,8 +97,8 @@ impl World for Here {
     fn codex(&self, folder: PathBuf) -> direct::Question {
         Box::new(move || direct::ask_codex(&folder))
     }
-    fn opencode(&self, server: opencode::Service, folder: PathBuf, wish: Wish, known: Arc<Vec<Value>>) -> direct::Question {
-        Box::new(move || opencode::ask(&server, &folder, &wish, &known))
+    fn opencode(&self, server: opencode::Service, folders: [PathBuf; 2], wish: Wish, known: Arc<Vec<Value>>) -> direct::Question {
+        Box::new(move || opencode::ask(&server, (&folders[0], &folders[1]), &wish, &known))
     }
     fn terminal(&self, pid: i32) -> Option<String> {
         sys::terminal(pid)
@@ -381,10 +382,11 @@ pub struct Collector {
     /// Claude Code and Codex without Paseo.
     sources: Vec<Source>,
     /// OpenCode's server, while it runs, and whether a window of OpenCode is open that this one knows nothing about.
-    opencode: Option<Source>,
+    opencode: Option<(opencode::Service, Source)>,
     unasked: bool,
-    /// Window of OpenCode -> whether it is one of this user's, and command below its server -> the session that it runs for.
-    windows: HashMap<i32, bool>,
+    /// Window of OpenCode -> whether it may have tabs, if it is one of this user's; and command below the server -> the session
+    /// that it runs for.
+    windows: HashMap<i32, Option<bool>>,
     commands: HashMap<i32, String>,
     owners_at: Option<f64>,
     /// Permission request -> what the log says it is about, since when.
@@ -1014,42 +1016,52 @@ impl Collector {
             self.opencode = None;
             return vec![];
         }
-        // One that was given another folder for its states has another server.
         let states = &self.folders.opencode;
-        for (pid, _) in parts.iter().filter(|(_, part)| matches!(part, Part::Window { .. })) {
-            let state = |name: &str, below: &str| Some(PathBuf::from(self.world.variable(*pid, name)?).join(below));
-            let ours = || state("XDG_STATE_HOME", "opencode").or_else(|| state("HOME", ".local/state/opencode"));
-            self.windows.entry(*pid).or_insert_with(|| ours().is_none_or(|folder| folder == *states));
+        for (pid, part) in &parts {
+            let Part::Window { tabs } = *part else { continue };
+            let variable = |name: &str| self.world.variable(*pid, name);
+            let state = |name: &str, below: &str| Some(PathBuf::from(variable(name)?).join(below));
+            // One that was given another folder for its states has another server.
+            let its = || state("XDG_STATE_HOME", "opencode").or_else(|| state("HOME", ".local/state/opencode"));
+            // In a terminal that shows all agents by itself it has no tabs.
+            let has_none = || variable("HERDR_ENV").is_some_and(|set| set == "1") || variable("HC_TERMINAL_ID").is_some();
+            let about = || its().is_none_or(|folder| folder == *states).then(|| tabs && !has_none());
+            self.windows.entry(*pid).or_insert_with(about);
         }
         let now = clock::now();
         let window = |(pid, part): &(i32, Part)| {
-            let Part::Window { tabs } = *part else { return None };
-            let folder = self.world.folder(*pid).filter(|_| self.windows[pid])?;
-            Some((*pid, Window { folder, since: (now - procs[pid].age - 1.0) * 1000.0, tabs }))
+            let (tabs, p) = ((*self.windows.get(pid)?)?, &procs[pid]);
+            let session = opencode::session_in(&p.args).filter(|_| *part == Part::Window { tabs: false }).map(str::to_owned);
+            Some(Window { pid: *pid, folder: self.world.folder(*pid)?, since: (now - p.age - 1.0) * 1000.0, tabs, session })
         };
-        let (own, windows): (Vec<_>, Vec<_>) = parts.iter().filter_map(window).partition(|(pid, _)| {
+        let (own, windows): (Vec<_>, Vec<_>) = parts.iter().filter_map(window).partition(|window| {
             // It has a server to itself, or was told of one, which may be anywhere.
-            let below = kids.get(pid).into_iter().flatten().filter_map(|pid| procs.get(pid));
-            procs[pid].args.contains(" --server") || below.into_iter().any(|p| p.args.contains(" serve --stdio"))
+            let below = kids.get(&window.pid).into_iter().flatten().filter_map(|pid| procs.get(pid));
+            procs[&window.pid].args.contains(" --server") || below.into_iter().any(|p| p.args.contains(" serve --stdio"))
         });
         let service = opencode::service(states).filter(|service| parts.contains(&(service.pid, Part::Server)));
         // One that has just begun may still start the server.
-        self.unasked = own.iter().chain(windows.iter().filter(|_| service.is_none())).any(|(pid, _)| procs[pid].age > 10.0);
+        let unasked = own.iter().chain(windows.iter().filter(|_| service.is_none()));
+        self.unasked = unasked.into_iter().any(|window| procs[&window.pid].age > 10.0);
         let Some(service) = service else {
             self.opencode = None;
             return vec![];
         };
         let app = parts.iter().find(|(_, part)| *part == Part::App).map(|(pid, _)| *pid);
-        let wish = Wish {
-            windows: windows.iter().map(|(_, window)| window.clone()).collect(),
-            app: app.is_some(),
-            named: sessions.iter().filter(|id| id.starts_with("ses_")).cloned().collect(),
+        let named = sessions.iter().filter(|id| id.starts_with("ses_")).cloned().collect();
+        let folders = [states.clone(), self.folders.opencode_config.clone()];
+        // What another server has told no longer holds.
+        let source = match self.opencode.take().filter(|(known, _)| *known == service) {
+            Some((_, source)) => source,
+            None => Source::new(Kind::OpenCode, Some(states.clone()), &self.folders.home),
         };
-        let source = self.opencode.get_or_insert_with(|| Source::new(Kind::OpenCode, Some(states.clone()), &self.folders.home));
+        let (_, source) = self.opencode.insert((service.clone(), source));
         if self.again {
             source.hurry();
         }
-        source.ask(true, |source| self.world.opencode(service.clone(), source.folder.clone(), wish, source.said.clone()));
+        let open: Vec<i32> = windows.iter().map(|window| window.pid).collect();
+        let wish = Wish { windows, app: app.is_some(), named };
+        source.ask(true, |source| self.world.opencode(service.clone(), folders, wish, source.said.clone()));
         source.listen(Instant::now() + Duration::from_millis(700));
         let (said, heard) = (source.said.clone(), source.is_heard());
 
@@ -1061,13 +1073,8 @@ impl Collector {
                 self.sessions.insert(path.clone(), (Tail::new(path), one.session));
                 continue;
             }
-            // Where it has a tab, or else where one is open that has none.
-            let has_tab = |window: &Window| window.tabs && list(&d["tabs"]).any(|folder| *folder == window.folder);
-            let is_there = |window: &Window| !(window.tabs && is_some(&d["tabs"])) && one.session.cwd == window.folder;
-            let of = |fits: &dyn Fn(&Window) -> bool| -> Vec<i32> {
-                windows.iter().filter(|(_, window)| fits(window)).map(|(pid, _)| *pid).collect()
-            };
-            let near = Some(of(&has_tab)).filter(|near| !near.is_empty()).unwrap_or_else(|| of(&is_there));
+            let shows_it = |pid: &&i32| list(&d["windows"]).any(|shown| *shown == **pid);
+            let near = open.iter().filter(shows_it).copied().collect();
             told.push((one, near));
         }
         // The commands of all sessions are below the server, or below what keeps them.
@@ -1091,12 +1098,19 @@ impl Collector {
         let only = told.len() == 1;
         let several: Vec<i32> = told.iter().flat_map(|(_, near)| near).copied().collect();
         let mut rows = vec![];
-        for (one, near) in told {
+        for (mut one, near) in told {
             let id = one.ids[0].clone();
+            if !heard {
+                one.state = State::Unknown;
+            }
+            if one.state == State::Unknown {
+                one.requests.clear(); // nobody may allow what may no longer be asked
+            }
             let log = told_by_opencode(&id);
             let mut commands: Vec<i32> = self.commands.iter().filter(|(_, of)| **of == id).map(|(pid, _)| *pid).collect();
             commands.sort();
-            let has_tabs = windows.iter().filter(|(pid, _)| near.contains(pid)).all(|(_, window)| window.tabs);
+            // One that shows a single session does not say that somebody has looked at it.
+            let tells = near.iter().all(|pid| parts.contains(&(*pid, Part::Window { tabs: true })));
             let is_alone = near.len() == 1 && several.iter().filter(|pid| **pid == near[0]).count() == 1;
             let shown = near.is_empty().then_some(app).flatten();
             let about = Alone {
@@ -1109,11 +1123,10 @@ impl Collector {
                 among: None,
                 below: vec![],
                 log: Some(log.clone()),
-                state: Some(if heard { one.state } else { State::Unknown }),
+                state: Some(one.state),
                 child: one.child,
                 served: Some(Served {
-                    // One without tabs does not say that somebody has looked at it.
-                    new: one.new && has_tabs,
+                    new: one.new && tells,
                     requests: one.requests,
                     asks: one.asks,
                     subagents: one.subagents,
@@ -1124,6 +1137,13 @@ impl Collector {
             };
             rows.push(self.row_alone(id, &one.session, "", "", about));
             self.sessions.insert(log.clone(), (Tail::new(log), one.session));
+        }
+        // Who names his sessions himself may let two of them end alike.
+        let ends: Vec<String> = rows.iter().map(|row| row.short.clone()).collect();
+        for row in &mut rows {
+            if ends.iter().filter(|end| **end == row.short).count() > 1 {
+                row.short.clone_from(&row.id);
+            }
         }
         rows
     }
@@ -1220,7 +1240,8 @@ impl Collector {
             (Some(a), ..) if a.kind == Kind::Claude => return claude(s?.may_ask),
             (Some(a), ..) if a.kind == Kind::Codex => return s?.may_ask,
             (Some(a), ..) if a.kind == Kind::OpenCode => {
-                return (!self.frugal).then(|| opencode_asks(&self.folders.opencode_config, &row.cwd));
+                let asks = || (!self.frugal).then(|| opencode_asks(&self.folders.opencode_config, &row.cwd));
+                return s?.may_ask.or_else(asks);
             }
             (Some(a), ..) => (a.log.as_deref(), args),
             (_, "claude", Some(mode)) => return claude(claude_asks(mode)),
@@ -1270,7 +1291,8 @@ impl Collector {
     /// Wait a moment for what the programs say, when the first look has to be right.
     pub fn wait_for_programs(&mut self) {
         let end = Instant::now() + Duration::from_secs(12);
-        self.sources.iter_mut().chain(&mut self.opencode).for_each(|source| source.listen(end));
+        let opencode = self.opencode.iter_mut().map(|(_, source)| source);
+        self.sources.iter_mut().chain(opencode).for_each(|source| source.listen(end));
         self.world.wait_for_containers();
     }
 
@@ -2041,7 +2063,8 @@ impl Collector {
 
     /// Which programs run without telling about their sessions.
     fn mute(&self, procs: &Procs) -> Vec<String> {
-        let mute = self.sources.iter().chain(&self.opencode).filter(|source| source.is_mute()).map(|source| source.kind);
+        let sources = self.sources.iter().chain(self.opencode.iter().map(|(_, source)| source));
+        let mute = sources.filter(|source| source.is_mute()).map(|source| source.kind);
         let mute = mute.chain(self.unasked.then_some(Kind::OpenCode)).map(|kind| words::program(kind.name()));
         // Paseo runs, but its command is not on the PATH.
         let daemon = json::parse(&fs::read(self.folders.paseo.join("paseo.pid")).unwrap_or_default());
@@ -2224,44 +2247,6 @@ fn program(args: &str) -> Option<Kind> {
     Some(if name == "claude" { Kind::Claude } else { Kind::Codex })
 }
 
-/// What a process of OpenCode is there for.
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Part {
-    /// It shows sessions in a terminal, or a single one.
-    Window {
-        tabs: bool,
-    },
-    Server,
-    /// What the commands of its sessions run in, so that they outlive the server.
-    Keeper,
-    App,
-}
-
-fn part_of(args: &str) -> Option<Part> {
-    if !args.contains("opencode") && !args.contains("OpenCode") {
-        return None;
-    }
-    // What only answers or changes something, and is gone soon.
-    const OTHERS: &str = " acp agent api auth completion db debug export github help import login logout machine mcp models pair plugin pr \
-                          providers reload service session stats uninstall update upgrade web --help --version -h -v ";
-    let args = args.replace("/Library/Application Support/", "/Library/Application-Support/");
-    if args.contains(".app/Contents/MacOS/") && bundle(&args).is_some_and(|(name, own)| own && name.starts_with("OpenCode")) {
-        return Some(Part::App);
-    }
-    let order = args.split(' ').nth(1).unwrap_or("");
-    match program_name(&args).trim_end_matches(".exe") {
-        "opencode-desktop" => Some(Part::App),
-        "opencode-pty" => Some(Part::Keeper),
-        "opencode" | "opencode2" | "opencode-cli" => match order {
-            "serve" => Some(Part::Server),
-            "mini" | "run" => Some(Part::Window { tabs: false }),
-            order if !order.is_empty() && OTHERS.contains(&format!(" {order} ")) => None,
-            _ => Some(Part::Window { tabs: true }),
-        },
-        _ => None,
-    }
-}
-
 /// What a Codex without a window serves others as. Its command comes first; the words of a prompt do not count.
 fn served_as(args: &str) -> Option<&str> {
     let mut words = args.split_whitespace().skip_while(|word| base_name(word).trim_end_matches(".js") != "codex").skip(1);
@@ -2292,7 +2277,7 @@ fn serves_an_app(args: &str) -> bool {
 }
 
 /// `ChatGPT` of a program inside /Applications/ChatGPT.app, and whether that is an app to look at.
-fn bundle(args: &str) -> Option<(&str, bool)> {
+pub fn bundle(args: &str) -> Option<(&str, bool)> {
     let path = &args[..args.find(".app/")?];
     (path.starts_with('/') && !path.contains(" /")).then(|| (base_name(path), !path.contains("/Library/")))
 }
@@ -2409,14 +2394,16 @@ fn omp_asks(args: &str, settings: &[String]) -> Option<bool> {
 /// anything: to read a file with passwords.
 fn opencode_asks(settings: &Path, cwd: &str) -> bool {
     static ASKS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?m):\s*["']?ask["']?\s*(?:$|[,}])"#).unwrap());
-    let managed = Path::new(if sys::MAC { "/Library/Application Support/opencode" } else { "/etc/opencode" });
-    let within = |folder: &Path| {
-        let files = ["opencode.json", "opencode.jsonc"].map(|name| folder.join(name));
-        let agents = ["agent", "agents"].map(|name| crate::paths::entries(folder.join(name)));
-        files.into_iter().chain(agents.into_iter().flatten()).any(|file| fs::read_to_string(file).is_ok_and(|text| ASKS.is_match(&text)))
+    // Not a pipe, which would never end.
+    let asks = |file: PathBuf| file.is_file() && fs::read_to_string(file).is_ok_and(|text| ASKS.is_match(&text));
+    let set = |folder: &Path| ["opencode.json", "opencode.jsonc"].into_iter().any(|name| asks(folder.join(name)));
+    let agents = |folder: &Path| {
+        let all = ["agent", "agents"].into_iter().flat_map(|name| crate::paths::entries(folder.join(name)));
+        all.into_iter().any(|file| file.extension().is_some_and(|end| end == "md") && asks(file))
     };
-    let own = Path::new(cwd).ancestors().flat_map(|folder| [folder.to_owned(), folder.join(".opencode")]);
-    [managed.to_owned(), settings.to_owned()].into_iter().chain(own).any(|folder| within(&folder))
+    let own = |folder: &Path| set(folder) || agents(folder);
+    let managed = Path::new(if sys::MAC { "/Library/Application Support/opencode" } else { "/etc/opencode" });
+    own(managed) || own(settings) || Path::new(cwd).ancestors().any(|folder| set(folder) || own(&folder.join(".opencode")))
 }
 
 /// A program that keeps the computer awake, for the one that it runs or that has started it.

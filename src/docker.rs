@@ -22,7 +22,7 @@ use std::time::{Duration, Instant};
 use regex::Regex;
 use serde_json::Value;
 
-use crate::http::{Talk, head, is_late, is_yes, odd};
+use crate::http::{Talk, head, is_late, is_yes, odd, status_of};
 use crate::json::{self, list, str_of};
 use crate::lang::tx;
 use crate::model::Health;
@@ -188,7 +188,7 @@ impl Watch {
         while head(&events.left)?.is_none() {
             events.read_on(end)?;
         }
-        if !head(&events.left)?.is_some_and(|(head, _)| is_yes(&head)) {
+        if !head(&events.left)?.is_some_and(|(head, _)| is_yes(status_of(&head))) {
             return Err(odd());
         }
         let (host, sleeps) = (host(socket), MAC || is_desktop(socket));

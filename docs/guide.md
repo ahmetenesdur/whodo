@@ -29,11 +29,11 @@ the [Program Status Protocol](https://www.superlogical.com/rex/docs/build/progra
 - **Codex in the ChatGPT app** has a server of its own that nobody else can ask, so whodo reads the logs of the chats that are open there.
   With several chats in one folder it may not be able to tell whose command runs; then it says so. Apps and editors that start Codex the
   same way should show up too, but only the ChatGPT app has been tried.
-- **OpenCode 2** has one server in the background for all its windows, and whodo asks that one. The list has every session with a tab in an open window, every
-  one at work, with a window or without, and for a day those that have finished without anybody looking. OpenCode knows which ones you have looked at.
-  With several sessions whodo cannot tell which of them causes the load of the server, only that of their commands. Version 1 has no such server, and a window
-  that was started with `--standalone` or `--server` uses another one: then whodo says that OpenCode does not tell its state. Its app should show up too, but
-  whodo has not been tried with it yet.
+- **OpenCode 2** has one server in the background for all its windows, and whodo asks that one. The list has every session at work, with a window or without; every
+  one with a tab in a window that is open; and for a day those that have finished since anybody looked, if they have a tab or OpenCode's app is open.
+  Subagents belong to the session that started them. With several sessions whodo cannot tell which of them causes the load of the server, only that of their
+  commands. Version 1 has no such server, and a window started with `--standalone` or `--server` uses another one, as does `opencode run` while no window has
+  started the usual one: then whodo says that OpenCode does not tell its state. OpenCode's own app should show up too, but whodo has not been tried with it yet.
 - **Claude Code in the Claude app** is told by Claude Code itself, like one in a terminal. Without the `claude` command, whodo reads its notes.
 - **A light also goes on** when an agent stopped because a usage limit is reached, credit is missing or a login failed, and for what a subagent asks.
   A plan that omp shows you, and a tool that a Codex without a server may have to ask for, appear with a `?`: their logs do not tell for sure.
@@ -43,11 +43,11 @@ the [Program Status Protocol](https://www.superlogical.com/rex/docs/build/progra
   details (`Enter`), in OpenCode or in Paseo, when `p` has brought you to its terminal, or after an hour, not counting the time you were away. Until then `w` still
   tells you about a question that you have read but not answered. What an agent in Paseo tells the agent that started it is not counted.
 - **Allowing and denying** in Paseo need only the `paseo` command, not the plugin. When you allow a command of Claude Code, whodo tells Paseo to run exactly
-  what you saw: a hook may have changed it on the way, and that change is then left out. In OpenCode whodo allows what you saw once; a rule for the next
-  times you make there. [What can be allowed](../README.md#what-works-with-what)
-- **Stopping** an agent of OpenCode also stops its subagents.
+  what you saw: a hook may have changed it on the way, and that change is then left out. In OpenCode a yes counts once; a rule for the next
+  times you make there. A no also denies whatever else the same reply of the agent asks for, as it does in OpenCode itself. [What can be allowed](../README.md#what-works-with-what)
+- **Stopping** an agent of OpenCode also stops its subagents at work. A command that it has left in the background may go on.
 - **Questions** with several options are answered in the Paseo app or in the terminal.
-- **Costs** are known for omp and OpenCode, and for other agents if Paseo or their log tells them; the total of the day counts omp only. They are
+- **Costs** are known for omp, for OpenCode if it knows a price, and for other agents if Paseo or their log tells them; the total of the day counts omp only. They are
   estimates at API prices; subscriptions are billed differently.
 - **omp** keeps its sessions in `~/.omp`, or where `omp config init-xdg` or `PI_CODING_AGENT_DIR` puts them; whodo looks there too, if that variable is also
   set where you start whodo.

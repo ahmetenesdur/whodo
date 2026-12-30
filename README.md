@@ -224,7 +224,8 @@ https://github.com/user-attachments/assets/f733bddc-6116-426e-9be8-606dec5f70a8
 - **Allowing in Paseo** works once whodo knows the whole command, and then exactly the command you see is run. If a hook of Claude Code
   changed it, that change is left out; decide in Paseo if you rely on such a hook. Other requests, including all of Codex, do not reach whodo in full. You can
   deny those, or decide in Paseo. This needs only the `paseo` command, not the plugin. Questions with several options are answered in Paseo or in the terminal.
-- **OpenCode** tells whodo all that it asks for: the whole command, or what an edit would change, line by line. When you allow it, that is for this one time.
+- **OpenCode** tells whodo the whole command, and of an edit every line that would change. When you allow that, it counts once. The few requests that come without all
+  of it you can deny, or decide in OpenCode.
 - **If whodo is not sure, it says so.** A Codex that runs by itself, as with `codex --no-daemon`, does not always tell whether it waits for you.
   Then it is listed under *May need you*, with a `?` in its window.
 - **Costs and usage limits** come mainly from omp. Costs are estimates at API prices; subscriptions are billed differently.

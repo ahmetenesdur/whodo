@@ -591,7 +591,7 @@ pub const TURKISH: &[(&str, &str)] = &[
     ("problem", "sorun"),
     ("It has a question. Answer it in the Paseo app", "Sorusu var. Paseo uygulamasında yanıtla"),
     ("No connection to its machine", "Bulunduğu makineyle bağlantı yok"),
-    ("Only for agents in Paseo and of OpenCode. Others are answered in their terminals; p goes there.", "Yalnızca Paseo'daki agent'lar ve OpenCode için. Diğerleri kendi terminallerinde yanıtlanır, p oraya götürür."),
+    ("Only for OpenCode and agents in Paseo. The others are answered in their terminals or apps; p goes there.", "Yalnızca OpenCode ve Paseo'daki agent'lar için. Diğerleri kendi terminallerinde ya da uygulamalarında yanıtlanır, p oraya götürür."),
     ("MARKS", "İŞARETLER"),
     ("May be stuck, or fails repeatedly", "Takılmış olabilir ya da üst üste hata alıyor"),
     ("Has just finished", "Az önce bitti"),

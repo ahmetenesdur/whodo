@@ -350,7 +350,7 @@ fn help() -> Vec<(&'static str, &'static str)> {
         ("w", tx("Before you go: who would stop once you walk away, close the lid, quit an app or restart, and why")),
         ("", ""),
         (tx("AGENT ACTIONS"), ""),
-        ("a m x", tx("Only for agents in Paseo and of OpenCode. Others are answered in their terminals; p goes there.")),
+        ("a m x", tx("Only for OpenCode and agents in Paseo. The others are answered in their terminals or apps; p goes there.")),
         ("a", tx("Review the selected agent's request, then allow or deny it.")),
         ("m", tx("Message the selected agent without interrupting it. You confirm before it is sent.")),
         ("x", tx("Stop the selected agent, after you confirm. It is not deleted; a message resumes it.")),

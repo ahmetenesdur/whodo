@@ -290,7 +290,9 @@ args = {json.dumps(tool["args"])}
     def look(self):
         """What whodo finds on this computer, by project; the user's own sessions are not meant. None if it could not look."""
         if self.ssh:
-            env = " ".join(f"{key}='{value}'" for key, value in self.env.items() if key != "SHELL")
+            # What the user's own shell there sets would lead to his own programs.
+            unset = " ".join(f"-u {name}" for name in ("XDG_STATE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "PASEO_HOME"))
+            env = " ".join([unset, *(f"{key}='{value}'" for key, value in self.env.items() if key != "SHELL")])
             far = subprocess.Popen(["ssh", "-o", "BatchMode=yes", self.ssh, f"env {env} {self.whodo} --far"], stdin=subprocess.PIPE,
                                    stdout=subprocess.PIPE, text=True)
             try:
@@ -461,9 +463,12 @@ args = {json.dumps(tool["args"])}
                 print("Paseo does not stop:", why)
         for app in self.apps:
             app.kill()
-        if (self.home / ".local/state/opencode/service.json").exists():
-            subprocess.run(["opencode", "service", "stop"], env=self.env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         subprocess.run(TMUX + ["kill-server"], stderr=subprocess.DEVNULL)
+        # Only now: an open window of OpenCode would start its server again.
+        if (self.home / ".local/state/opencode/service.json").exists():
+            stopped = subprocess.run(["opencode", "service", "stop"], env=self.env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            if stopped.returncode != 0:
+                print("OpenCode's server does not stop:", stopped.stdout)
         # Codex leaves its server running, and that takes no gentle word.
         subprocess.run(["pkill", "-9", "-f", str(self.home)], stderr=subprocess.DEVNULL)
         time.sleep(1)

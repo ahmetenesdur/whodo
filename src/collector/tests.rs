@@ -57,7 +57,7 @@ impl World for Fake {
         let said = self.0.lock().unwrap().codex.clone();
         Box::new(|| Some(said))
     }
-    fn opencode(&self, _: opencode::Service, _: PathBuf, wish: Wish, _: Arc<Vec<Value>>) -> direct::Question {
+    fn opencode(&self, _: opencode::Service, _: [PathBuf; 2], wish: Wish, _: Arc<Vec<Value>>) -> direct::Question {
         let mut facts = self.0.lock().unwrap();
         facts.wish = Some(wish);
         let said = facts.opencode.clone();
@@ -849,7 +849,7 @@ fn a_real_snapshot_of_this_computer_is_whole() {
         fn codex(&self, _: PathBuf) -> direct::Question {
             Box::new(|| None)
         }
-        fn opencode(&self, _: opencode::Service, _: PathBuf, _: Wish, _: Arc<Vec<Value>>) -> direct::Question {
+        fn opencode(&self, _: opencode::Service, _: [PathBuf; 2], _: Wish, _: Arc<Vec<Value>>) -> direct::Question {
             Box::new(|| None)
         }
         fn terminal(&self, _: i32) -> Option<String> {
@@ -1101,10 +1101,10 @@ fn ids(agents: &[Agent]) -> Vec<&str> {
     agents.iter().map(|a| a.full.as_str()).collect()
 }
 
-/// One of several sessions, in a folder of its own.
-fn another(id: &str, folder: &str, more: Value, messages: &[Value]) -> Value {
+/// One of several sessions, which this window shows.
+fn another(id: &str, window: i32, more: Value, messages: &[Value]) -> Value {
     let mut d = opencode_says(more, messages);
-    (d["info"]["id"], d["info"]["location"]["directory"], d["tabs"]) = (id.into(), folder.into(), json!([folder]));
+    (d["info"]["id"], d["windows"]) = (id.into(), json!([window]));
     d
 }
 
@@ -1146,7 +1146,7 @@ fn opencode_in_a_terminal() {
 
     // Once it does not answer any more nobody knows.
     home.facts().opencode = None;
-    let source = home.collector.opencode.as_mut().unwrap();
+    let (_, source) = home.collector.opencode.as_mut().unwrap();
     source.hurry();
     source.heard_ago(60.0);
     let s = home.look();
@@ -1154,11 +1154,38 @@ fn opencode_in_a_terminal() {
 }
 
 #[test]
+fn what_opencode_no_longer_says() {
+    let ask = json!({"id": "per_1", "sessionID": "ses_a", "action": "read", "resources": [".env"]});
+    let mut home = opencode(&[(40, "/w/shop")], vec![opencode_says(json!({"active": true, "permissions": [ask]}), &[])]);
+    assert_eq!(home.agent().requests.len(), 1);
+    // It has been silent for so long that nobody knows whether this is still asked.
+    home.facts().opencode = None;
+    let (_, source) = home.collector.opencode.as_mut().unwrap();
+    source.hurry();
+    source.heard_ago(60.0);
+    let a = home.agent();
+    assert_eq!((a.doing.as_str(), a.requests.len()), ("State unknown", 0));
+    // Another server has begun, and what the one before has told is not true of it.
+    home.folder.write("opencode/service.json", &[json!({"url": "http://127.0.0.1:2", "pid": 50, "password": "x"})]);
+    assert_eq!(home.look().agents.len(), 0);
+}
+
+#[test]
+fn sessions_of_opencode_that_end_alike() {
+    let (one, two) = (another("ses_a_project", 40, json!({}), &[]), another("ses_b_project", 40, json!({}), &[]));
+    let mut home = opencode(&[(40, "/w/shop")], vec![one, two, another("ses_c", 40, json!({}), &[])]);
+    let s = home.look();
+    let mut ids: Vec<&str> = s.agents.iter().map(|a| a.id.as_str()).collect();
+    ids.sort();
+    assert_eq!(ids, ["ses_a_project", "ses_b_project", "ses_c"]); // whoever is meant is found by that
+}
+
+#[test]
 fn several_sessions_of_opencode() {
     let runs = |command: &str| called("shell", 9, json!({"command": command}), json!({}));
-    let one = another("ses_a", "/w/shop", json!({"active": true}), &[runs("npm test -- --all")]);
-    let two = another("ses_b", "/w/shop", json!({}), &[]);
-    let three = another("ses_c", "/w/blog", json!({"active": true}), &[runs("sleep 9000")]);
+    let one = another("ses_a", 40, json!({"active": true}), &[runs("npm test -- --all")]);
+    let two = another("ses_b", 40, json!({}), &[]);
+    let three = another("ses_c", 41, json!({"active": true}), &[runs("sleep 9000")]);
     let mut home = opencode(&[(40, "/w/shop"), (41, "/w/blog")], vec![one, two, three]);
     let job = |parent: i32, args: &str, cpu: f64| Proc { ppid: parent, cpu, ..proc(args, 5.0) };
     home.facts().procs.extend([
@@ -1198,28 +1225,28 @@ fn several_sessions_of_opencode() {
 
 #[test]
 fn which_window_of_opencode_it_is() {
-    let near = |windows: &[(i32, &'static str)], args: &str, tabs: Value| {
-        let mut said = opencode_says(json!({}), &[]);
-        said["tabs"] = tabs;
-        let mut home = opencode(windows, vec![said]);
+    let near = |args: &str, windows: Value, set: Option<(&'static str, &str)>| {
+        let mut home = opencode(&[(40, "/w/shop"), (41, "/w/shop")], vec![opencode_says(json!({"windows": windows}), &[])]);
         home.facts().procs[0].1.args = args.into();
+        home.facts().variables.extend(set.map(|(name, value)| (40, name, value.to_owned())));
         let a = home.agent();
-        (a.pid, a.process(), a.new)
+        let facts = home.facts();
+        let window = &facts.wish.as_ref().unwrap().windows[0];
+        (a.pid, a.process(), a.new, window.tabs, window.session.clone())
     };
-    let shop = || json!(["/w/shop"]);
-    assert_eq!(near(&[(40, "/w/shop")], "opencode", shop()), (Some(40), Some(40), false));
-    // It was opened from elsewhere, and there the window with its tab is.
-    assert_eq!(near(&[(40, "/w/shop"), (41, "/w/blog")], "opencode", json!(["/w/blog"])).0, Some(41));
-    assert_eq!(near(&[(40, "/w/shop"), (41, "/w/shop")], "opencode", shop()), (None, None, false)); // one of the two
-    // The first has no tabs, so it cannot be the one.
-    assert_eq!(near(&[(40, "/w/shop"), (41, "/w/shop")], "opencode mini", shop()).0, Some(41));
-    assert_eq!(near(&[(40, "/w/shop")], "opencode run Fix the cart", json!([])).0, Some(40));
-    assert_eq!(near(&[(40, "/w/blog")], "opencode", json!([])), (None, None, false));
+    assert_eq!(near("opencode", json!([40]), None), (Some(40), Some(40), false, true, None));
+    assert_eq!(near("opencode", json!([40, 41]), None), (None, None, false, true, None)); // one of the two
+    assert_eq!(near("opencode", json!([]), None).1, None);
+    assert_eq!(near("opencode", json!([99]), None).1, None); // that one was closed
+    // These show only one, and it may be known which.
+    assert_eq!(near("opencode mini -s ses_a", json!([40]), None), (Some(40), Some(40), false, false, Some("ses_a".into())));
+    assert!(!near("opencode run Fix the cart", json!([40]), None).3);
+    // One that may show several was only opened with it. In some terminals it has no tabs.
+    assert_eq!(near("opencode -s ses_a", json!([40]), None).4, None);
+    assert!(!near("opencode", json!([40]), Some(("HERDR_ENV", "1"))).3 && near("opencode", json!([40]), Some(("HERDR_ENV", "0"))).3);
 
     // Its app shows any of them.
-    let mut said = opencode_says(json!({"info": {"time": {"idle": ms(4)}}}), &[]);
-    said["tabs"] = json!([]);
-    let mut home = opencode(&[], vec![said]);
+    let mut home = opencode(&[], vec![opencode_says(json!({"windows": [], "info": {"time": {"idle": ms(4)}}}), &[])]);
     home.facts().procs.push((44, proc("/Applications/OpenCode.app/Contents/MacOS/OpenCode", 900.0)));
     let a = home.agent();
     assert_eq!((a.app.as_str(), a.process(), a.new, a.ends_with.as_deref()), ("OpenCode", Some(44), true, Some("")));
@@ -1267,7 +1294,9 @@ fn whether_opencode_asks_first() {
     for path in ["settings/opencode.json", "w/shop/opencode.jsonc", "w/shop/.opencode/opencode.json", "w/shop/web/opencode.json"] {
         assert_eq!((asks(path, &rule("ask")), asks(path, &rule("allow"))), (true, false), "{path}");
     }
-    assert!(asks("settings/agents/careful.md", "---\npermission:\n  bash: ask\n---\nBe careful"));
+    let careful = "---\npermission:\n  bash: ask\n---\nBe careful";
+    assert!(asks("settings/agents/careful.md", careful) && asks("w/shop/.opencode/agent/careful.md", careful));
+    assert!(!asks("w/shop/agents/careful.md", careful)); // something else that is called so
     assert!(!asks("settings/agents/kind.md", "---\nmode: primary\n---\nNever ask, act") && !asks("w/blog/opencode.json", &rule("ask")));
 }
 

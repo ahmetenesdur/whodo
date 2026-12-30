@@ -107,6 +107,7 @@ fn add(s: &mut Session, m: &Value) {
             let asks = std::mem::take(&mut s.asks);
             s.running.clear();
             s.commands.clear();
+            s.error.clear(); // it may have been started again by what a subagent reported
             s.turn(true);
             match str_of(m, "outcome") {
                 "failed" => s.error = Some(str_of(&m["error"], "message")).filter(|why| !why.is_empty()).unwrap_or("?").into(),
@@ -151,6 +152,11 @@ fn call(s: &mut Session, part: &Value) {
     }
 }
 
+/// Without anything that a shell may write in another way.
+fn bare(text: &str) -> String {
+    text.chars().filter(|c| c.is_alphanumeric()).collect()
+}
+
 /// What a request is about, and whether that is surely all of it. `messages`: those of the session that asks.
 fn asked_for(ask: &Value, messages: &Value) -> (String, bool) {
     let source = &ask["source"];
@@ -159,46 +165,75 @@ fn asked_for(ask: &Value, messages: &Value) -> (String, bool) {
     let (tool, input, more) = (str_of(call, "name"), &call["state"]["input"], &ask["metadata"]);
     // What a program asks for that the agent has written, that program knows and nobody else.
     let is_told = !matches!(tool, "" | "execute");
-    let about = list(&ask["resources"]).filter_map(Value::as_str).collect::<Vec<_>>().join("\n");
-    // A command with whatever else it was called with. Its parts, which the request names, are not all of it.
+    let resources = || list(&ask["resources"]).filter_map(Value::as_str);
+    let about = resources().collect::<Vec<_>>().join("\n");
+    // A command with whatever else it was called with.
     let command = || {
         let more =
             input.as_object().into_iter().flatten().filter(|(key, _)| !["command", "description", "timeout"].contains(&key.as_str()));
         let more: Vec<String> = more.map(|(key, value)| format!("{key}: {}", json::text(value))).collect();
         let more = if more.is_empty() { String::new() } else { format!("\n({})", more.join(", ")) };
-        let known = tool == "shell" && is_some(&input["command"]);
-        known.then(|| (str_of(input, "command").to_owned() + &more, true))
+        (tool == "shell" && is_some(&input["command"])).then(|| str_of(input, "command").to_owned() + &more)
     };
+    // Any other call, whole.
+    let called = |input: &Value| serde_json::to_string_pretty(input).unwrap_or_default();
     let (text, known) = match str_of(ask, "action") {
-        "shell" => command().unwrap_or((about, false)),
-        // It would reach beyond its folder: where, and with what.
-        "external_directory" => {
-            let (what, known) = command().unwrap_or_else(|| (detail(input), is_told));
-            (format!("{about}\n{what}"), known && !what.is_empty())
-        }
-        "edit" => {
-            let files = || list(&more["files"]).map(|file| (str_of(file, "file"), str_of(file, "patch")));
-            let known = files().count() >= list(&ask["resources"]).count().max(1) && files().all(|(_, patch)| !patch.is_empty());
-            // The lines before the first change name the file once more.
-            let body = |patch: &str| patch.find("@@").map_or(patch, |at| &patch[at..]).trim_end().to_owned();
-            let all: Vec<String> = files().map(|(file, patch)| format!("{file}\n{}", body(patch))).collect();
-            if known { (all.join("\n\n"), true) } else { (about, false) }
-        }
-        "read" | "glob" | "grep" | "websearch" | "skill" => {
+        "shell" => match command() {
+            // The request names the parts of what is run. If one is not in the call, a plugin has changed the command since.
+            Some(text) => {
+                let all = bare(&text);
+                let known = resources().all(|part| all.contains(&bare(part)));
+                (if known { text } else { format!("{about}\n{text}") }, known)
+            }
+            None => (about, false),
+        },
+        // It would reach beyond its folder: where, and with what. An edit may follow without another question.
+        "external_directory" => match command() {
+            Some(text) => (format!("{about}\n{text}"), true),
+            None if is_told => (format!("{about}\n{tool} {}", called(input)), true),
+            None => (about, false),
+        },
+        "edit" => match changes(list(&more["files"]), &resources().collect::<Vec<_>>()) {
+            Some(text) => (text, true),
+            None => (about, false),
+        },
+        "read" => {
             let known = !about.is_empty() && about != "*";
             (about, known)
         }
-        // Any other is known by what comes with it, or by what the tool was called with.
+        // Any other is known by what the tool was called with. What else comes with it may be only the beginning.
         _ => {
-            let with = [&more["input"], more, input].into_iter().find(|with| !with.is_null()).unwrap_or(input);
-            let known = !with.is_null() && (is_told || !more.is_null());
-            let with = if known { serde_json::to_string_pretty(with).unwrap_or_default() } else { String::new() };
-            (format!("{}\n{with}", if about == "*" { "" } else { &about }).trim().to_owned(), known)
+            let whole = [&more["input"], input].into_iter().zip([true, is_told]).find(|(with, is_whole)| *is_whole && !with.is_null());
+            let with = whole.map_or(more, |(with, _)| with);
+            let with = if with.is_null() { String::new() } else { called(with) };
+            (format!("{}\n{with}", if about == "*" { "" } else { &about }).trim().to_owned(), whole.is_some())
         }
     };
     // Whoever set the rule may have written something to it.
     let why = str_of(ask, "message");
     (if why.is_empty() { text } else { format!("{why}\n{text}") }, known)
+}
+
+/// The changes to files, each with its name and what becomes of it; nothing if they are not told of all `targets`.
+fn changes<'a>(files: impl Iterator<Item = &'a Value>, targets: &[&str]) -> Option<String> {
+    let (mut all, mut named) = (vec![], vec![]);
+    for file in files {
+        let (name, patch, status) = (str_of(file, "file"), str_of(file, "patch"), str_of(file, "status"));
+        // That names the file as it was called before, and often with its whole path.
+        let from = patch.lines().find_map(|line| line.strip_prefix("--- ")).unwrap_or("");
+        let is_it = |target: &&&str| from.strip_suffix(**target).is_some_and(|above| above.is_empty() || above.ends_with('/'));
+        let was = targets.iter().filter(is_it).max_by_key(|target| target.len())?;
+        named.extend([name, was]);
+        let title = match status {
+            _ if *was != name => format!("{was} → {name}"),
+            "" | "modified" => name.to_owned(),
+            status => format!("{name} ({status})"),
+        };
+        // The lines before the first change name the file once more.
+        let body = patch.find("\n@@").map_or("", |at| &patch[at..]);
+        all.push(title + body.trim_end());
+    }
+    (!all.is_empty() && targets.iter().all(|target| named.contains(target))).then(|| all.join("\n\n"))
 }
 
 /// A request in few words: of an edit only what it changes, and how much.
@@ -246,6 +281,8 @@ pub fn told(d: &Value) -> Told {
     keep(&mut s.model, str_of(&info["model"], "id"));
     keep(&mut s.provider, str_of(&info["model"], "providerID"));
     s.plan = plan_of(list(&d["todos"]));
+    // A rule of its own; those of the settings are not told.
+    s.may_ask = list(&info["permissions"]).any(|rule| rule["effect"] == "ask").then_some(true);
 
     let children = || list(&d["children"]);
     let works = |d: &&Value| d["active"] == true;
@@ -274,6 +311,7 @@ pub fn told(d: &Value) -> Told {
         keep(&mut s.note, std::mem::take(&mut s.error));
     }
     let state = match requests.first().map(|ask| !ask.id.is_empty()) {
+        _ if d["unsure"] == true => State::Unknown,
         Some(true) => State::Permission,
         Some(false) => State::Question,
         None if works(&d) => State::Working,
