@@ -28,9 +28,9 @@ Next to the cat is the first of these that is true:
 
 | | |
 |---|---|
-| **2 need you** | they ask for permission, have a question or stopped with an error; only this is amber |
+| **2 need you** | they ask for permission, wait for your answer or stopped with an error; only this is amber |
 | 1 may need you | it may be stuck, or whodo cannot be sure, as with a Codex that runs without its app server |
-| 2 finished | since you last looked at whodo, in Tern or anywhere else |
+| 2 finished | since you last looked at whodo, in Tern or anywhere else, also those that ended with a question |
 | 3 working | |
 | only the cat | no agent is working outside Tern |
 
@@ -46,7 +46,7 @@ Rest the pointer on the cat to see the card:
 - what keeps this computer busy, once it is at least half busy: up to three programs, or agents with the jobs they started, that use 10 % or
   more, also those in Tern
 
-Of the others it names five agents at most and counts the rest. A click on the cat opens whodo in a tab, or goes to the one that is open. That clears
+The card names five agents at most, those who need you first, and counts the rest. A click on the cat opens whodo in a tab, or goes to the one that is open. That clears
 the finished ones too.
 
 To see agents on your servers, add them to whodo: `whodo --add-machine me@server`.

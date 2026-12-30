@@ -17,7 +17,7 @@ paseo plugin add git:ahmetenesdur/whodo:plugins/paseo
 Paseo then asks once in each app, on the computer and on the phone, whether to allow the plugin.
 
 **Notifications are on from the start,** for agents outside Paseo; Paseo tells you about its own. They come when a request still
-waits for you after 30 seconds, not for one that already waited when the plugin started, and name the session and where it runs. In the plugin's settings you can leave the names out or turn them off.
+waits for you after 30 seconds, not for one that was already older when the plugin started, and name the session and where it runs. In the plugin's settings you can leave the names out or turn them off.
 
 What the light means, and what the plugin reads and sends, is in the [overview](OVERVIEW.md).
 

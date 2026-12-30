@@ -4,15 +4,15 @@ A light in Paseo's sidebar goes on when one of your AI coding agents needs you: 
 
 | The window | The words | |
 | --- | --- | --- |
-| Lit, with a cat in it | "1 needs you" | An agent asks for permission, has a question, or failed and stopped |
-| Two eyes in the dark | None, or "3 finished" | Nobody needs you. Finished means since you last looked at whodo, in Paseo or anywhere else |
+| Lit, with a cat in it | "1 needs you" | An agent asks for permission, waits for your answer, or failed and stopped |
+| Two eyes in the dark | None, or "3 finished" | Nobody needs you. Finished means since you last looked at whodo, in Paseo or anywhere else; an agent that ended with a question is among them |
 | Dark | "1 may need you", "1 may be stuck", "cannot see everyone" | whodo is not sure, or cannot reach a server |
 
 Beside the words are up to six small windows, one for each agent that has not finished.
 
 ## One press
 
-whodo opens in a place of its own that is not in your list of workspaces, and stays there until you quit it. At the top is who needs you and what for. Agents in Paseo you can answer there; one in a terminal you answer in that terminal. On a computer a second press on the row, or q in whodo, takes you back to where you were. On a phone the arrows turn the pages, Tab goes to the next button and Enter presses it. "Open whodo" is also in the Command Center, and you can give it keys in Settings › Shortcuts.
+whodo opens in a place of its own that is not in your list of workspaces, and stays there until you quit it. At the top is who needs you and what for. Agents in Paseo you can message, stop and deny there, and allow shell commands of Claude Code and omp; one in a terminal you answer in that terminal. On a computer a second press on the row, or q in whodo, takes you back to where you were. On a phone the arrows turn the pages, Tab goes to the next button and Enter presses it. "Open whodo" is also in the Command Center, and you can give it keys in Settings › Shortcuts.
 
 ## When you are away
 
@@ -24,7 +24,7 @@ If `enableTerminalAgentHooks` is on in Paseo, Paseo itself notifies you about Cl
 
 The plugin needs the whodo command, version 1.6.0 or later, on the computer that runs Paseo (macOS or Linux), and Paseo 0.22.4 or later.
 
-If whodo is missing or too old, a press on the row opens a terminal that shows the command for it: `brew install ahmetenesdur/tap/whodo` or, without Homebrew, a download from the [releases of whodo](https://github.com/ahmetenesdur/whodo/releases). It runs only if you press Enter there. After any other answer, or if you close the tab, nothing is installed.
+If whodo is missing or too old, a press on the row opens a terminal that shows the command for it: `brew install ahmetenesdur/tap/whodo` or, without Homebrew, a download from the [releases of whodo](https://github.com/ahmetenesdur/whodo/releases). It runs only if you press Enter there or answer y. After any other answer, or if you close the tab, nothing is installed.
 
 To see agents on your servers, add them once with `whodo --add-machine me@server`. From then on whodo connects to them over SSH while the plugin runs. It copies a small helper to `~/.cache/whodo` on the server and runs it there; the helper comes with whodo and is not downloaded.
 

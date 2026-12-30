@@ -15,7 +15,7 @@ A smaller pane, down to 20 columns by 4 lines, shows who needs you, and the wind
 but `q`.
 
 `p` tries to go to the tab in tmux, Terminal, iTerm2, [Rex](https://superlogical.com/rex) and [Tern](https://stencil.so/tern). On a Mac it brings other
-terminal apps to the front. If you run whodo itself over SSH, `p` works inside tmux and Rex.
+terminal apps to the front. If you run whodo itself over SSH, `p` works inside tmux, and in Rex with Remote Control on.
 
 In Rex and Tern, whodo's own tab is marked when any agent on its list needs you, also one in Paseo or on a server. whodo reports it with
 the [Program Status Protocol](https://www.superlogical.com/rex/docs/build/program-status), which any terminal may support.
@@ -49,7 +49,7 @@ the [Program Status Protocol](https://www.superlogical.com/rex/docs/build/progra
 
 ## Before you go
 
-Press `w` before you leave your computer. The first line is the answer. Below it is what happens to your agents if you walk away, close the lid of a
+Press `w` before you leave your computer. At the top is the answer. Below it is what happens to your agents if you walk away, close the lid of a
 laptop, quit the apps that they run in or restart the computer, and, for agents that you started over SSH, if that connection ends.
 
 ![You can go. Leave the lid open. All 10 agents keep working: no agent waits for you, none is set to ask for permissions, caffeinate keeps this Mac awake, and no usage limit is near. With the lid closed all 10 pause. If you quit Paseo and Terminal, 9 will stop and 1 will keep working. If you restart this Mac, all 10 stop, and one of them works in /tmp, which a restart empties](leaving.png)
@@ -71,11 +71,12 @@ the system; only the gap is something it knows about Claude Code.
 - **Sleep:** agents on a computer that sleeps pause until it wakes up, and one that was in the middle of a reply may end with an error then. If nothing
   keeps your Mac awake, `caffeinate -i` in a terminal does, for as long as it runs. Locking the screen stops nobody; what counts is whether the computer sleeps.
 - **The lid:** a laptop normally sleeps when you close it, also with `caffeinate`. A Mac stays awake if a display and power are connected.
-- **SSH:** an agent that you started in an SSH connection ends with it, also when the computer you connect from goes to sleep. In tmux it goes on.
+- **SSH:** an agent that you started in an SSH connection ends with it, and the connection may end when the computer you connect from goes to sleep. In tmux it goes
+  on, and so does Codex in its own server.
 - **Quitting an app:** in tmux, screen or zellij, and in the terminals of Rex and Tern, agents go on without a window. When you quit Paseo, it stops the
   agents it runs, unless *Keep daemon running after quit* is on in its settings or you have started its daemon yourself. If whodo does not know the app
   around an agent, it says so.
-- **A restart** stops everybody. You can open the sessions again: `claude --resume`, `codex resume`, `omp --restore`. Agents in Paseo go on when you send
+- **A restart** stops every agent on that computer. You can open the sessions again: `claude --resume`, `codex resume`, `omp --restore`. Agents in Paseo go on when you send
   them a message, or by themselves if `agents.resumeOnStartup` is `true` in `~/.paseo/config.json`. A Mac also empties `/tmp`, as many Linux systems do: whodo
   names the agents that were started there, and those whose commands and edits are about a Git repository there.
 - **Usage limits:** whodo warns you from 80% of a five-hour limit and 95% of a weekly one; if only omp uses it, the average of your accounts counts, for omp
@@ -122,8 +123,8 @@ whodo cannot find agents inside containers yet.
 - **Any window of 32 to 75 columns** and at least 12 lines gets this view, also a narrow pane on your computer.
 - **A long request** has to be scrolled to its end before you can allow it, and the place you tap to read on is never the button that
   allows.
-- **Notifications** come while whodo is open, on the computer it runs on. A Linux computer without a desktop rings the terminal's bell
-  instead. For your phone there is [the plugin for Paseo](../plugins/paseo/README.md).
+- **Notifications** are off until you press `n`. They come while whodo is open, on the computer it runs on. A Linux computer without a desktop
+  rings the terminal's bell instead. For your phone there is [the plugin for Paseo](../plugins/paseo/README.md).
 
 ## Scripts and settings
 

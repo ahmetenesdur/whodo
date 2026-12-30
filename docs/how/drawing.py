@@ -83,19 +83,22 @@ def picture(drawing, width, height, scale):
     return Image.open(file).convert("RGBA")
 
 
-def part(screen, theme, pieces, columns, width, above=0, below=0, side=0, gap=0, ground=None):
+def filled(width, height, color):
+    """The color of the page behind a picture: it can then be read wherever somebody opens it."""
+    return '<rect width="%d" height="%d" fill="%s"/>' % (width, height, color)
+
+
+def part(screen, theme, pieces, columns, width, ground, side=0, above=0, below=0, gap=0):
     """Some lines of a screen as a drawing as wide as `width`: [(first line, number of lines), ...], columns (from, to)."""
     first, last = columns
-    cells = (last - first) * S.W
-    k = (width - 2 * side) / cells
+    k = (width - 2 * side) / ((last - first) * S.W)
     y, out = above, []
     for line, count in pieces:
         out.append('<g transform="translate(%.2f %.2f) scale(%.5f)">%s</g>' % (
             side - (S.PAD + first * S.W) * k, y - S.TOP * k, k, S.frame(screen, theme, line, count, last)))
         y += count * S.H * k + gap
     height = round(y - gap + below)
-    card = '<rect class="soft" width="%d" height="%d" rx="16" fill="%s"/>' % (width, height, ground) if ground else ""
-    return S.opened(width, height) + card + "\n".join(out) + "</svg>", height
+    return S.opened(width, height) + filled(width, height, ground) + "\n".join(out) + "</svg>", height
 
 
 # Putting pictures together. They are arrays of floats whose colors are already multiplied by how solid they are.

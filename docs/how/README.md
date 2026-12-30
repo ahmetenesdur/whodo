@@ -14,13 +14,13 @@ stills, `docs/how/make.py finished cost` only these parts, and `--only light` on
 
 It needs tmux, Google Chrome (or `CHROME=path`) and Python 3.9 or later. Put this folder anywhere inside the repository, or name the repository with
 `--repo path`. It runs with a home folder of its own, so your settings stay as they are. At the end it says so if a file is too large:
-3 MB for the moving picture, 2 MB for the narrow one, 9 MB for all together.
+3 MB for the moving picture, 7 MB for all together.
 
 ## The moving picture: keys and seconds
 
 The plan stands at the top of `moving.py`. Change it there: keys, seconds, words, sizes.
 
-**Wide** (`whodo-dark.webp`, `whodo-light.webp`): 110 columns, 38 lines, 20.4 seconds, 838 px wide, twice as sharp.
+`whodo-dark.webp` and `whodo-light.webp`: 110 columns, 38 lines, 20.4 seconds, 838 px wide, twice as sharp.
 
 | Second | Key | What happens | The words above |
 |---|---|---|---|
@@ -36,12 +36,9 @@ The plan stands at the top of `moving.py`. Change it there: keys, seconds, words
 | 17.3 | `w` | the same page again: you can go; the cat dozes off | Now I can. |
 | 20.4 | | from the beginning | |
 
-**Narrow** (`whodo-narrow.webp`): 44 columns, 37 lines, 18.8 seconds, 328 px wide, three times as sharp. The same keys at 2.2, 3.9, 6.1, 8.4, 9.7, 11.5, 15.0 and
-16.1, and the typing from 6.8 on.
-
 In the demo the page before leaving says at first that nothing keeps the Mac awake, and from the second time on that `caffeinate` does.
 
-`whodo-still.webp` and `whodo-narrow-still.webp` are the first moment, for everybody who has switched movement off.
+`whodo-still.webp` is the first moment, for everybody who has switched movement off.
 
 ## The parts
 
@@ -52,18 +49,19 @@ In the demo the page before leaving says at first that nothing keeps the Mac awa
 | `nobody` | 86 × 9 | the answers | "All dark. Nobody needs you." and the row of windows |
 | `needs-you` | 86 × 9 | | "… needs you." and the row of windows |
 | `away` | 84 × 26 | the answers, `w` | from "Not yet: …" to the last way to leave |
-| `finished` | 96 × 46 | `o` | FINISHED, up to what today cost |
-| `trouble` | 96 × 46 | `o` | "Same file", and MAY BE STUCK |
-| `cost` | 96 × 46 | `o` | from COST TODAY to the end of LIMITS |
-| `busy` | 104 × 46 | `s` | from WORKING to the end of OTHER LOAD |
-| `servers` | 104 × 46, `--machines` | | the list to the end of WORKING, and the computers below it |
+| `finished` | 84 × 50 | `o` | FINISHED, up to what today cost |
+| `trouble` | 84 × 50 | `o` | "Same file", and MAY BE STUCK |
+| `cost` | 84 × 50 | `o` | from COST TODAY to the end of LIMITS |
+| `busy` | 100 × 46 | `s` | from WORKING to the end of OTHER LOAD |
+| `servers` | 84 × 46, `--machines` | | the list to the end of WORKING, and the computers below it |
 | `phones` | 44 × 36 | none; the answers | the whole screen, twice |
-| `plugins` | | | cut out of `docs/paseo-dark.png`, `paseo-light.png`, `paseo-phone.png` and `docs/tern-dark.png`, `tern-light.png` |
+| `plugins` | | | cut out of `docs/paseo-dark.png`, `paseo-light.png` and `docs/tern-dark.png`, `tern-light.png` |
 
 - **The answers:** `a` `y` allows what the first agent asks for, and `m` `Once.` `Enter` `y` answers the question of the other one. A small window takes no keys:
   for `nobody` and `needs-you` they are pressed in a large one, which then becomes small.
-- **dark, light:** nothing is behind the words, so that they stand on the page itself. The widths are chosen so that the letters are 14 to 17 px on the page.
-- **narrow:** the same parts from the program's own narrow view (44 columns), on a dark ground of their own. One version is enough for light and dark pages.
+- **dark, light:** behind the words is the color of the page, so that a picture can be read by itself too.
+- **One set for every device:** a phone shows the same pictures, smaller, and they are sharp enough to be enlarged there. 84 columns are as few as still give the
+  view of a computer: so the letters stay as large as possible. `busy` needs 100 for its small graphs.
 - **The time** is the same everywhere: every recording begins at 17:20:12. `CLOCK` in `program.py` sets it; it only changes the time zone of the demo.
 
 ## What does not depend on the program

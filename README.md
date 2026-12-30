@@ -9,9 +9,7 @@
 
 <p>
 <picture>
-  <source media="(prefers-reduced-motion: reduce) and (max-width: 600px)" srcset="docs/readme/whodo-narrow-still.webp">
   <source media="(prefers-reduced-motion: reduce)" srcset="docs/readme/whodo-still.webp">
-  <source media="(max-width: 600px)" srcset="docs/readme/whodo-narrow.webp">
   <source media="(prefers-color-scheme: light)" srcset="docs/readme/whodo-light.webp">
   <img src="docs/readme/whodo-dark.webp" width="838" alt="whodo in use, with a black cat on its window. Release notes for 2.4 needs you: it asks for git push origin release/2.4, and its window is lit. Six agents are working, two are waiting, and three have finished since you last looked.">
 </picture>
@@ -37,19 +35,17 @@ eyes look out.
 
 <p>
 <picture>
-  <source media="(max-width: 600px)" srcset="docs/readme/nobody-narrow.webp">
   <source media="(prefers-color-scheme: light)" srcset="docs/readme/nobody-light.webp">
   <img src="docs/readme/nobody-dark.webp" width="838" alt="All dark. Nobody needs you. Below: a row of dark windows, with two eyes in one of them.">
 </picture>
 </p>
 
-A light means that an agent needs you. When it no longer does, its window is dark again. A `?` means that one may need you: it ended with a question, or
+A light means that you are needed. When you no longer are, the window is dark again. A `?` means that an agent may need you: it ended with a question, or
 whodo cannot be sure. In a terminal whodo only watches, and you answer there. Agents in Paseo you can also answer from whodo:
 [what you can allow](#what-works-with-what).
 
 <p>
 <picture>
-  <source media="(max-width: 600px)" srcset="docs/readme/needs-you-narrow.webp">
   <source media="(prefers-color-scheme: light)" srcset="docs/readme/needs-you-light.webp">
   <img src="docs/readme/needs-you-dark.webp" width="838" alt="Release notes for 2.4 needs you. Below: the same row, but the first window is lit, with a black cat in it, and another one has a question mark.">
 </picture>
@@ -62,13 +58,12 @@ sleep, runs on battery or a usage limit is near. It also tells who stops if you 
 
 <p>
 <picture>
-  <source media="(max-width: 600px)" srcset="docs/readme/away-narrow.webp">
   <source media="(prefers-color-scheme: light)" srcset="docs/readme/away-light.webp">
   <img src="docs/readme/away-dark.webp" width="838" alt="Not yet: this Mac goes to sleep within 10 min. If you walk away, all 10 agents pause until you are back: nothing keeps this Mac awake, and caffeinate -i in a terminal does. No agent waits for you, none is set to ask for permissions, and no usage limit is near. If you close the lid, all 10 pause until you open it. If you quit Paseo and Terminal, 9 of 10 will stop. If you restart this Mac, all 10 stop, and Crash on rotation works in /tmp, which a restart empties.">
 </picture>
 </p>
 
-An agent at work does not always keep a Mac awake. Codex does not, nor does Claude Code in Paseo. Claude Code in a terminal does, but
+An agent at work does not always keep a Mac awake. Codex by itself does not, nor does Claude Code in Paseo. Claude Code in a terminal does, but
 [with a gap every four minutes](https://github.com/anthropics/claude-code/issues/81832) in which the Mac can fall asleep. whodo asks the system what keeps your
 computer awake right now. [How it knows, and what it cannot know](docs/guide.md#before-you-go)
 
@@ -79,7 +74,6 @@ Press <kbd>o</kbd> after a break. You see which agents have finished since you l
 
 <p>
 <picture>
-  <source media="(max-width: 600px)" srcset="docs/readme/finished-narrow.webp">
   <source media="(prefers-color-scheme: light)" srcset="docs/readme/finished-light.webp">
   <img src="docs/readme/finished-dark.webp" width="838" alt="Finished 3. 17:16 Tax rules for 2027, Ledger: All 31 rules are in, each with its source. One is left for you. Should a split invoice be rounded once, or each of its parts? 17:02 Dark mode contrast, Shop: All text now meets the 4.5:1 contrast target. I changed seven colors and left the layout alone. 16:45 Faster start of the app, Atlas: It starts in 1.7 seconds now. Most of the time went into fonts that no screen used.">
 </picture>
@@ -91,7 +85,6 @@ Press <kbd>s</kbd> to change the order, here by load. An agent's load includes t
 
 <p>
 <picture>
-  <source media="(max-width: 600px)" srcset="docs/readme/busy-narrow.webp">
   <source media="(prefers-color-scheme: light)" srcset="docs/readme/busy-light.webp">
   <img src="docs/readme/busy-dark.webp" width="838" alt="The agents sorted by load, each with what it is doing. Offline checkout, running tests, leads the six that are working with 16%. Other load: macOS file indexing (Spotlight) 9%, Xcode 5%, kernel and small jobs 6%.">
 </picture>
@@ -103,7 +96,6 @@ An agent that may be stuck, or two that changed the same file.
 
 <p>
 <picture>
-  <source media="(max-width: 600px)" srcset="docs/readme/trouble-narrow.webp">
   <source media="(prefers-color-scheme: light)" srcset="docs/readme/trouble-light.webp">
   <img src="docs/readme/trouble-dark.webp" width="838" alt="Same file: api.ts, changed by Offline checkout and Search results page. May be stuck 1: 16:55 Invoice PDF export, Ledger. Turn ended, no jobs running (25 min).">
 </picture>
@@ -116,7 +108,6 @@ prices; a subscription is billed differently.
 
 <p>
 <picture>
-  <source media="(max-width: 600px)" srcset="docs/readme/cost-narrow.webp">
   <source media="(prefers-color-scheme: light)" srcset="docs/readme/cost-light.webp">
   <img src="docs/readme/cost-dark.webp" width="838" alt="Cost today $71.10. Five-hour and seven-day limits used: Claude 62% and 81% on one account, 18% and 35% on another; Codex 12% and 24%.">
 </picture>
@@ -135,7 +126,6 @@ runs it only while you are connected. It cannot find agents inside containers ye
 
 <p>
 <picture>
-  <source media="(max-width: 600px)" srcset="docs/readme/servers-narrow.webp">
   <source media="(prefers-color-scheme: light)" srcset="docs/readme/servers-light.webp">
   <img src="docs/readme/servers-dark.webp" width="838" alt="A line for each computer: here, CPU 34%, memory 52%; studio, 58% and 39%; frankfurt, 9% and 63%; old-laptop, not reachable, trying again.">
 </picture>
@@ -150,9 +140,8 @@ if the app passes taps on; if not, the arrows turn the pages, <kbd>Tab</kbd> goe
 
 <p>
 <picture>
-  <source media="(max-width: 600px)" srcset="docs/readme/phones-narrow.webp">
   <source media="(prefers-color-scheme: light)" srcset="docs/readme/phones-light.webp">
-  <img src="docs/readme/phones-dark.webp" width="838" alt="whodo on a phone. Nobody needs you: a dark window with two eyes, eight agents working, one waiting. A black cat sleeps on top of the phone.">
+  <img src="docs/readme/phones-dark.webp" width="838" alt="whodo on two phones. On the left Release notes for 2.4 needs you: a cat in a lit window, git push origin release/2.4, and a button, Allow or deny. On the right nobody needs you: a dark window with two eyes, nine agents working, one waiting, and a black cat asleep on top of the phone.">
 </picture>
 </p>
 
@@ -164,7 +153,6 @@ themselves. Both need whodo 1.6.0 or later on that computer. Like every plugin i
 
 <p>
 <picture>
-  <source media="(max-width: 600px)" srcset="docs/readme/plugins-narrow.webp">
   <source media="(prefers-color-scheme: light)" srcset="docs/readme/plugins-light.webp">
   <img src="docs/readme/plugins-dark.webp" width="838" alt="whodo in Paseo: a row in the sidebar says 1 needs you, and beside it whodo is open, with a cat in a lit window and the agent that needs you. whodo in Tern: a card with the agents outside Tern, and a cat in the widget bar that says 1 needs you.">
 </picture>
@@ -233,7 +221,7 @@ https://github.com/user-attachments/assets/a3940753-d0c1-42a0-a3fe-77980f2d0dce
 ### Install
 
 `brew install ahmetenesdur/tap/whodo` with [Homebrew](https://brew.sh), on macOS 11 or later and on Linux. A session in a terminal shows up after
-its first message. For Claude Code, `claude` has to be on your `PATH`; for Paseo's agents, Paseo has to run and `paseo` has to be on your `PATH`.
+its first message. For agents in Paseo, Paseo has to run and `paseo` has to be on your `PATH`.
 
 <details>
 <summary>Without Homebrew</summary>
@@ -353,8 +341,8 @@ Only if they run in Paseo. There is no version for Windows.
 <details>
 <summary>An agent is missing, or something looks wrong.</summary>
 
-**An agent is missing.** Most idle agents are hidden until you press <kbd>i</kbd>; the latest results stay. A session of
-Claude Code has to appear in `claude agents --json --all`, an agent of Paseo in `paseo ls`.
+**An agent is missing.** Most idle agents are hidden until you press <kbd>i</kbd>; the latest results stay. Look whether
+`claude agents --json --all` names the session of Claude Code, or `paseo ls` the agent in Paseo: whodo asks them.
 
 **It says "may be stuck," but the agent is waiting for something real.** whodo saw no running job. If your project has a command that
 waits for its turn, give it a name in the [configuration](docs/guide.md#scripts-and-settings).
@@ -377,7 +365,6 @@ mistakes in how they showed permission requests; [the release notes](https://git
 
 <p>
 <picture>
-  <source media="(max-width: 600px)" srcset="docs/readme/end-narrow.webp">
   <source media="(prefers-color-scheme: light)" srcset="docs/readme/end-light.webp">
   <img src="docs/readme/end-dark.webp" width="838" alt="A thread comes in from the left and ends in a neat ball. Beside it sits the black cat.">
 </picture>
