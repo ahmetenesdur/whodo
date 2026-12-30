@@ -787,9 +787,8 @@ impl Screen {
         };
         let matches = |a: &&Agent| {
             let program = words::program(&a.tool);
-            let about =
-                [&[a.name.as_str(), &a.project, &a.doing, &a.id, &program], &a.tools.iter().map(String::as_str).collect::<Vec<_>>()[..]]
-                    .concat(); // the id has the machine
+            let known = [a.name.as_str(), &a.project, &a.doing, self.doing(a).0, &a.id, &program]; // the id has the machine
+            let about = [&known, &a.tools.iter().map(String::as_str).collect::<Vec<_>>()[..]].concat();
             words.is_empty() || {
                 let about = fold(&about.join(" "));
                 words.iter().all(|word| about.contains(word))
@@ -890,6 +889,12 @@ impl Screen {
     /// Whether it ended with a question that nobody has answered. After an hour with the user nobody will.
     fn is_open(&self, a: &Agent) -> bool {
         !a.asks.is_empty() && !a.lost && self.here_since(clock::now() - a.quiet as f64) < 3600.0
+    }
+
+    /// What an agent does, and since when. One that has a question is not just done.
+    fn doing<'a>(&self, a: &'a Agent) -> (&'a str, &'a str) {
+        let (text, since) = words::split_time(&a.doing);
+        (if a.question.is_empty() && self.is_open(a) { tx("Has a question") } else { text }, since)
     }
 
     /// How many seconds the user was at whodo since then.
@@ -1230,7 +1235,7 @@ fn wrapped_in(x: i32, text: &str, limit: usize, width: i32) -> Vec<String> {
 /// In a window of `w` columns with room for two columns of a page: how wide each of them is.
 fn beside(w: i32) -> Option<(i32, i32)> {
     const RIGHT: i32 = 84;
-    (w >= 190).then_some((w - RIGHT - 3, RIGHT))
+    (w >= 170).then_some((w - RIGHT - 3, RIGHT))
 }
 
 /// What was said, in `limit` lines right of x: in the lines that it has itself, if they fit, else one behind the other. The last

@@ -49,6 +49,8 @@ const WONDERS: [&str; 12] = [
     ".###########..",
 ];
 const HEAD_WONDERS: [&str; 6] = ["............", "..#...#.??..", "..#####...?.", "..#o#o#..?..", "..#####.....", ".#######.?.."];
+/// The same light in the window of another agent, where the cat is not.
+const MARK: [&str; 5] = ["??.", "..?", ".?.", "...", ".?."];
 const DARK: [&str; 12] = [
     "--------------",
     "::::::::::::::",
@@ -286,7 +288,7 @@ pub(super) fn places<'a>(agents: &[(&'a str, &str, Light)], end: i32, high: i32,
         }
         left -= w + gap;
         let h = match () {
-            () if cat => high,
+            () if cat || !tall && *light == Light::Maybe => high,
             () if !tall => 2 + kind / 3 % 2,
             () if w > 8 => 4 + kind / 3 % 2,
             () => 3 + kind / 3 % 3,
@@ -333,6 +335,14 @@ impl Window<'_> {
             return;
         }
         let top = ground - h;
+        let marks = light == Light::Maybe;
+        if let Some(rows) = marked(w, 2 * h).filter(|_| marks) {
+            let rows: Vec<&str> = rows.iter().map(String::as_str).collect();
+            for (y, parts) in (top..).zip(painted(x, &rows)) {
+                c.parts(y, &parts);
+            }
+            return;
+        }
         c.put(top, x, &"▀".repeat(w as usize), Color::Edge);
         for y in top + 1..ground {
             c.put(y, x, &"█".repeat(w as usize), Color::Window);
@@ -343,10 +353,23 @@ impl Window<'_> {
                 let sign = if h == 2 { "▀" } else { "▄" }; // never on its floor
                 [0, apart].iter().for_each(|eye| c.put(top + 1, x + (w - apart - 1) / 2 + eye, sign, Color::Eyes));
             }
-            Light::Maybe => c.put_bold(top + h / 2, x + (w - 1) / 2, "?", Color::Eyes),
+            Light::Maybe => c.put_bold(top + h / 2, x + (w - 1) / 2, "?", Color::Eyes), // too small for a drawn one
             Light::On | Light::Off => {}
         }
     }
+}
+
+/// A window of `w` by `high` pixels with a question mark, if it has room for one.
+fn marked(w: i32, high: i32) -> Option<Vec<String>> {
+    let (wide, tall) = (MARK[0].len() as i32, MARK.len() as i32);
+    let left = (w - wide) / 2;
+    let above = ((high - tall) / 2).max(1);
+    let light = |n: i32| ".".repeat(n as usize);
+    let row = |y: i32| match MARK.get((y - above) as usize) {
+        Some(mark) => light(left) + mark + &light(w - left - wide),
+        None => light(w),
+    };
+    (left >= 1 && above + tall <= high).then(|| (0..high).map(row).collect())
 }
 
 /// How many lines the windows have at the bottom of a window of `h` lines. A very low one has none for them.

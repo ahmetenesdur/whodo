@@ -297,7 +297,7 @@ impl Screen {
         // From a lost machine it is only what the agent did last.
         let color_of = |a: &Agent| if a.lost { Color::Dim } else { self.section(a).color() };
         let color = color_of(a);
-        let (doing, since) = split_time(&a.doing);
+        let (doing, since) = self.doing(a);
         let since = if since.is_empty() { ago(a.quiet) } else { since.to_owned() };
         let title = section.title();
         let title = title.as_str();
@@ -474,7 +474,8 @@ impl Screen {
                 Row::Agent(a) => {
                     let kind = program(&a.tool);
                     let place = a.machine.clone().unwrap_or_else(|| a.project.clone());
-                    let says = [split_time(&a.doing).0, split_time(&a.doing).1, &kind].map(str::to_owned);
+                    let (doing, since) = self.doing(a);
+                    let says = [doing, since, &kind].map(str::to_owned);
                     let says = says.into_iter().filter(|text| !text.is_empty()).collect::<Vec<_>>().join(" · ");
                     (place, says, if a.stuck { Color::Wait } else { Color::Dim })
                 }

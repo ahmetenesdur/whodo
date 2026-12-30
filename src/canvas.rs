@@ -179,9 +179,10 @@ impl Canvas {
 pub fn heading(text: &str, color: Color, more: &str, width: i32) -> Parts {
     let mut parts = vec![bold(2, text, color)];
     let mut x = 3 + wide(text);
+    let more = clip(more, (width - 2 - x).max(0) as usize); // another part may stand beside this one
     if !more.is_empty() {
-        parts.push(part(x, more, Color::Dim));
-        x += wide(more) + 1;
+        x += wide(&more) + 1;
+        parts.push(part(x - wide(&more) - 1, more, Color::Dim));
     }
     parts.push(part(x, "─".repeat((width - 2 - x).max(0) as usize), Color::Line));
     parts

@@ -5,7 +5,7 @@ use crate::canvas::{Canvas, Color, Part, Parts, bold, curve, heading, load, part
 use crate::lang::{ago, gigabytes, lasted, money, percent, tx};
 use crate::model::{Agent, View};
 use crate::text::{clip, shorten};
-use crate::words::{about, action, discreet, split_time, tidy};
+use crate::words::{about, action, discreet, tidy};
 use crate::{clock, tf};
 
 impl Screen {
@@ -153,7 +153,7 @@ impl Screen {
         } else {
             vec![self.name_line(&a.name, Some(from), room, place)]
         };
-        let (text, since) = split_time(&a.doing);
+        let (text, since) = self.doing(a);
         let active = ago(a.quiet);
         let since = if since.is_empty() { tx("last active ").to_owned() + &active } else { since.into() };
         let since = if 6 + wide(text) + wide(&since) < w { since } else { active };

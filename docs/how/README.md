@@ -52,7 +52,7 @@ In the demo the page before leaving says at first that nothing keeps the Mac awa
 | `nobody` | 86 × 9 | the answers | "All dark. Nobody needs you." and the row of windows |
 | `needs-you` | 86 × 9 | | "… needs you." and the row of windows |
 | `away` | 84 × 26 | the answers, `w` | from "Not yet: …" to the last way to leave |
-| `finished` | 96 × 46 | `o` | from FINISHED to the end |
+| `finished` | 96 × 46 | `o` | FINISHED, up to what today cost |
 | `trouble` | 96 × 46 | `o` | "Same file", and MAY BE STUCK |
 | `cost` | 96 × 46 | `o` | from COST TODAY to the end of LIMITS |
 | `busy` | 104 × 46 | `s` | from WORKING to the end of OTHER LOAD |

@@ -88,17 +88,16 @@ impl Screen {
         news.agents(&Section::Needs.title(), Section::Needs.color(), &needs, &wants, 2, left);
         news.agents(&Section::Maybe.title(), Section::Maybe.color(), &maybe, &maybe_wants, 2, left);
         news.agents(tx("! MAY BE STUCK"), Color::Wait, &stuck, &odd, 2, left);
-        if w < PHONE && view.machines.is_empty() {
-            news.lines.extend([vec![], header::figures_line(&view.now, 2, w)]);
-        }
-        // What does not need the user comes after those who do.
-        let costs = |w| cost_lines(view, w).into_iter().chain(header::limit_lines(view, w));
-        if two.is_none() {
-            news.lines.extend(costs(w));
-        }
         news.agents(tx("○ FINISHED"), Color::Ok, &ended, &last_words, said, left);
         if nothing {
             news.lines.extend([vec![], vec![part(2, tx("No agent has finished, and none seems stuck."), Color::Plain)]]);
+        }
+        if w < PHONE && view.machines.is_empty() {
+            news.lines.extend([vec![], header::figures_line(&view.now, 2, w)]);
+        }
+        let costs = |w| cost_lines(view, w).into_iter().chain(header::limit_lines(view, w));
+        if two.is_none() {
+            news.lines.extend(costs(w));
         }
         if let Some((_, right)) = two {
             let costs: Vec<Parts> = costs(right).collect();

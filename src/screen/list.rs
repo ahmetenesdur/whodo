@@ -122,14 +122,17 @@ impl Screen {
         let mut high = street::high(h);
         let status = if split { vec![] } else { header::status_lines(view, full, if h >= TALL { h / 4 } else { 1 }) };
         let mut start = if h >= 20 { 2 } else { 1 };
-        let mut ground = (h - 1 - (status.len() as i32).max(1)).min(h - self.ask_lines(h, c.grid.w));
+        // Right below the windows the figures would pass for what the windows measure.
+        let figures = h - 1 - status.len() as i32;
+        let apart = i32::from(!split && h >= 40);
+        let mut ground = figures.min(h - 2).min(h - self.ask_lines(h, c.grid.w)) - if self.ask.is_none() { apart } else { 0 };
         if high == 0 {
             ground = h - 1;
             c.parts(start, &status.first().cloned().unwrap_or_default());
             self.key_on_tap(start, w, Key::Char('o'));
             start += 1;
         } else if self.ask.is_none() {
-            for (y, line) in (ground..).zip(&status) {
+            for (y, line) in (figures..).zip(&status) {
                 c.parts(y, line);
                 self.key_on_tap(y, w, Key::Char('o'));
             }
@@ -349,7 +352,7 @@ impl Screen {
             if t.project_w > 0 {
                 c.draw(y, t.project(), &a.project, dim, Some(t.project_w - 2));
             }
-            let (text, since) = split_time(&a.doing);
+            let (text, since) = self.doing(a);
             let room = t.until - t.doing() - 1;
             let text = match a.question.as_str() {
                 _ if apart && c.lit => text.to_owned(),

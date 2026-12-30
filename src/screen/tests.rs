@@ -1306,11 +1306,14 @@ fn a_light_is_on_where_somebody_needs_the_user() {
         let has = |color, sign| grid.cells.iter().filter(|cell| cell.style.color == color && cell.sign[0] == sign).count();
         let cat = match () {
             () if has(Color::Cat, ' ') > 0 => "in the light",
-            () if has(Color::Dusk, ' ') > 0 => "wonders",
+            () if grid.cells.iter().any(|cell| cell.style.color == Color::Glint) => "wonders",
             () if has(Color::Eyes, '▄') + has(Color::Eyes, '▀') == 2 => "only its eyes",
             () => "",
         };
-        (cat, has(Color::Eyes, '?'))
+        // A narrow window has a letter, a wider one a drawing: its point stands alone, above the floor.
+        let row = |y: i32| grid.row(y).iter().map(|cell| cell.style.color == Color::Glow).collect::<Vec<_>>();
+        let points = (0..grid.h).map(|y| row(y).split(|glows| !glows).filter(|run| !run.is_empty()).count()).max().unwrap_or(0);
+        (cat, has(Color::Eyes, '?') + points - usize::from(cat == "wonders"))
     };
     for size in [(60, 220), (60, 150), (40, 100), (30, 100), (24, 80), (14, 76), (9, 40), (4, 60)] {
         (d.size, d.agents) = (size, vec![agent("a", "working"), agent("b", "working"), agent("c", "idle")]);
@@ -1378,11 +1381,15 @@ fn a_question_counts_until_it_was_read() {
     assert!(may_need(&mut d));
     d.keys([Key::Enter]);
     // Nothing moves while it is read, so the next one is still the one that follows it.
-    assert!(d.shows("ASKS YOU") && d.shows("? Done, your turn") && d.shows("1 / 3"));
+    assert!(d.shows("ASKS YOU") && d.shows("? Has a question") && d.shows("1 / 3"));
     d.keys([Key::Down]);
     assert_eq!(d.screen.selected.as_deref(), Some("a"));
     d.keys([Key::Esc]);
     assert!(!may_need(&mut d));
+    // It is still open, and found by the words that the screen has for it.
+    d.letters("/has a question\n");
+    assert!(d.shows("Agent c") && !d.shows("Agent a"), "{}", d.draw());
+    d.keys([Key::Esc]);
     // It stays read whatever goes on in the background, and where one look did not find it.
     d.agents[2].ended = Some("2026-02-02T00:00:00Z".into());
     assert!(!may_need(&mut d));
@@ -1574,7 +1581,7 @@ fn whoever_may_need_the_user_has_a_window_first() {
     (asks.new, asks.asks) = (true, "Shall I?".into());
     d.agents.push(asks);
     d.look();
-    let mark = d.grid().cells.iter().any(|cell| cell.style.color == Color::Eyes && cell.sign[0] == '?');
+    let mark = d.grid().cells.iter().any(|cell| cell.style.color == Color::Glow || cell.style.color == Color::Eyes && cell.sign[0] == '?');
     assert!(mark, "{}", d.draw());
 }
 
@@ -2284,14 +2291,14 @@ fn a_wide_window_shows_more() {
     assert_eq!(line(&page, "· the bill"), line(&page, "· the cart") + 1, "{page}");
     d.size = (55, 150);
     let page = d.draw();
-    assert!(line(&page, "COST TODAY") < line(&page, "FINISHED"), "{page}");
+    assert!(line(&page, "FINISHED") < line(&page, "COST TODAY"), "{page}"); // what the user came back for
 }
 
 #[test]
 fn nothing_in_the_overview_hides_another_thing() {
     // All that happened, at the narrowest width with two columns: a warning, an empty list, and as many limits as there are.
     let mut d = Desk::new();
-    d.size = (20, 190);
+    d.size = (20, 170);
     (d.now.disk_free, d.now.disk_total) = (1.0, 100.0);
     let window = |key, tier: &str| Window { key, tier: tier.into(), used: 100.0, resets: clock::now() + 1300.0 };
     let windows = vec![window(18000, ""), window(604_800, ""), window(604_800, "opus"), window(604_800, "sonnet")];
@@ -2308,7 +2315,7 @@ fn nothing_in_the_overview_hides_another_thing() {
     (ended.project, ended.ended) = ("p".repeat(120), Some(clock::stamp_of(clock::now() as i64 - 60)));
     ended.machine = Some("studio".into());
     d.agents.push(ended);
-    for (size, name) in [((55, 190), "Agent d"), ((55, 100), "Agent d"), ((55, 190), "A very long name ")] {
+    for (size, name) in [((55, 170), "Agent d"), ((55, 100), "Agent d"), ((55, 170), "A very long name ")] {
         d.size = size;
         d.agents.last_mut().unwrap().name = name.repeat(if name.len() > 9 { 12 } else { 1 });
         d.look();
@@ -2326,7 +2333,7 @@ fn as_many_limits_as_there_are_have_room() {
         let window = |i: i64| Window { key: 3600 * i, tier: String::new(), used: 100.0, resets: clock::now() + 1300.0 };
         let account = Account { name: "me".into(), plan: String::new(), windows: (1..=kinds).map(window).collect() };
         d.now.limits = vec![Provider { name: "Claude".into(), accounts: vec![account] }];
-        d.size = (60, 190);
+        d.size = (60, 170);
         d.look();
         d.letters("o");
         let page = d.draw();

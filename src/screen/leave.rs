@@ -666,7 +666,7 @@ fn quit(here: &[&Agent], ends: &[&Agent], crew: &Crew, goes_on: &dyn Fn(&[&Agent
         notes.push(Note::plain(tx("With Paseo's setting \"Keep daemon running after quit\" they would go on.")));
     }
     if ending.iter().any(|a| a.alone && a.app.is_empty() && a.ends_with.as_deref() != Some("Paseo")) {
-        notes.push(Note::plain(tx("In a terminal, closing the window is enough; in tmux they would go on.")));
+        notes.push(Note::plain(tx("In a terminal, closing the window stops them too; in tmux they would go on.")));
     }
     if ending.is_empty() {
         notes.push(Note::plain(tx("They run without a window.")));

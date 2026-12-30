@@ -39,15 +39,12 @@ def line(rows, words, after=0):
     raise SystemExit("The screen has no line with \"%s\" any more. Change the words in how/parts.py." % words)
 
 
-def until_blank(rows, first, blanks=1):
-    """(first, number of lines) up to so many empty lines in a row."""
+def until_blank(rows, first):
+    """(first, number of lines) up to the next empty line."""
     last = first
-    for number in range(first, len(rows)):
-        if rows[number].strip():
-            last = number
-        elif number - last >= blanks:
-            break
-    return first, last - first + 1
+    while last < len(rows) and rows[last].strip():
+        last += 1
+    return first, last - first
 
 
 class Parts:
@@ -117,7 +114,11 @@ class Parts:
 
     def finished(self, mode):
         screen, theme, rows = self.overview(mode)
-        pieces = [until_blank(rows, line(rows, "FINISHED"), blanks=2)]
+        first = line(rows, "FINISHED")
+        last = line(rows, "CPU " if mode == "narrow" else "COST TODAY", first)
+        while not rows[last - 1].strip():
+            last -= 1
+        pieces = [(first, last - first)]
         return self.card("finished", screen, pieces, (2, 42)) if mode == "narrow" else self.bare("finished", mode, screen, theme, pieces, (2, 94))
 
     def trouble(self, mode):
