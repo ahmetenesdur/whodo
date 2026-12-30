@@ -24,6 +24,7 @@ struct Facts {
     /// Where processes work, if not in the shop.
     folders: Vec<(i32, &'static str)>,
     rest: (Rest, Vec<sys::rest::Waker>),
+    engine: Engine,
 }
 
 #[derive(Clone, Default)]
@@ -82,6 +83,13 @@ impl World for Fake {
     }
     fn usage(&self) -> Box<dyn FnOnce() -> String + Send> {
         Box::new(|| "{}".into())
+    }
+    fn arguments(&self, pid: i32) -> Vec<String> {
+        let facts = self.0.lock().unwrap();
+        facts.procs.iter().find(|(p, _)| *p == pid).map_or(vec![], |(_, p)| p.args.split(' ').map(str::to_owned).collect())
+    }
+    fn containers(&self) -> Engine {
+        self.0.lock().unwrap().engine.clone()
     }
 }
 
@@ -838,6 +846,12 @@ fn a_real_snapshot_of_this_computer_is_whole() {
         }
         fn usage(&self) -> Box<dyn FnOnce() -> String + Send> {
             Box::new(String::new)
+        }
+        fn arguments(&self, _: i32) -> Vec<String> {
+            vec![]
+        }
+        fn containers(&self) -> Engine {
+            Engine::default()
         }
     }
     let mut collector = Collector::new(Box::new(Mostly), folders);
@@ -1724,7 +1738,7 @@ fn whose_work_a_restart_loses() {
     }
     // It may work in another folder than the one it was started in: a repository counts, a file does not.
     let trees = format!("/tmp/whodo-trees-{}", std::process::id());
-    fs::create_dir_all(format!("{trees}/shop/.git")).unwrap();
+    fs::create_dir_all(format!("{trees}/shop/.git/HEAD")).unwrap();
     fs::create_dir_all(format!("{trees}/shop/src")).unwrap();
     let found = ["shop", "shop/src/cart.rs", "notes.md"].map(|path| in_tmp("/w/shop", &format!("git -C {trees}/{path} status")));
     assert_eq!(found, [empties, empties, false]);
@@ -1733,7 +1747,7 @@ fn whose_work_a_restart_loses() {
     let step = started("a", "bash", 9, json!({"command": format!("git clone x {trees}/new")}));
     home.folder.write(&session_file(), &[json!({"type": "session", "cwd": "/w/shop"}), task(), step]);
     assert!(!home.agent().in_tmp);
-    fs::create_dir_all(format!("{trees}/new/.git")).unwrap();
+    fs::create_dir_all(format!("{trees}/new/.git/HEAD")).unwrap();
     home.collector.look_again.store(true, Ordering::Release);
     assert_eq!(home.agent().in_tmp, empties);
     fs::remove_dir_all(trees).unwrap();
@@ -1763,7 +1777,7 @@ fn a_program_that_others_push_off_the_list_is_measured_on() {
         home.collector.looks += 1;
         let procs: Procs = loads.into_iter().enumerate().map(proc).collect();
         let all = sum(loads) / cores();
-        home.collector.others(&procs, &HashSet::new(), all).into_iter().map(|o| (o.name, o.history)).collect::<HashMap<_, _>>()
+        home.collector.others(&procs, &HashSet::new(), all, "", vec![]).into_iter().map(|o| (o.name, o.history)).collect::<HashMap<_, _>>()
     };
     let share = |load: f64| load * cores();
     let (few, many) = ([10.0, 5.0, 5.0, 5.0, 5.0, 5.0, 0.0].map(share), [10.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0].map(share));
@@ -1799,4 +1813,142 @@ fn whose_limits_an_agent_uses_up() {
     assert_eq!([by("anthropic"), by("openai-codex"), by("kimi-code"), by("")], ["Claude", "Codex", "Kimi Code", ""]);
     assert_eq!(only_claude(json!({"status": "busy"}), &[]).agent().limited_by, "Claude");
     assert_eq!(codex("codex", false, &[]).agent().limited_by, "Codex");
+}
+
+#[test]
+fn containers_stand_with_their_agents() {
+    let result = message("toolResult", 898, json!({"toolCallId": "a", "isError": false}));
+    let mut home = home(&[task(), bash("a", 900, "docker run -d --name cache x/redis:8"), result]);
+    let found = |name: &str, age: f64| docker::Found {
+        id: name.into(),
+        name: name.into(),
+        image: "x/redis:8".into(),
+        created: clock::now() - age,
+        cpu: Some(0.5),
+        folders: vec!["/w/API_KEY=abcdef123".into()],
+        ..Default::default()
+    };
+    let shown = |running| Engine { host: "Docker".into(), running };
+    home.facts().engine = shown(vec![found("cache", 899.0), found("old", 5000.0)]);
+    let s = home.look();
+    let names = |all: &[Container]| all.iter().map(|c| (c.name.clone(), c.used_by.clone())).collect::<Vec<_>>();
+    assert_eq!(names(&s.agents[0].containers), [("cache".into(), vec![])]);
+    // They are listed however little they do, once, and no other row has any. Folders may have secrets in their names.
+    let row = s.others.iter().find(|o| o.name == "Docker").unwrap();
+    assert_eq!(names(&row.containers), [("cache".into(), vec!["Fix the cart".into()]), ("old".into(), vec![])]);
+    assert!(s.others.iter().all(|o| o.name == "Docker" || o.containers.is_empty()));
+    assert!(!serde_json::to_string(&s).unwrap().contains("abcdef123"));
+    // One without a name of its own stays with who started it, even when that command has ended.
+    home.facts().engine = shown(vec![found("bold_curie", 9.0)]);
+    home.facts().procs.push((11, Proc { ppid: 10, ..proc("docker run --rm x/redis:8 redis-server", 10.0) }));
+    assert_eq!(home.look().agents[0].containers.len(), 1);
+    home.facts().procs.pop();
+    assert_eq!(home.look().agents[0].containers.len(), 1);
+    // A command for another engine than whodo's says nothing about these.
+    home.facts().engine = shown(vec![found("sad_bell", 9.0)]);
+    home.facts().procs.push((12, Proc { ppid: 10, ..proc("docker logs -f sad_bell", 5.0) }));
+    home.facts().variables.push((12, "DOCKER_CONTEXT", "staging".into()));
+    assert_eq!(home.look().agents[0].containers.len(), 0);
+    home.facts().variables.clear();
+    assert_eq!(home.look().agents[0].containers.len(), 1);
+    home.facts().engine = Engine::default();
+    let s = home.look();
+    assert!(s.agents[0].containers.is_empty() && s.others.iter().all(|o| o.name != "Docker"));
+}
+
+#[test]
+fn a_container_with_a_name_is_looked_up_in_the_whole_log() {
+    let named = |call: &str, ago, name: &str| {
+        let result = message("toolResult", ago - 1, json!({"toolCallId": call, "isError": false}));
+        [bash(call, ago, &format!("cd /x && docker run -d --name {name} redis:8 >/dev/null")), result]
+    };
+    // Of a session only the last part is read otherwise.
+    let long = said(500, "toolUse", &"y".repeat(3_000_000));
+    let mut home = home(&[&[task()][..], &named("a", 900, "shop_db"), &[long]].concat());
+    home.folder.write(&session_file().replace(".jsonl", "/Child.jsonl"), &named("b", 300, "of-child"));
+    let found = |name: &str, age: f64| docker::Found {
+        id: name.into(),
+        name: name.into(),
+        image: "redis:8".into(),
+        created: clock::now() - age,
+        ..Default::default()
+    };
+    let shown = |running| Engine { host: "Docker".into(), running };
+    let names = |a: Agent| a.containers.into_iter().map(|c| c.name).collect::<Vec<_>>();
+    home.facts().engine = shown(vec![found("shop_db", 899.0), found("of-child", 299.0), found("other", 299.0)]);
+    assert_eq!(names(home.agent()), ["of-child", "shop_db"]);
+    // An agent that was told to talk to another engine gave its names there.
+    home.collector.begun.clear();
+    home.facts().variables.push((10, "DOCKER_HOST", "ssh://staging".into()));
+    assert_eq!(names(home.agent()), [""; 0]);
+    home.facts().variables.clear();
+    // What a subagent starts later is found as well.
+    let more = named("c", 0, "other").map(|record| crate::logs::tests::line(&record));
+    home.folder.append(&session_file().replace(".jsonl", "/Child.jsonl"), &more.concat());
+    home.facts().engine = shown(vec![found("other", 0.0)]);
+    assert_eq!(names(home.agent()), ["other"]);
+}
+
+#[test]
+fn what_is_wrong_with_a_container_comes_first() {
+    let mut home = home(&[task()]);
+    let one = |name: &str, folder: &str, cpu: f64, health| docker::Found {
+        id: name.into(),
+        name: name.into(),
+        folders: vec![folder.into()],
+        cpu: Some(cpu),
+        health,
+        ..Default::default()
+    };
+    let running = vec![
+        one("web-10", "/w/shop", 0.1, Health::Fine),
+        one("web-2", "/w/shop", 0.1, Health::Fine),
+        one("api", "/w/shop", 0.1, Health::Starting),
+        one("busy", "/w/zoo", 30.0, Health::Fine),
+        one("cron", "/w/atlas", 0.0, Health::Restarting),
+    ];
+    home.facts().engine = Engine { host: "Docker".into(), running };
+    let s = home.look();
+    let names = |all: &[Container]| all.iter().map(|c| c.name.clone()).collect::<Vec<_>>();
+    assert_eq!(names(&s.others.iter().find(|o| o.name == "Docker").unwrap().containers), ["cron", "busy", "api", "web-2", "web-10"]);
+    assert_eq!(names(&s.agents[0].containers), ["api", "web-2", "web-10"]);
+}
+
+#[test]
+fn what_containers_need_is_counted_once() {
+    let mut home = home(&[task()]);
+    let running = vec![docker::Found { id: "a".into(), name: "a".into(), cpu: Some(20.0), ..Default::default() }];
+    home.facts().engine = Engine { host: "Docker".into(), running };
+    // The program that runs them stands under another name.
+    home.facts().procs.push((30, Proc { cpu: 20.0 * cores(), ..proc("limactl hostagent", 60.0) }));
+    let rows = |s: Snapshot| s.others.into_iter().map(|o| (o.name, o.cpu.round())).collect::<Vec<_>>();
+    assert_eq!(rows(home.look()), [("limactl".into(), 20.0), ("Docker".into(), 0.0)]);
+    home.facts().procs.push((31, Proc { cpu: 0.1, ..proc("dockerd", 60.0) }));
+    assert_eq!(rows(home.look()), [("limactl".into(), 20.0), ("Docker".into(), 0.0)]);
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+fn a_virtual_machine_belongs_to_its_app() {
+    const MACHINE: &str = "/System/Library/Frameworks/Virtualization.framework/Versions/A/XPCServices/com.apple.Virtualization.VirtualMachine.xpc/Contents/MacOS/com.apple.Virtualization.VirtualMachine";
+    let mut home = home(&[task()]);
+    let busy = |args: &str| Proc { cpu: 5.0 * cores(), ..proc(args, 60.0) };
+    home.facts().procs.extend([
+        (30, busy(MACHINE)),
+        (31, busy(MACHINE)),
+        (32, busy("/Applications/Docker.app/Contents/MacOS/com.docker.backend")),
+    ]);
+    let rows = |home: &mut Home| {
+        let mut rows: Vec<(String, f64)> = home.look().others.into_iter().map(|o| (o.name, o.cpu.round())).collect();
+        rows.sort_by(|a, b| a.0.cmp(&b.0));
+        rows
+    };
+    // It may have opened nothing yet.
+    assert_eq!(rows(&mut home)[..2], [("Docker (app)".into(), 5.0), ("Virtual machine".into(), 10.0)]);
+    home.facts().files = vec![
+        (30, "/Users/x/disk.raw".into()),
+        (30, "/Applications/Docker.app/Contents/Resources/linuxkit/kernel".into()),
+        (31, "/Users/x/.colima/_lima/colima/basedisk".into()),
+    ];
+    assert_eq!(rows(&mut home)[..2], [("Colima".into(), 5.0), ("Docker (app)".into(), 10.0)]);
 }

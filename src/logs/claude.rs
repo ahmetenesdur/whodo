@@ -74,8 +74,10 @@ pub fn add(s: &mut Session, d: &Value) {
                 results = true;
                 let call = text(&c["tool_use_id"]);
                 let failed = is_some(&c["is_error"]);
-                // The user's own no is no failure.
-                if !failed || !words_or_text(&c["content"]).starts_with("The user doesn't want to") {
+                // The user's own no is no failure, and nothing was done.
+                if failed && words_or_text(&c["content"]).starts_with("The user doesn't want to") {
+                    s.naming.shift_remove(&call);
+                } else {
                     s.attempt(failed);
                 }
                 if !failed {
@@ -83,6 +85,7 @@ pub fn add(s: &mut Session, d: &Value) {
                 }
                 s.running.shift_remove(&call);
                 s.commands.shift_remove(&call);
+                s.ran(&call, is_some(&d["toolUseResult"]["backgroundTaskId"]));
             }
             let words = words_of(&msg["content"]);
             if words.starts_with("[Request interrupted") {
@@ -116,6 +119,7 @@ pub fn add(s: &mut Session, d: &Value) {
                     // Only one that is known in full: with anything else in it, like a sandbox turned off or no end, the command alone
                     // would not tell what is asked for.
                     "bash" => {
+                        s.begins(&call, str_of(args, "command"));
                         const KNOWN: [&str; 3] = ["command", "description", "timeout"];
                         let known = args.as_object().is_some_and(|args| args.keys().all(|key| KNOWN.contains(&key.as_str())));
                         let command = Some(str_of(args, "command")).filter(|command| known && !command.is_empty());

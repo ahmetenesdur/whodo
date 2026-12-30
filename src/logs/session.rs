@@ -11,6 +11,8 @@ use regex::Regex;
 use serde_json::Value;
 
 use super::{LINE_LIMIT, Reader, TAIL, claude, codex, omp, tail_start};
+use crate::clock;
+use crate::docker::{Named, named};
 use crate::json::{self, is_some, list, str_of};
 use crate::model::{Provider, Step};
 use crate::text::{first, joined};
@@ -106,6 +108,10 @@ pub struct Session {
     pub may_ask: Option<bool>,
     /// What its commands and edits name in /tmp, the latest last.
     pub in_tmp: IndexSet<String>,
+    /// The names that it gave to containers of Docker, the latest last, and those in commands that still run: call -> names
+    /// with their images, and when it began.
+    pub containers: VecDeque<Named>,
+    pub(super) naming: IndexMap<String, (Vec<(String, String)>, f64)>,
     tail: Option<u64>,
 }
 
@@ -173,6 +179,48 @@ impl Session {
         (at, tool.into(), discreet(first(&joined(detail), 400)).into_owned())
     }
 
+    pub(super) fn hear(&mut self, d: &Value) {
+        match self.kind {
+            Kind::Omp => omp::add(self, d),
+            Kind::Claude => claude::add(self, d),
+            Kind::Codex => codex::add(self, d),
+        }
+    }
+
+    /// A shell command begins; it may give names to containers.
+    pub(super) fn begins(&mut self, call: &str, command: &str) {
+        let names = named(command);
+        if !names.is_empty() {
+            if self.naming.len() == 100 {
+                self.naming.shift_remove_index(0);
+            }
+            self.naming.insert(call.into(), (names, self.now()));
+        }
+    }
+
+    /// It has ended, or goes on in the background. Even if it failed, that may have been after it had started them.
+    pub(super) fn ran(&mut self, call: &str, goes_on: bool) {
+        if let Some((names, from)) = self.naming.shift_remove(call) {
+            self.gave(names, from, goes_on);
+        }
+    }
+
+    /// `from`: when the command began, in Unix seconds.
+    pub(super) fn gave(&mut self, names: Vec<(String, String)>, from: f64, goes_on: bool) {
+        let until = self.now() + if goes_on { BACKGROUND } else { 0.0 };
+        for (name, image) in names {
+            if self.containers.len() == 500 {
+                self.containers.pop_front();
+            }
+            self.containers.push_back(Named { name, image, from, until });
+        }
+    }
+
+    /// The time of the latest record, in Unix seconds.
+    pub(super) fn now(&self) -> f64 {
+        self.when.as_deref().map_or(0.0, |at| clock::moment(at) as f64)
+    }
+
     /// A tool call went well: the files it was about are changed now.
     pub(super) fn changed(&mut self, call: &str) {
         for path in self.touching.shift_remove(call).unwrap_or_default() {
@@ -234,14 +282,14 @@ impl Reader for Session {
     }
 
     fn add(&mut self, line: &[u8]) {
-        let Some(d) = json::parse(line).filter(Value::is_object) else { return };
-        match self.kind {
-            Kind::Omp => omp::add(self, &d),
-            Kind::Claude => claude::add(self, &d),
-            Kind::Codex => codex::add(self, &d),
+        if let Some(d) = json::parse(line).filter(Value::is_object) {
+            self.hear(&d);
         }
     }
 }
+
+/// Seconds that a command in the background may take to start its container, for the image may have to be fetched first.
+pub const BACKGROUND: f64 = 300.0;
 
 /// Take over a text unless it is empty.
 pub(super) fn keep(to: &mut String, text: impl Into<String>) {

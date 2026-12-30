@@ -2446,3 +2446,122 @@ fn the_page_before_leaving_opens_and_closes() {
         d.look();
     }
 }
+
+/// Docker with a container of agent b that is ill, and one of nobody.
+fn docker() -> Desk {
+    use crate::model::Health;
+    let one = |name: &str, users: &[&str], health| Container {
+        name: name.into(),
+        image: "postgres:17".into(),
+        health,
+        age: 7200.0,
+        cpu: Some(1.0),
+        mem: Some(0.2),
+        project: "Ledger".into(),
+        used_by: users.iter().map(|name| name.to_string()).collect(),
+    };
+    let mut d = Desk::new();
+    let all = vec![one("ledger-old-1", &[], Health::Fine), one("ledger-db-1", &["Agent b"], Health::Unhealthy)];
+    d.agents[1].containers = vec![Container { used_by: vec![], ..all[1].clone() }];
+    d.agents[1].doing = "Running tests".into();
+    let row = Other {
+        id: "other Docker".into(),
+        name: "Docker".into(),
+        cpu: 1.0,
+        mem: 2.4,
+        history: vec![],
+        jobs: vec![("Docker".into(), 1.0, 2.4, 9000.0)],
+        containers: all,
+        machine: None,
+    };
+    d.now.others = vec![row];
+    d.look();
+    d
+}
+
+#[test]
+fn docker_tells_who_uses_it() {
+    let mut d = docker();
+    assert!(d.shows("1 container for Agent b, 1 other"));
+    d.keys([Key::Enter]); // the agent
+    let page = d.draw();
+    assert!(page.contains("CONTAINERS") && page.contains("ledger-db-1 · postgres:17  unhealthy") && !page.contains("ledger-old"));
+    d.keys([Key::Char('x')]);
+    assert!(d.shows("Its containers may keep running."));
+    d.keys([Key::Esc, Key::Esc, Key::Down, Key::Down, Key::Enter]);
+    let page = d.draw();
+    let at = |text: &str| page.find(text).unwrap_or_else(|| panic!("{text} in {page}"));
+    assert!(!page.contains("PROCESSES") && at("2.4 GB   containers: 0.4 GB") < at("CONTAINERS"));
+    // What the agent does tells whether it still needs them; each goes by the name with which Docker can stop it.
+    assert!(at("  Agent b  Running tests") < at("    ledger-db-1 · ") && at("    ledger-db-1 · ") < at("  No known agent  yours"));
+    // The project stands beside one of nobody if the name does not tell it.
+    assert!(at("  No known agent") < at("    ledger-old-1 · postgres:17  ") && !page.contains("postgres:17  Ledger"));
+    d.now.others[0].containers[0].name = "cache".into();
+    d.look();
+    assert!(d.draw().contains("cache · postgres:17  Ledger"));
+    // Where there is no room for all, what is wrong matters more than the image, and the name more than anything.
+    for (w, told) in [(48, "    ledger-db-1  unhealthy  "), (36, "    ledger-db-1  unhealthy\n      postgre…  ")] {
+        d.size = (40, w);
+        assert!(d.draw().contains(told), "{}", d.draw());
+    }
+    d.now.others[0].containers[1].name = "ledger-database-of-yesterday".into();
+    d.look();
+    assert!(d.draw().contains("    ledger-database-of-yesterday\n      unhealthy\n      postgre…  "), "{}", d.draw());
+    d.size = (40, 200);
+    assert!(d.draw().lines().any(|line| line.starts_with("  CONTAINERS"))); // no empty half on its left
+    d.size = FULL;
+    d.keys([Key::Esc]);
+    // Its own program may go by another name here: then nobody can tell what it needs.
+    d.now.others[0].jobs.clear();
+    d.look();
+    assert!(d.draw().lines().any(|line| line.contains("1 other") && line.contains('–') && !line.contains('%')));
+    d.keys([Key::Enter]);
+    assert!(!d.shows("RESOURCES"));
+}
+
+#[test]
+fn for_whom_containers_run_in_a_line() {
+    let d = docker();
+    let told = |users: &[&[&str]], room| {
+        let of = |users: &&[&str]| Container {
+            used_by: users.iter().map(|name| name.to_string()).collect(),
+            ..d.now.others[0].containers[0].clone()
+        };
+        let containers = users.iter().map(of).collect();
+        super::details::in_docker(Row::Other(&Other { containers, ..d.now.others[0].clone() }), room)
+    };
+    let (a, b): (&[&str], &[&str]) = (&["Agent a"], &["Agent b"]);
+    assert_eq!(told(&[], 40), "");
+    assert_eq!(told(&[&[]], 40), "1 container, no known agent");
+    assert_eq!(told(&[&[], &[], a, a], 60), "2 containers for Agent a, 2 others");
+    assert_eq!(told(&[&[], &[], a, a], 30), "2 containers for Ag…, 2 others");
+    assert_eq!(told(&[a, b, b, &[]], 60), "1 container for Agent a, 2 for Agent b, 1 other");
+    assert_eq!(told(&[a, b, b, &[]], 40), "3 containers for 2 agents, 1 other");
+    assert_eq!(told(&[&["Agent a", "Agent b"]], 40), "1 container for Agent a and Agent b");
+}
+
+#[test]
+fn the_search_finds_what_runs_in_docker() {
+    let mut d = docker();
+    for size in [(40, 200), (40, 90), (40, 48)] {
+        d.size = size;
+        // Its row, what runs there, and who uses that.
+        for search in ["/docker\n", "/postgres\n", "/ledger-db\n"] {
+            d.letters(search);
+            let page = d.draw();
+            assert!(page.contains("Agent b") && page.contains("OTHER LOAD") && !page.contains("Agent a"), "{search} {page}");
+            d.keys([Key::Esc]);
+        }
+        d.letters("/ledger-old\n");
+        let page = d.draw();
+        // A phone tells whether all is well where the list begins, but not while something is searched for.
+        let calm = size.1 < PHONE && page.contains("Nobody needs");
+        assert!(!page.contains("WORKING") && page.contains("OTHER LOAD") && !page.contains("Nothing matches") && !calm, "{page}");
+        d.keys([Key::Enter]);
+        assert!(d.draw().contains("ledger-old-1 · "));
+        d.keys([Key::Esc, Key::Esc]);
+        d.letters("/mongodb\n");
+        assert!(d.draw().contains("Nothing matches"));
+        d.keys([Key::Esc]);
+    }
+}

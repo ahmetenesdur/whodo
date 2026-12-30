@@ -259,6 +259,79 @@ fn codex_logs() {
 }
 
 #[test]
+fn containers_that_commands_gave_names_to() {
+    const RUN: &str = "docker run -d --name cache redis:8";
+    // Seconds since the command began and since it ended.
+    let given = |s: &Session| {
+        let now = clock::now();
+        let ago = |at: f64| ((now - at) / 3.0).round() as i64;
+        assert!(s.containers.iter().all(|c| (c.name.as_str(), c.image.as_str()) == ("cache", "redis:8")));
+        s.containers.iter().map(|c| (3 * ago(c.from), 3 * ago(c.until))).collect::<Vec<_>>()
+    };
+    let (done, goes_on) = ([(9, 3)], [(9, 3 - BACKGROUND as i64)]);
+    let call = message(
+        "assistant",
+        9,
+        json!({"stopReason": "toolUse", "content": [{"type": "toolCall", "id": "a", "name": "bash", "arguments": {"command": RUN}}]}),
+    );
+    let result = |more: Value| {
+        let mut result = json!({"toolCallId": "a", "isError": false});
+        result.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        message("toolResult", 3, result)
+    };
+    assert_eq!(given(&read(Kind::Omp, std::slice::from_ref(&call))), []); // it may still wait for the user
+    assert_eq!(given(&read(Kind::Omp, &[call.clone(), result(json!({}))])), done);
+    assert_eq!(given(&read(Kind::Omp, &[call.clone(), result(json!({"isError": true}))])), done); // as tests behind it that failed
+    let denied =
+        [call.clone(), event("tool_approval_resolved", 5, json!({"toolCallId": "a", "approved": false})), result(json!({"isError": true}))];
+    assert_eq!(given(&read(Kind::Omp, &denied)), []);
+    assert_eq!(given(&read(Kind::Omp, &[call, result(json!({"details": {"async": {"state": "running"}}}))])), goes_on);
+
+    // Whatever else is in the call, as when it leaves the sandbox.
+    let input = json!({"command": RUN, "dangerouslyDisableSandbox": true});
+    let call = claude("assistant", 9, json!([{"type": "tool_use", "id": "a", "name": "Bash", "input": input}]), json!({}));
+    let result = |wrong: bool, says: &str| {
+        claude("user", 3, json!([{"type": "tool_result", "tool_use_id": "a", "is_error": wrong, "content": says}]), json!({}))
+    };
+    let plain = result(false, "");
+    assert_eq!(given(&read(Kind::Claude, &[call.clone(), plain.clone()])), done);
+    let mut later = result(false, "Command running in background with ID: b1");
+    later["toolUseResult"] = json!({"backgroundTaskId": "b1"});
+    assert_eq!(given(&read(Kind::Claude, &[call.clone(), later])), goes_on);
+    let denied = result(true, "The user doesn't want to proceed with this tool use.");
+    assert_eq!(given(&read(Kind::Claude, &[call.clone(), denied])), []);
+    // A subagent of Claude Code has a log of its own, where all is marked as an aside.
+    let other = json!([{"type": "tool_use", "id": "b", "name": "Edit", "input": {"file_path": "/a", "new_string": "docker --name"}}]);
+    let mut aside = Session::new(Kind::Claude);
+    for mut record in [claude("assistant", 9, other, json!({})), call, plain] {
+        record["isSidechain"] = json!(true);
+        Namings(&mut aside).add(line(&record).as_bytes());
+    }
+    assert_eq!((aside.running.len(), aside.steps.len()), (0, 0)); // of most it does not hear the end
+    assert_eq!(given(&aside), done);
+
+    let item = |code: Value| {
+        let item = json!({"type": "CommandExecution", "command": ["/bin/zsh", "-lc", RUN], "exit_code": code, "duration": {"secs": 6, "nanos": 1}});
+        codex("event_msg", 3, json!({"type": "item_completed", "item": item}))
+    };
+    assert_eq!(given(&read(Kind::Codex, &[item(json!(0))])), done);
+    assert_eq!(given(&read(Kind::Codex, &[item(json!(1))])), done);
+    assert_eq!(given(&read(Kind::Codex, &[item(json!(null))])), []); // it was denied
+    // Before Codex wrote items.
+    let args = json!({"command": ["docker", "run", "-d", "--name", "cache", "redis:8"]}).to_string();
+    let call = codex("response_item", 9, json!({"type": "function_call", "call_id": "a", "name": "shell", "arguments": args}));
+    let output = codex("response_item", 3, json!({"type": "function_call_output", "call_id": "a", "output": "{}"}));
+    assert_eq!(given(&read(Kind::Codex, &[call.clone(), output.clone()])), done);
+    let denied =
+        codex("response_item", 3, json!({"type": "function_call_output", "call_id": "a", "output": "exec command rejected by user"}));
+    assert_eq!(given(&read(Kind::Codex, &[call.clone(), denied])), []);
+    // Its items come before the output.
+    let mut log = Session::new(Kind::Codex);
+    [call, item(json!(null)), output].iter().for_each(|record| Namings(&mut log).add(line(record).as_bytes()));
+    assert_eq!(given(&log), []);
+}
+
+#[test]
 fn a_record_half_written_hides_nothing() {
     let folder = Folder::new();
     let path = folder.write("s.jsonl", &[task(), said(9, "stop", &"y".repeat(5000))]);

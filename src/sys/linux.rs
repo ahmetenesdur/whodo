@@ -79,6 +79,13 @@ pub fn variable(pid: i32, name: &str) -> Option<String> {
     Some(String::from_utf8_lossy(found).into_owned()).filter(|v| !v.is_empty())
 }
 
+/// The words that a process was started with.
+pub fn arguments(pid: i32) -> Vec<String> {
+    let all = fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
+    let all = all.strip_suffix(b"\0").unwrap_or(&all);
+    all.split(|b| *b == 0).map(|word| String::from_utf8_lossy(word).into_owned()).collect()
+}
+
 /// The folder a process works in.
 pub fn folder(pid: i32) -> Option<String> {
     Some(fs::read_link(format!("/proc/{pid}/cwd")).ok()?.to_string_lossy().into_owned())
@@ -96,6 +103,15 @@ pub fn memory_free() -> Option<i64> {
     let all = text("/proc/meminfo".into())?;
     let kb = |name: &str| all.lines().find_map(|l| l.strip_prefix(name)?.strip_prefix(':')?.split_whitespace().next()?.parse::<f64>().ok());
     Some((100.0 * kb("MemAvailable")? / kb("MemTotal")?).round() as i64)
+}
+
+/// Whether systemd is just stopping the service of this process, or the process has ended by now. No answer counts as no: where
+/// `systemctl` cannot be asked, Docker would never be shown otherwise.
+pub fn is_ending(pid: i32) -> bool {
+    let groups = text(format!("/proc/{pid}/cgroup")).unwrap_or_default();
+    let service = groups.lines().find_map(|line| line.rsplit('/').next().filter(|name| name.ends_with(".service")));
+    service.is_some_and(|name| run::output("systemctl", &["is-active", name]).trim() == "deactivating")
+        || !Path::new(&format!("/proc/{pid}")).exists()
 }
 
 /// Whether /tmp is emptied when the computer starts: it is kept in memory, or systemd is told to do so.

@@ -90,6 +90,9 @@ pub fn add(s: &mut Session, d: &Value) {
         }
         "tool_approval_resolved" => {
             s.approvals.shift_remove(&call);
+            if data["approved"] == false {
+                s.naming.shift_remove(&call);
+            }
         }
         "async-notify" => s.turn(false),
         _ => {}
@@ -108,6 +111,7 @@ pub fn add(s: &mut Session, d: &Value) {
             }
             s.running.shift_remove(&call);
             s.commands.shift_remove(&call);
+            s.ran(&call, msg["details"]["async"]["state"] == "running");
             s.approvals.shift_remove(&call);
             s.planned = words_of(&msg["content"]).starts_with("Plan ready for review");
             s.turn(false);
@@ -126,6 +130,7 @@ pub fn add(s: &mut Session, d: &Value) {
                 .filter(|c| is_some(&c["arguments"]["command"]))
                 .map(|c| (text(&c["id"]), Command { text: text(&c["arguments"]["command"]), input: String::new(), at: s.when.clone() }))
                 .collect();
+            calls().for_each(|c| s.begins(&text(&c["id"]), str_of(&c["arguments"], "command")));
             // What it asks is only here, not where the call begins.
             let asks = calls().filter(|c| c["name"] == "ask");
             s.questions = asks.filter_map(|c| Some((text(&c["id"]), question(&c["arguments"])?))).collect();

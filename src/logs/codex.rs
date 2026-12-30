@@ -7,6 +7,7 @@ use serde_json::Value;
 
 use super::TAIL;
 use super::session::{Command, Session, edited_in, keep, last_question, outline, plain, plan_of};
+use crate::docker::named;
 use crate::json::{is_some, list, parse, stamp, str_of, text};
 use crate::model::{Account, Provider, Window};
 use crate::run::quoted;
@@ -88,12 +89,18 @@ pub fn add(s: &mut Session, d: &Value) {
         "function_call_output" | "custom_tool_call_output" => {
             static WELL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#""exit_code\\?":\s*0\b|\bSuccess\b"#).unwrap());
             let id = text(&p["call_id"]);
+            let well = !s.itemized && WELL.is_match(&text(&p["output"])); // later logs list what was done as items
             s.running.shift_remove(&id);
             s.commands.shift_remove(&id);
+            if s.itemized || text(&p["output"]).contains("rejected by user") {
+                s.naming.shift_remove(&id); // its item tells whether it ran at all; before there were items, this does
+            } else {
+                s.ran(&id, false);
+            }
             s.escalated.shift_remove(&id);
             s.gated.shift_remove(&id);
-            if !s.itemized && WELL.is_match(&text(&p["output"])) {
-                s.changed(&id); // later logs list the changes as items
+            if well {
+                s.changed(&id);
             }
             s.touching.shift_remove(&id);
         }
@@ -142,6 +149,7 @@ fn call(s: &mut Session, p: &Value) {
                     Some(words) => words.iter().map(|w| quoted(&text(w))).collect::<Vec<_>>().join(" "),
                     None => text(command),
                 };
+                s.begins(&id, &detail);
                 s.commands.insert(id.clone(), Command { text: detail.clone(), input: String::new(), at: s.when.clone() });
             }
         }
@@ -205,6 +213,14 @@ fn item(s: &mut Session, item: &Value) {
             }
             s.keep_paths(str_of(item, "command"));
             s.keep_path(str_of(item, "cwd"));
+            // One that the user did not allow has no code.
+            if item["exit_code"].is_number() && told.iter().chain([&str_of(item, "command")]).any(|word| word.contains("docker")) {
+                let command: Vec<_> = told.iter().map(|word| quoted(word)).collect();
+                let command = if told.is_empty() { str_of(item, "command").into() } else { command.join(" ") };
+                // An item is written once it has ended.
+                let began = s.now() - item["duration"]["secs"].as_f64().unwrap_or(0.0);
+                s.gave(named(&command), began, false);
+            }
             step(s, "bash", &text(words.and_then(|words| words.last()).unwrap_or(&item["command"])));
             s.attempt(is_some(&item["exit_code"]));
         }

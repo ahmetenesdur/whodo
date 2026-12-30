@@ -498,7 +498,7 @@ pub fn merged(looks: Vec<MachineLook>) -> View {
             }
             a
         }));
-        let big = s.others.iter().filter(|o| o.cpu >= 5.0 && o.name != small);
+        let big = s.others.iter().filter(|o| (o.cpu >= 5.0 || !o.containers.is_empty()) && o.name != small);
         now.others.extend(big.map(|o| Other { id: id(&o.id), machine: machine.clone(), ..o.clone() }));
         crate::limits::add(&mut now.limits, &s.limits);
     }

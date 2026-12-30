@@ -10,7 +10,8 @@ use crate::app::{Event, Latest, World, show};
 use crate::lang::{ago, lasted, tx};
 use crate::machine::merged;
 use crate::model::{
-    Account, Agent, Awake, Group, Job, Lid, MachineLook, Nap, Off, Other, Provider, Request, Rest, Snapshot, View, Window, sum,
+    Account, Agent, Awake, Container, Group, Health, Job, Lid, MachineLook, Nap, Off, Other, Provider, Request, Rest, Snapshot, View,
+    Window, sum,
 };
 use crate::screen::{EVERY, Kind, Task};
 use crate::state::State;
@@ -141,6 +142,11 @@ fn agent(number: i32, name: &str, project: &str, group: Group, doing: impl Into<
         subagents: vec![],
         subs_total: 0,
         shared: vec![],
+        containers: containers()
+            .into_iter()
+            .filter(|c| c.used_by.contains(&name.into()))
+            .map(|c| Container { used_by: vec![], ..c })
+            .collect(),
         limited_by: "Claude".into(),
         may_ask: Some(group == Group::Needs),
         awake: Awake::No,
@@ -336,9 +342,30 @@ fn agents() -> Vec<Agent> {
     ]
 }
 
+/// What runs in Docker: two for an agent at work, one that an agent has left there, and one of nobody here.
+fn containers() -> Vec<Container> {
+    let one = |name: &str, image: &str, (age, cpu, mem): (f64, f64, f64), project: &str, users: &[&str]| Container {
+        name: name.into(),
+        image: image.into(),
+        health: Health::Fine,
+        age,
+        cpu: Some(cpu),
+        mem: Some(mem),
+        project: project.into(),
+        used_by: users.iter().map(|name| name.to_string()).collect(),
+    };
+    vec![
+        one("blog-db-1", "postgres:16", (270_000.0, 0.1, 0.2), "Blog", &[]),
+        one("shop-db-1", "postgres:17", (1500.0, 0.8, 0.2), "Shop", &["Offline checkout"]),
+        one("shop-payments-1", "stripe-mock", (1500.0, 0.2, 0.1), "Shop", &["Offline checkout"]),
+        one("contrast-preview", "node:22", (2600.0, 0.4, 0.3), "Shop", &["Dark mode contrast"]),
+    ]
+}
+
 fn other(name: &str, cpu: f64, mem: f64, jobs: &[(&str, f64, f64, f64)]) -> Other {
     let jobs: Vec<Job> = jobs.iter().map(|(name, cpu, mem, age)| (name.to_string(), *cpu, *mem, *age)).collect();
-    Other { id: format!("other {name}"), name: name.into(), cpu, mem, history: wave(cpu, cpu * 0.7, 6.0), jobs, machine: None }
+    let history = wave(cpu, cpu * 0.7, 6.0);
+    Other { id: format!("other {name}"), name: name.into(), cpu, mem, history, jobs, containers: vec![], machine: None }
 }
 
 /// (hours of the window, percent, hours until it is reset)
@@ -382,7 +409,8 @@ fn snapshot(orders: &Orders) -> Snapshot {
     let others = vec![
         other(tx("macOS file indexing (Spotlight)"), 11.2, 0.4, &[("mds_stores", 8.1, 0.2, 90000.0), ("mds", 3.1, 0.1, 90000.0)]),
         other(&format!("Xcode{}", tx(" (app)")), 6.3, 2.1, &[("Xcode", 6.3, 2.1, 8000.0)]),
-        other(tx("Kernel and small jobs"), 7.4, 5.2, &[("WindowServer", 1.9, 0.3, 90000.0)]),
+        Other { containers: containers(), ..other(&format!("Docker{}", tx(" (app)")), 1.6, 2.4, &[("Docker", 0.3, 0.4, 270_000.0)]) },
+        other(tx("Kernel and small jobs"), 5.8, 5.2, &[("WindowServer", 1.9, 0.3, 90000.0)]),
     ];
     let cpu = sum(agents.iter().map(|a| a.cpu).chain(others.iter().map(|o| o.cpu)));
     let now = clock::local(clock::now() as i64).hour as usize;

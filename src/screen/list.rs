@@ -1,10 +1,11 @@
 //! The list as a table, with the details of the selected row beside or below it.
 
+use super::details::in_docker;
 use super::{Group, Key, Row, SPLIT, Screen, Section, TALL, header, lately, street, wrapped};
 use crate::canvas::{Canvas, Color, Parts, Style, heading, load, part, wide};
 use crate::lang::{ago, gigabytes, money, tx};
 use crate::model::View;
-use crate::text::{first, fold, shorten};
+use crate::text::{clip, first, fold, shorten};
 use crate::words::{alarms, split_time};
 use crate::{clock, tf};
 
@@ -170,8 +171,8 @@ impl Screen {
                 lines.push(Line::Parts(vec![]));
             }
         }
-        let others = Self::others(view);
-        if !others.is_empty() && self.query.is_empty() {
+        let others = self.others(view);
+        if !others.is_empty() {
             lines.push(Line::Parts(heading(tx("OTHER LOAD"), Color::Dim, "", w)));
             lines.extend(others.iter().map(|row| Line::Row(*row)));
         }
@@ -233,7 +234,8 @@ impl Screen {
         if self.typing {
             let search = tf!("Search: %s▏", &self.query);
             c.put_bold(h - 1, 2, &search, Color::Head);
-            let count = tf!("found: %d / %d   Enter done   Esc cancel", shown.len(), view.now.agents.len());
+            let (found, all) = (shown.len() + others.len(), view.now.agents.len() + view.now.others.len());
+            let count = tf!("found: %d / %d   Enter done   Esc cancel", found, all);
             return c.put(h - 1, 4 + wide(&search), &count, Color::Dim);
         }
         let mut keys = vec![];
@@ -321,6 +323,20 @@ impl Screen {
         }
     }
 
+    /// A name of the list, with what was searched for marked in it.
+    fn name(&self, c: &mut Canvas, y: i32, name: &str, style: Style) {
+        c.draw(y, 4, name, style, None);
+        for word in fold(&self.query).split_whitespace() {
+            // One letter stays one in fold(), so places in both are the same.
+            let folded = fold(name);
+            let Some(at) = folded.find(word) else { continue };
+            let before = folded[..at].chars().count();
+            let rest = &name[first(name, before).len()..];
+            let style = Style { color: Color::Head, bold: true, underline: true, ..Style::default() };
+            c.draw(y, 4 + wide(first(name, before)), first(rest, word.chars().count()), style, None);
+        }
+    }
+
     /// `apart`: what it asks for stands below.
     fn row(&self, c: &mut Canvas, y: i32, row: Row, t: &Table, peak: f64, apart: bool) {
         c.lit = Some(row.id()) == self.selected.as_deref();
@@ -338,17 +354,7 @@ impl Screen {
             if let Some((sign, color)) = self.sign(a) {
                 c.put_bold(y, 2, sign, color);
             }
-            let name = shorten(&a.name, t.name_w as usize);
-            c.draw(y, 4, &name, strongly(Color::Plain), None);
-            for word in fold(&self.query).split_whitespace() {
-                // What was searched for; one letter stays one in fold(), so places in both are the same.
-                let folded = fold(&name);
-                let Some(at) = folded.find(word) else { continue };
-                let before = folded[..at].chars().count();
-                let rest = &name[first(&name, before).len()..];
-                let style = Style { color: Color::Head, bold: true, underline: true, ..Style::default() };
-                c.draw(y, 4 + wide(first(&name, before)), first(rest, word.chars().count()), style, None);
-            }
+            self.name(c, y, &shorten(&a.name, t.name_w as usize), strongly(Color::Plain));
             if t.project_w > 0 {
                 c.draw(y, t.project(), &a.project, dim, Some(t.project_w - 2));
             }
@@ -386,17 +392,25 @@ impl Screen {
                 c.put_right(y, t.w - 2, &if a.priced { money(a.usd) } else { "–".into() }, Color::Dim);
             }
         } else {
-            let room = if t.machine_w > 0 { t.machine() - 6 } else { t.until - 5 };
-            c.draw(y, 4, row.name(), strongly(Color::Plain), Some(room));
+            let space = t.until - t.doing() - 1;
+            let told = in_docker(row, space);
+            let room = match told.as_str() {
+                "" if t.machine_w == 0 => t.until - 5,
+                "" => t.machine() - 6,
+                _ => t.name_w,
+            };
+            self.name(c, y, &clip(row.name(), room.max(1) as usize), strongly(Color::Plain));
+            c.draw(y, t.doing(), &told, strongly(Color::Dim), Some(space));
         }
-        if row.agent().is_some_and(|a| !a.found) {
+        if !row.is_known() {
             c.put_right(y, t.load + 15, "–", Color::Dim); // nobody knows all of its processes
         } else {
             let history = if t.wide { lately(row.history(), 10) } else { &[] };
             c.parts(y, &load(t.load, row.load(), history, peak));
         }
         if t.memory {
-            c.put_right(y, t.memory_end, &gigabytes(row.mem()), Color::Dim);
+            let is_there = row.is_known() || row.agent().is_some();
+            c.put_right(y, t.memory_end, &if is_there { gigabytes(row.mem()) } else { "–".into() }, Color::Dim);
         }
         c.lit = false;
     }

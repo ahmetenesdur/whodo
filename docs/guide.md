@@ -2,7 +2,7 @@
 
 The [README](../README.md) tells what whodo is for and how to install it. This is the rest.
 
-[Windows and terminals](#windows-and-terminals) · [What whodo knows](#what-whodo-knows) · [Before you go](#before-you-go) · [The overview](#the-overview) · [Servers](#servers) · [Phone](#phone) · [Scripts and settings](#scripts-and-settings)
+[Windows and terminals](#windows-and-terminals) · [What whodo knows](#what-whodo-knows) · [Docker](#docker) · [Before you go](#before-you-go) · [The overview](#the-overview) · [Servers](#servers) · [Phone](#phone) · [Scripts and settings](#scripts-and-settings)
 
 ## Windows and terminals
 
@@ -46,6 +46,27 @@ the [Program Status Protocol](https://www.superlogical.com/rex/docs/build/progra
 - **Usage limits** come from omp, for the accounts you set up in it. Without omp, whodo shows what Codex wrote down last.
 
 ![An agent in Paseo asks to run git push origin release/2.4, and its window is lit. After y its light is out, and the cat sits in another window, wondering: that agent has a question](permission.png)
+
+## Docker
+
+Containers can go on when the agent that started them is done, or when its command was cut off. Select Docker's row below the agents and press `Enter` to
+see all that run, under the names of the agents that use them; among those of one agent, whatever is unhealthy, keeps restarting or needs much of your
+computer comes first. An agent's own details show what runs for it. whodo knows whose a container is
+
+- from the commands: who started it with `docker run`, or talks to it now, as with `docker exec` or `docker logs`; what the subagents of omp and Claude Code
+  start counts for their agent;
+- from the folder: whoever works in the project that Compose or a dev container was started in uses it;
+- from the files: a container that uses files of a project belongs to whoever works there, if nothing else tells more.
+
+If it may be one of several agents, all of them are named. Those with *no known agent* may be yours, or left by an agent that is gone. What a script or a
+test starts in the background may be listed there too, as may one without a name of its own that was started before whodo.
+
+whodo only looks: it starts and stops no container, and never Docker itself. It asks the engine that your `docker` command uses, if that runs on the same
+computer; on a server, its helper does so there. On Linux your user has to be allowed to use Docker without `sudo`. Docker Desktop stops its virtual machine
+while no container runs, and whodo lets it sleep.
+
+It was tried with Docker Desktop on a Mac and with Docker Engine on Linux. OrbStack, Colima and Rancher Desktop answer the same questions, but whodo has not
+been tried with them yet.
 
 ## Before you go
 

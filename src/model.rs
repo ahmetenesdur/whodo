@@ -1,6 +1,7 @@
 //! What one look at a computer finds. `--json` prints it, and machines send it to each other.
 
 use crate::lang::tx;
+use crate::paths::base_name;
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
@@ -34,6 +35,36 @@ pub struct Request {
     /// What Paseo is told to run when it is allowed, as JSON, so that nothing else can run than what `text` shows.
     #[serde(default)]
     pub input: String,
+}
+
+/// What is not as it should be with a container, or not yet.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Health {
+    #[default]
+    Fine,
+    Starting,
+    Unhealthy,
+    /// It ends again and again, and Docker starts it anew.
+    Restarting,
+    Paused,
+}
+
+/// A container that runs in Docker.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Container {
+    pub name: String,
+    pub image: String,
+    pub health: Health,
+    /// Seconds since it was started.
+    pub age: f64,
+    /// Share of the computer, and GB, as far as they are known.
+    pub cpu: Option<f64>,
+    pub mem: Option<f64>,
+    /// The project that it was started for, if that is known.
+    pub project: String,
+    /// The names of the agents that use it. Not told where it stands with one of them.
+    pub used_by: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -96,6 +127,9 @@ pub struct Agent {
     pub subagents: Vec<String>,
     pub subs_total: usize,
     pub shared: Vec<Shared>,
+    /// What runs in Docker for it.
+    #[serde(default)]
+    pub containers: Vec<Container>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub machine: Option<String>,
     /// Whose usage limits it uses up, by the name in `Snapshot::limits`, if that is known.
@@ -130,6 +164,9 @@ pub struct Other {
     #[serde(default)]
     pub history: Vec<f64>,
     pub jobs: Vec<Job>,
+    /// Where this is Docker: all that runs in it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub containers: Vec<Container>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub machine: Option<String>,
 }
@@ -298,6 +335,18 @@ impl Agent {
     /// ` · server` behind a name when there are several machines.
     pub fn at_machine(&self) -> String {
         self.machine.as_ref().map(|m| format!(" · {m}")).unwrap_or_default()
+    }
+
+    /// Its name, with what tells it from others of this name on its computer.
+    pub fn called(&self, all: &[Agent]) -> String {
+        let same = || all.iter().filter(|a| a.name == self.name && a.machine == self.machine);
+        if same().count() <= 1 {
+            self.name.clone()
+        } else if same().filter(|a| a.project == self.project).count() <= 1 {
+            format!("{} ({})", self.name, self.project)
+        } else {
+            format!("{} ({}, {})", self.name, self.project, base_name(&self.id))
+        }
     }
 
     /// Its name where others may read it, as on a locked screen. Without a title that is its project, for the name is what

@@ -249,10 +249,7 @@ impl Screen {
     /// What else the computer does, and how it is: only where there is room.
     fn computer_lines(&self, view: &View, w: i32, mut free: i32) -> Vec<Line> {
         let mut lines = vec![];
-        let others = Self::others(view);
-        if !self.query.is_empty() {
-            return lines;
-        }
+        let others = self.others(view);
         let mine = |id: &str| self.moved && self.selected.as_deref() == Some(id);
         let held = others.iter().any(|row| mine(row.id()));
         if !others.is_empty() && (held || others.len() as i32 + 2 <= free) {
@@ -260,14 +257,18 @@ impl Screen {
             title.push(bold(w - 3, "›", Color::Head));
             let open = Some(Hit::Folder(Folder::Others));
             lines.push(line(open.clone(), title));
+            let open = if let [one] = &others[..] { Some(Hit::Row(one.id().into())) } else { open };
             for row in &others {
                 let Row::Other(o) = row else { continue };
                 let mut parts = vec![part(4, clip(&(o.name.clone() + &o.at_machine()), (w - 11).max(1) as usize), Color::Plain)];
-                parts.extend(load(w - 17, row.load(), &[], 25.0));
+                parts.extend(if row.is_known() { load(w - 17, row.load(), &[], 25.0) } else { vec![part(w - 3, "–", Color::Dim)] });
                 lines.push(Line { hit: open.clone(), parts, lit: mine(&o.id) });
             }
             lines.push(Line::default());
             free -= others.len() as i32 + 2;
+        }
+        if !self.query.is_empty() {
+            return lines;
         }
         let open = || Some(Hit::Key(Key::Char('o')));
         if view.machines.is_empty() && free >= 1 {
@@ -289,7 +290,8 @@ impl Screen {
     fn front(&self, view: &View, shown: &[&Agent], w: i32, tall: bool) -> Vec<Line> {
         let waits: Vec<&Agent> = shown.iter().copied().filter(|a| matches!(self.section(a), Section::Needs | Section::Maybe)).collect();
         let Some(a) = waits.first().copied() else {
-            return if self.query.is_empty() || shown.is_empty() { self.quiet(view, shown, w, tall) } else { vec![] };
+            let tells = self.query.is_empty() || self.nobody(view, shown).is_some();
+            return if tells { self.quiet(view, shown, w, tall) } else { vec![] };
         };
         let section = self.section(a);
         let row = Hit::Row(a.id.clone());
@@ -479,7 +481,8 @@ impl Screen {
                     let says = says.into_iter().filter(|text| !text.is_empty()).collect::<Vec<_>>().join(" · ");
                     (place, says, if a.stuck { Color::Wait } else { Color::Dim })
                 }
-                Row::Other(o) => (percent(row.load()), gigabytes(o.mem) + &o.at_machine(), Color::Dim),
+                Row::Other(o) if row.is_known() => (percent(row.load()), gigabytes(o.mem) + &o.at_machine(), Color::Dim),
+                Row::Other(o) => ("–".into(), o.machine.clone().unwrap_or_default(), Color::Dim),
             };
             let place = clip(&place, (w / 3) as usize).into_owned();
             let name = shorten(row.name(), (w - 8 - wide(&place)).max(1) as usize).into_owned();
@@ -603,7 +606,7 @@ impl Screen {
     }
 
     fn search_bar(&mut self, c: &mut Canvas, view: &View) {
-        let shown = self.rows_here(view).iter().filter(|row| row.agent().is_some()).count();
+        let shown = self.rows_here(view).len();
         let y = c.grid.h - 4;
         let main = Some((Key::Enter, tx("Done").to_owned()));
         self.bar(c, Bar { back: tx("Cancel").into(), others: vec![], main }, 0);
@@ -829,8 +832,7 @@ impl Screen {
                 }
             }
             Kind::Stop => {
-                let about = tx("This interrupts its current work. The agent is not deleted; a message resumes it.");
-                for text in wrapped(2, about, (bottom - y).max(1) as usize, w) {
+                for text in wrapped(2, &super::overview::stopping(&ask.agent), (bottom - y).max(1) as usize, w) {
                     c.put(y, 2, &text, Color::Plain);
                     y += 1;
                 }

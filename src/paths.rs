@@ -50,6 +50,13 @@ impl Folders {
     }
 }
 
+/// Whether a folder has a Git repository in it, or is a worktree, where `.git` is a file. An empty `.git` is none: on Linux the
+/// sandbox of Codex makes such folders, also in /tmp itself.
+pub fn is_repository(folder: &Path) -> bool {
+    let git = folder.join(".git");
+    git.join("HEAD").exists() || git.is_file()
+}
+
 /// An XDG base directory; the standard says to ignore relative paths.
 fn xdg(home: &Path, variable: &str, default: &str) -> PathBuf {
     env::var_os(variable).map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(|| home.join(default))

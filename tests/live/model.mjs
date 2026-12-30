@@ -5,6 +5,8 @@ import http from "node:http";
 const COMMAND = "touch made-by-the-agent";
 /** The answer takes a while. */
 const SLOW = ["SLOW", "CLOSE"];
+/** It goes on when the command has ended, so only its name tells whose it is. */
+const container = (program) => `docker run -d --rm --name ${process.argv.find((name) => name.endsWith(`-${program}`))} busybox:1.37 sleep 600`;
 let count = 0;
 
 /** What the user wishes, unless a tool has answered since. */
@@ -68,10 +70,11 @@ function claude(asked, response) {
   const users = said(asked);
   const wants = tools.includes("Bash") ? wish(users) : ""; // else it asks for a title
   if (refused(wants, response)) return;
-  const bash = (command) => use("Bash", { command, description: "make a file" });
+  const bash = (command) => use("Bash", { command, description: "make a thing" });
   const options = [{ label: "Red", description: "r" }, { label: "Blue", description: "b" }];
   const content = {
     RUN: [bash(COMMAND)],
+    DOCKER: [bash(container("claude"))],
     TWO: [bash("touch made-one"), bash("touch made-two")],
     SUB: [use(tools.includes("Agent") ? "Agent" : "Task", { description: "helper", prompt: "PLEASE RUN", subagent_type: "general-purpose" })],
     ASK: [use("AskUserQuestion", { questions: [{ question: "Which color?", header: "Color", multiSelect: false, options }] })],
@@ -94,6 +97,7 @@ function omp(asked, response) {
   const color = '<label><input type="radio" name="color" value="red">Red</label>';
   const content = {
     RUN: [use("bash", { i: "Making a file", command: COMMAND })],
+    DOCKER: [use("bash", { i: "Starting a container", command: container("omp") })],
     ASK: [use("ask", { i: "Asking", html: `<form><p>Which color?</p>${color}</form>` })],
     CODE: [use("eval", { i: "Running code", language: "js", code: `await tool.bash({ i: "x", command: "${COMMAND}" })` })],
     END: ENDS,
@@ -116,10 +120,11 @@ function codex(asked, response) {
     const key = `${id}_${Math.random().toString(36).slice(2)}`;
     return { type: "function_call", id: `fc_${key}`, call_id: `call_${key}`, name, ...(namespace && { namespace }), arguments: JSON.stringify(args) };
   };
-  const asks = { cmd: COMMAND, sandbox_permissions: "require_escalated", justification: "make a file" };
+  const asks = { cmd: wants === "DOCKER" ? container("codex") : COMMAND, sandbox_permissions: "require_escalated", justification: "make a thing" };
   const words = (text) => ({ type: "message", id: `m_${id}`, role: "assistant", content: [{ type: "output_text", text }] });
   const items = {
     RUN: () => [call("exec_command", asks)],
+    DOCKER: () => [call("exec_command", asks)],
     TWO: () => [call("exec_command", asks), call("exec_command", { cmd: "sleep 120", yield_time_ms: 100000 })],
     SUB: () => [call("spawn_agent", { task_name: "helper", message: "PLEASE RUN", agent_type: "default" })],
     MCP: () => [call("make_thing", {})],

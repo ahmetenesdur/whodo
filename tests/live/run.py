@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """See whether whodo still understands the real Claude Code, Codex, omp and Paseo, wherever they run and whatever they wait for.
 
-    python3 tests/live/run.py path/to/whodo [ssh-host]
+    python3 tests/live/run.py path/to/whodo [ssh-host] [--docker]
 
 Needs claude, codex, node and tmux; omp and Paseo are left out where they are missing. The programs run in a folder of their
 own, with a fake model, so this costs nothing and touches neither settings nor sessions of the user; Paseo has a daemon of its
-own there. With an SSH host that is this computer, whodo looks at them from there as well.
+own there. With an SSH host that is this computer, whodo looks at them from there as well. With `--docker` each
+of the three also starts a container in the Docker of this computer, which has to run; these are gone at the end.
 """
 import json, os, pathlib, shutil, sqlite3, subprocess, sys, tempfile, time
 
@@ -31,6 +32,8 @@ ENDED, ENDED_SEEN = (*DONE[:2], "Shall I push it?"), (*SEEN[:2], "Shall I push i
 GONE = ("", "gone", None)
 # Its window is closed as soon as it is seen at work.
 CLOSED = ("CLOSE", THINKS, "", GONE)
+# It starts a container, which goes on when the command has ended.
+DOCKER = ("DOCKER", PERMISSION, "Enter", DONE)
 
 # What the model is asked to do; what whodo has to say then: group, words and question (None: any); the key the user
 # presses, and what it has to say after that.
@@ -38,12 +41,12 @@ SHARED = [("HELLO", DONE), ("SLOW", THINKS, "", DONE), ("END", ENDED)]
 TABLE = {
     "claude": SHARED + [
         ("RUN", RUN, "Escape", DONE), ("ASK", COLOR, "Escape", DONE), ("TWO", PERMISSION), ("SUB", SUBAGENT), ("MCP", PERMISSION, "Enter", DONE),
-        ("LIMIT", FAILED), ("CREDIT", FAILED), ("MENU", DONE), CLOSED,
+        ("LIMIT", FAILED), ("CREDIT", FAILED), ("MENU", DONE), DOCKER, CLOSED,
     ],
     "claude in an app": [("HELLO", DONE), ("END", ENDED), ("RUN", RUN), ("ASK", COLOR), ("LIMIT", FAILED)],
     "codex": SHARED + [
         ("RUN", RUN, "Escape", DONE), ("TWO", PERMISSION), ("SUB", SUBAGENT), ("MCP", PERMISSION, "Enter", DONE), ("ALLOW", PERMISSION),
-        ("LIMIT", FAILED), (*CLOSED[:3], DONE),  # it goes on in its server
+        ("LIMIT", FAILED), DOCKER, (*CLOSED[:3], DONE),  # it goes on in its server
     ],
     # One that keeps its session to itself: only its log tells.
     "codex --no-daemon": SHARED + [
@@ -51,7 +54,7 @@ TABLE = {
     ],
     "codex in an app": [("HELLO", DONE), ("END", ENDED), ("RUN", RUN), ("TWO", PERMISSION), ("SUB", SUBAGENT), ("MCP", MAYBE), ("ALLOW", PERMISSION), ("LIMIT", FAILED)],
     "omp": SHARED + [
-        ("RUN", RUN, "Escape", DONE), ("ASK", COLOR), ("CODE", PERMISSION), ("PLAN", MAYBE, "Escape", None), ("LIMIT", FAILED), CLOSED,
+        ("RUN", RUN, "Escape", DONE), ("ASK", COLOR), ("CODE", PERMISSION), ("PLAN", MAYBE, "Escape", None), ("LIMIT", FAILED), DOCKER, CLOSED,
     ],
     # In Paseo the key is one of whodo's: `y` allows what whodo shows.
     "claude in paseo": [
@@ -72,6 +75,29 @@ OLD = 8000
 
 def run(*args, **more):
     return subprocess.run(args, check=True, text=True, stdout=subprocess.PIPE, **more).stdout
+
+
+class Docker:
+    """The engine that the user's `docker` command talks to. Only what is started here is removed."""
+
+    IMAGE = "busybox:1.37"
+
+    def __init__(self):
+        self.host = os.environ.get("DOCKER_HOST") or run("docker", "context", "inspect", "--format", "{{.Endpoints.docker.Host}}").strip()
+        if not self.host.startswith("unix://"):
+            sys.exit(f"That Docker is on another computer: {self.host}")
+        self.ask("info")
+        self.was_there = self.ask("images", "-q", self.IMAGE)
+        self.names = {name: f"whodo-live-{os.urandom(4).hex()}-{name}" for name in ("claude", "codex", "omp")}
+        if not self.was_there:
+            self.ask("pull", "-q", self.IMAGE)
+
+    def ask(self, *args, **more):
+        return run("docker", "--host", self.host, *args, **more).strip()
+
+    def close(self):
+        for args in [("rm", "-f", *self.names.values())] + [("rmi", self.IMAGE)] * (not self.was_there):
+            subprocess.run(["docker", "--host", self.host, *args], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 class Codex:
@@ -102,11 +128,13 @@ class Codex:
 
 
 class Lab:
-    def __init__(self, whodo, ssh):
-        self.whodo, self.ssh = str(pathlib.Path(whodo).resolve()), ssh
+    def __init__(self, whodo, ssh, docker):
+        self.whodo, self.ssh, self.docker = str(pathlib.Path(whodo).resolve()), ssh, docker
+        self.containers, self.used = {}, {}
         self.home = pathlib.Path(tempfile.mkdtemp(prefix="whodo-live-", dir="/tmp")).resolve()
         # Every session has a folder of its own, by which whodo names its project.
-        self.rows = {f"{''.join(filter(str.isalpha, where))}{row[0].lower()}": (where, row) for where, rows in TABLE.items() for row in rows}
+        self.rows = {f"{''.join(filter(str.isalpha, where))}{row[0].lower()}": (where, row) for where, rows in TABLE.items() for row in rows
+                     if self.docker or row[0] != "DOCKER"}
         for name in self.rows:
             (self.home / name).mkdir()
         claude, codex, omp = self.home / ".claude", self.home / ".codex", self.home / ".omp/agent"
@@ -157,6 +185,8 @@ args = {json.dumps(tool["args"])}
         self.env = {name: os.environ[name] for name in kept if name in os.environ}
         self.env |= {"HOME": str(self.home), "TERM": "xterm-256color", "ANTHROPIC_BASE_URL": f"http://127.0.0.1:{PORT}", "ANTHROPIC_API_KEY": key,
                      "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "DISABLE_AUTOUPDATER": "1", "ENABLE_TOOL_SEARCH": "false", "WHODO_LANG": "en"}
+        if self.docker:
+            self.env["DOCKER_HOST"] = self.docker.host
         self.failed, self.apps, self.more, self.old, self.rest, self.in_tmp = 0, [], {}, False, None, None
         self.paseo_home = self.home / ".paseo"
 
@@ -262,6 +292,12 @@ args = {json.dumps(tool["args"])}
         if look is None:
             return None
         found, self.rest = {}, look.get("rest")
+        # Project of an agent -> its containers; and in the row of Docker the name of the agent -> the same.
+        self.containers = {a["project"].lower(): [c["name"] for c in a.get("containers", [])] for a in look.get("agents", [])}
+        used = [(user, c["name"]) for row in look.get("others", []) for c in row.get("containers", []) for user in c["used_by"]]
+        # Where two have the same name, their projects tell them apart.
+        names = lambda a: (a["name"], f"{a['name']} ({a['project']})")
+        self.used = {a["project"].lower(): [name for user, name in used if user in names(a)] for a in look.get("agents", [])}
         for a in look.get("agents", []):
             doing = (a["group"], a["doing"].split(" (")[0], a["question"] or a.get("asks", ""))
             found.setdefault(a["project"].lower(), []).append((*doing, a["may_ask"], a["awake"], a["ends_with"], a.get("in_tmp", False)))
@@ -304,6 +340,15 @@ args = {json.dumps(tool["args"])}
             print("ok   " if well else "WRONG", f"{where:18} {row[0]:7}{when:15}", " · ".join(filter(None, what)) if well else f"expected {what}, found {seen.get(name)}")
             if not well:
                 print(self.screen(name), "\n")
+
+    def expect_container(self, name, container):
+        """whodo knows for whom it runs, on the page of the agent and on that of Docker."""
+        end = time.time() + 30
+        while not (well := self.containers.get(name) == self.used.get(name) == [container]) and time.time() < end:
+            time.sleep(1)
+            self.look()
+        self.failed += not well
+        print("ok   " if well else "WRONG", f"{self.rows[name][0]:18} {container}", "" if well else f"found {self.containers} and {self.used}\n{self.screen(name)}")
 
     def passes(self, name):
         """What only passes by comes last."""
@@ -379,6 +424,9 @@ args = {json.dumps(tool["args"])}
         if then:
             self.expect(then, "then", 45)
         for name in names:
+            if self.rows[name][1][0] == "DOCKER":
+                self.expect_container(name, self.docker.names[where])
+        for name in names:
             subprocess.run([*TMUX, "kill-session", "-t", f"={name}"], stderr=subprocess.DEVNULL)
         for app in self.apps:
             app.terminate()
@@ -393,7 +441,10 @@ args = {json.dumps(tool["args"])}
 
     def close(self):
         if self.paseo_home.exists():
-            self.paseo("daemon", "stop", "--home", str(self.paseo_home))
+            try:
+                self.paseo("daemon", "stop", "--home", str(self.paseo_home))
+            except subprocess.CalledProcessError as why:
+                print("Paseo does not stop:", why)
         for app in self.apps:
             app.kill()
         subprocess.run(TMUX + ["kill-server"], stderr=subprocess.DEVNULL)
@@ -404,18 +455,23 @@ args = {json.dumps(tool["args"])}
 
 
 def main():
-    whodo, ssh = sys.argv[1], sys.argv[2] if len(sys.argv) > 2 else None
+    whodo, ssh = ([arg for arg in sys.argv[1:] if arg != "--docker"] + [None])[:2]
     programs = [name for name in ("claude", "codex", "omp", "paseo") if shutil.which(name)]
     print(*(run(name, "--version").strip() for name in programs), run(whodo, "--version").strip(), sep=" | ", end=f" | ssh: {ssh}\n")
-    lab = Lab(whodo, ssh)
+    docker = Docker() if "--docker" in sys.argv else None
     try:
-        lab.open("model", "node", str(HERE / "model.mjs"), str(PORT))
-        time.sleep(1)
-        for where in TABLE:
-            if all(name in programs or name not in where for name in ("omp", "paseo")):
-                lab.try_all(where)
+        lab = Lab(whodo, ssh, docker)
+        try:
+            lab.open("model", "node", str(HERE / "model.mjs"), str(PORT), *(docker.names.values() if docker else ()))
+            time.sleep(1)
+            for where in TABLE:
+                if all(name in programs or name not in where for name in ("omp", "paseo")):
+                    lab.try_all(where)
+        finally:
+            lab.close()
     finally:
-        lab.close()
+        if docker:
+            docker.close()
     print("When this computer goes to sleep:", lab.rest, "| whodo says that a restart empties /tmp:", lab.in_tmp)
     print(f"{lab.failed} wrong" if lab.failed else "All right.")
     sys.exit(1 if lab.failed else 0)

@@ -92,7 +92,7 @@ struct Computer {
 const FINISHED: usize = 40;
 
 /// All that is ever said about what an agent does. The names of tools and jobs come from others, and may tell too much.
-const DOINGS: [&str; 39] = [
+const DOINGS: [&str; 40] = [
     "Asking you a question",
     "Between two steps",
     "Building",
@@ -125,6 +125,7 @@ const DOINGS: [&str; 39] = [
     "Turn ended, no jobs running",
     "Updating its to-do list",
     "Using a phone or simulator",
+    "Using Docker",
     "Using a terminal",
     "Waiting",
     "Waiting for an update",
@@ -566,7 +567,7 @@ mod tests {
     #[test]
     fn the_heaviest_load_is_told() {
         let mut view = demo::view(false, &Default::default());
-        for (other, cpu) in view.now.others.iter_mut().zip([8.0, 7.0, 40.0]) {
+        for (other, cpu) in view.now.others.iter_mut().zip([8.0, 7.0, 1.0, 40.0]) {
             other.cpu = cpu;
         }
         let extra = crate::model::Other { name: "ffmpeg".into(), cpu: 7.5, ..view.now.others[0].clone() };

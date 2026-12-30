@@ -86,7 +86,19 @@ Press <kbd>s</kbd> to change the order, here by load. An agent's load includes t
 <p>
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/readme/busy-light.webp">
-  <img src="docs/readme/busy-dark.webp" width="838" alt="The agents sorted by load, each with what it is doing. Offline checkout, running tests, leads the six that are working with 16%. Other load: macOS file indexing (Spotlight) 9%, Xcode 5%, kernel and small jobs 6%.">
+  <img src="docs/readme/busy-dark.webp" width="838" alt="The agents sorted by load, each with what it is doing. Offline checkout, running tests, leads the six that are working with 16%. Other load: macOS file indexing (Spotlight) 9%, Xcode 5%, Docker 1% with 3 containers for 2 agents and 1 other, kernel and small jobs 4%.">
+</picture>
+</p>
+
+### What is still running in Docker?
+
+A container can keep running after the agent that started it is done. Press <kbd>Enter</kbd> on Docker's row to see for whom each one runs, what that agent
+is doing, and which may have been left behind. whodo only looks; it stops none. [How it knows](docs/guide.md#docker)
+
+<p>
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/readme/docker-light.webp">
+  <img src="docs/readme/docker-dark.webp" width="838" alt="Containers. Offline checkout, running tests: shop-db-1 with postgres:17 and shop-payments-1 with stripe-mock, for 25 min. Dark mode contrast, done 18 min ago: contrast-preview with node:22, still running after 43 min. No known agent, yours or left behind: blog-db-1 with postgres:16, for 3 days. Each with its load and memory.">
 </picture>
 </p>
 
@@ -297,9 +309,11 @@ whether the app you run whodo in may control Terminal or iTerm2. [Window sizes a
 - **It asks** `claude agents --json --all`, the `paseo` command, and the server that Codex runs on your computer for the state of their
   sessions. It joins none of them and starts no server. When the computer goes to sleep and what keeps it awake it asks the system: with `pmset` and `ioreg` on
   a Mac, with `loginctl`, `systemd-inhibit`, `systemd-detect-virt` and `gsettings` on Linux. It changes none of that.
+- **It asks Docker,** if that runs, for its running containers and how busy they are. It starts, stops and changes none. On Linux it first asks `systemctl`
+  whether Docker is just being stopped, for then a question would start it again.
 - **It reads** the session logs of omp, Claude Code and Codex, the notes that these programs and Paseo keep about their sessions, omp's
-  history of your prompts for a session that has no log yet, the settings of omp and Claude Code for whether an agent may ask for a permission, and the system's list of processes, with their commands, folders, open files and environment, where it looks for
-  a few variables that tell which agent each one belongs to.
+  history of your prompts for a session that has no log yet, the settings of omp and Claude Code for whether an agent may ask for a permission, those of Docker for where its engine is, and the system's list of processes, with their commands, folders, open files and environment, where it looks for
+  a few variables that tell which agent each one belongs to and which Docker it uses.
 
 </details>
 

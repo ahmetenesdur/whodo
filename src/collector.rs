@@ -15,14 +15,15 @@ use serde_json::Value;
 
 use crate::costs::Costs;
 use crate::direct::{self, Source, Told};
+use crate::docker::{self, Engine};
 use crate::json::{self, is_some, list, str_of};
 use crate::lang::tx;
-use crate::logs::{Kind, Session, Tail, child_logs, claude_asks, claude_tool, is_open};
-use crate::model::{Agent, Awake, Group, Nap, Off, Other, Provider, Request, Rest, Snapshot, Trouble, sum};
-use crate::paths::{Folders, base_name};
+use crate::logs::{BACKGROUND, Kind, Namings, Session, Tail, child_logs, claude_asks, claude_tool, is_open};
+use crate::model::{Agent, Awake, Container, Group, Health, Nap, Off, Other, Provider, Request, Rest, Snapshot, Trouble, sum};
+use crate::paths::{Folders, base_name, is_repository};
 use crate::sys::{self, Procs, cores, kids, tree};
 use crate::text::{clip, joined};
-use crate::words::{self, State, discreet, doing, helper, jobs, other_name, queued, tool_name};
+use crate::words::{self, State, discreet, doing, helper, jobs, other_name, program_name, queued, tool_name};
 use crate::{clock, limits, run};
 
 static UUID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}").unwrap());
@@ -57,6 +58,14 @@ pub trait World: Send {
     fn codex(&self, folder: PathBuf) -> direct::Question;
     /// omp's report about the subscriptions. It may take a while, so it is asked from a thread.
     fn usage(&self) -> Box<dyn FnOnce() -> String + Send>;
+    /// The words that a process was started with.
+    fn arguments(&self, pid: i32) -> Vec<String>;
+    /// These processes were there at that time: from them Docker's listener knows whether it may ask anything.
+    fn seen(&self, _procs: &Procs, _at: Instant) {}
+    /// The containers that run now.
+    fn containers(&self) -> Engine;
+    /// Wait a moment until they are known.
+    fn wait_for_containers(&self) {}
 }
 
 /// This computer.
@@ -114,6 +123,18 @@ impl World for Here {
     fn usage(&self) -> Box<dyn FnOnce() -> String + Send> {
         // --redact: account names never get here in full.
         Box::new(|| run::output("omp", &["usage", "--json", "--redact", "--no-extensions"]))
+    }
+    fn arguments(&self, pid: i32) -> Vec<String> {
+        sys::arguments(pid)
+    }
+    fn seen(&self, procs: &Procs, at: Instant) {
+        docker::seen(procs, at);
+    }
+    fn containers(&self) -> Engine {
+        docker::engine()
+    }
+    fn wait_for_containers(&self) {
+        docker::wait();
     }
 }
 
@@ -362,6 +383,12 @@ pub struct Collector {
     doing: Vec<(String, Group)>,
     /// Which folders in /tmp have a Git repository, and when that was looked up.
     trees: RefCell<HashMap<PathBuf, (bool, f64)>>,
+    /// The process of a virtual machine -> the app that it belongs to, as its row is called.
+    guests: HashMap<i32, String>,
+    /// Running container -> the agent that is known to have started it. The command may end long before the container does.
+    begun: HashMap<String, Vec<String>>,
+    /// Logs of agents and subagents, of which only the names that they gave to containers are read.
+    namings: HashMap<PathBuf, Log>,
     /// The user wants to know everything anew.
     again: bool,
     before: Option<Before>,
@@ -418,6 +445,9 @@ impl Collector {
             rest_of: vec![],
             doing: vec![],
             trees: RefCell::default(),
+            guests: HashMap::new(),
+            begun: HashMap::new(),
+            namings: HashMap::new(),
             again: false,
             before: None,
             measured: (0.0, HashMap::new()),
@@ -972,6 +1002,7 @@ impl Collector {
         self.meta.retain(|_, (_, used)| now - *used <= 900.0);
         self.guessed.retain(|_, (_, since)| now - *since <= 86400.0);
         self.children.retain(|_, (.., used)| now - *used <= 900.0);
+        self.namings.retain(|_, (tail, _)| now - tail.used <= 900.0);
         self.trees.get_mut().retain(|_, (_, at)| now - *at <= 900.0);
         self.allowed.retain(|_, calls| self.sessions.values().any(|(_, s)| calls.iter().any(|call| s.running.contains_key(call))));
     }
@@ -1069,6 +1100,7 @@ impl Collector {
     pub fn wait_for_programs(&mut self) {
         let end = Instant::now() + Duration::from_secs(12);
         self.sources.iter_mut().for_each(|source| source.listen(end));
+        self.world.wait_for_containers();
     }
 
     /// Wait a moment for the subscriptions and for what the programs say, when there will be no other look.
@@ -1236,7 +1268,9 @@ impl Collector {
     pub fn snapshot(&mut self) -> Result<Snapshot, Trouble> {
         self.looks += 1;
         let known: Vec<i32> = self.before.iter().flat_map(|(_, _, procs)| procs.keys().copied()).collect();
+        let at = (Instant::now(), clock::now());
         let mut procs = self.world.processes(&known);
+        self.world.seen(&procs, at.0);
         let kids = kids(&procs);
         let total = self.measure(&mut procs);
         self.find_owners(&procs);
@@ -1269,6 +1303,8 @@ impl Collector {
             Off::Missing if rows.is_empty() && !omp && !others && self.mute(&procs).is_empty() => return Err(Trouble::Missing),
             _ => {}
         }
+        let engine = self.world.containers();
+        let unknown = engine.running.iter().filter(|c| !c.placed && !self.begun.contains_key(&c.id));
         let mut round = Round {
             paseo: self.paseo_app(&procs),
             server: server_id(&self.folders.paseo),
@@ -1279,6 +1315,9 @@ impl Collector {
             asked: false,
             edits: BTreeMap::new(),
             limits: None,
+            at: at.1,
+            users: (!engine.running.is_empty()).then(Vec::new),
+            unknown: unknown.map(|c| c.created).min_by(f64::total_cmp),
         };
         let mut agents = vec![];
         for row in &rows {
@@ -1292,6 +1331,7 @@ impl Collector {
                 a.shared.push((base_name(path).into(), others));
             }
         }
+        let containers = self.with_users(&engine, round.users.take().unwrap_or_default(), &mut agents);
         // What the system itself does on a Mac lasts for a moment, or as long as the screen is on.
         let is_other = |pid: &i32| {
             let folders = ["/usr/libexec/", "/usr/sbin/", "/System/Library/"];
@@ -1313,7 +1353,7 @@ impl Collector {
         let kept = self.rest.0.nap != Nap::Never && others().any(|(pid, _)| stays(pid));
         let nap = if kept { Nap::Kept } else { self.rest.0.nap };
         self.doing = agents.iter().map(|a| (a.id.clone(), a.group)).collect();
-        let others = self.others(&procs, &round.taken, total - sum(agents.iter().map(|a| a.cpu)));
+        let others = self.others(&procs, &round.taken, total - sum(agents.iter().map(|a| a.cpu)), &engine.host, containers);
         if !self.frugal {
             self.ask_limits();
         }
@@ -1597,6 +1637,26 @@ impl Collector {
             Some(a) => a.kind.name().to_owned(),
             None => row.provider.split('/').next().unwrap_or("").to_owned(),
         };
+        if let Some(users) = &mut round.users {
+            // One that was told to talk to another engine than whodo does.
+            let is_away = |pid: &i32| {
+                let own = |name: &&str| self.world.variable(*pid, name) != std::env::var(name).ok().filter(|value| !value.is_empty());
+                docker::ELSEWHERE.iter().any(own)
+            };
+            let folders = [row.cwd.as_str(), s.map_or("", |s| &s.cwd)].into_iter().filter(|folder| folder.starts_with('/'));
+            let clients = own.iter().filter(|pid| docker::is_docker(&procs[*pid].args) && !is_away(pid));
+            let mut user = docker::User {
+                folders: folders.map(PathBuf::from).collect(),
+                clients: clients.filter_map(|pid| Some((docker::call(&self.world.arguments(*pid))?, round.at - procs[pid].age))).collect(),
+                ..docker::User::default()
+            };
+            if let (Some(since), Some((tail, s))) = (round.unknown, &log)
+                && !roots.iter().any(is_away)
+            {
+                user.named = self.names_given(s.kind, std::iter::once(&tail.path).chain(&children), since);
+            }
+            users.push(user);
+        }
         let agent = Agent {
             limited_by: match tool.as_str() {
                 "claude" => limits::name_of("anthropic"),
@@ -1662,6 +1722,7 @@ impl Collector {
             subagents: subs,
             subs_total: children.len(),
             shared: vec![],
+            containers: vec![],
             machine: None,
             lost: false,
         };
@@ -1783,7 +1844,7 @@ impl Collector {
             if let Some((is_tree, _)) = known {
                 return *is_tree;
             }
-            let is_tree = folder.join(".git").exists();
+            let is_tree = is_repository(folder);
             trees.insert(folder.into(), (is_tree, now));
             is_tree
         })
@@ -1799,16 +1860,24 @@ impl Collector {
         mute.chain(paseo).collect::<std::collections::BTreeSet<_>>().into_iter().collect()
     }
 
-    /// What else keeps the computer busy; `load` is all that no agent causes.
-    fn others(&mut self, procs: &Procs, taken: &HashSet<i32>, load: f64) -> Vec<Other> {
+    /// What else keeps the computer busy; `load` is all that no agent causes, and `containers` run in the row called `host`.
+    fn others(&mut self, procs: &Procs, taken: &HashSet<i32>, load: f64, host: &str, mut containers: Vec<Container>) -> Vec<Other> {
         let mut rest: IndexMap<String, (f64, Vec<i32>)> = IndexMap::new();
+        self.guests.retain(|pid, _| procs.contains_key(pid));
         for (pid, p) in procs.iter().filter(|(pid, _)| !taken.contains(*pid)) {
-            let (cpu, pids) = rest.entry(other_name(p, procs)).or_default();
+            let name = other_name(p, procs);
+            let name = if name == "macOS" && is_guest(&p.args) { self.guest(*pid) } else { name };
+            let (cpu, pids) = rest.entry(name).or_default();
             *cpu += p.cpu / cores();
             pids.push(*pid);
         }
         rest.sort_by(|_, a, _, b| b.0.total_cmp(&a.0));
-        let big = rest.values().take(6).take_while(|(cpu, _)| *cpu >= 2.0).count();
+        let mut big = rest.values().take(6).take_while(|(cpu, _)| *cpu >= 2.0).count();
+        // Containers are listed however little they do, for somebody may have left them there.
+        if let Some(at) = rest.get_index_of(host).filter(|at| !containers.is_empty() && *at >= big) {
+            rest.move_index(at, big);
+            big += 1;
+        }
         let small = load - sum(rest.values().take(big).map(|(cpu, _)| *cpu));
         let small_pids: Vec<i32> = rest.values().skip(big).flat_map(|(_, pids)| pids).copied().collect();
         // What was listed a moment ago goes on being measured.
@@ -1823,10 +1892,14 @@ impl Collector {
         if small >= 1.0 {
             rows.push((tx("Kernel and small jobs").into(), small, small_pids));
         }
+        if !containers.is_empty() && !rows.iter().any(|(name, ..)| name == host) {
+            rows.push((host.into(), 0.0, vec![])); // the program that runs them goes by another name here, with its load
+        }
         let row = |(name, cpu, pids): (String, f64, Vec<i32>)| {
             let name = discreet(&name).into_owned(); // a program may call itself as it likes
             Other {
                 id: format!("other {name}"),
+                containers: if name == host { std::mem::take(&mut containers) } else { vec![] },
                 cpu,
                 mem: sum(pids.iter().map(|pid| procs[pid].mem)),
                 history: self.past(&format!("other {name}"), cpu),
@@ -1837,6 +1910,78 @@ impl Collector {
         };
         rows.into_iter().map(row).collect()
     }
+
+    /// The names that an agent and its subagents gave to containers. Otherwise only the last part of its own log is known, so
+    /// these are read whole, unless they have not changed since then.
+    fn names_given<'a>(&mut self, kind: Kind, logs: impl Iterator<Item = &'a PathBuf>, since: f64) -> Vec<docker::Named> {
+        let mut found = vec![];
+        for path in logs {
+            let log = self.namings.remove(path).or_else(|| {
+                let changed = fs::metadata(path).ok()?.modified().ok()?.duration_since(SystemTime::UNIX_EPOCH).ok()?;
+                // What begins in the background may be done after the last word.
+                (changed.as_secs_f64() + BACKGROUND + 2.0 >= since).then(|| (Tail::new(path.clone()), Session::new(kind)))
+            });
+            let Some((mut tail, mut session)) = log else { continue };
+            if tail.update(&mut Namings(&mut session)).is_ok() {
+                found.extend(session.containers.iter().cloned());
+                self.namings.insert(path.clone(), (tail, session));
+            }
+        }
+        found
+    }
+
+    /// The containers with the names of those who use them; each agent gets its own.
+    fn with_users(&mut self, engine: &Engine, mut users: Vec<docker::User>, agents: &mut [Agent]) -> Vec<Container> {
+        if engine.running.is_empty() {
+            return vec![];
+        }
+        let now = clock::now();
+        for (user, a) in users.iter_mut().zip(agents.iter()) {
+            user.begun = self.begun.iter().filter(|(_, all)| all.contains(&a.full)).map(|(id, _)| id.clone()).collect();
+        }
+        let starters = docker::starters(&engine.running, &users);
+        let begun = engine.running.iter().zip(&starters).filter(|(_, all)| !all.is_empty());
+        self.begun = begun.map(|(c, all)| (c.id.clone(), all.iter().map(|i| agents[*i].full.clone()).collect())).collect();
+        let one = |(c, used_by): (&docker::Found, Vec<usize>)| {
+            let project = c.folders.first().map_or(String::new(), |folder| words::title("", &folder.to_string_lossy()).0);
+            let c = Container {
+                name: discreet(&c.name).into_owned(),
+                image: docker::image(&c.image),
+                health: c.health,
+                age: (now - c.started).max(0.0),
+                cpu: c.cpu,
+                mem: c.mem,
+                project: discreet(&project).into_owned(),
+                used_by: used_by.iter().map(|i| agents[*i].called(agents)).collect(),
+            };
+            (c, used_by)
+        };
+        let mut all: Vec<_> = engine.running.iter().zip(docker::users(&engine.running, &users, starters)).map(one).collect();
+        // What is ill or busy comes first; the rest stays in its place.
+        let is_fine = |c: &Container| !matches!(c.health, Health::Unhealthy | Health::Restarting) && c.cpu.unwrap_or(0.0) < 8.0;
+        all.sort_by(|(a, _), (b, _)| (is_fine(a), &a.project, numbered(&a.name)).cmp(&(is_fine(b), &b.project, numbered(&b.name))));
+        for (c, used_by) in &all {
+            used_by.iter().for_each(|i| agents[*i].containers.push(Container { used_by: vec![], ..c.clone() }));
+        }
+        all.into_iter().map(|(c, _)| c).collect()
+    }
+
+    /// Whose a virtual machine is: on a Mac it runs in a process of the system, but the files it has open are its app's.
+    fn guest(&mut self, pid: i32) -> String {
+        if let Some(known) = self.guests.get(&pid) {
+            return known.clone();
+        }
+        let files = self.world.open_files(&[pid]);
+        let app = |path: &String| Some(path.split_once(".app/")?.0.rsplit_once('/')?.1.to_owned() + tx(" (app)"));
+        let found = files.iter().find_map(|(_, path)| app(path).or_else(|| docker::machine_in(path).map(str::to_owned)));
+        let Some(found) = found else { return tx("Virtual machine").into() }; // it may have opened nothing yet
+        self.guests.insert(pid, found.clone());
+        found
+    }
+}
+
+fn is_guest(args: &str) -> bool {
+    args.starts_with("/System/") && args.contains("/com.apple.Virtualization.VirtualMachine")
 }
 
 /// What one look keeps while it goes from agent to agent.
@@ -1855,6 +2000,18 @@ struct Round {
     /// File -> the agents that changed it lately: id -> name.
     edits: BTreeMap<String, IndexMap<String, String>>,
     limits: Option<(String, Vec<Provider>)>,
+    /// When the processes were seen, in Unix seconds.
+    at: f64,
+    /// What each agent has to do with Docker, while containers run there.
+    users: Option<Vec<docker::User>>,
+    /// Since when there is a container that nobody is known to have started, in Unix seconds.
+    unknown: Option<f64>,
+}
+
+/// A name and the number at its end, so that the tenth comes after the second.
+fn numbered(name: &str) -> (&str, u64) {
+    let text = name.trim_end_matches(|c: char| c.is_ascii_digit());
+    (text, name[text.len()..].parse().unwrap_or(0))
 }
 
 /// Whether a process is Claude Code or Codex.
@@ -2057,10 +2214,6 @@ fn keeps_on(args: &str) -> bool {
         "systemd-inhibit" => args.ends_with("sleep infinity"),
         _ => false,
     }
-}
-
-fn program_name(args: &str) -> &str {
-    base_name(args.split(' ').next().unwrap_or(""))
 }
 
 fn is_question(tool: &str) -> bool {

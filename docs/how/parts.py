@@ -126,10 +126,20 @@ class Parts:
         pieces = [(first, sum(until_blank(rows, line(rows, "OTHER LOAD"))) - first)]
         return self.bare("busy", mode, screen, theme, pieces, (2, size[0] - 2))
 
+    # What runs in Docker: all of its page below the title of the containers
+
+    def docker(self, mode):
+        screen, theme = self.screen(mode, (CLOSE, 30), ("/", *"docker", "Enter", "End", "Enter"))
+        rows = plain(screen)
+        first = line(rows, "CONTAINERS")
+        last = line(rows, "No known agent", first)
+        return self.bare("docker", mode, screen, theme, [(first, sum(until_blank(rows, last)) - first)], (2, CLOSE - 2))
+
     def servers(self, mode):
         screen, theme = self.screen(mode, (CLOSE, 46), (), ("--machines",))
         rows = plain(screen)
-        first, here = line(rows, "Agent ▴"), line(rows, "here ", line(rows, "OTHER LOAD") + 2)
+        first = line(rows, "Agent ▴")
+        here = next(number for number, row in enumerate(rows) if row.startswith("  here "))  # further left than the rows of the list
         last = next(number for number in range(here, len(rows)) if rows[number].startswith("  Today"))
         pieces = [(first, sum(until_blank(rows, line(rows, "● WORKING"))) - first), (here, last - here + 1)]
         return self.bare("servers", mode, screen, theme, pieces, (1, CLOSE - 2), gap=16)
@@ -196,4 +206,4 @@ class Parts:
         return save(picture(html, PAGE, height, 2), self.file("plugins-" + mode))
 
 
-NAMES = ("nobody", "needs_you", "away", "finished", "busy", "trouble", "cost", "servers", "phones", "plugins")
+NAMES = ("nobody", "needs_you", "away", "finished", "busy", "docker", "trouble", "cost", "servers", "phones", "plugins")

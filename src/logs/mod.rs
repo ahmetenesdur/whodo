@@ -15,7 +15,7 @@ mod session;
 
 pub use claude::{asks as claude_asks, tool as claude_tool};
 pub use omp::begun;
-pub use session::{Command, Kind, Session, plain};
+pub use session::{BACKGROUND, Command, Kind, Session, plain};
 
 /// Bytes at the end of a session that tell what it is doing now: a few results with pictures in them must not hide the
 /// request before them.
@@ -28,6 +28,29 @@ pub trait Reader {
     /// The log is new or was written anew: forget everything. Returns where to begin.
     fn reset(&mut self, path: &Path, size: u64) -> io::Result<u64>;
     fn add(&mut self, line: &[u8]);
+}
+
+/// Hears of nothing but the commands that give names to containers, and that they end. So a whole log is read soon.
+pub struct Namings<'a>(pub &'a mut Session);
+
+impl Reader for Namings<'_> {
+    fn reset(&mut self, _: &Path, _: u64) -> io::Result<u64> {
+        *self.0 = Session::new(self.0.kind);
+        Ok(0)
+    }
+
+    fn add(&mut self, line: &[u8]) {
+        let has = |word: &str| memchr::memmem::find(line, word.as_bytes()).is_some();
+        let matters = has("--name") && has("docker") || self.0.naming.keys().any(|call| has(call));
+        if matters && let Some(mut d) = crate::json::parse(line).filter(|d| d.is_object()) {
+            // Claude Code marks what a subagent does as an aside, but in its own log that is all there is.
+            d["isSidechain"] = false.into();
+            self.0.hear(&d);
+            // Of most of what is told there it does not hear the end.
+            let s = std::mem::replace(self.0, Session::new(self.0.kind));
+            (self.0.naming, self.0.containers, self.0.when, self.0.itemized) = (s.naming, s.containers, s.when, s.itemized);
+        }
+    }
 }
 
 /// How far a log was read.

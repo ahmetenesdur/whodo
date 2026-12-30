@@ -9,6 +9,7 @@ pub mod config;
 pub mod costs;
 pub mod demo;
 pub mod direct;
+pub mod docker;
 pub mod far;
 pub mod json;
 pub mod lang;

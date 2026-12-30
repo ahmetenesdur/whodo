@@ -64,6 +64,12 @@ pub fn cores() -> f64 {
     *CORES
 }
 
+/// The number of the user that a file belongs to; a process has a folder in /proc on Linux.
+pub fn owner(path: impl AsRef<std::path::Path>) -> Option<u32> {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::metadata(path).ok().map(|about| about.uid())
+}
+
 /// (free, whole) bytes of the disk with a path.
 pub fn disk(path: &std::path::Path) -> (f64, f64) {
     use std::os::unix::ffi::OsStrExt;

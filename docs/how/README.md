@@ -53,6 +53,7 @@ In the demo the page before leaving says at first that nothing keeps the Mac awa
 | `trouble` | 84 × 50 | `o` | "Same file", and MAY BE STUCK |
 | `cost` | 84 × 50 | `o` | from COST TODAY to the end of LIMITS |
 | `busy` | 100 × 46 | `s` | from WORKING to the end of OTHER LOAD |
+| `docker` | 84 × 30 | `/docker` `Enter` `End` `Enter` | from CONTAINERS to the last one |
 | `servers` | 84 × 46, `--machines` | | the list to the end of WORKING, and the computers below it |
 | `phones` | 44 × 36 | none; the answers | the whole screen, twice |
 | `plugins` | | | cut out of `docs/paseo-dark.png`, `paseo-light.png` and `docs/tern-dark.png`, `tern-light.png` |

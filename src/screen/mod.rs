@@ -7,7 +7,7 @@ use std::sync::Arc;
 use crate::act::Outcome;
 use crate::canvas::{Canvas, Color, Parts, part, wide};
 use crate::lang::{Lang, tx};
-use crate::model::{Agent, Group, Job, Off, Other, Request, Trouble, View, sum};
+use crate::model::{Agent, Container, Group, Job, Off, Other, Request, Trouble, View, sum};
 use crate::state::State;
 use crate::text::{fold, wrap};
 use crate::{clock, tf, words};
@@ -302,6 +302,20 @@ impl<'a> Row<'a> {
         match self {
             Row::Agent(a) => &a.jobs,
             Row::Other(o) => &o.jobs,
+        }
+    }
+    /// Whether its load can be told: all of its processes are known.
+    fn is_known(self) -> bool {
+        match self {
+            Row::Agent(a) => a.found,
+            // Containers run there, but in a program that goes by another name.
+            Row::Other(o) => !o.jobs.is_empty() || o.containers.is_empty(),
+        }
+    }
+    fn containers(self) -> &'a [Container] {
+        match self {
+            Row::Agent(a) => &a.containers,
+            Row::Other(o) => &o.containers,
         }
     }
     fn kept(self) -> Item {
@@ -619,7 +633,7 @@ impl Screen {
             let now = all.into_iter().find(|row| Some(row.id()) == self.selected.as_deref()).map(Row::kept);
             let now = now.or_else(|| match open {
                 // A load that calmed down leaves the list.
-                Item::Other(o) => Some(Item::Other(Box::new(Other { cpu: 0.0, jobs: vec![], ..(**o).clone() }))),
+                Item::Other(o) => Some(Item::Other(Box::new(Other { cpu: 0.0, jobs: vec![], containers: vec![], ..(**o).clone() }))),
                 Item::Agent(_) => None,
             });
             if now.is_none() {
@@ -766,8 +780,6 @@ impl Screen {
     }
 
     fn found<'a>(&self, view: &'a View, query: &str) -> Vec<&'a Agent> {
-        let query = fold(query);
-        let words: Vec<&str> = query.split_whitespace().collect();
         let now = clock::mono();
         let last = |a: &Agent| (a.ended.is_none(), a.quiet); // those that ended at an unknown time come last
         // The latest results nobody looked at are shown too: they wait for the user, if not urgently.
@@ -778,7 +790,7 @@ impl Screen {
         let shown = |a: &&Agent| {
             a.group != Group::Idle
                 || self.kept.idle
-                || !words.is_empty()
+                || !query.trim().is_empty()
                 || a.cpu >= 2.0
                 || results.contains(a.id.as_str())
                 || self.asks(a)
@@ -788,11 +800,7 @@ impl Screen {
         let matches = |a: &&Agent| {
             let program = words::program(&a.tool);
             let known = [a.name.as_str(), &a.project, &a.doing, self.doing(a).0, &a.id, &program]; // the id has the machine
-            let about = [&known, &a.tools.iter().map(String::as_str).collect::<Vec<_>>()[..]].concat();
-            words.is_empty() || {
-                let about = fold(&about.join(" "));
-                words.iter().all(|word| about.contains(word))
-            }
+            speaks_of(query, known.into_iter().chain(a.tools.iter().map(String::as_str)).chain(in_containers(&a.containers)))
         };
         let found = view.now.agents.iter().filter(shown).filter(matches);
         let mut found: Vec<(Section, &Agent)> = found.map(|a| (self.section(a), a)).collect();
@@ -812,15 +820,15 @@ impl Screen {
 
     fn rows<'a>(&self, view: &'a View) -> Vec<Row<'a>> {
         let mut rows: Vec<Row> = self.agents(view).into_iter().map(Row::Agent).collect();
-        if self.query.is_empty() {
-            rows.extend(Self::others(view));
-        }
+        rows.extend(self.others(view));
         rows
     }
 
     /// What else uses the computers, the most first; what is too small to be listed is told last.
-    fn others(view: &View) -> Vec<Row<'_>> {
-        let mut others: Vec<Row> = view.now.others.iter().map(Row::Other).collect();
+    fn others<'a>(&self, view: &'a View) -> Vec<Row<'a>> {
+        let matches =
+            |o: &&Other| speaks_of(&self.query, [o.name.as_str(), Row::Other(o).machine()].into_iter().chain(in_containers(&o.containers)));
+        let mut others: Vec<Row> = view.now.others.iter().filter(matches).map(Row::Other).collect();
         let is_rest = |row: &Row| row.name() == tx("Kernel and small jobs");
         others.sort_by(|a, b| is_rest(a).cmp(&is_rest(b)).then(b.load().total_cmp(&a.load())));
         others
@@ -1183,6 +1191,9 @@ impl Screen {
     /// What stands in the list when there is no agent to show.
     fn nobody(&self, view: &View, shown: &[&Agent]) -> Option<String> {
         if shown.is_empty() && !self.query.is_empty() {
+            if !self.others(view).is_empty() {
+                return None;
+            }
             let query = &self.query;
             let phone = self.phone;
             return Some(if phone {
@@ -1194,6 +1205,20 @@ impl Screen {
         let quiet = view.now.agents.is_empty() && view.machines.iter().all(|m| m.problem.is_empty());
         quiet.then(|| crate::words::no_agents().into())
     }
+}
+
+/// Whether every word that is searched for stands in one of these.
+fn speaks_of<'a>(query: &str, about: impl Iterator<Item = &'a str>) -> bool {
+    query.trim().is_empty() || {
+        let about = fold(&about.collect::<Vec<_>>().join(" "));
+        fold(query).split_whitespace().all(|word| about.contains(word))
+    }
+}
+
+/// By which words containers are found.
+fn in_containers(all: &[Container]) -> impl Iterator<Item = &str> {
+    let docker = (!all.is_empty()).then_some("Docker");
+    docker.into_iter().chain(all.iter().flat_map(|c| [c.name.as_str(), &c.image, &c.project]))
 }
 
 /// Whether what `p` brings to the front can be seen from here: over SSH only what runs in tmux or Rex can.

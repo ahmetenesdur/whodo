@@ -88,6 +88,11 @@ pub fn cpu_ticks() -> [u64; 4] {
     ticks.map(u64::from)
 }
 
+/// Whether the system is just stopping the service of this process, so that a connection would start it again: only on Linux.
+pub fn is_ending(_: i32) -> bool {
+    false
+}
+
 /// Whether /tmp is emptied when the computer starts: macOS always does that.
 pub fn empties_tmp() -> bool {
     true
@@ -137,8 +142,8 @@ fn files_of(pid: i32) -> Vec<String> {
     }
 }
 
-/// An environment variable of a process of this user. macOS keeps that of its own programs to itself.
-pub fn variable(pid: i32, name: &str) -> Option<String> {
+/// How many words a process of this user was started with, and these and its environment, each ended by a zero.
+fn start_of(pid: i32) -> Option<(usize, Vec<u8>)> {
     let mut which = [libc::CTL_KERN, libc::KERN_PROCARGS2, pid];
     let mut size = 0;
     // SAFETY: the first call asks for the size, the second gets a buffer that large.
@@ -158,8 +163,20 @@ pub fn variable(pid: i32, name: &str) -> Option<String> {
     let rest = &all[4..];
     let path = rest.iter().position(|b| *b == 0)?;
     let start = path + rest[path..].iter().position(|b| *b != 0)?;
-    let found = rest[start..].split(|b| *b == 0).skip(count).find_map(|v| v.strip_prefix(name.as_bytes())?.strip_prefix(b"="))?;
+    Some((count, rest[start..].to_owned()))
+}
+
+/// An environment variable of a process of this user. macOS keeps that of its own programs to itself.
+pub fn variable(pid: i32, name: &str) -> Option<String> {
+    let (count, all) = start_of(pid)?;
+    let found = all.split(|b| *b == 0).skip(count).find_map(|v| v.strip_prefix(name.as_bytes())?.strip_prefix(b"="))?;
     Some(String::from_utf8_lossy(found).into_owned()).filter(|v| !v.is_empty())
+}
+
+/// The words that a process of this user was started with.
+pub fn arguments(pid: i32) -> Vec<String> {
+    let Some((count, all)) = start_of(pid) else { return vec![] };
+    all.split(|b| *b == 0).take(count).map(|word| String::from_utf8_lossy(word).into_owned()).collect()
 }
 
 /// The folder a process works in.

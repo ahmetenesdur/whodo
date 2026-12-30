@@ -288,7 +288,7 @@ pub fn ask_codex(folder: &Path) -> Option<Vec<Value>> {
 }
 
 /// Connect without waiting: one that does not take connections must not hold a thread.
-fn connected(path: &Path) -> io::Result<UnixStream> {
+pub fn connected(path: &Path) -> io::Result<UnixStream> {
     use std::os::fd::{FromRawFd, OwnedFd};
     use std::os::unix::ffi::OsStrExt;
     let bytes = path.as_os_str().as_bytes();

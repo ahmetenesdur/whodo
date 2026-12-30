@@ -9,8 +9,9 @@ use crate::words::alarms;
 use crate::{clock, tf};
 
 /// What stopping an agent means.
-fn stopping() -> &'static str {
-    tx("This interrupts its current work. The agent is not deleted; a message resumes it.")
+pub(super) fn stopping(a: &Agent) -> String {
+    let what = tx("This interrupts its current work. The agent is not deleted; a message resumes it.");
+    what.to_owned() + if a.containers.is_empty() { "" } else { tx(" Its containers may keep running.") }
 }
 
 impl Ask {
@@ -130,7 +131,7 @@ impl Screen {
     pub(super) fn ask_lines(&self, h: i32, w: i32) -> i32 {
         let Some(ask) = &self.ask else { return 0 };
         let text = match ask.kind {
-            Kind::Stop => wrapped(2, stopping(), 3, w).len(),
+            Kind::Stop => wrapped(2, &stopping(&ask.agent), 3, w).len(),
             Kind::Permit => ask.request.as_ref().map_or(0, |r| whole(&r.text, w).len()),
             Kind::Message => written(&ask.words(), w).len(),
         };
@@ -148,7 +149,7 @@ impl Screen {
         let (title, color) = ask.title();
         let mut more = 0; // lines of a message that do not fit
         let (text, hint) = match ask.kind {
-            Kind::Stop => (wrapped(2, stopping(), 3, w), String::new()),
+            Kind::Stop => (wrapped(2, &stopping(&ask.agent), 3, w), String::new()),
             Kind::Permit => {
                 let page = Self::request_page(&mut ask, (h - 10).max(1), w);
                 (page, ask.request.as_ref().map(|r| r.tool.clone()).unwrap_or_default() + &ask.place)
@@ -374,7 +375,10 @@ fn help() -> Vec<(&'static str, &'static str)> {
                 "Finished. 'Not viewed': you have not opened its result in Paseo yet. 'Your turn': it is waiting in its terminal for your next message.",
             ),
         ),
-        (tx("Other load"), tx("Everything else that keeps the computer busy. Press Enter to see the processes.")),
+        (
+            tx("Other load"),
+            tx("Everything else that keeps the computer busy. Press Enter to see its processes, or what runs in Docker and for whom."),
+        ),
         (tx("Machines"), tx("Other computers whose agents are listed here. Add one with: whodo --add-machine me@server")),
         ("", ""),
         (tx("MARKS"), ""),

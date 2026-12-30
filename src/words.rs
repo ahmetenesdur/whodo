@@ -156,6 +156,8 @@ fn purpose(command: &str) -> &'static str {
             (r"\b(eslint|prettier|biome|ruff|mypy|clippy)\b", tx("Checking code")),
             (r"\bgit (\S+ )?(commit|push|rebase|merge|cherry-pick|tag|add)\b", tx("Saving its changes")),
             (r"\bpaseo (send|run)\b", tx("Talking to other agents")),
+            (r"(^|[;&|(\n]\s*)docker(-compose| (compose|buildx|image))?( -[^\s;&|]+( [^\s;&|-][^\s;&|]*)?)*? build(\s|$)", tx("Building")),
+            (r"(^|[;&|(\n]\s*)docker(-compose)?\s|\bopen [^;&|]*-g?a Docker\b", tx("Using Docker")),
             (r"\bcat >|\btee \S|\bsed -i|\bperl -\S*i|^(mkdir|cp|mv|rm) ", tx("Preparing files")),
             (r"\b(curl|wget|yt-dlp)\b", tx("Fetching from the web")),
             (r"(^|[;&|] *)gh ", tx("Working on GitHub")),
@@ -356,23 +358,34 @@ pub fn doing(f: &Facts) -> (Group, String, bool) {
     told(Group::Working, if f.session.is_some_and(|s| s.when.is_some()) { tx("Thinking") } else { tx("Working, details unavailable") })
 }
 
+/// The program of a command line, without its folder.
+pub fn program_name(args: &str) -> &str {
+    base_name(args.split(' ').next().unwrap_or(""))
+}
+
 /// What a process that belongs to no agent is called.
 pub fn other_name(p: &Proc, procs: &Procs) -> String {
     // The program itself: what it was given may be private.
     if let Some(app) = pattern!(r"^(?:/Users/[^/]+)?/Applications/([^/]+)\.app/").captures(&p.args) {
         return app[1].to_owned() + tx(" (app)");
     }
-    let mut above = (!rules().load.is_empty()).then_some(p);
-    let mut left = 64;
+    // On Linux what runs in a container is a process like any other, below one of Docker's.
+    let is_docker = |p: &Proc| program_name(&p.args).starts_with("containerd-shim") && p.args.contains(" -namespace moby ");
+    let mut above = (!MAC || !rules().load.is_empty()).then_some(p);
+    let (mut left, mut in_docker) = (64, false);
     while let Some(p) = above.filter(|_| left > 0) {
         if let Some(rule) = rule_for(&rules().load, &p.args) {
             return rule.name.clone();
         }
+        in_docker |= is_docker(p);
         above = procs.get(&p.ppid);
         left -= 1;
     }
     if p.args.contains("/CoreSimulator/") {
         return tx("iPhone simulator").into();
+    }
+    if let Some(machine) = crate::docker::machine_in(&p.args) {
+        return machine.into();
     }
     if p.args.contains("qemu-system") {
         return tx("Android emulator").into();
@@ -389,6 +402,8 @@ pub fn other_name(p: &Proc, procs: &Procs) -> String {
         return tx("Linux kernel").into(); // no command line; the name may hold a slash: [kworker/0:1]
     }
     match base {
+        _ if in_docker => "Docker".into(),
+        "dockerd" | "docker-proxy" => "Docker".into(),
         "omp" => tx("omp (other sessions)").into(),
         "node" => tx("Other Node processes").into(),
         "codex" if p.args.contains(" app-server") => tx("Codex (all sessions)").into(),
@@ -678,10 +693,35 @@ mod tests {
             ("cat > a.txt << E\npytest\nE", "Preparing files"),
             ("frobnicate", "Running a command"),
             ("", "Running a command"),
+            ("docker compose -f a.yml build web", "Building"),
+            ("docker build -t shop .", "Building"),
+            ("docker logs -f build-worker", "Using Docker"),
+            ("docker ps && echo build", "Using Docker"),
+            ("open -g -a Docker; until docker info; do sleep 2; done", "Using Docker"),
+            ("docker compose up -d db && pnpm test", "Running tests"), // what it is for
         ] {
             assert_eq!(purpose(command), expected, "{command}");
         }
         assert_eq!(action("mcp__shop__list", ""), "Using a tool: list");
+    }
+
+    #[test]
+    #[cfg(not(target_os = "macos"))]
+    fn what_runs_in_a_container_is_docker_s() {
+        let one = |ppid, args: &str| Proc { ppid, args: args.into(), ..Proc::default() };
+        let shim = "/usr/bin/containerd-shim-runc-v2 -namespace moby -id 1ca2 -address /run/containerd/containerd.sock";
+        let procs: Procs = [
+            (1, one(0, "/sbin/init")),
+            (2, one(1, shim)),
+            (3, one(2, "postgres")),
+            (4, one(3, "postgres: writer")),
+            (5, one(1, "rg containerd-shim -namespace moby x")),
+            (6, one(1, &shim.replace("moby", "k8s.io"))),
+            (7, one(6, "nginx")),
+        ]
+        .into();
+        let names: Vec<String> = procs.values().map(|p| other_name(p, &procs)).collect();
+        assert_eq!(names, ["init", "Docker", "Docker", "Docker", "rg", "containerd-shim-runc-v2", "nginx"]);
     }
 
     #[test]
