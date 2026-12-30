@@ -77,7 +77,7 @@ pub fn title(name: &str, project: &str) -> (String, String) {
 /// (`<defunct>`), which nobody has taken note of.
 pub fn helper(args: &str) -> bool {
     pattern!(concat!(
-        r"^(?:omp\b|(?:\S*/)?(?:claude|codex|opencode(?:2|-cli|-pty)?|(?:ba|z)?sh|sleep|tail|tee|lockf|flock|caffeinate|uv|npm|pnpm)(?:\s|$)|-\w*sh\b|(?:\[.*\] )?<defunct>|",
+        r"^(?:omp\b|(?:\S*/)?(?:claude|codex|opencode(?:2|-cli|-pty)?(?:\.exe)?|(?:ba|z)?sh|sleep|tail|tee|lockf|flock|caffeinate|uv|npm|pnpm)(?:\s|$)|-\w*sh\b|(?:\[.*\] )?<defunct>|",
         r"\S*esbuild|npm exec|\S*[Pp]ython[\d.]*(?:\s*$|.*/runner-\w+\.py)|\S*python\S* -c from multiprocessing)"
     ))
     .is_match(args)
@@ -407,7 +407,7 @@ pub fn other_name(p: &Proc, procs: &Procs) -> String {
         "omp" => tx("omp (other sessions)").into(),
         "node" => tx("Other Node processes").into(),
         "codex" if p.args.contains(" app-server") => tx("Codex (all sessions)").into(),
-        "opencode" if p.args.contains(" serve") => tx("OpenCode (all sessions)").into(),
+        "opencode" | "opencode.exe" if p.args.contains(" serve") => tx("OpenCode (all sessions)").into(), // npm calls it that everywhere
         base => base.into(),
     }
 }
@@ -738,6 +738,8 @@ mod tests {
             ("python3", true),
             ("python3 report.py", false),
             ("node server.js", false),
+            ("/x/@opencode/cli/bin/opencode.exe serve --service", true), // as npm calls it on every system
+            ("opencode-pty daemon", true),
         ] {
             assert_eq!(helper(args), is_helper, "{args}");
         }
@@ -761,6 +763,7 @@ mod tests {
         assert_eq!(split_time("Waiting (52 min)"), ("Waiting", "52 min"));
         let name = |args: &str| other_name(&Proc { args: args.into(), ..Proc::default() }, &Procs::new());
         assert_eq!((name("/Applications/A b.app/x").as_str(), name("nginx: worker").as_str()), ("A b (app)", "nginx"));
+        assert_eq!(name("/x/opencode.exe serve --service"), "OpenCode (all sessions)");
         // What a program was given is no name of it.
         assert_eq!(name("open /Applications/token=private123.app/Contents/file"), "open");
         assert_eq!((name("[kworker/0:1]").as_str(), name("(true)").as_str()), ("Linux kernel", "true"));
