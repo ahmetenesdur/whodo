@@ -132,7 +132,8 @@ impl Screen {
     /// The same in line y, as far as there is room between two columns.
     pub(super) fn counts(&self, c: &mut Canvas, view: &View, said: About, y: i32, mut x: i32, end: i32) {
         for (text, short, color) in self.states(view, said) {
-            let text = if x + wide(&text) <= end || short.is_empty() { text } else { short };
+            let is_short = x + wide(&text) > end && !short.is_empty();
+            let (text, end) = if is_short { (short, (end + 2).min(c.grid.w - 2)) } else { (text, end) };
             if x + wide(&text) > end {
                 break;
             }
@@ -275,6 +276,7 @@ fn machine_lines(view: &View, x: i32, end: i32, most: i32) -> Vec<Parts> {
         hidden = machines.split_off((most - 1).max(0) as usize);
     }
     let name_w = machines.iter().map(|m| wide(&m.name)).max().unwrap_or(0).min(14);
+    let omp = machines.iter().any(|m| m.look.as_ref().is_some_and(|s| s.omp));
     let line = |m: &&MachineLook| {
         let mut parts = vec![bold(x, shorten(&m.name, name_w as usize), Color::Plain)];
         let at = x + name_w + 2;
@@ -298,7 +300,8 @@ fn machine_lines(view: &View, x: i32, end: i32, most: i32) -> Vec<Parts> {
                         piece(tx("Memory"), memory, used.map_or(Color::Plain, |used| memory_color(used, Color::Plain))),
                         wide(tx("Memory")) + 5,
                     ),
-                    (today(s, tx("omp today")), wide(tx("omp today")) + 8),
+                    // One without omp leaves its place empty beside others.
+                    (today(s, tx("omp today")), if omp { wide(tx("omp today")) + 8 } else { -2 }),
                     (disk(s), width_of(&disk(s))),
                 ] {
                     if at + width > end {

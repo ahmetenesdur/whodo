@@ -265,6 +265,10 @@ pub struct Cut {
     pub id: String,
     pub name: String,
     pub untitled: bool,
+    #[serde(default)]
+    pub project: String,
+    #[serde(default)]
+    pub machine: Option<String>,
     /// When that was noticed.
     pub at: String,
 }
@@ -373,6 +377,11 @@ impl Agent {
     /// the user wrote first.
     pub fn title(&self) -> &str {
         if self.untitled { &self.project } else { &self.name }
+    }
+
+    /// Whether something would be lost if it ended now.
+    pub fn is_going(&self) -> bool {
+        self.group != Group::Idle && self.doing != tx("Failed and stopped")
     }
 
     /// Whether whodo can answer it, write to it and stop it: Paseo and the server of OpenCode take orders.

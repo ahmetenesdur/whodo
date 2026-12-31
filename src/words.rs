@@ -44,21 +44,43 @@ pub fn discreet(text: &str) -> Cow<'_, str> {
             r"--(?:[\w-]+-)?(?:token|password|passphrase|secret|(?:api|access|auth|private|secret)-key)\s+"
         };
     }
+    macro_rules! token {
+        () => {
+            r#"[^\s"'`$][^\s"']{5,}"#
+        };
+    }
+    // One word, or all between quotes.
+    macro_rules! value {
+        () => {
+            r#"(?:"[^"\n]*"?|'[^'\n]*'?|[^\s'"]+)"#
+        };
+    }
     let words = pattern!(concat!(
-        r"(?i)(",
+        // What kind of key it is may be read, if that is known or too short for one. Else either word may be the key.
+        "(?i)(",
         named!("authorization"),
-        r#"["'`]?(?:[\w-]+\s+)?|"#,
+        r#"["'`]?(?:bearer|basic|digest|token|bot|oauth|api-?key|[\w-]{1,5})\s+)"#,
+        token!(),
+        r#"|(authorization["'`]?(?:\*\*)?\s*:(?:\*\*)?\s*["'`]?)"#,
+        token!(),
+        r"[ \t]+",
+        token!(),
+        "|(",
         secret!(),
         r#"["'`]?(?:bearer\s+|basic\s+)?|"#,
         option!(),
-        r#"|\bbearer\s+)[^\s"'`$][^\s"']{5,}"#,
+        r"|\bbearer\s+)",
+        token!(),
         r"|(\b\w+://[^\s/:@]*:)[^\s/@]+(@)|(\s(?:-u|--user)[ =]?[^\s:'\x22\d-][^\s:]*:)[^\s'\x22]+",
-        // A token in the place of a user's name, and the option for a password that these programs have.
-        r"|(\b\w+://)[^\s/:@]{16,}(@)|(\b(?:mysql\w*|mariadb[\w-]*)\s(?:[^\n|;&]*\s)?-p)[^\s'\x22]+",
-        r"|(\b(?:sshpass|(?:docker|podman|helm)\s(?:[^\n|;&]*\s)?login)\s(?:[^\n|;&]*\s)?-p\s*)[^\s'\x22]+",
+        r#"|(\s(?:-u|--user)[ =]?"[^\s:"\d-][^\s:"]*:)[^"\n]+|(\s(?:-u|--user)[ =]?'[^\s:'\d-][^\s:']*:)[^'\n]+"#,
+        // A token in the place of a user's name, and the option for a password that these programs have, not the one for a port.
+        r"|(\b\w+://)[^\s/:@]{16,}(@)|(\b(?:mysql\w*|mariadb[\w-]*)\s(?:[^\n|;&]*?\s)??(?-i:-p))",
+        value!(),
+        r"|(\b(?:sshpass|(?:docker|podman|helm)\s(?:[^\n|;&]*?\s)?login)\s(?:[^\n|;&]*?\s)??(?-i:-p)\s*)",
+        value!(),
         r"|\b(?:sk-|[sr]k_(?:live|test)_|gh[pousr]_|github_pat_|glpat-|xox[abprs]-|npm_|hf_|AKIA|AIza|eyJ)[\w.-]{12,}"
     ))
-    .replace_all(text, "${1}${2}${4}${5}${7}${8}•••${3}${6}");
+    .replace_all(text, "${1}${2}${3}${4}${6}${7}${8}${9}${11}${12}•••${5}${10}");
     // Then all that is left between quotes there. This can only hide more. A quote after `token=` may also be the end of one.
     let quoted = pattern!(concat!(
         r"(?i)(",
@@ -724,6 +746,13 @@ mod tests {
             ("AWS_SECRET_KEY=abcdef123 DB_PASS=abcdef123 MYSQL_PWD=abcdef123 run", "AWS_SECRET_KEY=••• DB_PASS=••• MYSQL_PWD=••• run"),
             ("cast send --private-key 0xabcdef123 --db-password abcdef123 x", "cast send --private-key ••• --db-password ••• x"),
             ("mysql -u root -ppa55 shop; sshpass -p pa55 ssh me@db", "mysql -u root -p••• shop; sshpass -p ••• ssh me@db"),
+            ("sshpass -p pa55 ssh -p 2222 me@db; mysql -ppa55 -P3307", "sshpass -p ••• ssh -p 2222 me@db; mysql -p••• -P3307"),
+            ("sshpass -p 'pa 55' ssh me@db; mysql -p\"pa 55\" shop", "sshpass -p ••• ssh me@db; mysql -p••• shop"),
+            ("mysql -u root -p shop; mysql --port 3307 -P 3307 -p", "mysql -u root -p shop; mysql --port 3307 -P 3307 -p"),
+            ("curl -u 'me:pa 55' -u \"me:pa55\" https://x.dev", "curl -u 'me:•••' -u \"me:•••\" https://x.dev"),
+            ("AUTHORIZATION=abcdef123456 python3 report.py", "AUTHORIZATION=••• python3 report.py"),
+            ("curl -H 'Authorization: abcdef123456' x", "curl -H 'Authorization: •••' x"),
+            ("curl -H 'Authorization: SharedKeyLite abcdef123456' x", "curl -H 'Authorization: •••' x"),
             ("docker login -u me -p pa55 && docker run -p 80:80 x", "docker login -u me -p ••• && docker run -p 80:80 x"),
             ("git clone https://abcdef1234567890abcd@git.dev/x", "git clone https://•••@git.dev/x"),
             (

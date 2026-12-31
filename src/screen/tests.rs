@@ -1577,6 +1577,20 @@ fn a_phone_tells_what_has_room() {
     assert!(seen.contains(&[false, true]) && seen.last() == Some(&[true, true]), "{seen:?}\n{}", d.draw());
 }
 
+#[test]
+fn a_question_that_was_read_is_not_lost_among_later_results() {
+    let mut d = asked(10);
+    d.screen.kept.idle = false;
+    d.keys([Key::Enter, Key::Esc, Key::Up, Key::Up]);
+    for i in 0..8 {
+        let later = Agent { alone: true, new: true, quiet: i, ended: d.agents[2].ended.clone(), ..agent(&format!("later-{i}"), "idle") };
+        d.agents.push(later);
+    }
+    d.look();
+    assert!(d.shows("All dark, but Agent c still waits for your answer.") && d.shows("Asks: Shall I push it?"), "{}", d.draw());
+    assert!(!d.shows("later-7")); // only the latest of the others are shown
+}
+
 /// The third one, in a terminal, ended with a question so many minutes ago.
 fn asked(minutes: i64) -> Desk {
     let mut d = Desk::new();
@@ -2034,7 +2048,6 @@ fn a_failure_is_not_dismissed_before_it_was_shown() {
 #[test]
 fn an_agent_that_is_gone_in_the_middle_of_its_work_is_told_until_that_was_seen() {
     let first = |d: &mut Desk| d.draw().lines().next().unwrap().trim().to_owned();
-    let cut = |name: &str| Cut { id: name.into(), name: name.into(), untitled: false, at: "2026-12-31T10:00:00Z".into() };
     let mut d = Desk::new();
     d.screen.kept.alerts = true;
     d.agents.remove(1);
@@ -2060,8 +2073,88 @@ fn an_agent_that_is_gone_in_the_middle_of_its_work_is_told_until_that_was_seen()
     d.size = FULL;
     d.look();
     assert!(!d.shows("Fix the cart")); // and not told again
-    let text = |room| Failure::Cut { name: "A name that is far too long for this".into(), untitled: true }.text(room);
-    assert_eq!(text(60), "“A name that is… for this” ended in the middle of its work");
+    let long = Failure::Cut(vec![Cut { untitled: true, ..cut("A name that is far too long for this") }]);
+    assert_eq!(long.text(60, false), "“A name that is… for this” ended in the middle of its work");
+    assert_eq!(long.text(60, true), "Shop ended in the middle of its work"); // a locked screen may show it
+}
+
+fn cut(name: &str) -> Cut {
+    Cut { id: name.into(), name: name.into(), untitled: false, project: "Shop".into(), machine: None, at: "2026-12-31T10:00:00Z".into() }
+}
+
+#[test]
+fn many_that_end_at_once_are_one_message() {
+    let mut d = Desk::new();
+    d.screen.kept.alerts = true;
+    d.now.cut = ["Fix the cart", "Draw the map", "Pay the bills"].map(cut).into();
+    d.now.cut[1].machine = Some("studio".into());
+    d.look();
+    let all = "3 agents ended in the middle of their work: Fix the cart";
+    assert!(matches!(&d.screen.tasks[..], [Task::Notify(text)] if *text == format!("{all} +2")), "{:?}", d.screen.tasks);
+    assert!(d.shows(&format!("All dark, but {all}, Draw the map · studio, Pay the bills.")), "{}", d.draw());
+    d.size = (40, 100);
+    assert!(d.shows(&format!("All dark, but {all} +2.")), "{}", d.draw());
+    d.read();
+    d.letters("j");
+    d.look();
+    assert!(!d.shows("ended in the middle") && d.screen.failures.is_empty());
+    // What whodo could not do is told beside it, and hides it no more than it is hidden.
+    d.screen.failures.push_back(Failure::Act("It failed".into()));
+    d.now.cut = vec![cut("Write the docs")];
+    d.look();
+    assert!(d.shows("! It failed") && d.shows("All dark, but Write the docs ended in the middle of its work."), "{}", d.draw());
+}
+
+#[test]
+fn a_phone_tells_who_is_gone_wherever_the_user_is() {
+    let gone = "Fix the cart ended in the middle";
+    let words = |d: &mut Desk| {
+        let page = d.draw().replace(['█', '▀', '▄'], " ");
+        page.split_whitespace().collect::<Vec<_>>().join(" ")
+    };
+    for size in [(36, 44), (30, 32), (14, 32)] {
+        let mut d = Desk::new();
+        d.size = size;
+        d.agents.clear(); // it was the only one
+        d.now.cut = vec![cut("Fix the cart")];
+        d.look();
+        assert!(words(&mut d).contains(&format!("All dark, but {gone} of its work.")), "{}", d.draw());
+        d.read();
+        d.keys([Key::Down]);
+        assert!(!words(&mut d).contains(gone));
+        d.size = size;
+        d.agents = (1..40).map(|i| Agent { asks: String::new(), ..agent(&i.to_string(), "working") }).collect();
+        d.now.cut.push(cut("Draw the map"));
+        d.look();
+        d.letters("/Agent 7\n");
+        assert!(words(&mut d).contains("! Draw the map ended in the middle"), "{size:?}\n{}", d.draw()); // though it searches
+        d.keys([Key::Esc]);
+        d.screen.top = 5; // the sentence is above the edge
+        assert!(words(&mut d).contains("Draw the map ended in the middle"), "{size:?}\n{}", d.draw());
+    }
+}
+
+#[test]
+fn turning_to_a_small_window_takes_no_message_away() {
+    let mut d = Desk::new();
+    d.size = (9, 40);
+    d.now.cut = vec![cut("Fix the cart")];
+    d.look();
+    d.read();
+    d.keys([Key::Look]);
+    assert!(d.draw().split_whitespace().collect::<Vec<_>>().join(" ").contains("Fix the cart ended"), "{}", d.draw());
+    d.letters("j");
+    assert!(!d.shows("Fix the cart"));
+    // Nor does a key while something else is told.
+    d.now.cut.push(cut("Draw the map"));
+    d.look();
+    d.read();
+    d.agents[0].group = Group::Needs;
+    d.look();
+    d.keys([Key::Down, Key::Down]);
+    d.agents[0].group = Group::Working;
+    d.look();
+    assert!(d.draw().split_whitespace().collect::<Vec<_>>().join(" ").contains("Draw the map ended"), "{}", d.draw());
 }
 
 #[test]
@@ -2080,6 +2173,15 @@ fn paseo_that_is_closed_takes_its_agents_with_it() {
     d.letters("j");
     d.look();
     assert!(!d.shows("were at work"));
+    // Where there is nothing else to see, and one that had failed before is none that was at work.
+    let mut d = Desk::new();
+    (d.agents[1].group, d.agents[1].doing) = (Group::Needs, "Failed and stopped".into());
+    d.look();
+    for _ in 0..3 {
+        d.screen.looked(Err(Trouble::Closed));
+    }
+    assert_eq!(d.screen.failures.len(), 1);
+    assert!(d.shows("Paseo is not running.") && d.shows("! Paseo was closed while 1 of its agents was at work"), "{}", d.draw());
 }
 
 #[test]
@@ -2110,6 +2212,15 @@ fn a_second_request_is_news_too() {
         std::mem::take(&mut d.screen.tasks).len()
     };
     assert_eq!([asks(""), asks("make"), asks("make (+1)"), asks("git push"), asks("git push")], [1, 0, 0, 1, 0]);
+    // It went on, and the next request is known only a look later: that is one, not two.
+    (d.agents[1].group, d.agents[1].question) = (Group::Working, String::new());
+    d.look();
+    let mut asks = |question: &str| {
+        (d.agents[1].group, d.agents[1].question) = (Group::Needs, question.into());
+        d.look();
+        std::mem::take(&mut d.screen.tasks).len()
+    };
+    assert_eq!([asks(""), asks("rm -r x"), asks("rm -r x")], [1, 0, 0]);
 }
 
 #[test]

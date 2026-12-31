@@ -510,8 +510,8 @@ impl Screen {
         if !Self::is_sure(view, &agents) {
             return unknown();
         }
-        if let Some(end) = self.failures.front().filter(|failure| !matches!(failure, Failure::Act(_))) {
-            let text = |room: i32| tf!("All dark, but %s.", end.text(room));
+        if let Some(end) = self.failures.iter().find(|failure| failure.is_end()) {
+            let text = |room: i32| tf!("All dark, but %s.", end.text(room, false));
             return is(text(room - wide(&tf!("All dark, but %s.", ""))), Color::Wait, About::Ended);
         }
         let open = agents.iter().filter(|a| self.is_open(a)).count();
@@ -540,8 +540,11 @@ impl Screen {
         let shorter = || std::iter::once(i32::MAX).chain((1..=h).rev().map(|lines| lines * (w - 4))).map(says);
         let within = |most: i32| shorter().find(|(text, _)| wrapped(2, text, usize::MAX, w).len() as i32 <= most);
         let (text, color) = within(h - LOW).or_else(|| within(h)).unwrap_or_else(|| says(w - 4));
-        if view.as_deref().is_some_and(|view| self.verdict(view, 0).about == About::Ended) {
+        let is_told = self.failures.front().is_some_and(Failure::is_end);
+        if is_told && view.as_deref().is_some_and(|view| self.verdict(view, 0).about == About::Ended) {
             self.seen.get_or_insert_with(clock::mono);
+        } else {
+            self.seen = None; // something else is told now
         }
         let lines = wrapped(2, &text, h as usize, w);
         for (y, line) in lines.iter().enumerate() {

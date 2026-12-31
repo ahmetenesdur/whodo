@@ -328,6 +328,7 @@ struct Row {
 struct Going {
     name: String,
     untitled: bool,
+    project: String,
     kind: Kind,
     log: PathBuf,
     pid: i32,
@@ -347,6 +348,8 @@ struct Paseo {
     records: Option<rusqlite::Connection>,
     /// Whether listing all requests takes long: Paseo goes through every agent there ever was for that.
     slow: bool,
+    /// The process that has all of these agents.
+    daemon: Option<i32>,
 }
 
 /// When Paseo told all requests last, and those of then.
@@ -618,9 +621,23 @@ impl Collector {
         self.owners_at = Some(clock::mono());
     }
 
+    /// The process of Paseo that has all agents: the one in its note only watches that one.
+    fn daemon(&self, procs: &Procs, kids: &HashMap<i32, Vec<i32>>) -> Option<i32> {
+        let note = json::parse(&fs::read(self.folders.paseo.join("paseo.pid")).ok()?)?;
+        let first = i32::try_from(note["pid"].as_i64()?).ok().filter(|pid| procs.contains_key(pid))?;
+        let below = kids.get(&first).and_then(|kids| kids.iter().find(|pid| procs[*pid].args.starts_with("Paseo Daemon")));
+        Some(below.copied().unwrap_or(first))
+    }
+
     /// Paseo's agents; `self.paseo.off` tells why there are none.
-    fn listing(&mut self) -> Vec<Row> {
+    fn listing(&mut self, procs: &Procs, kids: &HashMap<i32, Vec<i32>>) -> Vec<Row> {
         self.paseo.records = records(&self.folders.paseo);
+        // All its agents ended with it, even if it is back before its list is asked for again.
+        let daemon = self.daemon(procs, kids);
+        if std::mem::replace(&mut self.paseo.daemon, daemon).is_some_and(|before| !procs.contains_key(&before)) {
+            (self.paseo.rows, self.paseo.off, self.paseo.at) = (vec![], Off::Closed, None);
+            return vec![];
+        }
         let ids = self.paseo_ids();
         let now = clock::mono();
         let patience = match self.paseo.off {
@@ -905,9 +922,10 @@ impl Collector {
         for source in &mut self.sources {
             source.listen(end);
             for mut session in source.sessions() {
-                // Claude Code also names those that others started.
+                // Claude Code also names those that others started, and until it is asked again, those that have ended.
                 let apart = session.pid.and_then(|pid| self.started.get(&pid)).is_some_and(|s| s.apart);
-                if apart || sessions.contains(&session.id) || told.iter().any(|(known, _)| known.id == session.id) {
+                let over = session.pid.is_some_and(|pid| !procs.contains_key(&pid));
+                if apart || over || sessions.contains(&session.id) || told.iter().any(|(known, _)| known.id == session.id) {
                     continue;
                 }
                 if session.kind == Kind::Claude {
@@ -950,7 +968,7 @@ impl Collector {
             .into_iter()
             .map(|(session, set)| {
                 if session.kind != Kind::Codex {
-                    let pid = session.pid.filter(|pid| procs.contains_key(pid));
+                    let pid = session.pid;
                     return (session, pid, vec![]);
                 }
                 let near = near(&session, &set);
@@ -996,7 +1014,7 @@ impl Collector {
                 let mut log = if known { None } else { self.session_at(Kind::Codex, path) };
                 // It was opened again, and goes on with nothing by itself.
                 let is_old = |s: &Session| s.when.as_deref().is_some_and(|when| clock::moment(when) as f64 + 1.5 < began);
-                if let Some((_, s)) = log.as_mut().filter(|(_, s)| !s.turn_over && !s.asked.is_empty() && is_old(s)) {
+                if let Some((_, s)) = log.as_mut().filter(|(_, s)| !s.turn_over && !s.task.is_empty() && is_old(s)) {
                     s.cut_off();
                 }
                 match log {
@@ -1510,7 +1528,7 @@ impl Collector {
         let units = services(&self.folders.home.join(".omp/run/daemon/daemon.db"));
         let paseo = json::parse(&fs::read(self.folders.paseo.join("config.json")).unwrap_or_default()).unwrap_or_default();
         self.derived = derived(&paseo["agents"]["providers"], &self.folders.home);
-        let mut rows = self.listing();
+        let mut rows = self.listing(&procs, &kids);
         let metas: HashMap<String, Value> =
             rows.iter().map(|row| row.id.clone()).collect::<Vec<_>>().into_iter().map(|id| (id.clone(), self.meta_of(&id))).collect();
         let ids =
@@ -1538,10 +1556,11 @@ impl Collector {
         let omp = !self.folders.omp().is_empty();
         let others = [&self.folders.claude, &self.folders.codex, &self.folders.opencode].iter().any(|folder| folder.is_dir());
         let off = self.paseo.off;
+        let nobody = rows.is_empty() && self.going.is_empty() && self.cut.is_empty();
         match off {
-            Off::Closed if rows.is_empty() && !others && self.mute(&procs).is_empty() => return Err(Trouble::Closed),
-            Off::Broken if rows.is_empty() => return Err(Trouble::Broken),
-            Off::Missing if rows.is_empty() && !omp && !others && self.mute(&procs).is_empty() => return Err(Trouble::Missing),
+            Off::Closed if nobody && !others && self.mute(&procs).is_empty() => return Err(Trouble::Closed),
+            Off::Broken if nobody => return Err(Trouble::Broken),
+            Off::Missing if nobody && !omp && !others && self.mute(&procs).is_empty() => return Err(Trouble::Missing),
             _ => {}
         }
         let engine = self.world.containers();
@@ -1641,11 +1660,12 @@ impl Collector {
     /// Remember who is at work, for its end may come before it is done.
     fn watch_over(&mut self, row: &Row, agent: Option<&Agent>) {
         let about = row.alone.as_ref().filter(|a| a.kind != Kind::OpenCode); // that goes on in its server
-        let is_going = |a: &&Agent| a.group != Group::Idle && a.doing != tx("Failed and stopped");
-        match (agent.filter(is_going), about.and_then(|a| Some((a.kind, a.pid?, a.log.clone()?)))) {
+        // A chat ends with its app.
+        let of_app = |a: &Alone| a.near.first().copied().filter(|_| !a.app.is_empty());
+        match (agent.filter(|a| a.is_going()), about.and_then(|a| Some((a.kind, a.pid.or_else(|| of_app(a))?, a.log.clone()?)))) {
             (Some(a), Some((kind, pid, log))) => {
-                let (name, untitled) = (a.name.clone(), a.untitled);
-                self.going.insert(row.id.clone(), Going { name, untitled, kind, log, pid, gone: None });
+                let (name, untitled, project) = (a.name.clone(), a.untitled, a.project.clone());
+                self.going.insert(row.id.clone(), Going { name, untitled, project, kind, log, pid, gone: None });
             }
             _ => drop(self.going.remove(&row.id)),
         }
@@ -1663,10 +1683,11 @@ impl Collector {
         };
         let gone: Vec<String> = self.going.iter_mut().filter_map(is_gone).collect();
         for id in gone {
-            let Some(Going { name, untitled, kind, log, .. }) = self.going.remove(&id) else { continue };
+            let Some(Going { name, untitled, project, kind, log, .. }) = self.going.remove(&id) else { continue };
             let Some(log) = self.session_at(kind, log) else { continue };
             if !log.1.turn_over || !log.1.error.is_empty() {
-                self.cut.push((Cut { id, name, untitled, at: clock::stamp_of(clock::now() as i64) }, now));
+                let at = clock::stamp_of(clock::now() as i64);
+                self.cut.push((Cut { id, name, untitled, project, machine: None, at }, now));
             }
             self.keep(log);
         }

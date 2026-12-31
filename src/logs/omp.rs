@@ -96,7 +96,7 @@ pub fn add(s: &mut Session, d: &Value) {
         }
         "async-notify" | "session-stop-continuation" => s.turn(false),
         // It was opened again, and goes on with nothing by itself.
-        "session_activation" if !s.turn_over && !s.asked.is_empty() => s.cut_off(),
+        "session_activation" if !s.turn_over && !s.task.is_empty() && s.error.is_empty() => s.cut_off(),
         _ => {}
     }
     let msg = &d["message"];

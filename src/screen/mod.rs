@@ -7,7 +7,7 @@ use std::sync::Arc;
 use crate::act::Outcome;
 use crate::canvas::{Canvas, Color, Parts, part, wide};
 use crate::lang::{Lang, tx};
-use crate::model::{Agent, Container, Cut, Group, Job, Off, Other, Request, Trouble, View, sum};
+use crate::model::{Agent, Container, Cut, Group, Job, Off, Other, Request, Snapshot, Trouble, View, sum};
 use crate::state::State;
 use crate::text::{fold, shorten, wrap};
 use crate::{clock, tf, words};
@@ -236,22 +236,52 @@ pub enum Task {
 enum Failure {
     /// What the user confirmed could not be done.
     Act(String),
-    /// An agent is gone in the middle of its work.
-    Cut { name: String, untitled: bool },
+    /// These were gone in the middle of their work, all at once.
+    Cut(Vec<Cut>),
     /// So many of Paseo's agents were at work when it was closed.
     Paseo(usize),
 }
 
 impl Failure {
-    /// In `room` columns, as far as that can be done with a shorter name.
-    fn text(&self, room: i32) -> String {
+    /// Whether it is about agents that are in no list any more.
+    fn is_end(&self) -> bool {
+        !matches!(self, Failure::Act(_))
+    }
+
+    /// In `room` columns, as far as that can be done with shorter names. `aloud`: others may read it, as on a locked screen.
+    fn text(&self, room: i32, aloud: bool) -> String {
+        let named = |cut: &Cut, room: i32| {
+            let place = cut.machine.as_ref().map_or(String::new(), |name| format!(" · {name}"));
+            let short = |text: &str, room: i32| shorten(text, (room - wide(&place)).max(8) as usize).into_owned();
+            // What the user wrote may read like a sentence of its own, and is nobody else's business.
+            let name = match cut.untitled {
+                true if aloud => short(&cut.project, room),
+                true => format!("“{}”", short(&cut.name, room - 2)),
+                false => short(&cut.name, room),
+            };
+            name + &place
+        };
         match self {
             Failure::Act(text) => text.clone(),
-            Failure::Cut { name, untitled } => {
+            Failure::Cut(ends) if ends.len() == 1 => {
                 let text = |name: &str| tf!("%s ended in the middle of its work", name);
-                let quoted = |room: i32| shorten(name, (room - wide(&text(""))).max(8) as usize).into_owned();
-                // What the user wrote may read like a sentence of its own.
-                text(&if *untitled { format!("“{}”", quoted(room - 2)) } else { quoted(room) })
+                text(&named(&ends[0], room - wide(&text(""))))
+            }
+            Failure::Cut(ends) => {
+                let mut text = tf!("%d agents ended in the middle of their work", ends.len());
+                let mut used = wide(&text);
+                for (i, cut) in ends.iter().enumerate() {
+                    let name = format!("{}{}", if i == 0 { ": " } else { ", " }, named(cut, 40));
+                    let rest = format!(" +{}", ends.len() - i);
+                    used += wide(&name);
+                    // The ones that have no room are counted.
+                    if used + if i + 1 < ends.len() { wide(&rest) } else { 0 } > room {
+                        text += if i == 0 { "" } else { &rest };
+                        break;
+                    }
+                    text += &name;
+                }
+                text
             }
             Failure::Paseo(1) => tf!("Paseo was closed while %d of its agents was at work", 1),
             Failure::Paseo(count) => tf!("Paseo was closed while %d of its agents were at work", *count),
@@ -585,7 +615,13 @@ impl Screen {
     pub fn looked(&mut self, found: Result<View, Trouble>) {
         let view = match found {
             Ok(view) => view,
-            Err(why) => return self.error = Some(why),
+            Err(why) => {
+                if why == Trouble::Closed && self.error != Some(why) {
+                    let now = Snapshot { off: Off::Closed, ..Snapshot::default() };
+                    self.find_ends(&View { now, machines: vec![] });
+                }
+                return self.error = Some(why);
+            }
         };
         (self.error, self.at) = (None, clock::mono());
         let now = words::news(&view);
@@ -619,7 +655,9 @@ impl Screen {
         // Nobody knows whether those still wait.
         let unsure: HashSet<Who> = view.now.agents.iter().filter(|a| Self::may_need(a)).map(whose).collect();
         self.urgent.retain(|key| away.iter().any(|m| m.name == key.0) || unsure.contains(&(key.0.clone(), key.1.clone())));
-        let here: HashSet<Who> = view.now.agents.iter().filter(|a| a.group != Group::Idle).map(whose).collect();
+        // Once it goes on, the next request is its first one again.
+        let asking = |a: &&Agent| a.group == Group::Needs || Self::may_need(a);
+        let here: HashSet<Who> = view.now.agents.iter().filter(asking).map(whose).collect();
         self.asked.retain(|who, _| here.contains(who) || away.iter().any(|m| m.name == who.0));
         self.urgent.extend(now.into_iter().map(|(key, _)| key));
         self.met.extend(view.machines.iter().filter(|m| m.look.is_some()).map(|m| m.name.clone()));
@@ -682,9 +720,8 @@ impl Screen {
 
     /// Whoever is gone in the middle of its work is in no list any more, so that is told by itself.
     fn find_ends(&mut self, view: &View) {
-        let new = |cut: &&Cut| !self.cut.contains(*cut);
-        let mut ends: Vec<Failure> =
-            view.now.cut.iter().filter(new).map(|cut| Failure::Cut { name: cut.name.clone(), untitled: cut.untitled }).collect();
+        let new: Vec<Cut> = view.now.cut.iter().filter(|cut| !self.cut.contains(*cut)).cloned().collect();
+        let mut ends: Vec<Failure> = if new.is_empty() { vec![] } else { vec![Failure::Cut(new)] };
         self.cut = view.now.cut.iter().cloned().collect();
         // Paseo's agents end with it.
         let closed = |view: &View, name: Option<&str>| match name {
@@ -694,15 +731,16 @@ impl Screen {
         if let Some(before) = &self.view {
             let is_cut = |a: &&Agent| {
                 let machine = a.machine.as_deref();
-                !a.alone && a.group != Group::Idle && !a.lost && !closed(before, machine) && closed(view, machine)
+                !a.alone && a.is_going() && !a.lost && !closed(before, machine) && closed(view, machine)
             };
             let count = before.now.agents.iter().filter(is_cut).count();
             ends.extend((count > 0).then_some(Failure::Paseo(count)));
         }
         if self.kept.alerts {
-            self.tasks.extend(ends.iter().map(|end| Task::Notify(words::plainly(&end.text(i32::MAX)))));
+            self.tasks.extend(ends.iter().map(|end| Task::Notify(words::plainly(&end.text(80, true)))));
         }
         self.failures.extend(ends);
+        self.failures.truncate(50); // nobody reads more
     }
 
     /// An agent that finishes while the screen is open stays in sight for a minute, even if idle ones are hidden.
@@ -902,7 +940,7 @@ impl Screen {
                 || !query.trim().is_empty()
                 || a.cpu >= 2.0
                 || results.contains(a.id.as_str())
-                || self.asks(a)
+                || self.is_open(a)
                 || self.fresh.get(&a.id).is_some_and(|until| *until > now)
                 || self.moved && self.selected.as_ref() == Some(&a.id)
         };
@@ -1167,10 +1205,12 @@ impl Screen {
         if let Some(failure) = self.failures.front() {
             self.seen.get_or_insert_with(clock::mono);
             let is_list = !self.help && !self.leaving && self.summary.is_none() && self.detail.is_none() && !self.menu;
+            // On a phone it moves away with the page.
+            let in_sight = is_list && self.folder.is_none() && (!self.phone || self.query.is_empty() && self.top == 0);
             // The first sentence there tells it, if nothing matters more.
-            let is_told = |view: &Arc<View>| is_list && self.folder.is_none() && self.verdict(view, 0).about == street::About::Ended;
-            if !self.view.as_ref().is_some_and(is_told) {
-                return Some((format!("! {}", failure.text(i32::MAX)), Color::Bad));
+            let is_told = |view: &Arc<View>| self.verdict(view, 0).about == street::About::Ended;
+            if !(in_sight && failure.is_end() && self.view.as_ref().is_some_and(is_told)) {
+                return Some((format!("! {}", failure.text(i32::MAX, false)), Color::Bad));
             }
         }
         let (sign, color) = if self.said_well { ("✓", Color::Ok) } else { ("!", Color::Bad) };

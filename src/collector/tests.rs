@@ -753,6 +753,52 @@ fn work_that_was_cut_off_is_told() {
     assert_eq!(ends(&[task(), said(20, "stop", "Done.")], None), [""; 0]);
 }
 
+/// Who is told to be gone in the middle of its work, once five seconds are over.
+fn gone(home: &mut Home) -> Vec<(String, String)> {
+    home.look();
+    home.collector.going.values_mut().for_each(|work| work.gone = work.gone.map(|at| at - 5.0));
+    home.look().cut.into_iter().map(|cut| (cut.name, cut.project)).collect()
+}
+
+#[test]
+fn a_claude_that_is_killed_beside_another_is_told() {
+    let mut home = only_claude(json!({"status": "busy"}), &[call("a", "Bash", json!({"command": "make"}))]);
+    home.folder.write(&format!(".claude/projects/-w-shop/{OTHER}.jsonl"), &[claude("user", 60, json!("Draw the map"), json!({}))]);
+    home.facts().procs.push((21, proc("claude", 500.0)));
+    let other = json!({"pid": 21, "sessionId": OTHER, "cwd": "/w/shop", "kind": "interactive", "status": "busy"});
+    home.facts().claude.as_mut().unwrap().push(other);
+    assert_eq!(home.look().agents.len(), 2);
+    home.facts().procs.remove(0); // Claude Code is asked again only later, and until then names it as before
+    assert_eq!(home.agent().name, "Draw the map");
+    assert_eq!(gone(&mut home), [("Fix the cart".to_owned(), "Shop".to_owned())]);
+}
+
+#[test]
+fn a_chat_ends_with_its_app() {
+    const APP: &str = "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex app-server";
+    let mut home = codex(APP, true, &[exec(9)]);
+    assert_eq!((home.agent().app.as_str(), home.agent().pid), ("ChatGPT", None));
+    home.facts().procs.clear();
+    home.facts().files.clear();
+    assert_eq!(gone(&mut home), [("Fix the cart".to_owned(), "Shop".to_owned())]);
+}
+
+#[test]
+fn a_paseo_that_was_closed_for_a_moment_is_noticed() {
+    let mut home = home(&[]);
+    home.paseo("p1", "omp", json!({}));
+    home.folder.write(".paseo/paseo.pid", &[json!({"pid": 90})]);
+    let runs = |daemon: i32| {
+        let below = Proc { ppid: 90, ..proc("Paseo Daemon", 900.0) };
+        vec![(90, proc("Paseo Supervisor", 900.0)), (daemon, below)]
+    };
+    let mut look = |daemon: i32| {
+        home.facts().procs = runs(daemon);
+        home.collector.snapshot().map(|s| s.agents.len())
+    };
+    assert_eq!([look(91), look(91), look(92), look(92)], [Ok(1), Ok(1), Err(Trouble::Closed), Ok(1)]);
+}
+
 #[test]
 fn a_program_that_watches_the_code_hides_nothing() {
     let below = |args: &str, age: f64| (11, Proc { ppid: 10, ..proc(args, age) });

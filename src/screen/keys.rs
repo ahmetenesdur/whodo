@@ -41,6 +41,9 @@ impl Screen {
             // Hardly anything is shown, so nothing may happen unseen.
             if key != Key::Resize {
                 self.look_up();
+            }
+            // Turning to the window is no answer to what it says.
+            if !matches!(key, Key::Resize | Key::Look) {
                 self.has_seen(clock::mono());
             }
             return if matches!(key, Key::Char('q' | 'Q')) { Flow::Quit } else { Flow::GoOn };

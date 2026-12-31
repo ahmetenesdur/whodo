@@ -401,10 +401,12 @@ impl Screen {
 
     /// Nobody needs the user, as far as is known.
     fn quiet(&self, view: &View, shown: &[&Agent], w: i32, tall: bool) -> Vec<Line> {
-        if let Some(text) = self.nobody(view, shown) {
+        let about = self.verdict(view, 0).about;
+        // That the last one is gone in the middle of its work is told first.
+        if let Some(text) = self.nobody(view, shown).filter(|_| about != About::Ended || !self.query.is_empty()) {
             let mut lines: Vec<Line> = vec![];
             if tall && self.query.is_empty() {
-                let calm = self.verdict(view, 0).about == About::Nobody;
+                let calm = about == About::Nobody;
                 let window = if calm { street::watching(2, self.lids()) } else { street::painted(2, street::window(Light::Off)) };
                 lines.extend(window.into_iter().map(|parts| line(calm.then_some(Hit::Cat), parts)));
                 lines.push(Line::default());
@@ -415,16 +417,18 @@ impl Screen {
         }
         let x = if tall { 4 + street::WIDTH } else { 2 };
         let (room, most) = ((w - x - 2).max(8) as usize, if tall { 3 } else { 2 });
-        let says = self.verdict(view, most * room as i32);
-        let nobody = says.about == About::Nobody;
-        let mut side: Vec<Parts> = if tall { vec![vec![]] } else { vec![] };
+        let nobody = about == About::Nobody;
         let end = if nobody { ". " } else { "\n" };
-        let in_lines =
-            |text: &str| text.split_inclusive(end).flat_map(|text| crate::text::wrap(text, room, Some(4))).collect::<Vec<String>>();
+        let in_lines = |text: &str| text.split_inclusive(end).flat_map(|text| crate::text::wrap(text, room, None)).collect::<Vec<String>>();
+        // Who is gone stands nowhere else, so that gets as many lines as the window beside it has.
+        let limit = if about == About::Ended && tall { 6 } else { most };
+        let says = |lines: i32| self.verdict(view, lines * room as i32);
+        let says = (most..=limit).rev().map(says).find(|says| in_lines(&says.text).len() <= 6).unwrap_or_else(|| says(most));
         let mut texts = in_lines(&says.text);
         if nobody && texts.len() > most as usize {
             texts = in_lines(&self.all_dark(view, 0)); // the others have to fit in below
         }
+        let mut side: Vec<Parts> = if tall && texts.len() < 6 { vec![vec![]] } else { vec![] };
         side.extend(texts.into_iter().map(|text| vec![bold(x, text, says.color)]));
         if tall && nobody {
             let count = |section| shown.iter().filter(|a| self.section(a) == section).count();
@@ -923,11 +927,14 @@ impl Screen {
         let mut all = buttons.into_iter();
         for (i, count) in rows.into_iter().enumerate() {
             let top = bottom + 3 * i as i32;
+            let row: Vec<_> = all.by_ref().take(count).collect();
             let count = count as i32;
             let width = (w - 4 - 2 * (count - 1)) / count;
-            for (j, (key, text, look)) in all.by_ref().take(count as usize).enumerate() {
+            // Without a frame there is room for a long word, but no answer may look more usual than the one beside it.
+            let tight = row.iter().any(|(_, text, look)| *look == Look::Plain && wide(text) > width - 2);
+            for (j, (key, text, look)) in row.into_iter().enumerate() {
                 let x = 2 + j as i32 * (width + 2);
-                let look = if look == Look::Plain && wide(text) > width - 2 { Look::Filled } else { look }; // without a frame it has room
+                let look = if look == Look::Plain && tight { Look::Filled } else { look };
                 for (k, parts) in button(x, width, text, look).iter().enumerate() {
                     c.parts(top + k as i32, parts);
                     if let Some(key) = &key {

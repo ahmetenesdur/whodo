@@ -76,6 +76,7 @@ pub const TURKISH: &[(&str, &str)] = &[
     ("All dark, but %d agents still wait for your answer.", "Işıklar sönük, ama %d agent hâlâ senden yanıt bekliyor."),
     ("All dark, but %s.", "Işıklar sönük, ama %s."),
     ("%s ended in the middle of its work", "%s işinin ortasında kapandı"),
+    ("%d agents ended in the middle of their work", "%d agent işinin ortasında kapandı"),
     ("Its program ended in the middle of the work", "Programı işin ortasında kapandı"),
     ("Paseo was closed while %d of its agents was at work", "Paseo %d agent'ı çalışırken kapandı"),
     ("Paseo was closed while %d of its agents were at work", "Paseo %d agent'ı çalışırken kapandı"),

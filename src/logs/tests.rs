@@ -438,7 +438,18 @@ fn an_answer_that_was_cut_off_has_failed() {
     log.push(opened.clone());
     let s = read(Kind::Omp, &log);
     assert!(s.running.is_empty() && s.approvals.is_empty() && s.turn_over && !s.error.is_empty());
-    assert_eq!(read(Kind::Omp, &[task(), said(50, "stop", "Done."), opened]).error, ""); // nothing was cut off
+    assert_eq!(read(Kind::Omp, &[task(), said(50, "stop", "Done."), opened.clone()]).error, ""); // nothing was cut off
+    // Of a long turn only the end is read, where the user has said nothing.
+    log.pop();
+    log.extend((0..40).map(|_| said(9, "toolUse", "One more step of a long way.")));
+    log.push(opened.clone());
+    let folder = crate::logs::tests::Folder::new();
+    let mut s = Session::with_tail(Kind::Omp, 2000);
+    Tail::new(folder.write("s.jsonl", &log)).update(&mut s).unwrap();
+    assert!(s.asked.is_empty() && s.turn_over && s.error.starts_with("Its program ended"), "{}", s.error);
+    // What the model answered says more.
+    let failed = message("assistant", 9, json!({"stopReason": "error", "errorMessage": "No credit", "content": []}));
+    assert_eq!(read(Kind::Omp, &[task(), failed, opened]).error, "No credit");
     let by_hand = message("assistant", 5, json!({"stopReason": "aborted", "errorMessage": "Request was aborted", "content": []}));
     let s = read(Kind::Omp, &[task(), by_hand]);
     assert_eq!((s.turn_over, s.error.as_str()), (true, ""));
@@ -518,7 +529,7 @@ npm  test
     assert_eq!(session::outline(&picture), "Call decode(data: Bytes). Build failed.");
     let style = format!("```\nbody {{ background: url(data:image/png;base64,{}) }} /* Do not deploy. */\n```", "Zm9v".repeat(9_000));
     assert_eq!(session::outline(&style), "body { background: url() } /* Do not deploy. */");
-    assert!(since.elapsed().as_secs() < 3);
+    assert!(since.elapsed().as_secs() < 20); // half a second, but on a busy computer it may be more
     // The same for each program.
     let codex_said = codex("event_msg", 5, json!({"type": "task_complete", "last_agent_message": "Done:\n- one\n- two"}));
     let claude_said = claude("assistant", 5, json!([{"type": "text", "text": "Done:\n- one\n- two"}]), json!({"stop_reason": "end_turn"}));

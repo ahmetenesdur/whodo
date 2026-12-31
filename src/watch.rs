@@ -67,6 +67,9 @@ struct One {
     /// It finished since the user looked at whodo last, in whatever window; where whodo itself was never opened, since this
     /// began to watch.
     fresh: bool,
+    /// It ended with a question within the last day, and nobody is known to have read that.
+    #[serde(skip)]
+    asks: bool,
     /// How many steps its own plan has, and how many of them it calls done: 0 without a plan.
     steps: i64,
     steps_done: i64,
@@ -136,15 +139,14 @@ const DOINGS: [&str; 41] = [
 
 /// What an agent does, without a time.
 fn doing(a: &Agent) -> String {
-    // Whether the user has read it, only Paseo and OpenCode can tell.
-    let asks = a.group == Group::Idle && !a.asks.is_empty() && (a.new || !a.is_watched()) && a.quiet < 3600;
     let text = match a {
         a if a.failing => tx("Failing repeatedly"),
-        _ if asks => tx("Has a question"),
+        a if asks(a) && a.quiet < 3600 => tx("Has a question"),
         a => words::split_time(&a.doing).0,
     };
-    let subagents = text.strip_prefix("Waiting for ").and_then(|rest| rest.split_once(" subagent"));
-    if DOINGS.contains(&text) || subagents.is_some_and(|(count, end)| count.parse::<usize>().is_ok() && ["", "s"].contains(&end)) {
+    let others = text.strip_prefix("Waiting for ").and_then(|rest| rest.split_once(' '));
+    let known = ["subagent", "subagents", "agent or job", "agents or jobs"];
+    if DOINGS.contains(&text) || others.is_some_and(|(count, whom)| count.parse::<usize>().is_ok() && known.contains(&whom)) {
         return text.into();
     }
     let unknown = match a.group {
@@ -154,6 +156,11 @@ fn doing(a: &Agent) -> String {
         Group::Idle => "Finished",
     };
     unknown.into()
+}
+
+/// Whether it ended with a question. If the user has read that, only Paseo and OpenCode can tell.
+fn asks(a: &Agent) -> bool {
+    a.group == Group::Idle && !a.asks.is_empty() && (a.new || !a.is_watched())
 }
 
 /// Where an agent is answered.
@@ -230,6 +237,7 @@ fn one(a: &Agent, state: &'static str, since: i64, variable: &impl Fn(i32, &str)
         state,
         doing: doing(a),
         fresh: false,
+        asks: asks(a) && a.quiet < 86400,
         steps,
         steps_done,
         cpu: a.cpu.round() as i64,
@@ -340,8 +348,9 @@ impl Line {
         for one in &mut self.rest {
             one.fresh = one.state == "done" && one.since > looked;
         }
-        let asks = |one: &mut One| one.fresh && one.doing == tx("Has a question");
-        let asking = self.rest.extract_if(.., asks).map(|one| One { state: "maybe", kind: "question", fresh: false, ..one });
+        let doing = || tx("Has a question").to_owned();
+        let asking = self.rest.extract_if(.., |one| one.fresh && one.asks);
+        let asking = asking.map(|one| One { state: "maybe", kind: "question", fresh: false, doing: doing(), ..one });
         self.maybe.extend(asking);
         self
     }
@@ -470,6 +479,15 @@ mod tests {
             all.maybe.into_iter().map(|one| (one.name, one.state, one.kind)).collect::<Vec<_>>()
         };
         assert_eq!((asks(1).len(), asks(20)), (0, vec![("Tax rules for 2027".to_owned(), "maybe", "question")]));
+        // Also after a long lunch, but not for days.
+        let mut view = view.clone();
+        let mut after = |hours: i64| {
+            let a = view.now.agents.iter_mut().find(|a| !a.asks.is_empty()).unwrap();
+            (a.quiet, a.ended) = (3600 * hours, Some(clock::stamp_of(clock::now() as i64 - 3600 * hours)));
+            let all = said(&view).since(clock::now() as i64 - 200 * 3600);
+            all.maybe.into_iter().map(|one| one.doing).collect::<Vec<_>>()
+        };
+        assert_eq!((after(3), after(30)), (vec!["Has a question".to_owned()], vec![]));
     }
 
     #[test]

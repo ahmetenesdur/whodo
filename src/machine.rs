@@ -407,6 +407,7 @@ impl State {
         look.insert("limits".into(), self.limits.clone());
         look.insert("agents".into(), self.rows.values().cloned().map(Value::Object).collect());
         let mut s: Snapshot = serde_json::from_value(Value::Object(look)).ok()?;
+        s.cut.truncate(100);
         // What would be run there has to be what is shown here.
         for ask in s.agents.iter_mut().flat_map(|a| &mut a.requests).filter(|ask| !ask.input.is_empty()) {
             ask.complete &= crate::json::parse(ask.input.as_bytes()).is_some_and(|input| input["command"] == ask.text.as_str());
@@ -514,7 +515,7 @@ pub fn merged(looks: Vec<MachineLook>) -> View {
             }
             a
         }));
-        now.cut.extend(s.cut.iter().map(|cut| Cut { id: id(&cut.id), ..cut.clone() }));
+        now.cut.extend(s.cut.iter().map(|cut| Cut { id: id(&cut.id), machine: machine.clone(), ..cut.clone() }));
         let big = s.others.iter().filter(|o| (o.cpu >= 5.0 || !o.containers.is_empty()) && o.name != small);
         now.others.extend(big.map(|o| Other { id: id(&o.id), machine: machine.clone(), ..o.clone() }));
         crate::limits::add(&mut now.limits, &s.limits);
