@@ -87,6 +87,7 @@ fn add(s: &mut Session, m: &Value) {
             s.told(words_of(&m["text"]));
         }
         "assistant" => {
+            s.error.clear(); // it may have been started again by what a subagent reported
             for part in list(&m["content"]).filter(|part| part["type"] == "tool") {
                 call(s, part);
             }
@@ -112,7 +113,7 @@ fn add(s: &mut Session, m: &Value) {
             let asks = std::mem::take(&mut s.asks);
             s.running.clear();
             s.commands.clear();
-            s.error.clear(); // it may have been started again by what a subagent reported
+            s.error.clear();
             s.turn(true);
             match str_of(m, "outcome") {
                 "failed" => s.error = Some(str_of(&m["error"], "message")).filter(|why| !why.is_empty()).unwrap_or("?").into(),

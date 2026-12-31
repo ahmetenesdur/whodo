@@ -1724,8 +1724,8 @@ impl Collector {
         if state == Some(State::Idle) || alone && state.is_none() && !silent && subs.len() + below == 0 && s.is_some_and(|s| s.turn_over) {
             // Its prompt is free again.
             (attention, status) = (Some(if served.is_some_and(|served| served.new) { "finished" } else { "reply" }), "idle");
-        } else if alone && quiet > 30 && s.is_some_and(|s| !s.error.is_empty()) {
-            status = "error"; // omp has given up trying again
+        } else if alone && served.is_none() && quiet > 30 && s.is_some_and(|s| !s.error.is_empty()) {
+            status = "error"; // omp has given up trying again; the server of OpenCode tells that itself
         } else if !alone
             && !prices
             && (status == "running"

@@ -1134,13 +1134,18 @@ fn opencode_in_a_terminal() {
     let a = look(json!({"active": true, "forms": [form]}));
     assert_eq!((a.group, a.question.as_str(), a.requests.len()), (Group::Needs, "Which color?", 0)); // its window has the choices
     let child = json!({"info": {"id": "ses_b", "title": "helper"}, "active": true, "messages": []});
-    let a = look(json!({"children": [child]}));
+    let a = look(json!({"children": [child.clone()]}));
     assert_eq!(
         (a.group, a.doing.as_str(), a.subagents, a.subs_total),
         (Group::Working, "Waiting for 1 subagent", vec!["helper".to_owned()], 1)
     );
     let a = look(json!({"script": true}));
     assert_eq!((a.group, a.doing.as_str()), (Group::Working, "Its background job is running"));
+    // Its last turn failed, but what the subagent reports starts it again.
+    let failed = json!({"type": "idle", "time": {"created": ms(60)}, "outcome": "failed", "error": {"message": "No credit"}});
+    let a = look(json!({"children": [child], "messages": [failed]}));
+    assert_eq!((a.group, a.doing.as_str(), a.note.as_str()), (Group::Working, "Waiting for 1 subagent", "No credit"));
+    assert_eq!(look(json!({"messages": [failed]})).doing, "Failed and stopped");
     let a = look(json!({"info": {"time": {"idle": ms(4), "viewed": ms(50)}}}));
     assert_eq!((a.group, a.new, a.doing.starts_with("Done, not viewed")), (Group::Idle, true, true));
     let a = look(json!({}));

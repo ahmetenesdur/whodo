@@ -684,6 +684,8 @@ fn a_session_of_opencode() {
     // Then a subagent has reported, which started it again, and that went well.
     let one = told(&opencode(json!({}), &[user.clone(), over("failed"), text(5, "Done."), over("succeeded")]));
     assert_eq!((one.state, one.session.error.as_str()), (crate::words::State::Idle, ""));
+    let one = told(&opencode(json!({"active": true}), &[user.clone(), over("failed"), text(5, "Once more.")]));
+    assert_eq!((one.session.note.as_str(), one.session.error.as_str()), ("Once more.", ""));
     let then = |viewed: i64| json!({"info": {"outcome": "failed", "time": {"idle": ms(7200), "viewed": ms(viewed)}}});
     let old = told(&opencode(then(7200), &[user.clone(), over("failed")]));
     assert_eq!((old.state, old.session.note.as_str()), (crate::words::State::Idle, "No credit")); // the user has seen it long ago
