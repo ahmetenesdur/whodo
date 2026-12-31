@@ -1042,6 +1042,42 @@ fn a_paseo_that_ends_takes_its_agents_with_it() {
         p.0.facts().listing = Some(Err("DAEMON_NOT_RUNNING"));
         assert_eq!(p.cut(0.0), told, "{seconds}");
     }
+    // Its note is gone before its process is; or the next one is there before it is gone.
+    let work = || {
+        let mut p = WithPaseo::new();
+        p.set("cut", "running", json!({}), &at_work());
+        assert_eq!(p.listed().len(), 1);
+        p.set("cut", "closed", json!({}), &and(broken_off()));
+        p
+    };
+    let mut p = work();
+    fs::remove_file(p.0.folder.0.join(".paseo/paseo.pid")).unwrap();
+    assert!(p.0.look().cut.is_empty());
+    p.0.facts().procs = alone_there();
+    assert_eq!(p.0.look().cut.len(), 1);
+    let mut p = work();
+    p.0.folder.write(".paseo/paseo.pid", &[json!({"pid": 100})]);
+    p.0.facts().procs.push((100, proc("Paseo Supervisor", 1.0)));
+    assert_eq!(p.0.look().cut.len(), 1);
+    // This one has only just begun, and its daemon comes after its supervisor.
+    p.set("next", "running", json!({}), &at_work());
+    assert_eq!(p.listed().len(), 1);
+    p.0.facts().procs.push((101, Proc { ppid: 100, ..proc("Paseo Daemon", 1.0) }));
+    assert_eq!((p.0.look().cut.len(), p.listed().len()), (1, 1));
+    // It breaks off what they do first, and until it has closed them they look idle. What was idle for longer, its user stopped.
+    for (seconds, count) in [(4.0, 1), (11.0, 0)] {
+        let mut p = WithPaseo::new();
+        for id in ["cut", "done"] {
+            p.set(id, "running", json!({}), &at_work());
+        }
+        assert_eq!(p.listed().len(), 2);
+        p.set("cut", "idle", json!({}), &and(broken_off()));
+        p.set("done", "idle", json!({}), &and(said(0, "stop", "Done.")));
+        assert_eq!(p.cut(seconds), []);
+        assert!(p.0.look().agents.iter().all(|a| a.group == Group::Idle));
+        p.runs(92);
+        assert_eq!(p.cut(0.0).len(), count, "{seconds}");
+    }
     // One that does not answer has not ended.
     let mut p = begin();
     p.0.facts().listing = Some(Err("timeout"));
@@ -1096,6 +1132,18 @@ fn what_paseo_did_while_the_connection_was_lost() {
     assert_eq!(after("running", json!({}), &at_work(), true), (false, vec![]));
     // The computer was started anew, and nobody has opened Paseo.
     assert_eq!(after("closed", json!({}), &and(broken_off()), false), (false, cut(true)));
+    // It waited for others, and nobody has read what it had said before that.
+    let waits = and(said(5, "stop", "I wait for the others."));
+    let mut p = WithPaseo::new();
+    p.set("a", "idle", json!({}), &waits);
+    if let Some(Ok(rows)) = &mut p.0.facts().listing {
+        rows[0]["waitingOn"] = json!(1);
+    }
+    assert_eq!(p.listed(), [("a".into(), "Waiting for 1 agent or job".into())]);
+    p.anew();
+    let unread = json!({"requiresAttention": true, "attentionReason": "finished", "attentionTimestamp": at(5), "lastActivityAt": at(5)});
+    p.set("a", "closed", unread, &waits);
+    assert_eq!((p.cut(11.0), p.cut(5.0)), (vec![], cut(false)));
     // As long as Paseo does not answer, nobody knows. Then it lists the agent again, or it does not.
     for (back, told) in [(true, vec![]), (false, cut(false))] {
         let mut p = WithPaseo::new();

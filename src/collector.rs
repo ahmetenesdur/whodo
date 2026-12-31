@@ -647,8 +647,13 @@ impl Collector {
         self.paseo.records = records(&self.folders.paseo);
         // All its agents ended with it, even if it is back before its list is asked for again. Without any process nobody knows.
         if !procs.is_empty() {
-            let daemon = self.daemon(procs, kids);
-            if std::mem::replace(&mut self.paseo.daemon, daemon).is_some_and(|before| !procs.contains_key(&before)) {
+            let (before, daemon) = (self.paseo.daemon, self.daemon(procs, kids));
+            // Another one may be there before it is gone, but not the one that has only just begun below it.
+            let is_other = |pid: i32| daemon.is_some_and(|now| now != pid && procs[&now].ppid != pid);
+            let has_ended = before.is_some_and(|pid| !procs.contains_key(&pid) || is_other(pid));
+            // Its note goes a moment before it does.
+            self.paseo.daemon = daemon.or(before.filter(|_| !has_ended));
+            if has_ended {
                 (self.paseo.rows, self.paseo.off, self.paseo.at) = (vec![], Off::Closed, None);
                 return vec![];
             }
@@ -1726,9 +1731,16 @@ impl Collector {
         if row.closed || row.alone.is_some() && procs.is_empty() {
             return;
         }
-        match agent.filter(|a| a.is_going()).and_then(|a| self.at_work_as(row, meta, a, procs)) {
-            Some(work) => drop(self.going.insert(row.id.clone(), work)),
-            None => drop(self.going.remove(&row.id)),
+        if let Some(work) = agent.filter(|a| a.is_going()).and_then(|a| self.at_work_as(row, meta, a, procs)) {
+            self.going.insert(row.id.clone(), work);
+            return;
+        }
+        // Before Paseo ends it breaks off what its agents do, and for a moment they look idle.
+        let Some(mut work) = self.going.remove(&row.id).filter(|_| row.alone.is_none()) else { return };
+        work.before = false;
+        let now = clock::mono();
+        if now - *work.gone.get_or_insert(now) < 10.0 {
+            self.going.insert(row.id.clone(), work);
         }
     }
 

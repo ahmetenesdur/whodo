@@ -367,7 +367,8 @@ Only if they run in Paseo. There is no version for Windows.
 <summary>An agent is missing, or something looks wrong.</summary>
 
 **An agent is missing.** Most idle agents are hidden until you press <kbd>i</kbd>; the latest results stay. Look whether
-`claude agents --json --all` names the session of Claude Code, or `paseo ls` the agent in Paseo: whodo asks them. OpenCode has to be version 2:
+`claude agents --json --all` names the session of Claude Code, or `paseo ls` the agent in Paseo: whodo asks them. One that Paseo calls `closed`
+is listed for a day, until you have looked at its result. OpenCode has to be version 2:
 [which of its sessions are listed](docs/guide.md#what-whodo-knows)
 
 **It says "may be stuck," but the agent is waiting for something real.** whodo saw no running job. If your project has a command that
