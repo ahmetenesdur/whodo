@@ -47,10 +47,14 @@ impl Screen {
         let broken = format!("! {}", tx("Paseo is not responding"));
         let (text, color) = if s.off == Off::Broken { (broken.as_str(), Color::Bad) } else { (s.time.as_str(), Color::Dim) };
         // Who it is matters more than how many others there are.
-        let says = self.verdict(view, (w / 2 - 4).clamp(50, 72).min(w - 6 - wide(text)));
+        let end = w - 6 - wide(text);
+        let mut says = self.verdict(view, (w / 2 - 4).clamp(50, 72).min(end));
+        if says.about == About::Nobody {
+            says.text = self.all_dark(end);
+        }
         c.put_bold(0, 2, &says.text, says.color);
         c.put_right(0, w - 2, text, color);
-        self.counts(c, view, says.about, 0, 5 + wide(&says.text), w - 6 - wide(text));
+        self.counts(c, view, says.about, 0, 5 + wide(&says.text), end);
     }
 
     /// The computers and the subscriptions beside the list, in columns x to `end` from line y; returns the line after them.

@@ -157,6 +157,7 @@ impl World for Computers {
                 Choice::Idle(idle) => kept.idle = idle,
                 Choice::Alerts(alerts) => kept.alerts = alerts,
                 Choice::Lang(lang) => kept.lang = lang.code().into(),
+                Choice::Cat(name) => kept.cat = Some(name),
             }),
         }
     }

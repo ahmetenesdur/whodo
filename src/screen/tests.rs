@@ -656,7 +656,7 @@ fn a_name_never_hides_the_request() {
 fn every_choice_of_more_is_seen_before_it_is_made() {
     let mut d = phone((12, 32), "git push");
     d.letters(",");
-    for _ in 0..8 {
+    for _ in 0..9 {
         d.keys([Key::Down]);
         assert!(d.shows("▌"));
     }
@@ -973,7 +973,8 @@ fn a_phone_of_any_size() {
             d.agents[0].name = "名前 a name that is much longer than any phone is wide, 名前".into();
             d.agents[3].stuck = true;
             d.look();
-            for keys in ["", "a", "\u{1b}x", "\u{1b}m", "\u{1b}\n", "q,", "?", "qqo", "q/a", "\n"] {
+            for keys in ["", "a", "\u{1b}x", "\u{1b}m", "\u{1b}\n", "q,", "?", "qqo", "q/a", "\n", "\u{1b}\u{1b}cW名前W名前W名前W名前"]
+            {
                 for key in keys.chars() {
                     d.keys([match key {
                         '\u{1b}' => Key::Esc,
@@ -1451,7 +1452,7 @@ fn a_light_is_on_where_somebody_needs_the_user() {
             assert!(screen.contains(text), "{size:?} {text}\n{}", d.draw());
             assert_eq!(seen(d), windows, "{size:?} {text}\n{}", d.draw());
         };
-        is(&mut d, "All dark. Nobody needs you.", ("only its eyes", 0));
+        is(&mut d, "All dark. Nochka sees nobody who needs you.", ("only its eyes", 0));
         d.agents[0].stuck = true;
         is(&mut d, &format!("All dark, but have a look at {first}."), ("only its eyes", 0));
         // They look out of the window of that one.
@@ -1480,7 +1481,7 @@ fn a_light_is_on_where_somebody_needs_the_user() {
         d.agents[1].group = Group::Working;
         is(&mut d, "Not everything is known right now.", ("", 0));
         d.agents.clear();
-        is(&mut d, "All dark. Nobody needs you.", ("only its eyes", 0));
+        is(&mut d, "All dark. Nochka sees nobody who needs you.", ("only its eyes", 0));
     }
     d.agents = vec![agent("a", "needs")];
     d.size = (12, 100); // no room for windows, but for the words
@@ -1505,7 +1506,7 @@ fn may_need(d: &mut Desk) -> bool {
     d.look();
     assert!(d.shows("Asks: Shall I push it?")); // the list tells it in any case
     let (says, apart) = (d.shows("Agent c has a question for you."), d.shows("? MAY NEED YOU 1"));
-    assert!(says == apart && says != d.shows("Nobody needs you"), "{}", d.draw());
+    assert!(says == apart && says != d.shows("sees nobody who needs you"), "{}", d.draw());
     says
 }
 
@@ -1676,13 +1677,75 @@ fn a_tap_on_a_window_opens_its_agent() {
     }
 }
 
+impl Desk {
+    /// Where the eyes of the cat are, or what is left of them.
+    fn eyes(&mut self) -> (i32, i32, char) {
+        let grid = self.grid();
+        let at = grid.cells.iter().position(|cell| cell.style.color == Color::Eyes).unwrap();
+        self.screen.before = None; // they were there for a while
+        (at as i32 % grid.w, at as i32 / grid.w, grid.cells[at].sign[0])
+    }
+}
+
+#[test]
+fn the_cat_blinks_when_it_is_touched() {
+    for size in [(60, 220), (40, 120), (24, 80), (14, 76), (36, 44)] {
+        let mut d = Desk::new();
+        d.size = size;
+        d.look();
+        let (x, y, open) = d.eyes();
+        d.letters("/");
+        d.keys([Key::Tap(x, y)]);
+        assert!(d.screen.detail.is_none() && !d.screen.typing && d.shows("This is Nochka."), "{size:?}\n{}", d.draw());
+        assert!(d.screen.next_change() < 0.2 && d.eyes().2 != open);
+        *d.screen.touched.as_mut().unwrap() -= 1.0;
+        assert_eq!(d.eyes(), (x, y, open), "{size:?}");
+        // Where they look out of the window of an agent that deserves a look, that is what a tap is for.
+        d.agents[1].stuck = true;
+        d.look();
+        let (x, y, _) = d.eyes();
+        d.keys([Key::Tap(x, y)]);
+        assert_eq!(d.screen.detail.as_ref().map(|open| open.row().name().to_owned()), Some("Agent b".into()), "{size:?}");
+    }
+}
+
+#[test]
+fn the_cat_gets_another_name() {
+    for size in [(40, 120), (24, 80), (36, 60)] {
+        let mut d = Desk::new();
+        d.size = size;
+        let says = |d: &mut Desk| {
+            d.keys([Key::Esc, Key::Esc]);
+            d.draw().split_whitespace().filter(|word| !word.contains(['█', '▀', '▄'])).collect::<Vec<_>>().join(" ")
+        };
+        d.letters("c");
+        d.keys([Key::DeleteAll]);
+        d.letters("qLuna"); // no letter does anything else meanwhile
+        assert!(d.shows("The cat's name: qLuna▏"), "{size:?}\n{}", d.draw());
+        d.keys([Key::Esc]);
+        assert!(d.screen.tasks.is_empty() && says(&mut d).contains("Nochka sees nobody who needs you."));
+        d.letters("c");
+        d.keys([Key::DeleteAll, Key::Paste("  Lu\u{1b}[2J\nna\u{202e} and more than has room".into()), Key::Enter]);
+        assert!(matches!(&d.screen.tasks[..], [Task::Save(Choice::Cat(name))] if name == "Lu[2J na and mor"), "{:?}", d.screen.tasks);
+        assert!(d.shows("The cat is called Lu[2J na and mor now"), "{size:?}\n{}", d.draw());
+        assert!(says(&mut d).contains("Lu[2J na and mor sees nobody who needs you."), "{size:?}\n{}", d.draw());
+        // Without one the sentence is as short as it was.
+        d.letters("c");
+        d.keys([Key::DeleteAll, Key::Enter]);
+        assert!(says(&mut d).contains("All dark. Nobody needs you."), "{size:?}\n{}", d.draw());
+        d.letters("c");
+        assert!(d.shows("The cat's name: ▏"));
+    }
+}
+
 #[test]
 fn a_corner_of_the_screen_tells_what_is_known() {
     let mut d = Desk::new();
     let flat = |d: &mut Desk| d.draw().split_whitespace().collect::<Vec<_>>().join(" ");
     for size in [(4, 20), (9, 60), (9, 200)] {
         d.size = size;
-        assert!(flat(&mut d).contains("All dark. Nobody needs you."), "{size:?} {}", d.draw()); // whole, before there are windows
+        let text = "All dark. Nochka sees nobody who needs you.";
+        assert!(flat(&mut d).contains(text), "{size:?} {}", d.draw()); // whole, before there are windows
     }
     // However long the name is, what is said about it is there.
     d.agents[0].name = "Fix the login redirect on mobile Safari after the token refresh".into();

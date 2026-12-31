@@ -114,6 +114,8 @@ pub enum Key {
     Look,
     /// A tap that is dealt with already.
     Opened,
+    /// A tap on the cat.
+    Touch,
 }
 
 /// What a tap on a place does.
@@ -128,6 +130,8 @@ enum Hit {
     Tab(usize),
     /// A row of its page More.
     Choice(usize),
+    /// The cat, where it looks out of a dark window.
+    Cat,
 }
 
 /// What a phone opens on a page of its own.
@@ -221,12 +225,14 @@ pub enum Task {
     Looked,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Choice {
     Sort(usize),
     Idle(bool),
     Alerts(bool),
     Lang(Lang),
+    /// The name of the cat.
+    Cat(String),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -382,6 +388,10 @@ pub struct Screen {
     scroll: i32,
     query: String,
     typing: bool,
+    /// The name for the cat that is being typed.
+    naming: Option<String>,
+    /// When the user touched the cat last.
+    touched: Option<f64>,
     kept: State,
     /// The user's last look that was written down, and when that was.
     noted: f64,
@@ -460,6 +470,8 @@ impl Screen {
             scroll: 0,
             query: String::new(),
             typing: false,
+            naming: None,
+            touched: None,
             noted: kept.last,
             written: None,
             said: String::new(),
@@ -512,7 +524,23 @@ impl Screen {
 
     /// Whether nothing would be lost if whodo began anew.
     pub fn is_idle(&self) -> bool {
-        self.ask.is_none() && !self.typing && self.drafts.is_empty() && self.failures.is_empty() && self.tasks.is_empty()
+        let typing = self.typing || self.naming.is_some() || self.ask.is_some();
+        !typing && self.drafts.is_empty() && self.failures.is_empty() && self.tasks.is_empty()
+    }
+
+    /// What the cat is called; empty if the user wants no name for it. While one is typed, that is it.
+    fn cat(&self) -> &str {
+        self.naming.as_deref().or(self.kept.cat.as_deref()).map_or("Nochka", str::trim)
+    }
+
+    /// How far the cat has its eyes open, and the seconds until that changes.
+    fn blink(&self) -> Option<(street::Lids, f64)> {
+        let since = clock::mono() - self.touched?;
+        street::BLINK.iter().find(|(until, _)| since < *until).map(|(until, lids)| (*lids, until - since))
+    }
+
+    fn lids(&self) -> street::Lids {
+        self.blink().map_or(street::Lids::Open, |(lids, _)| lids)
     }
 
     // ---- news from outside
@@ -739,7 +767,8 @@ impl Screen {
         let now = clock::mono();
         let said = Some(self.said_until - now).filter(|left| *left > 0.0);
         let stale = Some(self.at + 20.0 - now).filter(|left| *left > 0.0);
-        said.into_iter().chain(stale).chain(self.until_noted()).fold(f64::INFINITY, f64::min).max(0.01)
+        let blink = self.blink().map(|(_, left)| left);
+        said.into_iter().chain(stale).chain(self.until_noted()).chain(blink).fold(f64::INFINITY, f64::min).max(0.01)
     }
 
     /// The title of the terminal's tab, with whodo's cat: whether someone waits for the user.

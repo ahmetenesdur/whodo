@@ -231,6 +231,11 @@ impl Screen {
             self.peek(c, row, w, room - count, 8, floor + 2);
         }
         let agent = chosen.and_then(Row::agent);
+        if let Some(name) = &self.naming {
+            let text = tf!("The cat's name: %s▏", name);
+            c.put_bold(h - 1, 2, &text, Color::Head);
+            return c.put(h - 1, 4 + wide(&text), tx("Enter save   Esc cancel"), Color::Dim);
+        }
         if self.typing {
             let search = tf!("Search: %s▏", &self.query);
             c.put_bold(h - 1, 2, &search, Color::Head);
@@ -272,7 +277,9 @@ impl Screen {
             y += 1;
         }
         if self.welcome && !view.now.agents.is_empty() {
-            for line in wrapped(2, tx("Welcome. Select an agent with ↑ ↓ and press Enter for details. Press ? for help."), 2, w) {
+            let text =
+                tx("Welcome. The cat in the windows is Nochka. Select an agent with ↑ ↓ and press Enter for details. Press ? for help.");
+            for line in wrapped(2, text, 2, w) {
                 c.put(y, 2, &line, Color::Head);
                 y += 1;
             }

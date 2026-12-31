@@ -8,10 +8,13 @@ use std::sync::LazyLock;
 
 use serde::Serialize;
 
+use crate::text::first;
 use crate::{json, paths};
 
 pub static FILE: LazyLock<PathBuf> = LazyLock::new(|| paths::base("XDG_STATE_HOME", ".local/state").join("state.json"));
 pub const SORTS: usize = 3;
+/// How long a name for the cat can be, so that it has room in a sentence.
+pub const LONGEST: usize = 16;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct State {
@@ -21,6 +24,8 @@ pub struct State {
     /// When a key was pressed last.
     pub last: f64,
     pub lang: String,
+    /// The name that the user has given to the cat; empty: it is to have none.
+    pub cat: Option<String>,
 }
 
 pub fn load() -> State {
@@ -35,6 +40,7 @@ fn read(path: &std::path::Path) -> Option<State> {
         alerts: json::is_some(kept.get("alerts")?),
         last: kept["last"].as_f64().filter(|at| at.is_finite()).unwrap_or(0.0),
         lang: json::str_of(&kept, "lang").into(),
+        cat: kept["cat"].as_str().map(|name| first(name, LONGEST).into()),
     })
 }
 
@@ -72,7 +78,9 @@ mod tests {
         let path = folder.join("deep/state.json");
         save_to(&path, 9e9, |kept| kept.sort = 2);
         save_to(&path, 8e9, |kept| kept.alerts = true);
-        assert_eq!(read(&path).unwrap(), State { sort: 2, idle: false, alerts: true, last: 9e9, lang: String::new() });
+        save_to(&path, 7e9, |kept| kept.cat = Some("Luna".into()));
+        let kept = State { sort: 2, idle: false, alerts: true, last: 9e9, lang: String::new(), cat: Some("Luna".into()) };
+        assert_eq!(read(&path).unwrap(), kept);
         assert_eq!(std::os::unix::fs::MetadataExt::mode(&fs::metadata(&path).unwrap()) & 0o777, 0o600); // nobody else's business
         for broken in ["", "[]", "{\"sort\": \"x\"}", "{\"sort\": -1, \"idle\": 0, \"alerts\": 0}"] {
             fs::write(&path, broken).unwrap();

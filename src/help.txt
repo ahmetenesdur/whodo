@@ -19,7 +19,8 @@ whodo --help                        show this text
 
 Files, both optional:
 ~/.config/whodo/config.ini         for you to edit: other machines, names for the jobs of your own projects
-~/.local/state/whodo/state.json    what whodo remembers: sort order, language, notifications, idle agents, last look
+~/.local/state/whodo/state.json    what whodo remembers: sort order, language, notifications, idle agents, last look,
+                                   the cat's name
 XDG_CONFIG_HOME and XDG_STATE_HOME change their location.
 
 Other machines need your agents, but not whodo: it copies a small helper to ~/.cache/whodo there. Ports and other SSH

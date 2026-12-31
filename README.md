@@ -31,12 +31,13 @@ The demo shows made-up agents and touches none of yours; <kbd>q</kbd> quits. The
 ### Who needs you?
 
 The first line tells you. At the bottom are the windows of your agents. A dark one is good news: its agent runs by itself. When nobody needs you, only two
-eyes look out: from the window of an agent that may be stuck or keeps failing, if there is one.
+eyes look out. They belong to Nochka, the cat who keeps watch here. Her name is Russian for "little night". If an agent may be stuck or keeps failing, she
+looks out of its window.
 
 <p>
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/readme/nobody-light.webp">
-  <img src="docs/readme/nobody-dark.webp" width="838" alt="All dark. Nobody needs you. Below: a row of dark windows, with two eyes in one of them.">
+  <img src="docs/readme/nobody-dark.webp" width="838" alt="All dark. Nochka sees nobody who needs you. Below: a row of dark windows, with two eyes in one of them.">
 </picture>
 </p>
 
@@ -285,6 +286,7 @@ your servers.
 | <kbd>s</kbd> | sort by project and name, by load or by cost |
 | <kbd>n</kbd> | turn notifications on or off; they are off by default |
 | <kbd>l</kbd> | switch to Turkish, and back to English |
+| <kbd>c</kbd> | give the cat another name |
 | <kbd>?</kbd> | the other keys, and what the words and marks mean |
 
 <kbd>p</kbd> tries to go to the agent's tab in tmux, Terminal, iTerm2, [Rex](https://superlogical.com/rex) and [Tern](https://stencil.so/tern). In Rex, turn on

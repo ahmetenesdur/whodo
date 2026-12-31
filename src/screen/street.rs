@@ -182,6 +182,39 @@ pub enum Light {
     Eyes,
 }
 
+/// How far the cat has its eyes open.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Lids {
+    Open,
+    Half,
+    Closed,
+}
+
+/// Until when after a touch they are how, in seconds: slowly closed and open again, as cats do it with those they trust.
+pub(super) const BLINK: [(f64, Lids); 3] = [(0.12, Lids::Half), (0.6, Lids::Closed), (0.75, Lids::Half)];
+
+impl Lids {
+    /// One eye, in the `upper` half of its character or in the lower one.
+    fn eye(self, upper: bool) -> &'static str {
+        match (self, upper) {
+            (Lids::Open, true) => "▀",
+            (Lids::Open, false) => "▄",
+            (Lids::Half, false) => "▂",
+            (Lids::Closed, false) => "▁",
+            (_, true) => "▔",
+        }
+    }
+}
+
+/// The dark window with the eyes of the cat, line by line, from column x.
+pub(super) fn watching(x: i32, lids: Lids) -> Vec<Parts> {
+    let mut lines = painted(x, &EYES);
+    for eye in lines.iter_mut().flatten().filter(|part| part.color == Color::Eyes) {
+        eye.text = lids.eye(false).into();
+    }
+    lines
+}
+
 /// What is seen in the one window of a phone.
 pub(super) fn window(light: Light) -> Drawing<'static> {
     match light {
@@ -322,7 +355,7 @@ pub(super) fn places<'a>(agents: &[(&'a str, &str, Light)], end: i32, high: i32,
 
 impl Window<'_> {
     /// `ground`: the line below it.
-    fn draw(&self, c: &mut Canvas, ground: i32, high: i32) {
+    fn draw(&self, c: &mut Canvas, ground: i32, high: i32, lids: Lids) {
         let Window { light, x, w, h, .. } = *self;
         if self.cat {
             let drawing: Drawing = match (light, high == TALLEST) {
@@ -352,7 +385,7 @@ impl Window<'_> {
         match light {
             Light::Eyes => {
                 let apart = if w > 8 { 4 } else { 2 } + (w + 1) % 2; // in the middle
-                let sign = if h == 2 { "▀" } else { "▄" }; // never on its floor
+                let sign = lids.eye(h == 2); // never on its floor
                 [0, apart].iter().for_each(|eye| c.put(top + 1, x + (w - apart - 1) / 2 + eye, sign, Color::Eyes));
             }
             Light::Maybe => c.put_bold(top + h / 2, x + (w - 1) / 2, "?", Color::Eyes), // too small for a drawn one
@@ -411,13 +444,24 @@ impl Screen {
         if lights.is_empty() {
             lights = ["one", "two", "three", "four", "five", "six"].map(|name| ("", name, Light::Off)).into();
         }
-        for window in places(&lights, end, high, about == Some(About::Nobody)) {
-            window.draw(c, ground, high);
-            if !window.id.is_empty() {
-                let lines = ground - window.h..ground;
-                self.zones.extend(lines.map(|y| (y, window.x, window.x + window.w, Hit::Row(window.id.into()))));
-            }
+        let calm = about == Some(About::Nobody);
+        let lids = if calm { self.lids() } else { Lids::Open };
+        for window in places(&lights, end, high, calm) {
+            window.draw(c, ground, high, lids);
+            let hit = match window.light {
+                Light::Eyes if calm => Hit::Cat, // it only looks out there, that agent is like any other
+                _ if window.id.is_empty() => continue,
+                _ => Hit::Row(window.id.into()),
+            };
+            let lines = ground - window.h..ground;
+            self.zones.extend(lines.map(|y| (y, window.x, window.x + window.w, hit.clone())));
         }
+    }
+
+    /// All is well. The cat says so where its name has room in so many columns.
+    pub(super) fn all_dark(&self, room: i32) -> String {
+        let text = tf!("All dark. %s sees nobody who needs you.", self.cat());
+        if self.cat().is_empty() || wide(&text) > room { tx("All dark. Nobody needs you.").into() } else { text }
     }
 
     /// What the windows mean, in `room` columns.
@@ -448,7 +492,7 @@ impl Screen {
         }
         match odd(&agents) {
             Some(odd) => is(named(odd, |name| tf!("All dark, but have a look at %s.", name)), Color::Wait, About::Stuck),
-            None => is(tx("All dark. Nobody needs you.").into(), Color::Plain, About::Nobody),
+            None => is(self.all_dark(room), Color::Plain, About::Nobody),
         }
     }
 

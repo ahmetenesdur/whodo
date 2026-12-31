@@ -383,7 +383,7 @@ impl Screen {
         if let Some(text) = self.nobody(view, shown) {
             let mut lines: Vec<Line> = vec![];
             if tall && self.query.is_empty() {
-                lines.extend(street::painted(2, street::window(Light::Eyes)).into_iter().map(|parts| line(None, parts)));
+                lines.extend(street::watching(2, self.lids()).into_iter().map(|parts| line(Some(Hit::Cat), parts)));
                 lines.push(Line::default());
             }
             lines.extend(text_lines(2, wrapped(2, &text, 6, w), Color::Plain).map(|parts| line(None, parts)));
@@ -396,9 +396,13 @@ impl Screen {
         let nobody = says.about == About::Nobody;
         let mut side: Vec<Parts> = if tall { vec![vec![]] } else { vec![] };
         let end = if nobody { ". " } else { "\n" };
-        for text in says.text.split_inclusive(end) {
-            side.extend(crate::text::wrap(text, room, Some(4)).into_iter().map(|text| vec![bold(x, text, says.color)]));
+        let in_lines =
+            |text: &str| text.split_inclusive(end).flat_map(|text| crate::text::wrap(text, room, Some(4))).collect::<Vec<String>>();
+        let mut texts = in_lines(&says.text);
+        if tall && nobody && texts.len() > 3 {
+            texts = in_lines(&self.all_dark(0)); // what the others do has to fit in below
         }
+        side.extend(texts.into_iter().map(|text| vec![bold(x, text, says.color)]));
         if tall && nobody {
             let count = |section| shown.iter().filter(|a| self.section(a) == section).count();
             let (working, waiting) = (count(Section::Working), count(Section::Waiting));
@@ -411,9 +415,13 @@ impl Screen {
         if !tall {
             return side.into_iter().map(|parts| line(hit.clone(), parts)).chain([Line::default()]).collect();
         }
+        let hit = hit.or(nobody.then_some(Hit::Cat));
         let beside = side.into_iter().chain(std::iter::repeat(vec![]));
-        let light = if says.about == About::Nothing { Light::Off } else { Light::Eyes };
-        let lines = street::painted(2, street::window(light)).into_iter().zip(beside);
+        let window = match says.about {
+            About::Nothing => street::painted(2, street::window(Light::Off)),
+            _ => street::watching(2, if nobody { self.lids() } else { street::Lids::Open }),
+        };
+        let lines = window.into_iter().zip(beside);
         lines.map(|(window, beside)| line(hit.clone(), window.into_iter().chain(beside).collect())).chain([Line::default()]).collect()
     }
 
@@ -608,14 +616,17 @@ impl Screen {
 
     fn search_bar(&mut self, c: &mut Canvas, view: &View) {
         let shown = self.rows_here(view).len();
+        self.typing_bar(c, &tf!("Search: %s▏", &self.query), &tf!("%d found", shown));
+    }
+
+    /// What is typed, and beside it what else there is to say, above the buttons that end it.
+    fn typing_bar(&mut self, c: &mut Canvas, text: &str, beside: &str) {
         let y = c.grid.h - 4;
         let main = Some((Key::Enter, tx("Done").to_owned()));
         self.bar(c, Bar { back: tx("Cancel").into(), others: vec![], main }, 0);
         c.grid.clear_row(y);
-        let count = tf!("%d found", shown);
-        c.put_right(y, c.grid.w - 2, &count, Color::Dim);
-        let room = (c.grid.w - 6 - wide(&count)).max(4) as usize;
-        let text = tf!("Search: %s▏", &self.query);
+        c.put_right(y, c.grid.w - 2, beside, Color::Dim);
+        let room = (c.grid.w - 6 - wide(beside)).max(4) as usize;
         // The end of what is typed stays in sight.
         let mut used = 0;
         let fits = text.char_indices().rev().take_while(|(_, c)| {
@@ -691,7 +702,7 @@ impl Screen {
     // ---- More
 
     /// (key, name, how it is now, what it does)
-    pub(super) fn choices(&self) -> Vec<(Key, &'static str, &'static str, &'static str)> {
+    pub(super) fn choices(&self) -> Vec<(Key, &'static str, &str, &'static str)> {
         let on = |yes: bool| if yes { tx("on") } else { tx("off") };
         let sorted = [tx("name"), tx("load"), tx("cost")][self.kept.sort];
         vec![
@@ -701,6 +712,7 @@ impl Screen {
             (Key::Char('i'), tx("Show all idle agents"), on(self.kept.idle), tx("Older ones are hidden otherwise")),
             (Key::Char('n'), tx("Notifications"), on(self.kept.alerts), tx("On the computer whodo runs on")),
             (Key::Char('l'), tx("Language"), tx("English"), tx("Switch to Turkish / Türkçe")),
+            (Key::Char('c'), tx("The cat's name"), self.cat(), tx("The black cat in the windows")),
             (Key::Char('?'), tx("Help"), "", tx("What everything means")),
             (Key::Char('q'), tx("Quit"), "", tx("Your agents keep working")),
         ]
@@ -720,9 +732,12 @@ impl Screen {
         }
         lines.pop();
         let kept = std::mem::replace(&mut self.top, self.scroll);
-        let left = self.scrolled(c, lines, 2, h - 3);
+        let left = self.scrolled(c, lines, 2, if self.naming.is_some() { h - 4 } else { h - 3 });
         self.scroll = std::mem::replace(&mut self.top, kept);
-        self.tabs(c, view, 2, left);
+        match self.naming.clone() {
+            Some(name) => self.typing_bar(c, &tf!("The cat's name: %s▏", &name), ""),
+            None => self.tabs(c, view, 2, left),
+        }
     }
 
     // ---- before anything is sent

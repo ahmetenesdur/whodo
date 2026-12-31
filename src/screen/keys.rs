@@ -1,9 +1,9 @@
 //! What the keys do. Nothing here sends anything: a confirmed action becomes a `Task`.
 
 use super::{Agent, Ask, Choice, Flow, Hit, Key, Kind, Row, Screen, Task, app_of, whose};
-use crate::canvas::{Canvas, Color};
+use crate::canvas::{Canvas, Color, wide};
 use crate::lang::{Lang, lang, tx};
-use crate::state::SORTS;
+use crate::state::{LONGEST, SORTS};
 use crate::{clock, tf};
 
 /// How far a key moves the selection or scrolls: a line or, with `false`, ten and more.
@@ -27,7 +27,7 @@ fn pasted(text: &str) -> String {
 impl Screen {
     /// Whether text is being typed: then a line break may be part of a paste.
     pub fn is_typing(&self) -> bool {
-        self.ask.as_ref().is_some_and(|ask| ask.kind == Kind::Message && !ask.sure)
+        self.naming.is_some() || self.ask.as_ref().is_some_and(|ask| ask.kind == Kind::Message && !ask.sure)
     }
 
     /// Handle one key, on a screen of `h` lines and `w` columns.
@@ -92,6 +92,10 @@ impl Screen {
         }
         if self.ask.is_some() {
             self.answer(key, at);
+        } else if key == Key::Touch {
+            self.touch();
+        } else if self.naming.is_some() {
+            self.type_name(key);
         } else if let Key::Paste(text) = &key {
             if self.typing {
                 self.query += &pasted(text); // anywhere else a paste is no key
@@ -121,7 +125,8 @@ impl Screen {
 
     /// The page of a phone that an arrow leads to: the three of them stand beside each other.
     fn beside(&self, key: &Key) -> Option<Hit> {
-        let deeper = self.ask.is_some() || self.typing || self.help || self.leaving || self.detail.is_some() || self.folder.is_some();
+        let typing = self.ask.is_some() || self.typing || self.naming.is_some();
+        let deeper = typing || self.help || self.leaving || self.detail.is_some() || self.folder.is_some();
         if !self.phone || deeper || self.view.is_none() {
             return None;
         }
@@ -138,7 +143,7 @@ impl Screen {
         let mut places: Vec<&Hit> = vec![];
         for (.., hit) in &self.zones {
             let reached = match hit {
-                Hit::Tab(_) | Hit::Choice(_) => true,
+                Hit::Tab(_) | Hit::Choice(_) | Hit::Cat => true,
                 Hit::Row(_) => self.summary.is_none(),
                 // To read on, to take news away, and what is on the page beside.
                 Hit::Key(key) => matches!(key, Key::PageDown | Key::Home | Key::Opened | Key::Char('o')),
@@ -247,6 +252,7 @@ impl Screen {
                 self.typing = true;
                 self.query.clear();
             }
+            (Key::Char('c' | 'C'), _) => (self.naming, self.menu) = (Some(self.cat().to_owned()), self.phone),
             (Key::Char('s' | 'S'), _) => {
                 self.kept.sort = (self.kept.sort + 1) % SORTS;
                 self.tasks.push(Task::Save(Choice::Sort(self.kept.sort)));
@@ -292,10 +298,10 @@ impl Screen {
 
     /// A key on a phone's page More. The letters do there what they do everywhere.
     fn choose(&mut self, key: Key, h: i32) -> Flow {
-        let choices = self.choices();
+        let keys: Vec<Key> = self.choices().into_iter().map(|(key, ..)| key).collect();
         match key {
             Key::Up | Key::Down => {
-                let last = choices.len() - 1;
+                let last = keys.len() - 1;
                 self.choice = Some(match self.choice {
                     None => 0,
                     Some(at) if key == Key::Up => at.saturating_sub(1),
@@ -304,7 +310,7 @@ impl Screen {
                 self.show = true;
             }
             Key::Enter => {
-                let Some((key, ..)) = self.choice.and_then(|at| choices.into_iter().nth(at)) else { return Flow::GoOn };
+                let Some(key) = self.choice.and_then(|at| keys.into_iter().nth(at)) else { return Flow::GoOn };
                 if key == Key::Char('q') {
                     return Flow::Quit;
                 }
@@ -368,7 +374,14 @@ impl Screen {
 
     /// The key that such a place stands for.
     fn hit(&mut self, hit: Hit) -> Option<Key> {
+        if !matches!(hit, Hit::Key(Key::Enter | Key::Esc | Key::Opened) | Hit::Cat) {
+            self.naming = None;
+        }
         match hit {
+            Hit::Cat => {
+                self.typing = false;
+                Some(Key::Touch)
+            }
             Hit::Key(key) => {
                 self.typing &= matches!(key, Key::Enter | Key::Esc | Key::Opened); // a tap is no letter
                 Some(key)
@@ -420,6 +433,48 @@ impl Screen {
             Key::Char(c) if crate::text::printable(c) => self.query.push(c),
             _ => {}
         }
+    }
+
+    /// The cat blinks, and the user hears who it is.
+    fn touch(&mut self) {
+        self.touched = Some(clock::mono());
+        let text = match (self.cat(), self.phone) {
+            ("", true) => tx("The cat has no name. Give it one under More").into(),
+            ("", false) => tx("The cat has no name. Press c to give it one").into(),
+            (name, true) => tf!("This is %s. You can rename the cat under More", name),
+            (name, false) => tf!("This is %s. Press c to rename the cat", name),
+        };
+        self.say(text, true, 4.0);
+    }
+
+    /// A key while the cat gets a name.
+    fn type_name(&mut self, key: Key) {
+        let Some(mut name) = self.naming.take() else { return };
+        let mut add = |text: &str| {
+            for c in text.chars().filter(|c| crate::text::printable(*c)) {
+                name.push(c);
+                if name == " " || wide(&name) > LONGEST as i32 {
+                    name.pop();
+                }
+            }
+        };
+        match key {
+            Key::Esc => return,
+            Key::Enter => {
+                let name = name.trim().to_owned();
+                let text = if name.is_empty() { tx("The cat has no name now").into() } else { tf!("The cat is called %s now", &name) };
+                self.say(text, true, 4.0);
+                self.tasks.push(Task::Save(Choice::Cat(name.clone())));
+                self.kept.cat = Some(name);
+                return;
+            }
+            Key::Backspace => drop(name.pop()),
+            Key::DeleteWord | Key::DeleteAll => name.clear(),
+            Key::Paste(text) => add(&pasted(&text)),
+            Key::Char(c) => add(c.encode_utf8(&mut [0; 4])),
+            _ => {}
+        }
+        self.naming = Some(name);
     }
 
     fn move_by(&mut self, step: i32) {
