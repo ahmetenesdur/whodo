@@ -1301,6 +1301,40 @@ fn claude_code_in_paseo_waits_for_its_subagents() {
 }
 
 #[test]
+fn a_subagent_that_is_done_is_not_waited_for() {
+    // In auto mode, the usual one in Paseo, a subagent of Claude Code ends with a call, and only a note beside its log says that it is
+    // done. A workflow keeps a journal beside the logs of its agents.
+    let report = json!([{"type": "tool_use", "id": "h", "name": "SubagentHandback", "input": {"message": "All good."}}]);
+    let taken = json!([{"type": "tool_result", "tool_use_id": "h", "content": "Report delivered to your caller."}]);
+    let handed = vec![claude("assistant", 25, report, json!({"stop_reason": "tool_use"})), claude("user", 24, taken, json!({}))];
+    let note = vec![json!({"agentType": "Explore", "finished": true})];
+    let says = |ago: i64, text: &str| claude("assistant", ago, json!([{"type": "text", "text": text}]), json!({"stop_reason": "end_turn"}));
+    let journal = vec![json!({"type": "started", "agentId": "1"}), json!({"type": "result", "agentId": "1", "result": "All good."})];
+    for files in [
+        [("agent-1.jsonl", handed), ("agent-1.meta.json", note)],
+        [("workflows/wf_1/agent-1.jsonl", vec![says(24, "All good.")]), ("workflows/wf_1/journal.jsonl", journal)],
+    ] {
+        let mut p = WithPaseo::new();
+        let of_a =
+            json!({"provider": "claude", "requiresAttention": true, "attentionReason": "finished", "persistence": {"nativeHandle": OTHER}});
+        p.set("a", "idle", of_a.clone(), &[]);
+        p.0.facts().procs.push((20, Proc { ppid: 91, ..proc("claude", 900.0) }));
+        p.0.facts().variables = vec![(20, "PASEO_AGENT_ID", "a".into())];
+        let log = [claude("user", 90, json!("Review it"), json!({})), says(5, "Nothing is wrong. Shall I merge it?")];
+        p.0.folder.write(&format!("claude/projects/w/{OTHER}.jsonl"), &log);
+        for (name, records) in &files {
+            p.0.folder.write(&format!("claude/projects/w/{OTHER}/subagents/{name}"), records);
+        }
+        assert_eq!(p.listed(), [("a".into(), "Done, not viewed (just now)".into())], "{}", files[1].0);
+        assert!(!p.0.facts().asked.iter().any(|asked| asked.starts_with("permit"))); // nobody is there who could ask
+        // Paseo is quit.
+        p.set("a", "closed", of_a, &[]);
+        p.runs(92);
+        assert_eq!(p.cut(0.0), []);
+    }
+}
+
+#[test]
 fn an_agent_that_only_watches_its_pull_request_is_done() {
     let mut p = WithPaseo::new();
     let unread = json!({"requiresAttention": true, "attentionReason": "finished", "attentionTimestamp": at(5), "lastActivityAt": at(5)});

@@ -373,6 +373,7 @@ impl Week {
                     self.note(format!("{id} waits for its subagent"));
                     let makes = json!([{"type": "tool_use", "id": "x", "name": "Bash", "input": {"command": "make"}}]);
                     self.p.0.folder.write(&log_below(&id), &[claude("assistant", 0, makes, json!({"stop_reason": "tool_use"}))]);
+                    self.p.0.folder.write(&log_below(&id).replace(".jsonl", ".meta.json"), &[json!({"agentType": "Explore"})]);
                     self.one(&id).below = true;
                 }
                 self.ends(&id, how);
@@ -448,8 +449,13 @@ impl Week {
             _ => {
                 let id = dice.pick(&self.who(|_, a| a.below && a.life == "idle"))?;
                 self.note(format!("the subagent of {id} is done"));
-                let done = claude("assistant", 0, json!([{"type": "text", "text": "All good."}]), json!({"stop_reason": "end_turn"}));
-                self.write(&log_below(&id), &done);
+                // In auto mode it ends with a call, and a note beside its log tells that it is done.
+                let report = json!([{"type": "tool_use", "id": "h", "name": "SubagentHandback", "input": {"message": "All good."}}]);
+                self.write(&log_below(&id), &claude("assistant", 0, report, json!({"stop_reason": "tool_use"})));
+                let taken = json!([{"type": "tool_result", "tool_use_id": "h", "content": "Report delivered to your caller."}]);
+                self.write(&log_below(&id), &claude("user", 0, taken, json!({})));
+                let note = json!({"agentType": "Explore", "finished": true});
+                self.p.0.folder.write(&log_below(&id).replace(".jsonl", ".meta.json"), &[note]);
                 self.one(&id).below = false;
                 self.starts(&id, false);
             }

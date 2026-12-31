@@ -1421,7 +1421,9 @@ impl Collector {
         let changed = about.modified().ok()?;
         let now = clock::mono();
         let known = self.children.get(path).filter(|(size, at, ..)| (*size, *at) == (about.len(), changed)).map(|(.., open, _)| *open);
-        let open = known.or_else(|| is_open(path).ok())?;
+        // Claude Code notes beside the log that one is done: in auto mode, the usual one in Paseo, the last thing in the log is a call.
+        let note = || json::parse(&fs::read(path.with_extension("meta.json")).ok()?);
+        let open = known.or_else(|| is_open(path).ok())? && note().is_none_or(|note| note["finished"] != true);
         self.children.insert(path.into(), (about.len(), changed, open, now));
         open.then(|| changed.elapsed().unwrap_or_default().as_secs_f64())
     }
@@ -2798,10 +2800,11 @@ fn children_of(kind: Kind, log: &Path) -> Vec<PathBuf> {
     if kind != Kind::Claude {
         return child_logs(&base);
     }
-    // The agents of a workflow have a folder for each run.
+    // The agents of a workflow have a folder for each run, with a journal in it.
     let base = base.join("subagents");
     let runs = crate::paths::entries(base.join("workflows"));
-    child_logs(&base).into_iter().chain(runs.iter().flat_map(|run| child_logs(run))).collect()
+    let all = child_logs(&base).into_iter().chain(runs.iter().flat_map(|run| child_logs(run)));
+    all.filter(|path| !path.ends_with("journal.jsonl")).collect()
 }
 
 /// The logs of omp's sessions that each process has open, at least one, the latest first.
