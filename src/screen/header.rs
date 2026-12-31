@@ -22,13 +22,10 @@ fn memory_color(used: i64, fine: Color) -> Color {
     alarm(used as f64, 70.5, 85.5, fine)
 }
 
-/// Today's cost, as far as it can be known.
-fn today(s: &Snapshot) -> String {
-    match s.today {
-        _ if !s.omp => "–".into(),
-        None => "…".into(), // omp is still counting
-        today => money(today),
-    }
+/// What omp has cost today; nothing without omp, for the others do not tell that.
+fn today(s: &Snapshot) -> Parts {
+    let cost = if s.today.is_none() { "…".into() } else { money(s.today) }; // still counting
+    if s.omp { piece(tx("omp today"), cost, Color::Plain) } else { vec![] }
 }
 
 impl Screen {
@@ -45,12 +42,18 @@ impl Screen {
             return c.put_bold(0, 2, &text, color);
         }
         let broken = format!("! {}", tx("Paseo is not responding"));
-        let (text, color) = if s.off == Off::Broken { (broken.as_str(), Color::Bad) } else { (s.time.as_str(), Color::Dim) };
+        let time = if w < 100 { crate::text::first(&s.time, 5) } else { &s.time }; // the seconds leave room for what counts
+        let (text, color) = if s.off == Off::Broken { (broken.as_str(), Color::Bad) } else { (time, Color::Dim) };
         // Who it is matters more than how many others there are.
         let end = w - 6 - wide(text);
         let mut says = self.verdict(view, (w / 2 - 4).clamp(50, 72).min(end));
+        if says.about == About::Ended {
+            says = self.verdict(view, end); // it stands nowhere else who that was
+        }
         if says.about == About::Nobody {
-            says.text = self.all_dark(end);
+            // How many do what matters more than the name of the cat.
+            let counts: i32 = self.states(view, says.about).iter().map(|(text, _)| wide(text) + 3).sum();
+            says.text = self.all_dark(view, end - 2 - counts);
         }
         c.put_bold(0, 2, &says.text, says.color);
         c.put_right(0, w - 2, text, color);
@@ -61,7 +64,7 @@ impl Screen {
     pub(super) fn computers(&mut self, c: &mut Canvas, view: &View, mut y: i32, x: i32, end: i32) -> i32 {
         let (s, room, tall) = (&view.now, end - x, c.grid.h >= TALL);
         let mut left = if tall { c.grid.h / 4 } else { 3 };
-        let sum = (!view.machines.is_empty()).then(|| figures(s).swap_remove(2)); // what all of them cost today
+        let sum = (!view.machines.is_empty()).then(|| today(s)); // for all of them
         let mut all = flow(sum.into_iter().chain(limits(view, room)).collect(), x, end, 3);
         let mut lines: Vec<Parts>;
         if !view.machines.is_empty() {
@@ -103,13 +106,12 @@ impl Screen {
         at
     }
 
-    /// How many agents are in which state, in line y and as far as there is room between two columns; what is said already is
-    /// left out.
-    pub(super) fn counts(&self, c: &mut Canvas, view: &View, said: About, y: i32, mut x: i32, end: i32) {
+    /// How many agents are in which state; what is said already is left out.
+    fn states(&self, view: &View, said: About) -> Vec<(String, Color)> {
         let count = |section| view.now.agents.iter().filter(|a| self.section(a) == section).count();
         let (needs, maybe, stuck) = (count(Section::Needs), count(Section::Maybe), self.stuck(view).len());
         let (working, waiting, idle) = (count(Section::Working), count(Section::Waiting), count(Section::Idle));
-        for (n, text, color) in [
+        let all = [
             (
                 if said == About::Needs { 0 } else { needs },
                 if needs == 1 { tf!("%d needs you", needs) } else { tf!("%d need you", needs) },
@@ -120,10 +122,13 @@ impl Screen {
             (working, tf!("%d working", working), Color::Ok),
             (waiting, tf!("%d waiting", waiting), Color::Plain),
             (idle, tf!("%d idle", idle), Color::Dim),
-        ] {
-            if n == 0 {
-                continue;
-            }
+        ];
+        all.into_iter().filter(|(n, ..)| *n > 0).map(|(_, text, color)| (text, color)).collect()
+    }
+
+    /// The same in line y, as far as there is room between two columns.
+    pub(super) fn counts(&self, c: &mut Canvas, view: &View, said: About, y: i32, mut x: i32, end: i32) {
+        for (text, color) in self.states(view, said) {
             if x + wide(&text) > end {
                 break;
             }
@@ -163,15 +168,17 @@ fn piece(label: &str, value: String, color: Color) -> Parts {
 /// The state of a computer in few words.
 fn figures(s: &Snapshot) -> Vec<Parts> {
     let used = s.mem_free.map(|free| 100 - free);
-    vec![
+    let mut all = vec![
         piece(tx("CPU"), percent(s.cpu), busy(s.cpu).1),
         piece(
             tx("Memory"),
             used.map_or("?".into(), |used| percent(used as f64)),
             used.map_or(Color::Plain, |used| memory_color(used, Color::Plain)),
         ),
-        piece(tx("Today ").trim(), today(s), Color::Plain),
-    ]
+        today(s),
+    ];
+    all.retain(|piece| !piece.is_empty());
+    all
 }
 
 fn disk(s: &Snapshot) -> Parts {
@@ -197,7 +204,7 @@ pub(super) fn width_of_limits(view: &View) -> i32 {
 pub(super) fn status_lines(view: &View, w: i32, most: i32) -> Vec<Parts> {
     let (s, x, end) = (&view.now, 2, w - 1);
     if !view.machines.is_empty() {
-        let sum = || [figures(s).swap_remove(2)].into_iter(); // what all of them cost today
+        let sum = || [today(s)].into_iter(); // for all of them
         let mut lines = if most > 1 { machine_lines(view, x, end, most - 1) } else { machines(view, x, end, 1) };
         let at = lines.last().filter(|_| most == 1).map_or(x, |line| width_of(line) + 3);
         let more = if most > 1 { sum().chain(limits(view, end - x)).collect() } else { limits(view, end - at) };
@@ -285,7 +292,7 @@ fn machine_lines(view: &View, x: i32, end: i32, most: i32) -> Vec<Parts> {
                         piece(tx("Memory"), memory, used.map_or(Color::Plain, |used| memory_color(used, Color::Plain))),
                         wide(tx("Memory")) + 5,
                     ),
-                    (piece(tx("Today ").trim(), today(s), Color::Plain), wide(tx("Today ")) + 7),
+                    (today(s), wide(tx("omp today")) + 8),
                     (disk(s), width_of(&disk(s))),
                 ] {
                     if at + width > end {

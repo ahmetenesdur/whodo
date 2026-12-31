@@ -24,6 +24,11 @@ fn pasted(text: &str) -> String {
     text.chars().map(|c| if c.is_whitespace() { ' ' } else { c }).filter(|c| *c == ' ' || crate::text::printable(*c)).collect()
 }
 
+/// Take the last word away.
+fn without_word(text: &mut String) {
+    text.truncate(text.trim_end().rfind(char::is_whitespace).map_or(0, |at| at + 1));
+}
+
 impl Screen {
     /// Whether text is being typed: then a line break may be part of a paste.
     pub fn is_typing(&self) -> bool {
@@ -36,6 +41,7 @@ impl Screen {
             // Hardly anything is shown, so nothing may happen unseen.
             if key != Key::Resize {
                 self.look_up();
+                self.has_seen(clock::mono());
             }
             return if matches!(key, Key::Char('q' | 'Q')) { Flow::Quit } else { Flow::GoOn };
         }
@@ -47,6 +53,10 @@ impl Screen {
                 return Flow::GoOn;
             }
             Key::Look => {
+                // The cat knows whoever comes back.
+                if clock::now() - self.kept.last > 60.0 {
+                    self.touched = Some(clock::mono());
+                }
                 self.look_up();
                 return Flow::GoOn;
             }
@@ -77,13 +87,7 @@ impl Screen {
         let at = self.pressed.take().unwrap_or_else(clock::mono);
         self.welcome = false;
         self.look_up();
-        // A key that was on its way when the failure came was not for it.
-        if let Some(since) = self.seen {
-            if at - since > 0.5 {
-                self.failures.pop_front();
-                self.seen = None;
-            }
-        } else if self.phone {
+        if !self.has_seen(at) && self.phone {
             self.said_until = 0.0;
         }
         if matches!(key, Key::Next | Key::Previous) {
@@ -111,6 +115,17 @@ impl Screen {
         }
         self.follow();
         Flow::GoOn
+    }
+
+    /// A key was pressed: whether a failure was in sight, which it takes away. One that was on its way when that came was not
+    /// for it.
+    fn has_seen(&mut self, at: f64) -> bool {
+        let Some(since) = self.seen else { return false };
+        if at - since > 0.5 {
+            self.failures.pop_front();
+            self.seen = None;
+        }
+        true
     }
 
     /// The user is here now.
@@ -197,7 +212,7 @@ impl Screen {
             // On a phone the arrows read on in the details, for nothing else might.
             (_, Some((step, line))) if open && (!line || self.help || self.leaving || self.summary.is_some() || self.phone) => {
                 let page = (h - if self.phone { 4 } else { 3 }).max(1);
-                self.scroll += if step.abs() == 10 { step.clamp(-page, page) } else { step };
+                self.scroll += if step.abs() == 10 { step.signum() * page } else { step };
                 self.scroll = self.scroll.clamp(0, 1_000_000);
             }
             _ if self.help || (key != Key::Char('?') && (self.leaving || self.summary.is_some())) => self.close(),
@@ -429,7 +444,10 @@ impl Screen {
             Key::Backspace => {
                 self.query.pop();
             }
-            Key::DeleteWord | Key::DeleteAll => self.query.clear(),
+            Key::DeleteWord => without_word(&mut self.query),
+            Key::DeleteAll => self.query.clear(),
+            Key::Up => self.move_by(-1),
+            Key::Down => self.move_by(1),
             Key::Char(c) if crate::text::printable(c) => self.query.push(c),
             _ => {}
         }
@@ -461,7 +479,8 @@ impl Screen {
                 return;
             }
             Key::Backspace => drop(name.pop()),
-            Key::DeleteWord | Key::DeleteAll => name.clear(),
+            Key::DeleteWord => without_word(&mut name),
+            Key::DeleteAll => name.clear(),
             Key::Paste(text) => name += &pasted(&text),
             Key::Char(c) => name.push(c),
             _ => {}
@@ -505,13 +524,13 @@ impl Screen {
         let asks = |a: &Agent| kind == Kind::Permit && self.requests(a).is_empty() && Self::asks_more(a);
         if agent.alone && (!agent.takes_orders() || asks(&agent)) {
             let there = super::near(&agent) && Self::has_place(&agent) && !self.is_held();
-            let text = match (app_of(&agent), there) {
-                ("", true) => tx("Reply in its own terminal. Press p to go there").into(),
-                ("", false) => tx("Reply in its own terminal").into(),
-                (app, true) => tf!("Reply in %s. Press p to go there", app),
-                (app, false) => tf!("Reply in %s", app),
+            let text = match (app_of(&agent), kind) {
+                ("", Kind::Stop) => tx("Stop it in its own terminal").to_owned(),
+                ("", _) => tx("Reply in its own terminal").into(),
+                (app, Kind::Stop) => tf!("Stop it in %s", app),
+                (app, _) => tf!("Reply in %s", app),
             };
-            return self.say(text, true, 4.0);
+            return self.say(if there { text + tx(". Press p to go there") } else { text }, false, 4.0);
         }
         if agent.lost {
             return self.say(tx("No connection to its machine"), false, 2.0);
@@ -599,7 +618,7 @@ impl Screen {
     fn answer(&mut self, key: Key, at: f64) {
         let Some(mut ask) = self.ask.take() else { return };
         // Keys right after the question are the rest of a paste, not an answer.
-        let settled = at - ask.at > 0.5;
+        let settled = at - ask.at > super::SETTLED;
         let is = |key: &Key, letter: &str| matches!(key, Key::Char(c) if c.to_lowercase().eq(letter.chars()));
         let (yes, no) = (is(&key, tx("y")), is(&key, tx("n")));
         if key == Key::Esc {
@@ -668,7 +687,7 @@ impl Screen {
                 Key::Backspace => {
                     ask.text.pop();
                 }
-                Key::DeleteWord => ask.text.truncate(ask.text.trim_end().rfind(char::is_whitespace).map_or(0, |at| at + 1)),
+                Key::DeleteWord => without_word(&mut ask.text),
                 Key::DeleteAll => ask.text.clear(),
                 Key::Paste(text) => ask.text += &pasted(&text),
                 Key::Char(c) if crate::text::printable(c) => ask.text.push(c),

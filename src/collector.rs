@@ -19,7 +19,7 @@ use crate::docker::{self, Engine};
 use crate::json::{self, is_some, list, str_of};
 use crate::lang::tx;
 use crate::logs::{self, BACKGROUND, Kind, Namings, Session, Tail, child_logs, claude_asks, claude_tool, is_open};
-use crate::model::{Agent, Awake, Container, Group, Health, Nap, Off, Other, Provider, Request, Rest, Snapshot, Trouble, sum};
+use crate::model::{Agent, Awake, Container, Cut, Group, Health, Nap, Off, Other, Provider, Request, Rest, Snapshot, Trouble, sum};
 use crate::opencode::{self, Part, Window, Wish, part_of};
 use crate::paths::{Folders, base_name, is_repository, settings};
 use crate::sys::{self, Procs, cores, kids, tree};
@@ -125,7 +125,10 @@ impl World for Here {
                 asked.into_iter().map(|one| one.join().unwrap_or_else(|_| Answer::Failed(String::new()))).collect()
             })
         };
-        ids.chunks(8).flat_map(about).collect()
+        // All others wait for this, too.
+        let end = Instant::now() + Duration::from_secs(20);
+        let none = |ids: &[String]| ids.iter().map(|_| Answer::Failed(String::new())).collect();
+        ids.chunks(8).flat_map(|ids| if Instant::now() < end { about(ids) } else { none(ids) }).collect()
     }
     fn usage(&self) -> Box<dyn FnOnce() -> String + Send> {
         // --redact: account names never get here in full.
@@ -316,7 +319,20 @@ struct Row {
     label: String,
     /// Another agent started it, and that one reads its replies.
     worker: bool,
+    /// How many agents and jobs it has started and still waits for, as Paseo counts them. Their end starts it again.
+    awaits: i64,
     alone: Option<Alone>,
+}
+
+/// A session without Paseo that was at work when it was seen last.
+struct Going {
+    name: String,
+    untitled: bool,
+    kind: Kind,
+    log: PathBuf,
+    pid: i32,
+    /// Since when it is not there any more.
+    gone: Option<f64>,
 }
 
 /// The agents that Paseo knows. The paseo command costs a third of a second of processor time, so in between, its records
@@ -368,6 +384,8 @@ pub struct Collector {
     sessions: HashMap<PathBuf, Log>,
     /// Session id -> its log and when it was looked for or needed last, for those that Paseo knows only by id.
     found: HashMap<String, (Option<PathBuf>, f64)>,
+    /// A provider in Paseo's settings -> the program it is, and the folder with its sessions if it has its own.
+    derived: HashMap<String, (String, Option<PathBuf>)>,
     pub costs: Costs,
     /// The loads of the last minutes, and when they were needed last.
     /// The loads of agents and other programs, with when and in which look the latest one was added.
@@ -416,6 +434,9 @@ pub struct Collector {
     rest_of: Vec<(String, Group)>,
     /// What each agent did in the last look.
     doing: Vec<(String, Group)>,
+    going: HashMap<String, Going>,
+    /// Whose work was cut off, and when.
+    cut: Vec<(Cut, f64)>,
     /// Which folders in /tmp have a Git repository, and when that was looked up.
     trees: RefCell<HashMap<PathBuf, (bool, f64)>>,
     /// The process of a virtual machine -> the app that it belongs to, as its row is called.
@@ -453,6 +474,7 @@ impl Collector {
             meta: HashMap::new(),
             sessions: HashMap::new(),
             found: HashMap::new(),
+            derived: HashMap::new(),
             costs: Costs::default(),
             history: HashMap::new(),
             looks: 0,
@@ -483,6 +505,8 @@ impl Collector {
             resting: None,
             rest_of: vec![],
             doing: vec![],
+            going: HashMap::new(),
+            cut: vec![],
             trees: RefCell::default(),
             guests: HashMap::new(),
             begun: HashMap::new(),
@@ -609,6 +633,10 @@ impl Collector {
         if self.again {
             self.questions_at = None; // what it told before may be answered
         }
+        // Whether one whose turn has ended is done, or waits for what it has started, only the list tells.
+        let told: Vec<(String, String)> = self.paseo.rows.iter().map(|row| (row.id.clone(), row.status.clone())).collect();
+        let has_ended = told.iter().any(|(id, status)| status == "running" && str_of(&self.meta_of(id), "lastStatus") == "idle");
+        let patience = if has_ended { 10.0_f64.min(patience) } else { patience };
         if self.again || self.paseo.at.is_none_or(|at| now - at > patience) || !ids.is_subset(&self.paseo.ids) {
             let found = self.ask_listing();
             (self.paseo.at, self.paseo.ids) = (Some(clock::mono()), ids);
@@ -659,6 +687,7 @@ impl Collector {
                 thinking: Some(text("thinking")).filter(|t| !t.is_empty()),
                 label: json::text(&a["labels"]["project"]),
                 worker: is_there(&a["labels"]["paseo.parent-agent-id"]),
+                awaits: a["waitingOn"].as_i64().unwrap_or(0),
                 alone: None,
             }
         };
@@ -707,10 +736,11 @@ impl Collector {
         if handle.ends_with(".jsonl") {
             return Some((Kind::Omp, handle.into()));
         }
+        let (provider, folder) = self.derived.get(provider).cloned().unwrap_or_else(|| (provider.into(), None));
         if provider == "opencode" {
             return Some((Kind::OpenCode, told_by_opencode(handle)));
         }
-        let kind = match provider {
+        let kind = match provider.as_str() {
             "claude" => Kind::Claude,
             "codex" => Kind::Codex,
             _ => return None,
@@ -725,11 +755,11 @@ impl Collector {
             return Some((kind, path.clone()?));
         }
         let path = if kind == Kind::Claude {
-            log_in(&self.folders.claude, handle)
+            log_in(folder.as_ref().unwrap_or(&self.folders.claude), handle)
         } else {
             let end = format!("{handle}.jsonl");
             let within = |folders: Vec<PathBuf>| folders.iter().flat_map(crate::paths::entries).collect::<Vec<_>>();
-            let days = within(within(crate::paths::entries(self.folders.codex.join("sessions"))));
+            let days = within(within(crate::paths::entries(folder.as_ref().unwrap_or(&self.folders.codex).join("sessions"))));
             // The latest day first: a session that is listed is seldom old.
             days.iter().rev().flat_map(crate::paths::entries).find(|path| {
                 path.file_name().and_then(|name| name.to_str()).is_some_and(|name| name.starts_with("rollout-") && name.ends_with(&end))
@@ -737,6 +767,11 @@ impl Collector {
         };
         self.found.insert(handle.into(), (path.clone(), clock::mono()));
         Some((kind, path?))
+    }
+
+    /// The program that a provider of Paseo runs: `claude` for a second account of Claude Code, whatever the user calls it.
+    fn base_of<'a>(&'a self, provider: &'a str) -> &'a str {
+        self.derived.get(provider).map_or(provider, |(base, _)| base)
     }
 
     /// The log of a session, read up to now. It is taken out of the kept ones; `keep` puts it back.
@@ -819,6 +854,7 @@ impl Collector {
             thinking: Some(s.thinking.clone()).filter(|t| !t.is_empty()),
             label: String::new(),
             worker: s.child,
+            awaits: 0,
             alone: Some(alone),
         }
     }
@@ -947,6 +983,7 @@ impl Collector {
         }
         for (pid, mut paths) in alone {
             paths.sort();
+            let began = clock::now() - procs[&pid].age;
             // A chat in Tern has a server to itself, like a window in a terminal.
             let of_app = is_server(&procs[&pid].args) && !self.started[&pid].tern;
             let (mut chats, mut below): (Vec<(String, Log)>, Vec<(String, Log)>) = Default::default();
@@ -956,7 +993,12 @@ impl Collector {
                     continue;
                 };
                 let known = sessions.contains(&id) || rows.iter().any(|row| row.id == id);
-                let log = if known { None } else { self.session_at(Kind::Codex, path) };
+                let mut log = if known { None } else { self.session_at(Kind::Codex, path) };
+                // It was opened again, and goes on with nothing by itself.
+                let is_old = |s: &Session| s.when.as_deref().is_some_and(|when| clock::moment(when) as f64 + 1.5 < began);
+                if let Some((_, s)) = log.as_mut().filter(|(_, s)| !s.turn_over && !s.asked.is_empty() && is_old(s)) {
+                    s.cut_off();
+                }
                 match log {
                     Some(log) if log.1.child => below.push((id, log)), // a subagent's
                     Some(log) => chats.push((id, log)),
@@ -1141,13 +1183,6 @@ impl Collector {
             rows.push(self.row_alone(id, &one.session, "", "", about));
             self.sessions.insert(log.clone(), (Tail::new(log), one.session));
         }
-        // Who names his sessions himself may let two of them end alike.
-        let ends: Vec<String> = rows.iter().map(|row| row.short.clone()).collect();
-        for row in &mut rows {
-            if ends.iter().filter(|end| **end == row.short).count() > 1 {
-                row.short.clone_from(&row.id);
-            }
-        }
         rows
     }
 
@@ -1239,7 +1274,7 @@ impl Collector {
                 })
         };
         let claude = |asks: Option<bool>| asks.map(|asks| asks || has_rule());
-        let (log, args) = match (&row.alone, row.provider.split('/').next().unwrap_or(""), mode) {
+        let (log, args) = match (&row.alone, self.base_of(row.provider.split('/').next().unwrap_or("")), mode) {
             (Some(a), ..) if a.kind == Kind::Claude => return claude(s?.may_ask),
             (Some(a), ..) if a.kind == Kind::Codex => return s?.may_ask,
             (Some(a), ..) if a.kind == Kind::OpenCode => {
@@ -1436,7 +1471,7 @@ impl Collector {
             let provider = str_of(&meta, "provider");
             // Whether an omp waits is in its own log.
             let may = told
-                || provider != "omp"
+                || self.base_of(provider) != "omp"
                     && (now == "running"
                         || now == "idle"
                             && self
@@ -1473,6 +1508,8 @@ impl Collector {
         self.again = self.look_again.swap(false, Ordering::AcqRel); // before asking: another wish may come meanwhile
         self.ask_rest(&procs);
         let units = services(&self.folders.home.join(".omp/run/daemon/daemon.db"));
+        let paseo = json::parse(&fs::read(self.folders.paseo.join("config.json")).unwrap_or_default()).unwrap_or_default();
+        self.derived = derived(&paseo["agents"]["providers"], &self.folders.home);
         let mut rows = self.listing();
         let metas: HashMap<String, Value> =
             rows.iter().map(|row| row.id.clone()).collect::<Vec<_>>().into_iter().map(|id| (id.clone(), self.meta_of(&id))).collect();
@@ -1494,6 +1531,10 @@ impl Collector {
         };
         alone.sort_by(|a, b| age(b).total_cmp(&age(a)).then_with(|| depth(a).cmp(&depth(b))).then_with(|| a.id.cmp(&b.id)));
         rows.extend(alone);
+        // Two may be called alike for short, and an order is meant for one of them.
+        let mut alike: HashMap<String, usize> = HashMap::new();
+        rows.iter().for_each(|row| *alike.entry(row.short.clone()).or_default() += 1);
+        rows.iter_mut().filter(|row| alike[&row.short] > 1).for_each(|row| row.short.clone_from(&row.id));
         let omp = !self.folders.omp().is_empty();
         let others = [&self.folders.claude, &self.folders.codex, &self.folders.opencode].iter().any(|folder| folder.is_dir());
         let off = self.paseo.off;
@@ -1522,8 +1563,11 @@ impl Collector {
         let mut agents = vec![];
         for row in &rows {
             let meta = metas.get(&row.id).unwrap_or(&Value::Null);
-            agents.extend(self.agent(row, meta, &procs, &kids, &mut round));
+            let agent = self.agent(row, meta, &procs, &kids, &mut round);
+            self.watch_over(row, agent.as_ref());
+            agents.extend(agent);
         }
+        self.find_cut(&rows, &procs);
         for a in &mut agents {
             for (path, names) in round.edits.iter().filter(|(_, names)| names.len() > 1 && names.contains_key(&a.full)) {
                 let mut others: Vec<String> = names.iter().filter(|(id, _)| **id != a.full).map(|(_, name)| name.clone()).collect();
@@ -1571,10 +1615,9 @@ impl Collector {
             names.sort();
             (path, names)
         });
-        let paseo = json::parse(&fs::read(self.folders.paseo.join("config.json")).unwrap_or_default());
         Ok(Snapshot {
             rest: Rest { nap, held, ..self.rest.0.clone() },
-            resumes: paseo.is_some_and(|config| config["agents"]["resumeOnStartup"] == true),
+            resumes: paseo["agents"]["resumeOnStartup"] == true,
             time: clock::wall(),
             cpu: total,
             history: self.past("total", total),
@@ -1582,6 +1625,7 @@ impl Collector {
             omp,
             off: if off == Off::Missing { Off::No } else { off },
             mute: self.mute(&procs),
+            cut: self.cut.iter().map(|(cut, _)| cut.clone()).collect(),
             shared: shared.collect(),
             today,
             hourly,
@@ -1592,6 +1636,41 @@ impl Collector {
             others,
             ahead: 0,
         })
+    }
+
+    /// Remember who is at work, for its end may come before it is done.
+    fn watch_over(&mut self, row: &Row, agent: Option<&Agent>) {
+        let about = row.alone.as_ref().filter(|a| a.kind != Kind::OpenCode); // that goes on in its server
+        let is_going = |a: &&Agent| a.group != Group::Idle && a.doing != tx("Failed and stopped");
+        match (agent.filter(is_going), about.and_then(|a| Some((a.kind, a.pid?, a.log.clone()?)))) {
+            (Some(a), Some((kind, pid, log))) => {
+                let (name, untitled) = (a.name.clone(), a.untitled);
+                self.going.insert(row.id.clone(), Going { name, untitled, kind, log, pid, gone: None });
+            }
+            _ => drop(self.going.remove(&row.id)),
+        }
+    }
+
+    /// Those whose program ended before their work did. One that only changed its process is back within seconds, and one that
+    /// was started for a single task has written that it is done.
+    fn find_cut(&mut self, rows: &[Row], procs: &Procs) {
+        let now = clock::mono();
+        // Its window may go on with another session.
+        self.going.retain(|id, work| !procs.contains_key(&work.pid) || rows.iter().any(|row| row.id == *id));
+        let is_gone = |(id, work): (&String, &mut Going)| {
+            let over = !procs.contains_key(&work.pid) && now - *work.gone.get_or_insert(now) >= 5.0;
+            over.then(|| id.clone())
+        };
+        let gone: Vec<String> = self.going.iter_mut().filter_map(is_gone).collect();
+        for id in gone {
+            let Some(Going { name, untitled, kind, log, .. }) = self.going.remove(&id) else { continue };
+            let Some(log) = self.session_at(kind, log) else { continue };
+            if !log.1.turn_over || !log.1.error.is_empty() {
+                self.cut.push((Cut { id, name, untitled, at: clock::stamp_of(clock::now() as i64) }, now));
+            }
+            self.keep(log);
+        }
+        self.cut.retain(|(_, at)| now - at < 300.0);
     }
 
     /// One agent, or None if another agent started it: then it is one of that one's jobs.
@@ -1754,6 +1833,14 @@ impl Collector {
             }
             attention = self.questions.contains_key(&row.id).then_some("permission");
         }
+        // Of what it has started only that counts which its running call may have begun: a program that watches the code for
+        // hours does not tell what the agent does.
+        let calls = s.into_iter().flat_map(|s| s.running.values()).filter(|(_, tool, _)| tool != "wait");
+        let since = calls.map(|(at, ..)| clock::seconds_since(at.as_deref()) as f64 + 1.5).reduce(f64::max).unwrap_or(f64::INFINITY);
+        let at_work: Vec<&'static str> =
+            own.iter().filter(|pid| procs[*pid].age < since).filter_map(|pid| tool_name(&procs[pid].args)).collect();
+        // What came with it are servers for its tools, no jobs.
+        let is_job = |p: &i32| !roots.contains(p) && !helper(&procs[p].args) && age - procs[p].age > 5.0;
         let over = s.filter(|_| status == "idle").and_then(|s| s.ended.clone());
         let (quiet, ended) = if over.is_some() { (clock::seconds_since(over.as_deref()), over) } else { (quiet, ended) };
         let recent = &history[history.len().saturating_sub(3)..];
@@ -1763,12 +1850,13 @@ impl Collector {
             status,
             attention,
             session: s,
-            tools: &tools,
+            tools: &at_work,
             cpu: sum(recent.iter().copied()) / recent.len() as f64,
             quiet,
             queue: queued(&own, procs, kids),
+            awaits: row.awaits,
             subagents: subs.len() + below,
-            busy: started.iter().any(|p| !roots.contains(p) && !helper(&procs[p].args)),
+            busy: started.iter().any(is_job),
         });
 
         let (mut usd, mut today, mut subs_usd) = (None, None, None);
@@ -1776,8 +1864,7 @@ impl Collector {
             usd = paseo_cost(meta).or(s.and_then(|s| s.usd));
         } else if self.costed > 0 {
             let own: Vec<PathBuf> = log.iter().map(|(tail, _)| tail.path.clone()).collect();
-            let (all, day) = self.costs.spent(&own, round.midnight);
-            let (subs_all, subs_day) = self.costs.spent(&children, round.midnight);
+            let [(all, day), (subs_all, subs_day)] = self.costs.of_session(&own, &children, round.midnight);
             (usd, today, subs_usd) = (Some(all + subs_all), Some(day + subs_day), Some(subs_all));
         }
         if let Some(s) = s.filter(|s| !s.limits.is_empty()) {
@@ -1815,7 +1902,8 @@ impl Collector {
                 asks.extend(self.questions.get(&row.id).cloned().unwrap_or_default());
             }
         }
-        self.told(&mut asks, row.provider.split('/').next().unwrap_or(""), log.as_mut(), shared);
+        let program = self.base_of(row.provider.split('/').next().unwrap_or("")).to_owned();
+        self.told(&mut asks, &program, log.as_mut(), shared);
         asks.extend(served.into_iter().flat_map(|served| served.requests.iter().cloned()));
         if asks.is_empty() {
             asks.append(&mut read);
@@ -2070,6 +2158,8 @@ impl Collector {
         let sources = self.sources.iter().chain(self.opencode.iter().map(|(_, source)| source));
         let mute = sources.filter(|source| source.is_mute()).map(|source| source.kind);
         let mute = mute.chain(self.unasked.then_some(Kind::OpenCode)).map(|kind| words::program(kind.name()));
+        // A Linux that hides what runs, as some containers do.
+        let mute = mute.chain(procs.is_empty().then(|| if sys::MAC { "macOS" } else { "Linux" }.to_owned()));
         // Paseo runs, but its command is not on the PATH.
         let daemon = json::parse(&fs::read(self.folders.paseo.join("paseo.pid")).unwrap_or_default());
         let runs = || daemon.and_then(|d| i32::try_from(d["pid"].as_i64()?).ok()).is_some_and(|pid| procs.contains_key(&pid));
@@ -2315,6 +2405,21 @@ fn is_said(args: &str, command: &str) -> bool {
         if words.len() >= 8 { args.contains(&words) } else { !words.is_empty() && args.ends_with(&words) }
     };
     within(args) || command.contains("•••") && within(&discreet(args))
+}
+
+/// What the providers in Paseo's settings are: a second account of Claude Code `extends` the first one, and may have a folder of
+/// its own.
+fn derived(providers: &Value, home: &Path) -> HashMap<String, (String, Option<PathBuf>)> {
+    let about = |id: &String| {
+        let above = |id: &&str| Some(str_of(&providers[*id], "extends")).filter(|id| !id.is_empty());
+        let line: Vec<&str> = std::iter::successors(Some(id.as_str()), above).take(8).collect();
+        let base = line.last().copied().unwrap_or(id);
+        let name = if base == "codex" { "CODEX_HOME" } else { "CLAUDE_CONFIG_DIR" };
+        let folder = line.iter().find_map(|id| providers[*id]["env"][name].as_str());
+        let folder = folder.map(|folder| folder.strip_prefix("~/").map_or_else(|| folder.into(), |rest| home.join(rest)));
+        (id.clone(), (base.to_owned(), folder))
+    };
+    providers.as_object().into_iter().flat_map(|all| all.keys()).map(about).collect()
 }
 
 /// The log of a session of Claude Code, below its folder.

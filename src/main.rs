@@ -28,12 +28,17 @@ fn main() {
         ["--init-config"] => config::write_example(),
         ["--demo"] => show(demo::Demo::new(false), demo::state()),
         ["--demo", "--machines"] => show(demo::Demo::new(true), demo::state()),
+        ["--demo", "--json"] | ["--json", "--demo"] => {
+            lang::set(Lang::En);
+            println!("{}", whodo::json::printed(&demo::view(false, &Default::default()).now, true));
+            0
+        }
         ["--far"] => far::serve(),
         ["--version" | "-V"] => {
             println!("whodo {}", env!("CARGO_PKG_VERSION"));
             0
         }
-        ["--help" | "-h"] => {
+        ref words if words.iter().any(|arg| ["--help", "-h"].contains(arg)) => {
             print!("{}", include_str!("help.txt"));
             0
         }
@@ -113,7 +118,7 @@ fn show(mut world: impl World, kept: state::State) -> i32 {
         1
     };
     if !on_terminal() {
-        return failed("input or output is not a terminal");
+        return failed(tx("input or output is not a terminal"));
     }
     if let Some(why) = Term::problem() {
         return failed(why);
@@ -122,6 +127,7 @@ fn show(mut world: impl World, kept: state::State) -> i32 {
     std::panic::set_hook(Box::new(move |panic| {
         term::restore(); // so that the user can read it
         told(panic);
+        std::process::exit(101); // whichever thread it was: the others would go on drawing over it
     }));
     let events = match app::events() {
         Ok(events) => events,

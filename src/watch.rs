@@ -90,7 +90,7 @@ struct Computer {
 const FINISHED: usize = 40;
 
 /// All that is ever said about what an agent does. The names of tools and jobs come from others, and may tell too much.
-const DOINGS: [&str; 40] = [
+const DOINGS: [&str; 41] = [
     "Asking you a question",
     "Between two steps",
     "Building",
@@ -103,6 +103,7 @@ const DOINGS: [&str; 40] = [
     "Failing repeatedly",
     "Fetching from the web",
     "Finished",
+    "Has a question",
     "Its background job is running",
     "May be waiting for your answer",
     "Needs your permission",
@@ -135,7 +136,13 @@ const DOINGS: [&str; 40] = [
 
 /// What an agent does, without a time.
 fn doing(a: &Agent) -> String {
-    let text = if a.failing { tx("Failing repeatedly") } else { words::split_time(&a.doing).0 };
+    // Whether the user has read it, only Paseo and OpenCode can tell.
+    let asks = a.group == Group::Idle && !a.asks.is_empty() && (a.new || !a.is_watched()) && a.quiet < 3600;
+    let text = match a {
+        a if a.failing => tx("Failing repeatedly"),
+        _ if asks => tx("Has a question"),
+        a => words::split_time(&a.doing).0,
+    };
     let subagents = text.strip_prefix("Waiting for ").and_then(|rest| rest.split_once(" subagent"));
     if DOINGS.contains(&text) || subagents.is_some_and(|(count, end)| count.parse::<usize>().is_ok() && ["", "s"].contains(&end)) {
         return text.into();
@@ -263,9 +270,7 @@ fn line(view: &View, now: i64, waits: &mut HashMap<String, Wait>, variable: impl
     for a in agents() {
         if asks(a) {
             let sure = a.group == Group::Needs;
-            // Without how many more there are.
-            let more = |rest: &str| rest.strip_suffix(')').is_some_and(|n| n.parse::<usize>().is_ok());
-            let question = a.question.rsplit_once(" (+").filter(|(_, rest)| more(rest)).map_or(a.question.as_str(), |(first, _)| first);
+            let question = words::first_asked(&a.question);
             let wait = waits.entry(id(a)).or_default();
             // What a subagent asks is not in the log of its parent, nor since when.
             let child = question.is_empty() && !a.subagents.is_empty();
@@ -330,11 +335,14 @@ impl Line {
         self.needs.iter().chain(&self.maybe).chain(&self.rest)
     }
 
-    /// With who finished since the user looked at whodo last.
+    /// With who finished since the user looked at whodo last. Whoever ended with a question since then may need the user.
     fn since(mut self, looked: i64) -> Line {
         for one in &mut self.rest {
             one.fresh = one.state == "done" && one.since > looked;
         }
+        let asks = |one: &mut One| one.fresh && one.doing == tx("Has a question");
+        let asking = self.rest.extract_if(.., asks).map(|one| One { state: "maybe", kind: "question", fresh: false, ..one });
+        self.maybe.extend(asking);
         self
     }
 
@@ -455,7 +463,13 @@ mod tests {
             all.rest.into_iter().filter(|one| one.fresh).map(|one| one.name).collect::<Vec<_>>()
         };
         assert_eq!(fresh(1), [""; 0]);
-        assert_eq!(fresh(20), ["Tax rules for 2027", "Dark mode contrast"]);
+        assert_eq!(fresh(20), ["Dark mode contrast"]);
+        // One that ended with a question may need the user until then.
+        let asks = |minutes: i64| {
+            let all = said(&view).since(clock::now() as i64 - 60 * minutes);
+            all.maybe.into_iter().map(|one| (one.name, one.state, one.kind)).collect::<Vec<_>>()
+        };
+        assert_eq!((asks(1).len(), asks(20)), (0, vec![("Tax rules for 2027".to_owned(), "maybe", "question")]));
     }
 
     #[test]
@@ -470,7 +484,7 @@ mod tests {
         assert_eq!((stuck.state, stuck.doing.as_str(), stuck.since), ("stuck", "Turn ended, no jobs running", 0));
         assert_eq!(of("Onboarding in Spanish").doing, "Waiting for 2 subagents");
         assert!(
-            (done.state, done.doing.as_str()) == ("done", "Finished") && (clock::now() as i64 - 240 - done.since).abs() < 60,
+            (done.state, done.doing.as_str()) == ("done", "Has a question") && (clock::now() as i64 - 240 - done.since).abs() < 60,
             "{done:?}"
         );
         assert!(of("Map tile cache").agent.is_empty()); // it runs without Paseo

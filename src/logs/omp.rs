@@ -94,7 +94,9 @@ pub fn add(s: &mut Session, d: &Value) {
                 s.naming.shift_remove(&call);
             }
         }
-        "async-notify" => s.turn(false),
+        "async-notify" | "session-stop-continuation" => s.turn(false),
+        // It was opened again, and goes on with nothing by itself.
+        "session_activation" if !s.turn_over && !s.asked.is_empty() => s.cut_off(),
         _ => {}
     }
     let msg = &d["message"];
@@ -116,6 +118,8 @@ pub fn add(s: &mut Session, d: &Value) {
             s.planned = words_of(&msg["content"]).starts_with("Plan ready for review");
             s.turn(false);
         }
+        // omp itself tells it to go on, for example with what is left on its list.
+        "developer" => s.turn(false),
         "user" => {
             s.told(words_of(&msg["content"]));
             s.turn(false);
@@ -149,9 +153,11 @@ pub fn add(s: &mut Session, d: &Value) {
             }
             s.planned &= why == "aborted"; // it stops itself to show the plan
             s.error.clear();
+            let said = text(&msg["errorMessage"]);
             if why == "error" {
-                let said = text(&msg["errorMessage"]);
                 s.error = first(&joined(if said.is_empty() { "?" } else { &said }), 300).into();
+            } else if said.starts_with("Previous OMP process exited") {
+                s.cut_off(); // it notes that when the session is opened again
             }
             s.context = msg["usage"]["totalTokens"].as_i64().filter(|n| *n != 0).unwrap_or(s.context);
             keep(&mut s.model, str_of(msg, "model"));

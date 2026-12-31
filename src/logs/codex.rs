@@ -133,6 +133,7 @@ fn limits(s: &mut Session, limits: &Value) {
 fn call(s: &mut Session, p: &Value) {
     static COMMAND: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r#""?\b(?:cmd|command)"?\s*:\s*(?:\[[^\]]*,\s*)?"((?:[^"\\]|\\.)*)""#).unwrap());
+    static WRITES: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"\bchars["']?\s*:\s*(?:"[^"]|'[^']|`[^`]|\w)"#).unwrap());
     let whole = [&p["input"], &p["arguments"]].into_iter().find(|v| is_some(v)).map(text).unwrap_or_default();
     let name = Some(str_of(p, "name")).filter(|n| !n.is_empty()).unwrap_or("shell");
     let id = text(&p["call_id"]);
@@ -171,6 +172,8 @@ fn call(s: &mut Session, p: &Value) {
         "ask"
     } else if name.contains("web") || whole.contains("web__") {
         "web_search"
+    } else if has("write_stdin") && !has("exec_command") && !WRITES.is_match(&whole) {
+        "wait" // it only looks whether a command that goes on has said more
     } else if matches!(name, "exec" | "shell" | "exec_command" | "write_stdin") {
         "bash"
     } else {

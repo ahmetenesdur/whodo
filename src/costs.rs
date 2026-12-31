@@ -63,6 +63,9 @@ impl Ledger {
 #[derive(Default)]
 struct Spent {
     quarters: HashMap<i64, f64>,
+    /// When the session began. One that goes on with a copy of another has that one's answers too, which it has not paid for.
+    begun: i64,
+    lines: u8,
 }
 
 #[derive(Deserialize)]
@@ -99,21 +102,31 @@ impl Reading<'_> {
         if !clock::is_stamp(timestamp) || usd == 0.0 {
             return;
         }
-        let at = clock::moment(timestamp).div_euclid(QUARTER);
+        let moment = clock::moment(timestamp);
+        let at = moment.div_euclid(QUARTER);
         let mut key = DefaultHasher::new();
         (id, timestamp).hash(&mut key);
-        *self.spent.quarters.entry(at).or_default() += usd;
+        if moment >= self.spent.begun {
+            *self.spent.quarters.entry(at).or_default() += usd;
+        }
         self.ledger.add(key.finish(), at, usd);
     }
 }
 
 impl Reader for Reading<'_> {
     fn reset(&mut self, _: &Path, _: u64) -> io::Result<u64> {
-        self.spent.quarters.clear();
+        *self.spent = Spent::default();
         Ok(0)
     }
 
     fn add(&mut self, line: &[u8]) {
+        // The first line may only have its title.
+        if self.spent.lines < 2 {
+            self.spent.lines += 1;
+            if let Some(d) = json::parse(line).filter(|d| d["type"] == "session") {
+                self.spent.begun = json::stamp(&d, "timestamp").map_or(0, clock::moment);
+            }
+        }
         if self.sign.find(line).is_none() {
             return;
         }
@@ -144,13 +157,20 @@ impl Default for Costs {
 }
 
 impl Costs {
-    /// (all, since then) in dollars, of these logs.
-    pub fn spent(&mut self, paths: &[PathBuf], since: i64) -> (f64, f64) {
+    /// What a session spent, and what its subagents did: (all, since then) in dollars.
+    pub fn of_session(&mut self, own: &[PathBuf], subagents: &[PathBuf], since: i64) -> [(f64, f64); 2] {
+        let its = self.spent(own, since, 0);
+        let begun = own.iter().filter_map(|path| Some(self.logs.get(path)?.1.begun)).min().unwrap_or(0);
+        [its, self.spent(subagents, since, begun)]
+    }
+
+    /// (all, since then) in dollars, of these logs, without the copies of what was there before `begun`.
+    fn spent(&mut self, paths: &[PathBuf], since: i64, begun: i64) -> (f64, f64) {
         let (mut all, mut lately) = (0.0, 0.0);
         for path in paths {
             let (tail, spent) = self.logs.entry(path.clone()).or_insert_with(|| (Tail::new(path.clone()), Spent::default()));
             let mut reading = Reading { spent, ledger: &mut self.ledger, sign: &self.sign };
-            if tail.update(&mut reading).is_ok() {
+            if tail.update(&mut reading).is_ok() && (spent.begun == 0 || spent.begun >= begun) {
                 all += sum(spent.quarters.values().copied());
                 lately += sum(spent.quarters.iter().filter(|(at, _)| **at >= since / QUARTER).map(|(_, usd)| *usd));
             }
@@ -164,7 +184,7 @@ impl Costs {
         if self.scanned.is_none_or(|at| clock::mono() - at > 60.0) {
             self.scanned = Some(clock::mono());
             for folder in omp.iter().flat_map(|omp| paths::entries(omp.join("sessions"))) {
-                self.spent(&changed_since(&folder, midnight), midnight);
+                self.spent(&changed_since(&folder, midnight), midnight, 0);
             }
             self.ledger.roll();
             // So that weeks of running do not add up.
@@ -219,7 +239,7 @@ mod tests {
     fn subagents_side_calls_and_forks_count_once() {
         let folder = std::env::temp_dir().join(format!("whodo-costs-{}", std::process::id()));
         let now = clock::now() as i64;
-        let at = clock::stamp_of(now - 20) + ".000Z";
+        let (at, later) = (clock::stamp_of(now - 20) + ".000Z", clock::stamp_of(now - 5) + ".000Z");
         let side = format!(
             r#"{{"type":"model_usage","id":"side","timestamp":"{at}","message":{{"usage":{{}}}},"usage":{{"cost":{{"total":0.25}}}}}}"#
         );
@@ -230,17 +250,22 @@ mod tests {
         write(folder.join("s/Child.jsonl"), &[answer("b", &at, 2.0)]);
         write(folder.join("s/Child/Child.Grandchild.jsonl"), &[answer("c", &at, 4.0)]);
         write(folder.join("s/changes.jsonl"), &[answer("d", &at, 100.0)]); // not an agent
-        let fork = write(folder.join("fork.jsonl"), &[answer("a", &at, 1.0), answer("e", &at, 8.0)]);
+        // What it has from the other one was paid for there, by its subagents too.
+        let title = r#"{"type":"title","title":"Pay"}"#.to_owned();
+        let begins = |ago: i64| format!(r#"{{"type":"session","timestamp":"{}.000Z"}}"#, clock::stamp_of(now - ago));
+        let fork = write(folder.join("fork.jsonl"), &[title.clone(), begins(10), answer("a", &at, 1.0), answer("e", &later, 8.0)]);
+        write(folder.join("fork/Child.jsonl"), &[title.clone(), begins(30), answer("b", &at, 2.0)]);
+        write(folder.join("fork/Later.jsonl"), &[title, begins(6), answer("f", &later, 16.0)]);
         let mut costs = Costs::default();
         let children = child_logs(&folder.join("s"));
         assert_eq!(children.len(), 2);
-        assert_eq!(costs.spent(std::slice::from_ref(&main), 0).0, 1.75);
-        assert_eq!(costs.spent(&children, 0).0, 6.0);
-        costs.spent(std::slice::from_ref(&main), 0); // reading again adds nothing
-        assert_eq!(costs.spent(&[fork], 0).0, 9.0);
-        assert_eq!(costs.ledger.total(0), 15.75); // the record both share is counted once
-        assert_eq!(costs.ledger.by_hour(0).iter().sum::<f64>(), 15.75);
-        assert_eq!(costs.spent(&[main], now + 900), (1.75, 0.0));
+        let main = std::slice::from_ref(&main);
+        assert_eq!(costs.of_session(main, &children, 0).map(|(all, _)| all), [1.75, 6.0]);
+        costs.of_session(main, &[], 0); // reading again adds nothing
+        assert_eq!(costs.of_session(&[fork], &child_logs(&folder.join("fork")), 0).map(|(all, _)| all), [8.0, 16.0]);
+        assert_eq!(costs.ledger.total(0), 31.75); // what both have is counted once
+        assert_eq!(costs.ledger.by_hour(0).iter().sum::<f64>(), 31.75);
+        assert_eq!(costs.of_session(main, &[], now + 900)[0], (1.75, 0.0));
         fs::remove_dir_all(folder).unwrap();
     }
 

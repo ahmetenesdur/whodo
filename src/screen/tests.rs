@@ -1130,6 +1130,7 @@ fn a_question_always_names_the_whole_machine() {
         d.size = (h, w);
         for key in ["a", "x"] {
             d.letters(key);
+            d.later();
             let screen: String = d.draw().lines().map(str::trim).collect();
             let yes = if w >= super::PHONE {
                 "y yes"
@@ -1469,7 +1470,7 @@ fn a_light_is_on_where_somebody_needs_the_user() {
             assert!(screen.contains(text), "{size:?} {text}\n{}", d.draw());
             assert_eq!(seen(d), windows, "{size:?} {text}\n{}", d.draw());
         };
-        is(&mut d, "All dark. Nobody needs you, says Nochka.", ("only its eyes", 0));
+        is(&mut d, "obody needs you.", ("only its eyes", 0)); // with the name of the cat, where that has room
         d.agents[0].stuck = true;
         is(&mut d, &format!("All dark, but have a look at {first}."), ("only its eyes", 0));
         // They look out of the window of that one.
@@ -1497,8 +1498,13 @@ fn a_light_is_on_where_somebody_needs_the_user() {
         d.agents[0].group = Group::Working;
         d.agents[1].group = Group::Working;
         is(&mut d, "Not everything is known right now.", ("", 0));
+        // What was read and not answered is no alarm, but not nothing either.
+        d.agents[2].asks = "Shall I push it?".into();
+        (d.agents[0].lost, d.agents[1].lost, d.agents[0].stuck, d.agents[2].new) = (false, false, false, false);
+        (d.agents[2].alone, d.agents[1].asks) = (false, String::new());
+        is(&mut d, "All dark, but Agent c still waits for your answer.", ("only its eyes", 0));
         d.agents.clear();
-        is(&mut d, "All dark. Nobody needs you, says Nochka.", ("only its eyes", 0));
+        is(&mut d, "All dark. Nobody is here.", ("only its eyes", 0));
     }
     d.agents = vec![agent("a", "needs")];
     d.size = (12, 100); // no room for windows, but for the words
@@ -1523,7 +1529,7 @@ fn may_need(d: &mut Desk) -> bool {
     d.look();
     assert!(d.shows("Asks: Shall I push it?")); // the list tells it in any case
     let (says, apart) = (d.shows("Agent c has a question for you."), d.shows("? MAY NEED YOU 1"));
-    assert!(says == apart && says != d.shows("Nobody needs you, says Nochka."), "{}", d.draw());
+    assert!(says == apart && says != (d.shows("nobody needs you.") || d.shows("c still waits for your answer.")), "{}", d.draw());
     says
 }
 
@@ -1721,6 +1727,13 @@ fn the_cat_blinks_when_it_is_touched() {
         assert!(d.screen.next_change() < 0.02);
         assert_eq!(d.eyes(), (x, y, open), "{size:?}");
         assert!(d.screen.next_change() > 0.2);
+        // So it does when the user comes back, but not at every turn of the head.
+        d.keys([Key::Look]);
+        assert_eq!(d.eyes(), (x, y, open), "{size:?}");
+        d.screen.kept.last -= 100.0;
+        d.keys([Key::Look]);
+        assert!(d.eyes().2 != open, "{size:?}");
+        *d.screen.touched.as_mut().unwrap() -= 1.0;
         // Where they look out of the window of an agent that deserves a look, that is what a tap is for.
         d.agents[1].stuck = true;
         d.look();
@@ -1744,13 +1757,24 @@ fn the_cat_gets_another_name() {
         d.letters("qLuna"); // no letter does anything else meanwhile
         assert!(d.shows("The cat's name: qLuna▏"), "{size:?}\n{}", d.draw());
         d.keys([Key::Touch, Key::Esc]);
-        assert!(d.screen.tasks.is_empty() && says(&mut d).contains("All dark. Nobody needs you, says Nochka."));
+        assert!(d.screen.tasks.is_empty() && says(&mut d).contains("All dark. Nochka checked: nobody needs you."));
         assert!(!d.shows("qLuna"));
         d.letters("c");
         d.keys([Key::DeleteAll, Key::Paste("  Lu\u{1b}[2J\nna\u{202e} and more than has room".into()), Key::Enter]);
         assert!(matches!(&d.screen.tasks[..], [Task::Save(Choice::Cat(name))] if name == "Lu[2J na and mor"), "{:?}", d.screen.tasks);
         assert!(d.shows("The cat is called Lu[2J na and mor now"), "{size:?}\n{}", d.draw());
-        assert!(says(&mut d).contains("All dark. Nobody needs you, says Lu[2J na and mor."), "{size:?}\n{}", d.draw());
+        // How many do what counts more than a long name.
+        let text = if size.1 == 80 {
+            "All dark. Nobody needs you. 2 working 1 idle"
+        } else {
+            "All dark. Lu[2J na and mor checked: nobody needs you."
+        };
+        assert!(says(&mut d).contains(text), "{size:?}\n{}", d.draw());
+        // It takes the last word away, and not the name.
+        d.letters("c");
+        d.keys([Key::DeleteWord]);
+        assert!(d.shows("The cat's name: Lu[2J na and ▏"), "{}", d.draw());
+        d.keys([Key::Esc]);
         // Without one the sentence is as short as it was.
         d.letters("c");
         d.keys([Key::DeleteAll, Key::Enter]);
@@ -1784,7 +1808,7 @@ fn a_corner_of_the_screen_tells_what_is_known() {
     let flat = |d: &mut Desk| d.draw().split_whitespace().collect::<Vec<_>>().join(" ");
     for size in [(4, 20), (9, 60), (9, 200)] {
         d.size = size;
-        let text = "All dark. Nobody needs you, says Nochka.";
+        let text = "All dark. Nochka checked: nobody needs you.";
         assert!(flat(&mut d).contains(text), "{size:?} {}", d.draw()); // whole, before there are windows
     }
     // However long the name is, what is said about it is there.
@@ -1931,7 +1955,7 @@ fn a_phone_acts_on_the_agent_it_shows_first() {
 #[test]
 fn a_failure_is_not_dismissed_before_it_was_shown() {
     let mut d = Desk::new();
-    d.screen.failures.push_back("It failed".into());
+    d.screen.failures.push_back(Failure::Act("It failed".into()));
     assert!(d.shows("It failed"));
     d.read();
     d.screen.stalled(); // the terminal shows it only now
@@ -1940,6 +1964,87 @@ fn a_failure_is_not_dismissed_before_it_was_shown() {
     d.read();
     d.letters("r");
     assert!(!d.shows("It failed"));
+}
+
+#[test]
+fn an_agent_that_is_gone_in_the_middle_of_its_work_is_told_until_that_was_seen() {
+    let first = |d: &mut Desk| d.draw().lines().next().unwrap().trim().to_owned();
+    let cut = |name: &str| Cut { id: name.into(), name: name.into(), untitled: false, at: "2026-12-31T10:00:00Z".into() };
+    let mut d = Desk::new();
+    d.screen.kept.alerts = true;
+    d.agents.remove(1);
+    d.now.cut = vec![cut("Fix the cart")];
+    d.look();
+    assert!(matches!(&d.screen.tasks[..], [Task::Notify(text)] if text == "Fix the cart ended in the middle of its work"));
+    assert!(first(&mut d).starts_with("All dark, but Fix the cart ended in the middle of its work.   1 working"), "{}", first(&mut d));
+    assert_eq!(d.draw().matches("ended in the middle").count(), 1);
+    d.letters("?");
+    assert!(d.shows("! Fix the cart ended in the middle of its work")); // that page has no first sentence
+    d.letters("?");
+    d.agents[0].group = Group::Needs;
+    d.look();
+    assert!(first(&mut d).starts_with("Agent a needs you.") && d.shows("! Fix the cart ended in the middle of its work"));
+    d.agents[0].group = Group::Working;
+    d.size = (9, 60); // hardly any key does something there
+    d.look();
+    assert!(d.shows("All dark, but Fix the cart ended in the middle of its"));
+    d.read();
+    d.letters("j");
+    d.look();
+    assert!(d.shows("All dark. Nochka checked: nobody needs you."));
+    d.size = FULL;
+    d.look();
+    assert!(!d.shows("Fix the cart")); // and not told again
+    let text = |room| Failure::Cut { name: "A name that is far too long for this".into(), untitled: true }.text(room);
+    assert_eq!(text(60), "“A name that is… for this” ended in the middle of its work");
+}
+
+#[test]
+fn paseo_that_is_closed_takes_its_agents_with_it() {
+    let mut d = Desk::new();
+    d.agents[0].alone = true;
+    let mut b = d.agents[1].clone();
+    (b.id, b.full) = ("e".into(), "full-e".into());
+    d.agents.push(b);
+    d.look();
+    d.agents.truncate(1);
+    d.now.off = Off::Closed;
+    d.look();
+    assert!(d.shows("All dark, but Paseo was closed while 2 of its agents were at work."));
+    d.read();
+    d.letters("j");
+    d.look();
+    assert!(!d.shows("were at work"));
+}
+
+#[test]
+fn a_page_that_closes_by_itself_was_not_read() {
+    let mut d = Desk::new();
+    let asks =
+        Agent { asks: "Shall I push it?".into(), new: true, ended: Some(clock::stamp_of(clock::now() as i64)), ..d.agents[2].clone() };
+    d.agents[2] = asks.clone();
+    d.look();
+    d.screen.selected = Some("c".into());
+    d.letters("\n");
+    d.agents.remove(2);
+    d.look();
+    d.agents.push(asks);
+    d.look();
+    assert!(d.shows("Agent c has a question for you."));
+}
+
+#[test]
+fn a_second_request_is_news_too() {
+    let mut d = Desk::new();
+    d.screen.kept.alerts = true;
+    d.look();
+    let mut asks = |question: &str| {
+        (d.agents[1].alone, d.agents[1].group, d.agents[1].doing) = (true, Group::Needs, "Needs your permission".into());
+        d.agents[1].question = question.into();
+        d.look();
+        std::mem::take(&mut d.screen.tasks).len()
+    };
+    assert_eq!([asks(""), asks("make"), asks("make (+1)"), asks("git push"), asks("git push")], [1, 0, 0, 1, 0]);
 }
 
 #[test]

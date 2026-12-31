@@ -1,33 +1,47 @@
-See what your AI coding agents are doing, what has finished and who needs you: Claude Code, Codex, OpenCode, omp and
-Paseo.
+See which of your AI coding agents needs you, and what the others are doing:
+Claude Code, Codex, OpenCode, omp and Paseo.
 
-A session in a terminal appears after its first message. Paseo agents appear when Paseo is running and its paseo
-command is on your PATH. You can message and stop OpenCode 2 and agents in Paseo, and allow or deny what they ask for;
-whodo asks you to confirm first. The others it only watches.
+A session in a terminal appears after its first message. Paseo agents appear
+when Paseo is running and its paseo command is on your PATH. You can message
+and stop OpenCode 2 and agents in Paseo, deny what they ask for, and allow it
+where whodo can show all of it; whodo asks you to confirm first. The others it
+only watches.
 
-whodo                               open the screen (q quits, ? shows help); when piped, print a plain list of the
-                                    agents on this computer
+whodo                 open the screen (q quits, ? shows help); when piped,
+                      print a plain list of the agents on this computer
 whodo --add-machine me@server [NAME]
-                                    check a computer you reach over SSH, and add its agents to the screen
-whodo --demo [--machines]           open the screen with made-up agents; no real agent is read or messaged
-whodo --json                        print a machine-readable snapshot of this computer, always in English
-whodo --watch                       for plugins: print what your agents do, who has finished, who needs you and how busy
-                                    your machines are, as lines of JSON
-whodo --init-config                 write a commented example configuration, or show it if there is a configuration file
-whodo --version                     show the version
-whodo --help                        show this text
+                      check a computer you reach over SSH, and add its agents
+                      to the screen
+whodo --demo [--machines | --json]
+                      the same with made-up agents; no real agent is read or
+                      messaged
+whodo --json          print a machine-readable snapshot of this computer,
+                      always in English
+whodo --watch         for plugins: print what your agents do, who has finished,
+                      who needs you and how busy your machines are, as lines of
+                      JSON
+whodo --init-config   write a commented example configuration, or show it if
+                      there is a configuration file
+whodo --version       show the version
+whodo --help          show this text
 
 Files, both optional:
-~/.config/whodo/config.ini         for you to edit: other machines, names for the jobs of your own projects
-~/.local/state/whodo/state.json    what whodo remembers: sort order, language, notifications, idle agents, last look,
-                                   the cat's name
+~/.config/whodo/config.ini
+    for you to edit: other machines, names for the jobs of your own projects
+~/.local/state/whodo/state.json
+    what whodo remembers: sort order, language, notifications, whether older
+    idle agents are shown, when you looked last, the name of the cat Nochka
 XDG_CONFIG_HOME and XDG_STATE_HOME change their location.
 
-Other machines need your agents, but not whodo: it copies a small helper to ~/.cache/whodo there. Ports and other SSH
-options belong in ~/.ssh/config. To remove a machine, delete its section from config.ini.
+Other machines need your agents, but not whodo: it copies a small helper to
+~/.cache/whodo there, or to XDG_CACHE_HOME if that is set. Ports and other SSH
+options belong in ~/.ssh/config. To remove a machine, delete its section from
+config.ini.
 
-Language: English or Turkish. It follows the system's language until you press l to switch; WHODO_LANG=en|tr overrides
-both. NO_COLOR=1 turns colors off. whodo respects PASEO_HOME, CLAUDE_CONFIG_DIR and CODEX_HOME. The window needs at
-least 32 columns and 12 rows, or 76 columns and 10 rows.
+Language: English or Turkish. It follows the system's language until you press
+l to switch; WHODO_LANG=en|tr overrides both. NO_COLOR=1 turns colors off.
+whodo respects PASEO_HOME, CLAUDE_CONFIG_DIR and CODEX_HOME. The window needs
+at least 32 columns and 12 rows, or 76 columns and 10 rows; in a smaller one,
+down to 20 by 4, you can still see who needs you.
 
 Problems and ideas: https://github.com/ahmetenesdur/whodo/issues

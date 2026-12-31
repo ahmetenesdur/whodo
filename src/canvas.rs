@@ -213,10 +213,10 @@ pub fn load(x: i32, cpu: f64, history: &[f64], peak: f64) -> Parts {
 
 const BARS: [char; 9] = [' ', '▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
 
-/// The last 10 values as small bars, latest at the right; quiet moments stay empty.
+/// The last 10 values as small bars, latest at the right; quiet moments stay empty. None is so high that it touches the row above.
 pub fn trail(values: &[f64], peak: f64) -> String {
     const WIDTH: usize = 10;
-    let bar = |v: &f64| if *v < 1.0 { ' ' } else { BARS[1 + ((v / peak * 8.0) as usize).min(7)] };
+    let bar = |v: &f64| if *v < 1.0 { ' ' } else { BARS[1 + ((v / peak * 7.0) as usize).min(6)] };
     let bars: String = values[values.len().saturating_sub(WIDTH)..].iter().map(bar).collect();
     format!("{bars:>WIDTH$}")
 }
@@ -272,7 +272,7 @@ mod tests {
 
     #[test]
     fn small_drawings() {
-        assert_eq!(trail(&[0.0, 25.0, 1.0], 25.0), "        █▁");
+        assert_eq!(trail(&[0.0, 25.0, 1.0], 25.0), "        ▇▁");
         assert_eq!(columns(&[1.0, 2.0], 1), ["▄▄ ██"]);
         assert_eq!(columns(&[0.0], 1), ["  "]);
         let lines = curve(&[1.0, 100.0], 100.0, 0, 3, 2, Color::Ok);

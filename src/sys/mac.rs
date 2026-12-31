@@ -203,15 +203,20 @@ pub fn folder(pid: i32) -> Option<String> {
 
 /// The terminal of a process, like `ttys003`.
 pub fn terminal(pid: i32) -> Option<String> {
+    unsafe extern "C" {
+        /// `devname` has one buffer for all threads.
+        fn devname_r(device: libc::dev_t, kind: libc::mode_t, name: *mut c_char, room: c_int) -> *mut c_char;
+    }
     let size = size_of::<libc::proc_bsdinfo>() as c_int;
-    // SAFETY: the buffer is a proc_bsdinfo, for which any bytes are valid; devname returns a C string or null.
+    // SAFETY: the buffer is a proc_bsdinfo, for which any bytes are valid; devname_r writes a C string that fits, or returns null.
     unsafe {
         let mut info = zeroed::<libc::proc_bsdinfo>();
         if libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, (&raw mut info).cast(), size) != size || info.e_tdev == u32::MAX {
             return None;
         }
         let device = info.e_tdev as libc::dev_t;
-        let name = libc::devname(device, libc::S_IFCHR);
+        let mut room = [0; 64];
+        let name = devname_r(device, libc::S_IFCHR, room.as_mut_ptr(), room.len() as c_int);
         let name = (!name.is_null()).then(|| CStr::from_ptr(name).to_string_lossy().into_owned()).filter(|name| name.starts_with("tty"));
         // macOS keeps a list of these names, and the first terminal after a restart is in it as `stdin`.
         name.or_else(|| {

@@ -17,9 +17,10 @@ pub(super) fn width(w: i32) -> i32 {
 /// A line of the table.
 enum Line<'a> {
     Parts(Parts),
-    Row(Row<'a>),
-    /// What the selected row asks for, where it needs more than its line.
-    More(String),
+    /// Whether what it asks for stands below.
+    Row(Row<'a>, bool),
+    /// What the row above asks for, where it needs more than its line, and whether that is the selected one.
+    More(String, bool),
 }
 
 /// Where the columns are; 0 for one that is left out.
@@ -156,11 +157,17 @@ impl Screen {
             if let Some(title) = self.heading_of(view, section, &shown, w) {
                 lines.push(Line::Parts(title));
                 for a in shown.iter().filter(|a| self.section(a) == section) {
-                    lines.push(Line::Row(Row::Agent(a)));
                     let selected = Some(&a.id) == self.selected.as_ref();
-                    if let Some(asked) = table.cut(a).filter(|_| selected && !split) {
-                        lines.extend(wrapped(table.doing(), asked, 3, w).into_iter().map(Line::More));
-                    }
+                    // A question that is cut says nothing. The selected one stands beside the list where there is room for that.
+                    let most = match section {
+                        _ if selected => 3 * usize::from(!split),
+                        Section::Maybe => 2 * usize::from(h >= 20),
+                        _ => 0,
+                    };
+                    let asked = table.cut(a).filter(|_| most > 0);
+                    lines.push(Line::Row(Row::Agent(a), asked.is_some()));
+                    let asked = asked.map(|asked| wrapped(table.doing(), asked, most, w)).unwrap_or_default();
+                    lines.extend(asked.into_iter().map(|text| Line::More(text, selected)));
                 }
                 lines.push(Line::Parts(vec![]));
             }
@@ -174,7 +181,7 @@ impl Screen {
         let others = self.others(view);
         if !others.is_empty() {
             lines.push(Line::Parts(heading(tx("OTHER LOAD"), Color::Dim, "", w)));
-            lines.extend(others.iter().map(|row| Line::Row(*row)));
+            lines.extend(others.iter().map(|row| Line::Row(*row, false)));
         }
         lines.pop_if(|line| matches!(line, Line::Parts(parts) if parts.is_empty()));
         // One scale for all rows.
@@ -182,47 +189,54 @@ impl Screen {
         let peak = loads.flat_map(|row| lately(row.history(), 10)).copied().fold(25.0, f64::max);
 
         let (room, count) = ((floor - y).max(1), lines.len() as i32);
-        let is_row = |line: &Line| matches!(line, Line::Row(_));
+        let is_row = |line: &Line| matches!(line, Line::Row(..));
         let first_row = lines.iter().position(is_row);
-        let chosen = lines.iter().position(|line| matches!(line, Line::Row(row) if Some(row.id()) == self.selected.as_deref()));
+        let chosen = lines.iter().position(|line| matches!(line, Line::Row(row, _) if Some(row.id()) == self.selected.as_deref()));
         let at = chosen.unwrap_or(0) as i32;
-        let more = lines.iter().filter(|line| matches!(line, Line::More(_))).count() as i32;
+        let more = lines.iter().filter(|line| matches!(line, Line::More(_, true))).count() as i32;
         self.top = if first_row.is_some_and(|first| at == first as i32) {
             0
         } else {
             self.top.max(at + more - room + 1).min(at).min((count - room).max(0))
         };
-        for line in lines.iter().skip(self.top as usize).take(room as usize) {
+        // The windows stand below, and what is written over them counts more.
+        if high > 0 {
+            self.street(c, Some(view), ground, w - 2, high);
+        }
+        // How many rows follow, not how many lines. A title without any of its rows tells nothing.
+        let mut end = ((self.top + room) as usize).min(lines.len());
+        while end < lines.len() && end > 0 && matches!(lines[end - 1], Line::Parts(_)) {
+            end -= 1;
+        }
+        let after = lines[end..].iter().filter(|line| is_row(line)).count() as i32;
+        for line in &lines[self.top as usize..end] {
             match line {
                 Line::Parts(parts) => c.parts(y, parts),
-                Line::Row(row) => {
-                    self.row(c, y, *row, &table, peak, more > 0);
+                Line::Row(row, apart) => {
+                    self.row(c, y, *row, &table, peak, *apart);
                     self.open_on_tap(y, w, row.id());
                 }
-                Line::More(text) => {
-                    c.lit = true;
-                    c.put(y, 1, &" ".repeat((w - 2).max(0) as usize), Color::Plain);
-                    c.put(y, 1, "▌", Color::Head);
-                    c.put_bold(y, table.doing(), text, Color::Plain);
+                Line::More(text, selected) => {
+                    c.lit = *selected;
+                    if c.lit {
+                        c.put(y, 1, &" ".repeat((w - 2).max(0) as usize), Color::Plain);
+                        c.put(y, 1, "▌", Color::Head);
+                    }
+                    c.draw(y, table.doing(), text, Style { bold: c.lit, ..Style::default() }, None);
                     c.lit = false;
                 }
             }
             y += 1;
         }
-        // How many rows follow, not how many lines.
-        let after = lines.iter().skip((self.top + room) as usize).filter(|line| is_row(line)).count() as i32;
         let below = if count > room { super::below(after) } else { String::new() };
         c.put_right(floor, w - 2, &below, Color::Dim);
         // A low window has a line for the notes below the first one, a very low one only there.
         let (y, end) = if h >= 20 { (1, w - 2) } else { (floor, w - 2 - wide(&below)) };
         self.last_note(c, view, y, end, w);
         let chosen = chosen.map(|i| match &lines[i] {
-            Line::Row(row) => *row,
+            Line::Row(row, _) => *row,
             _ => unreachable!("only rows are chosen"),
         });
-        if high > 0 {
-            self.street(c, Some(view), ground, w - 2, high);
-        }
         c.edge = None;
         if split {
             let below = self.computers(c, view, start, w + 3, full - 2) + 1;
@@ -251,10 +265,14 @@ impl Screen {
             keys.push(("Enter", tx("details").into()));
         }
         keys.extend(self.agent_keys(agent));
+        // One in a terminal can only be answered there; for others that is one way of several.
+        let (only, other) =
+            if agent.is_some_and(|a| a.takes_orders()) { (None, Self::visit_key(agent)) } else { (Self::visit_key(agent), None) };
+        keys.extend(only);
         let before = ("w", tx("before you go").to_owned());
-        keys.extend([("o", tx("overview").into()), before, ("/", tx("search").into()), ("q", tx("quit").into())]);
-        keys.extend(Self::visit_key(agent));
-        keys.push(("?", tx("all keys").into()));
+        keys.extend([("o", tx("overview").into()), before, ("/", tx("search").into())]);
+        keys.extend(other);
+        keys.extend([("q", tx("quit").into()), ("?", tx("all keys").into())]);
         self.footer(c, keys);
     }
 
@@ -277,19 +295,24 @@ impl Screen {
             y += 1;
         }
         if self.welcome && !view.now.agents.is_empty() {
-            let cat = if h >= 20 { tx("The cat below is Nochka. ") } else { "" };
-            let text = tf!("Welcome. %sSelect an agent with ↑ ↓ and press Enter for details. Press ? for help.", cat);
-            for line in wrapped(2, &text, 2, w) {
+            let text = if h >= 20 {
+                tx(
+                    "Welcome. Each window below is an agent. When one needs you, its light goes on and Nochka, the cat, sits there. ↑ ↓ and Enter show details, ? is help.",
+                )
+            } else {
+                tx("Welcome. Select an agent with ↑ ↓ and press Enter for details. Press ? for help.")
+            };
+            for line in wrapped(2, text, 2, w) {
                 c.put(y, 2, &line, Color::Head);
                 y += 1;
             }
         }
         let since = self.absent().filter(|_| h >= TALL);
-        let ended = since.map_or(0, |since| Self::ended(view, since).len());
+        let ended = since.map_or(0, |since| self.ended(view, since).len());
         if let Some(since) = since.filter(|_| ended > 0) {
             // Who is stuck stands in the first line, for as long as it lasts.
             let text = tf!("%d finished since you last looked", ended);
-            c.put_bold(y, 2, "o", Color::Head);
+            c.put_bold(y, 2, "✓", Color::Ok);
             c.put(y, 4, &text, Color::Plain);
             c.put(y, 6 + wide(&text), &ago((clock::now() - since) as i64), Color::Dim);
             y += 1;
@@ -303,7 +326,7 @@ impl Screen {
             return;
         }
         let notes: Vec<_> = alarms(view).into_iter().filter(|note| !note.urgent).collect();
-        let ended = self.absent().map_or(0, |since| Self::ended(view, since).len());
+        let ended = self.absent().map_or(0, |since| self.ended(view, since).len());
         let mut ended = if ended > 0 { tf!("%d finished", ended) } else { String::new() };
         if notes.first().is_some_and(|note| 4 + wide(&note.what) + 5 + wide(&ended) > end) {
             ended.clear(); // no room for both
@@ -322,7 +345,7 @@ impl Screen {
             x += 5 + wide(&text);
         }
         if !ended.is_empty() {
-            c.put_bold(y, x, "o", Color::Head);
+            c.put_bold(y, x, "✓", Color::Ok);
             c.put(y, x + 2, &ended, Color::Plain);
         }
         if x > 2 || !ended.is_empty() {
@@ -368,17 +391,14 @@ impl Screen {
             let (text, since) = self.doing(a);
             let room = t.until - t.doing() - 1;
             let text = match a.question.as_str() {
-                _ if apart && c.lit => text.to_owned(),
+                _ if apart => text.to_owned(),
                 "" if !a.asks.is_empty() => tf!("Asks: %s", &a.asks),
                 "" => text.to_owned(),
                 question => format!("{text}: {question}"),
             };
             // The heading says already that it needs the user; what for matters more.
-            let text = if a.group == Group::Needs && wide(&text) > room && !a.question.is_empty() && !(apart && c.lit) {
-                a.question.clone()
-            } else {
-                text
-            };
+            let text =
+                if a.group == Group::Needs && wide(&text) > room && !a.question.is_empty() && !apart { a.question.clone() } else { text };
             let color = match a.group {
                 _ if a.lost => Color::Dim, // without a connection it is only what the agent did last
                 Group::Needs => Color::Bad,

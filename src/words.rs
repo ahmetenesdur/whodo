@@ -99,7 +99,7 @@ pub fn title(name: &str, project: &str) -> (String, String) {
 /// (`<defunct>`), which nobody has taken note of.
 pub fn helper(args: &str) -> bool {
     pattern!(concat!(
-        r"^(?:omp\b|(?:\S*/)?(?:claude|codex|opencode(?:2|-cli|-pty)?(?:\.exe)?|(?:ba|z)?sh|sleep|tail|tee|lockf|flock|caffeinate|uv|npm|pnpm)(?:\s|$)|-\w*sh\b|(?:\[.*\] )?<defunct>|",
+        r"^(?:omp\b|(?:\S*/)?(?:claude|codex|opencode(?:2|-cli|-pty|-native)?(?:\.exe)?|(?:ba|z)?sh|sleep|tail|tee|lockf|flock|caffeinate|uv|npm|pnpm)(?:\s|$)|-\w*sh\b|(?:\[.*\] )?<defunct>|",
         r"\S*esbuild|npm exec|\S*[Pp]ython[\d.]*(?:\s*$|.*/runner-\w+\.py)|\S*python\S* -c from multiprocessing)"
     ))
     .is_match(args)
@@ -275,11 +275,14 @@ pub struct Facts<'a> {
     pub status: &'a str,
     pub attention: Option<&'a str>,
     pub session: Option<&'a Session>,
+    /// What its running call may have started, or if there is none, everything.
     pub tools: &'a [&'static str],
     /// Percent of the whole computer, over the last rounds.
     pub cpu: f64,
     pub quiet: i64,
     pub queue: Option<(String, i64)>,
+    /// How many agents and jobs it has started and waits for, if Paseo tells that.
+    pub awaits: i64,
     /// How many of its subagents are at work.
     pub subagents: usize,
     /// A process it started is still at work.
@@ -296,6 +299,12 @@ pub fn call(a: &Agent) -> &'static str {
         a if !a.question.is_empty() || a.doing == tx("Asking you a question") => "question",
         _ => "",
     }
+}
+
+/// What an agent asks for first, without how many more there are.
+pub fn first_asked(question: &str) -> &str {
+    let more = |rest: &str| rest.strip_suffix(')').is_some_and(|n| n.parse::<usize>().is_ok());
+    question.rsplit_once(" (+").filter(|(_, rest)| more(rest)).map_or(question, |(first, _)| first)
 }
 
 /// (group, plain sentence, looks stuck) for one agent.
@@ -321,6 +330,14 @@ pub fn doing(f: &Facts) -> (Group, String, bool) {
         return told(Group::Needs, tx("Failed and stopped"));
     }
     let loaded = f.cpu * cores() >= 20.0;
+    // Its turn is over, but whatever ends starts it again.
+    let awaits = || match f.awaits {
+        1 => told(Group::Waiting, tx("Waiting for 1 agent or job")),
+        many => (Group::Waiting, tf!("Waiting for %d agents or jobs", many), false),
+    };
+    if f.status == "idle" && f.awaits > 0 {
+        return awaits();
+    }
     if f.status == "idle" {
         let since = ago(f.quiet);
         return match f.attention {
@@ -347,19 +364,17 @@ pub fn doing(f: &Facts) -> (Group, String, bool) {
     if let Some((name, since)) = &f.queue {
         return (Group::Waiting, format!("{name} ({})", lasted(*since)), false);
     }
-    for (tool, text) in [
+    let kinds = [
         (tx("Tests"), tx("Running tests")),
         (tx("Type check"), tx("Checking code for errors")),
         (tx("iOS build"), tx("Building the iOS app")),
-    ] {
-        if f.tools.contains(&tool) {
-            return told(Group::Working, text);
-        }
-    }
+    ];
+    let job = kinds.into_iter().find(|(tool, _)| f.tools.contains(tool)).map(|(_, text)| text);
     if let Some((since, tool, detail)) = running().find(|(_, tool, _)| tool != "wait") {
         let age = clock::seconds_since(since.as_deref());
         let long = if age >= 120 { format!(" ({})", lasted(age)) } else { String::new() };
-        return (Group::Working, action(tool, detail) + &long, false);
+        let text = job.filter(|_| tool == "bash").map_or_else(|| action(tool, detail), str::to_owned);
+        return (Group::Working, text + &long, false);
     }
     let waits = running().next().is_some();
     if waits || f.told == Some(State::Between) || f.told.is_none() && f.session.is_some_and(|s| s.turn_over) {
@@ -368,11 +383,13 @@ pub fn doing(f: &Facts) -> (Group, String, bool) {
         } else if f.subagents > 1 {
             (Group::Working, tf!("Waiting for %d subagents", f.subagents), false)
         } else if loaded {
-            told(Group::Working, tx("Its background job is running"))
+            told(Group::Working, job.unwrap_or(tx("Its background job is running")))
         } else if f.busy {
             told(Group::Waiting, tx("Waiting for its background job"))
         } else if waits {
             (Group::Waiting, tf!("Waiting for an update (%s)", lasted(f.quiet)), f.quiet > 1800)
+        } else if f.awaits > 0 {
+            awaits()
         } else {
             (Group::Waiting, tf!("Turn ended, no jobs running (%s)", lasted(f.quiet)), f.quiet > 300)
         };
@@ -381,7 +398,8 @@ pub fn doing(f: &Facts) -> (Group, String, bool) {
         return (Group::Waiting, tf!("No response from the model (%s)", lasted(f.quiet)), true);
     }
     // Without a readable log the state is all Paseo tells; say so instead of guessing.
-    told(Group::Working, if f.session.is_some_and(|s| s.when.is_some()) { tx("Thinking") } else { tx("Working, details unavailable") })
+    let unknown = || job.unwrap_or(tx("Working, details unavailable"));
+    told(Group::Working, if f.session.is_some_and(|s| s.when.is_some()) { tx("Thinking") } else { unknown() })
 }
 
 /// The program of a command line, without its folder.
@@ -508,6 +526,7 @@ pub fn alarms(view: &View) -> Vec<Notice> {
                 "Paseo" => tx("Its paseo command is not on your PATH"),
                 "Claude Code" => tx("Is claude on your PATH? If so, updating it may help"),
                 "OpenCode" => tx("whodo needs version 2 and its shared server"),
+                "macOS" | "Linux" => tx("whodo cannot see which programs run here"),
                 _ => tx("Updating it may help"),
             };
             tell(false, tf!("%s does not tell its state", name) + &place, help.into());
@@ -620,6 +639,7 @@ mod tests {
             cpu: 0.0,
             quiet,
             queue: None,
+            awaits: 0,
             subagents: 0,
             busy: false,
         };
@@ -653,6 +673,7 @@ mod tests {
 
     #[test]
     fn waiting_is_told_from_stuck() {
+        let result = |ago| message("toolResult", ago, json!({"toolCallId": "a", "isError": false}));
         let long = [task(), said(1500, "toolUse", "x"), started("a", "bash", 1500, json!({"command": "make all"}))];
         is(state(&long, |_| {}), Group::Working, "Running a command (25 min)", false);
         let waits = [task(), said(2400, "toolUse", "x"), started("a", "wait", 2400, json!({}))];
@@ -662,7 +683,13 @@ mod tests {
         is(state(&waits, |_| {}), Group::Waiting, "Waiting for an update (40 min)", true);
         is(state(&[task(), said(360, "stop", "x")], |_| {}), Group::Waiting, "Turn ended, no jobs running (6 min)", true);
         assert!(!state(&[task(), said(20, "stop", "x")], |_| {}).2);
-        let result = |ago| message("toolResult", ago, json!({"toolCallId": "a", "isError": false}));
+        // What runs below it tells what a command does, but nothing about the model.
+        is(state(&long, |f| f.tools = &["Tests"]), Group::Working, "Running tests (25 min)", false);
+        is(state(&[task(), said(9, "toolUse", "x"), result(5)], |f| f.tools = &["Tests"]), Group::Working, "Thinking", false);
+        // Paseo knows that it waits for others, whatever its status is.
+        is(state(&[task(), said(360, "stop", "x")], |f| f.awaits = 1), Group::Waiting, "Waiting for 1 agent or job", false);
+        let finished = |f: &mut Facts| (f.status, f.attention, f.awaits) = ("idle", Some("finished"), 3);
+        is(state(&[task(), said(360, "stop", "x")], finished), Group::Waiting, "Waiting for 3 agents or jobs", false);
         let read = |ago| [task(), said(ago + 20, "toolUse", "x"), started("a", "read", ago + 10, json!({})), result(ago)];
         is(state(&read(700), |_| {}), Group::Waiting, "No response from the model (11 min)", true);
         is(state(&read(9), |_| {}), Group::Working, "Thinking", false);

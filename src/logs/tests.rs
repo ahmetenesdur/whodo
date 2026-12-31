@@ -411,6 +411,54 @@ fn a_call_that_was_never_answered_ends_with_the_next_turn() {
 }
 
 #[test]
+fn omp_goes_on_by_itself() {
+    let stopped = [task(), said(9, "stop", "Half of it is done.")];
+    assert!(read(Kind::Omp, &stopped).turn_over);
+    let reminder = "<system-reminder>\nYou stopped with 1 incomplete todo item(s):\n- Work\n  - Test it\n</system-reminder>";
+    let told = message("developer", 8, json!({"content": [{"type": "text", "text": reminder}]}));
+    let hook = json!({"type": "custom_message", "customType": "session-stop-continuation", "timestamp": at(8), "content": "Go on"});
+    for goes_on in [told, hook] {
+        let s = read(Kind::Omp, &[&stopped[..], &[goes_on]].concat());
+        assert_eq!((s.turn_over, s.asked.as_str()), (false, "Fix the cart")); // the user has not said it
+    }
+}
+
+#[test]
+fn an_answer_that_was_cut_off_has_failed() {
+    // omp writes this when the session is opened again.
+    let cut = json!({"stopReason": "aborted", "errorMessage": "Previous OMP process exited before completing the turn.", "content": []});
+    let log = [task(), said(60, "toolUse", "x"), message("assistant", 5, cut)];
+    let s = read(Kind::Omp, &log);
+    assert!(s.turn_over && s.error.starts_with("Its program ended"), "{}", s.error);
+    // Its program was killed and could not note anything.
+    let opened = event("session_activation", 5, json!(null));
+    let asks = event("tool_approval_requested", 50, json!({"toolCallId": "a"}));
+    let mut log = vec![opened.clone(), task(), said(50, "toolUse", "x"), started("a", "bash", 50, json!({"command": "make"})), asks];
+    assert_eq!((read(Kind::Omp, &log).running.len(), read(Kind::Omp, &log).approvals.len()), (1, 1));
+    log.push(opened.clone());
+    let s = read(Kind::Omp, &log);
+    assert!(s.running.is_empty() && s.approvals.is_empty() && s.turn_over && !s.error.is_empty());
+    assert_eq!(read(Kind::Omp, &[task(), said(50, "stop", "Done."), opened]).error, ""); // nothing was cut off
+    let by_hand = message("assistant", 5, json!({"stopReason": "aborted", "errorMessage": "Request was aborted", "content": []}));
+    let s = read(Kind::Omp, &[task(), by_hand]);
+    assert_eq!((s.turn_over, s.error.as_str()), (true, ""));
+}
+
+#[test]
+fn codex_looks_after_a_command_that_goes_on() {
+    let does = |input: &str| {
+        let call = json!({"type": "custom_tool_call", "call_id": "x", "name": "exec", "input": input});
+        read(Kind::Codex, &[codex("response_item", 8, call)]).running["x"].1.clone()
+    };
+    assert_eq!(does("text(await tools.write_stdin({session_id:55296,chars:'',yield_time_ms:20000}))"), "wait");
+    assert_eq!(does("text(await tools.write_stdin({session_id:55296}))"), "wait");
+    assert_eq!(does(r#"text(await tools.write_stdin({session_id:55296,chars:"y\n"}))"#), "bash");
+    assert_eq!(does(r#"await tools.write_stdin({session_id:5,chars:''});await tools.exec_command({cmd:"ls"})"#), "bash");
+    let plain = json!({"type": "function_call", "call_id": "x", "name": "write_stdin", "arguments": r#"{"session_id":5,"chars":""}"#});
+    assert_eq!(read(Kind::Codex, &[codex("response_item", 8, plain)]).running["x"].1, "wait");
+}
+
+#[test]
 fn a_reply_keeps_its_lines_but_not_its_marks() {
     let text = "## What I changed
 

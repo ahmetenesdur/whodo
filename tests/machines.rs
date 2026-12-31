@@ -32,6 +32,8 @@ for last; do target=$far; far=$last; done
 Host key verification failed." >&2; exit 255; }
 [ "$target" = away ] && { echo "connect to host away port 22: Operation timed out" >&2; exit 255; }
 [ "$target" = typo ] && { echo "ssh: Could not resolve hostname typo: Name or service not known" >&2; exit 255; }
+# What it has started holds on to where it complains.
+[ "$target" = clingy ] && { sleep 60 >/dev/null & echo "connect to host clingy port 22: Operation timed out" >&2; exit 255; }
 echo "Welcome to $target"
 export MACHINE=$target HOME="$FOLDER/home-$target"; unset XDG_CACHE_HOME; mkdir -p "$HOME"
 [ "$target" = readonly ] && echo x > "$HOME/.cache"
@@ -138,6 +140,7 @@ fn problems_are_told_apart() {
         ("shut", "Paseo is not running"),
         ("refused", "ssh-copy-id refused"),
         ("away", "not reachable"),
+        ("clingy", "not reachable"),
         ("typo", "not reachable"),
         ("stranger", "Connect once: ssh stranger"),
         ("changed", "identity has changed"),

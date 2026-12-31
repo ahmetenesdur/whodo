@@ -68,7 +68,7 @@ pub fn part_of(args: &str) -> Option<Part> {
     match program_name(&args).trim_end_matches(".exe") {
         "opencode-desktop" => Some(Part::App),
         "opencode-pty" => Some(Part::Keeper),
-        "opencode" | "opencode2" | "opencode-cli" => match order {
+        "opencode" | "opencode2" | "opencode-cli" | "opencode-native" => match order {
             "serve" => Some(Part::Server),
             "mini" | "run" => Some(Part::Window { several: false }),
             order if !order.is_empty() && OTHERS.contains(&format!(" {order} ")) => None,
@@ -271,7 +271,6 @@ impl Server<'_> {
                     for job in list(&jobs) {
                         let (of, id) = (str_of(job, "sessionID").to_owned(), str_of(job, "id").to_owned());
                         match str_of(job, "kind") {
-                            "subagent" => {} // it has a session of its own
                             "shell" => drop(self.commands.insert(of)),
                             _ if is_id(&of) && is_id(&id) => self.jobs.push((of, id)),
                             _ => {}
@@ -1214,13 +1213,17 @@ mod tests {
         // A command that was left behind asks nobody, and goes on when the session is stopped.
         home.facts().jobs =
             vec![("ses_b", "cm_1", "codemode"), ("ses_a", "sh_1", "shell"), ("ses_quiet", "sh_2", "shell"), ("ses_c", "img_1", "image")];
+        // Its own turn may be over while something is still to come: then only this tells that who started it is not done.
+        home.facts().sessions.push(session("ses_e", "/w/shop", 60.0, true));
+        home.facts().jobs.push(("ses_e", "ses_f", "subagent"));
         let ask = json!([{"id": "per_1", "sessionID": "ses_b"}]);
         home.facts().permissions.insert("ses_b".into(), ask.clone());
         // Both turns are over, no window is open, and still the user has to know who asks.
         let told = home.ask(Wish::default(), &[]);
         let mut ids: Vec<&str> = told.iter().map(|d| str_of(&d["info"], "id")).collect();
         ids.sort();
-        assert_eq!(ids, ["ses_a", "ses_c"]);
+        assert_eq!(ids, ["ses_a", "ses_c", "ses_e"]);
+        home.facts().jobs.retain(|(of, ..)| *of != "ses_e");
         let a = told.iter().find(|d| d["info"]["id"] == "ses_a").unwrap();
         let b = list(&a["children"]).find(|d| d["info"]["id"] == "ses_b").unwrap();
         assert_eq!((&a["job"], &b["job"], &b["permissions"], list(&a["children"]).count()), (&json!(false), &json!(true), &ask, 2));

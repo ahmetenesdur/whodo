@@ -58,6 +58,8 @@ fn button(x: i32, w: i32, text: &str, look: Look) -> [Parts; 3] {
             let rim = |sign: &str| vec![part(x, sign.repeat(w.max(0) as usize), Color::Rim)];
             return [rim("▄"), vec![bold(x, centered(text, w), Color::Button)], rim("▀")];
         }
+        // Without a frame it has room.
+        Look::Off if wide(text) > w - 2 => return [vec![], vec![part(x, centered(text, w), Color::Dim)], vec![]],
         Look::Plain => Color::Plain,
         Look::Danger => Color::Bad,
         Look::Off => Color::Dim,
@@ -118,8 +120,17 @@ impl Screen {
             c.parts(0, &heading(&title, color, &self.rows_here(view).len().to_string(), w));
         } else {
             c.put_bold(0, 2, tx("MY AGENTS"), Color::Head);
-            match view.machines.iter().filter(|m| header::ill(m)).count() {
+            let ill: Vec<_> = view.machines.iter().filter(|m| header::ill(m)).collect();
+            // Which one it is, if there is room for that.
+            let named = match &ill[..] {
+                [m] if m.look.is_none() => tf!("%s offline", &m.name),
+                [m] => m.name.clone(),
+                _ => String::new(),
+            };
+            let room = w - 8 - wide(tx("MY AGENTS"));
+            match ill.len() {
                 0 => c.put_right(0, w - 2, crate::text::first(&s.time, 5), Color::Dim),
+                1 if wide(&named) <= room => c.put_right(0, w - 2, &format!("! {named}"), Color::Wait),
                 ill => c.put_right(0, w - 2, &format!("! {}", tf!("problems: %d", ill)), Color::Wait),
             }
         }
@@ -198,8 +209,8 @@ impl Screen {
         for m in view.machines.iter().filter(|m| !m.problem.is_empty() && m.problem != tx("connecting…")).take(2) {
             warn(&mut notes, &m.name, &m.problem, Color::Wait);
         }
-        if let Some(ended) = self.absent().map(|since| Self::ended(view, since).len()).filter(|ended| *ended > 0) {
-            let parts = vec![bold(2, "o", Color::Head), part(4, tf!("%d finished", ended), Color::Plain)];
+        if let Some(ended) = self.absent().map(|since| self.ended(view, since).len()).filter(|ended| *ended > 0) {
+            let parts = vec![bold(2, "✓", Color::Ok), part(4, tf!("%d finished", ended), Color::Plain)];
             notes.push(line(Some(Hit::Key(Key::Char('o'))), parts));
         }
         if !notes.is_empty() && self.query.is_empty() && notes.len() as i32 + 1 + 2 * i32::from(!sections.is_empty()) <= free {
@@ -402,7 +413,7 @@ impl Screen {
             |text: &str| text.split_inclusive(end).flat_map(|text| crate::text::wrap(text, room, Some(4))).collect::<Vec<String>>();
         let mut texts = in_lines(&says.text);
         if nobody && texts.len() > most as usize {
-            texts = in_lines(&self.all_dark(0)); // the others have to fit in below
+            texts = in_lines(&self.all_dark(view, 0)); // the others have to fit in below
         }
         side.extend(texts.into_iter().map(|text| vec![bold(x, text, says.color)]));
         if tall && nobody {
@@ -412,7 +423,7 @@ impl Screen {
             let counts: Vec<String> = counts.into_iter().filter(|(count, _)| *count > 0).map(|(_, text)| text).collect();
             side.extend([vec![], vec![part(x, clip(&counts.join(", "), room), Color::Dim)]]);
         }
-        let odd = street::odd(shown).filter(|_| says.about == About::Stuck);
+        let odd = self.odd(shown).filter(|_| says.about == About::Stuck);
         let hit = odd.map(|a| Hit::Row(a.id.clone()));
         if !tall {
             return side.into_iter().map(|parts| line(hit.clone(), parts)).chain([Line::default()]).collect();
@@ -420,7 +431,7 @@ impl Screen {
         let hit = hit.or(nobody.then_some(Hit::Cat));
         let beside = side.into_iter().chain(std::iter::repeat(vec![]));
         let window = match says.about {
-            About::Nothing => street::painted(2, street::window(Light::Off)),
+            About::Nothing | About::Ended => street::painted(2, street::window(Light::Off)),
             _ => street::watching(2, if nobody { self.lids() } else { street::Lids::Open }),
         };
         let lines = window.into_iter().zip(beside);
@@ -453,9 +464,8 @@ impl Screen {
             _ if a.lost => (text.to_owned(), Color::Dim),
             _ if a.stuck => {
                 let all = if since.is_empty() { tx("may be stuck").to_owned() } else { tf!("may be stuck, %s", since) };
-                // The mark says that it may be stuck already, but not for how long.
                 let fits = since.is_empty() || wide(&a.name) + wide(&all) <= w - 8;
-                (if fits { all } else { since.to_owned() }, Color::Wait)
+                (if fits { all } else { tf!("stuck? %s", since) }, Color::Wait)
             }
             1 if a.found => (percent(Row::Agent(a).load()), Color::Dim),
             2 => (if a.priced { money(a.usd) } else { "–".into() }, Color::Dim),
@@ -559,7 +569,7 @@ impl Screen {
         let third = (w - 4) / 3;
         let news = !alarms(view).is_empty()
             || view.machines.iter().any(|m| !m.problem.is_empty() && m.problem != tx("connecting…"))
-            || self.absent().is_some_and(|since| !Self::ended(view, since).is_empty());
+            || self.absent().is_some_and(|since| !self.ended(view, since).is_empty());
         for (i, text) in [tx("Agents"), tx("Overview"), tx("More")].into_iter().enumerate() {
             let x = 2 + i as i32 * third;
             let at = x + (third - wide(text)).max(0) / 2;
@@ -764,8 +774,9 @@ impl Screen {
         let mut buttons: Vec<(Option<Key>, &str, Look)> = vec![];
         let (title, color) = match ask.kind {
             Kind::Permit => {
+                // Neither answer is the usual one.
                 buttons.extend([
-                    if complete { (Some(yes), tx("Allow"), Look::Filled) } else { (None, tx("Allow"), Look::Off) },
+                    if complete { (Some(yes), tx("Allow"), Look::Plain) } else { (None, tx("Allow"), Look::Off) },
                     (Some(no), tx("Deny"), Look::Plain),
                     (Some(Key::Esc), tx("Later"), Look::Plain),
                 ]);
@@ -786,6 +797,11 @@ impl Screen {
                 (tx("MESSAGE"), Color::Head)
             }
         };
+        // No answer counts before the question could be seen.
+        if ask.settles().is_some() && (ask.sure || ask.kind == Kind::Permit) {
+            let answers = buttons.iter_mut().filter(|(key, ..)| *key != Some(Key::Esc));
+            answers.for_each(|(.., look)| *look = Look::Off);
+        }
         // Below each other; in a low window the lesser ones, or all, side by side.
         let count = buttons.len() as i32;
         let rows: Vec<usize> = match h {
@@ -890,6 +906,7 @@ impl Screen {
             let width = (w - 4 - 2 * (count - 1)) / count;
             for (j, (key, text, look)) in all.by_ref().take(count as usize).enumerate() {
                 let x = 2 + j as i32 * (width + 2);
+                let look = if look == Look::Plain && wide(text) > width - 2 { Look::Filled } else { look }; // without a frame it has room
                 for (k, parts) in button(x, width, text, look).iter().enumerate() {
                     c.parts(top + k as i32, parts);
                     if let Some(key) = &key {

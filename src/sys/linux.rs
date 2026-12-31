@@ -156,11 +156,12 @@ pub fn rest() -> (Rest, Vec<Waker>) {
         "xidlehook",
     ];
     let sleeper = |process: PathBuf| fs::read_to_string(process.join("comm")).is_ok_and(|name| SLEEPERS.contains(&name.trim()));
-    // The computer around a container, WSL or a machine like those of UTM, Parallels and VirtualBox has a mind of its own.
+    // The computer around a container, WSL or a machine like those of UTM, Parallels, VMware and VirtualBox has a mind of its own.
     let kernel = fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default().to_lowercase();
     let is_guest = ["/.dockerenv", "/run/.containerenv"].iter().any(|file| Path::new(file).exists())
         || ["microsoft", "orbstack"].iter().any(|name| kernel.contains(name))
-        || ["apple", "parallels", "oracle"].contains(&run::output("systemd-detect-virt", &[]).trim());
+        || ["apple", "parallels", "oracle", "vmware", "qemu", "lxc", "lxc-libvirt", "systemd-nspawn", "openvz", "docker", "podman", "wsl"]
+            .contains(&run::output("systemd-detect-virt", &[]).trim());
     let desktop = setting(&["XDG_CURRENT_DESKTOP"]);
     let battery = battery();
     // Only GNOME tells after how long it sends the computer to sleep.

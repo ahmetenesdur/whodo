@@ -82,7 +82,7 @@ pub struct Agent {
     #[serde(skip)]
     pub near: Vec<i32>,
     /// The app it is a chat in, if it is in no terminal.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[serde(default)]
     pub app: String,
     pub name: String,
     /// Its name is, or may be, only the beginning of what the user wrote.
@@ -259,6 +259,16 @@ pub struct Rest {
     pub held: Vec<String>,
 }
 
+/// An agent whose program is gone, while its log stops in the middle of its work.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Cut {
+    pub id: String,
+    pub name: String,
+    pub untitled: bool,
+    /// When that was noticed.
+    pub at: String,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Snapshot {
     pub time: String,
@@ -274,6 +284,9 @@ pub struct Snapshot {
     /// Programs that run, but do not tell about their sessions.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub mute: Vec<String>,
+    /// Those of the last minutes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cut: Vec<Cut>,
     pub shared: Vec<Shared>,
     pub today: Option<f64>,
     pub hourly: Vec<f64>,
@@ -311,6 +324,10 @@ pub struct MachineLook {
 }
 
 impl MachineLook {
+    pub fn is_closed(&self) -> bool {
+        self.problem == tx("Paseo is not running") || self.look.as_ref().is_some_and(|look| look.off == Off::Closed)
+    }
+
     /// Whether it answers, and there is nothing: no agent, and Paseo is closed or not there at all.
     pub fn is_empty(&self) -> bool {
         [tx("Paseo is not running"), tx("no Claude Code, Codex, OpenCode, omp or Paseo found")].contains(&self.problem.as_str())

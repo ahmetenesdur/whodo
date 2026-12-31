@@ -419,6 +419,7 @@ fn snapshot(orders: &Orders) -> Snapshot {
     let claude =
         vec![account("wo*", "Max 20x", [(5, 62.0, 2.0), (168, 81.0, 9.0)]), account("ho*", "Pro", [(5, 18.0, 4.0), (168, 35.0, 75.0)])];
     Snapshot {
+        cut: vec![],
         time: clock::wall(),
         cpu,
         history: wave(cpu, 14.0, 11.0),

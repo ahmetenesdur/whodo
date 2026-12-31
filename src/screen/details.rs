@@ -477,21 +477,25 @@ fn room_for_names(x: i32, w: i32) -> i32 {
 /// The latest steps first; the same step in a row once.
 fn step_lines(a: &Agent, w: i32) -> Vec<Parts> {
     let (mut lines, mut last, mut before) = (vec![], None, None);
-    for (at, tool, text) in a.steps.iter().rev() {
-        let what = (action(tool, text), tidy(text));
+    // What it asks for is not done yet.
+    let asks = |text: &str| a.doing == tx("Needs your permission") && !text.is_empty() && a.question.contains(text);
+    for (i, (at, tool, text)) in a.steps.iter().rev().enumerate() {
+        let waits = i == 0 && asks(text);
+        let what = (if waits { a.doing.clone() } else { action(tool, text) }, tidy(text));
         if before.as_ref() == Some(&what) {
             continue;
         }
+        let color = if waits { Color::Bad } else { Color::Plain };
         let at = at.as_deref().map(|at| clock::hour_minute(clock::moment(at))).unwrap_or_default();
         let time = part(2, if last.as_ref() == Some(&at) { "" } else { &at }, Color::Dim);
         if w < PHONE {
-            lines.push(vec![time, part(9, what.0.as_str(), Color::Plain)]);
+            lines.push(vec![time, part(9, what.0.as_str(), color)]);
             if !what.1.is_empty() {
                 lines.push(vec![part(9, what.1.as_str(), Color::Dim)]);
             }
         } else {
             let detail = clip(&what.1, (w - 43).max(8) as usize);
-            lines.push(vec![time, part(12, clip(&what.0, 28), Color::Plain), part(41, detail, Color::Dim)]);
+            lines.push(vec![time, part(12, clip(&what.0, 28), color), part(41, detail, Color::Dim)]);
         }
         (last, before) = (Some(at), Some(what));
     }

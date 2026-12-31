@@ -170,13 +170,15 @@ impl Source {
 
 /// An entry of `claude agents --json`. Its documentation names the values; others say nothing that whodo could rely on.
 fn of_claude(d: &Value) -> Option<Told> {
-    let id = str_of(d, "sessionId");
+    // One in the background may have only a short one yet.
+    let id = Some(str_of(d, "sessionId")).filter(|id| !id.is_empty()).unwrap_or(str_of(d, "id"));
     let pid = d["pid"].as_i64().and_then(|pid| i32::try_from(pid).ok());
     let state = match (str_of(d, "status"), str_of(d, "state")) {
-        // Of those without a process only the ones that still want something from the user.
+        // Of those without a process only the ones that go on by themselves, or once the user has done something.
         ("", "blocked") => State::Blocked,
         ("", "working") if pid.is_some() => State::Working,
-        ("", "done" | "stopped" | "failed" | "working") => return None,
+        ("", "working") => State::Between,
+        ("", "done" | "stopped" | "failed") => return None,
         ("waiting", _) => match str_of(d, "waitingFor") {
             "permission prompt" | "sandbox request" | "worker request" => State::Permission,
             "input needed" => State::Question,
@@ -274,7 +276,7 @@ pub fn ask_codex(folder: &Path) -> Option<Vec<Value>> {
     server.send(&json!({"method": "initialized"})).ok()?;
     let loaded = server.loaded()?;
     let (mut threads, mut refused) = (vec![], vec![]);
-    for id in loaded.iter().take(200) {
+    for id in &loaded {
         let mut read = server.call("thread/read", json!({"threadId": id})).ok()?;
         if read.is_null() {
             refused.push(id);
@@ -505,6 +507,8 @@ mod tests {
             (json!({"status": "idle", "state": "working"}), Some(State::Between)),
             (json!({"status": "idle", "state": "done"}), Some(State::Idle)),
             (json!({"pid": null, "state": "blocked"}), Some(State::Blocked)),
+            (json!({"pid": null, "state": "blocked", "sessionId": null, "id": "7f3a"}), Some(State::Blocked)),
+            (json!({"pid": null, "state": "working"}), Some(State::Between)),
             (json!({"pid": null, "state": "done"}), None),
             (json!({"pid": null, "state": "failed"}), None),
             (json!({"status": "dreaming"}), Some(State::Unknown)),

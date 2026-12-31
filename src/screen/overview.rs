@@ -73,7 +73,7 @@ impl Screen {
         let left = two.map_or(w, |(left, _)| left);
         let of = |section| -> Vec<&Agent> { view.now.agents.iter().filter(|a| self.section(a) == section).collect() };
         let (needs, maybe) = (of(Section::Needs), of(Section::Maybe));
-        let (ended, stuck) = (Self::ended(view, since), self.stuck(view));
+        let (ended, stuck) = (self.ended(view, since), self.stuck(view));
         let time = tf!("since %s (%s)", clock::hour_minute(since as i64), lasted((clock::now() - since) as i64));
         let title = tx("OVERVIEW");
         let mut news =
@@ -205,19 +205,21 @@ impl Screen {
             }
         }
         let mut keys: Vec<(&'static str, String)> = vec![];
+        // Neither answer counts before the question could be seen.
+        let settled = ask.settles().is_none();
+        let answer = |key, ready: bool, text: &str| if ready { (key, text.into()) } else { ("", format!(" {text}")) };
         match ask.kind {
             Kind::Permit => {
                 // What allows keeps its place, so that a second tap on what reads on, or on the no, never hits it.
-                let ready = complete && ask.read;
-                keys.push(if ready { (tx("y"), tx("yes, allow").into()) } else { ("", format!(" {}", tx("yes, allow"))) });
-                keys.extend([(tx("n"), tx("no, deny").into()), ("Esc", tx("decide later").into())]);
+                keys.push(answer(tx("y"), settled && complete && ask.read, tx("yes, allow")));
+                keys.extend([answer(tx("n"), settled, tx("no, deny")), ("Esc", tx("decide later").into())]);
                 if complete && !ask.read {
                     keys.push(("↓", tx("read the rest first").into()));
                 }
             }
             _ if ask.sure => {
                 let yes = if ask.kind == Kind::Stop { tx("yes, stop") } else { tx("yes, send") };
-                keys.extend([(tx("y"), yes.into()), ("Esc", tx("cancel").into())]);
+                keys.extend([answer(tx("y"), settled, yes), ("Esc", tx("cancel").into())]);
             }
             _ => keys.extend([("Enter", tx("continue").into()), ("Esc", tx("cancel, keep my text").into())]),
         }
@@ -313,15 +315,15 @@ fn cost_lines(view: &View, w: i32) -> Vec<Parts> {
     }
     if w < 80 {
         // No room for the hours. On a phone the sum stands with the other figures, unless there are several computers or no room for it.
-        let told = || header::figures_line(&view.now, 2, w).iter().any(|p| p.text == tx("Today ").trim());
+        let told = || header::figures_line(&view.now, 2, w).iter().any(|p| p.text == tx("omp today"));
         if w < PHONE && view.machines.is_empty() && told() {
             return vec![];
         }
-        let label = tx("Today ");
-        return vec![vec![], vec![part(2, label, Color::Dim), bold(2 + wide(label), money(view.now.today), Color::Plain)]];
+        let label = tx("omp today");
+        return vec![vec![], vec![part(2, label, Color::Dim), bold(3 + wide(label), money(view.now.today), Color::Plain)]];
     }
     let now = clock::local(clock::now() as i64).hour as usize;
-    let title = format!("{}  {}", money(view.now.today), tx("by hour"));
+    let title = format!("{}  {}", money(view.now.today), tx("in omp, by hour"));
     let mut lines = vec![vec![], heading(tx("COST TODAY"), Color::Head, &title, w)];
     let bars = columns(hourly, 3);
     for line in &bars {
@@ -344,6 +346,13 @@ fn cost_lines(view: &View, w: i32) -> Vec<Parts> {
 /// (key or word, what it does); a word alone is a title.
 fn help() -> Vec<(&'static str, &'static str)> {
     vec![
+        (tx("WINDOWS"), ""),
+        (tx("Lit"), tx("This agent needs you. The cat sits in its window.")),
+        ("?", tx("A faint light: this agent may need you")),
+        (tx("Dark"), tx("whodo knows of nothing that this agent needs from you")),
+        (tx("Eyes"), tx("The cat looks out where a look is worth it. If nobody needs you, it just looks out.")),
+        ("▁", tx("The window of the selected agent. There are as many windows as fit.")),
+        ("", ""),
         (tx("NAVIGATION"), ""),
         ("↑ ↓", tx("Select a row (PgUp / PgDn to go faster)")),
         ("Enter", tx("Open or close the selected row's details")),
@@ -357,8 +366,8 @@ fn help() -> Vec<(&'static str, &'static str)> {
         ("w", tx("Before you go: who would stop once you walk away, close the lid, quit an app or restart, and why")),
         ("", ""),
         (tx("AGENT ACTIONS"), ""),
-        ("a m x", tx("Only for OpenCode and agents in Paseo. The others are answered in their terminals or apps; p goes there.")),
-        ("a", tx("Review the selected agent's request, then allow or deny it.")),
+        ("a m x", tx("Only for OpenCode and agents in Paseo. The others are answered in their terminals or apps; p takes you there.")),
+        ("a", tx("Review the selected agent's request, then deny it, or allow it if whodo can show all of it.")),
         ("m", tx("Message the selected agent without interrupting it. You confirm before it is sent.")),
         ("x", tx("Stop the selected agent, after you confirm. It is not deleted; a message resumes it.")),
         ("p", tx("Open the selected agent in Paseo, or switch to its terminal, to read everything or answer its question")),
@@ -397,7 +406,6 @@ fn help() -> Vec<(&'static str, &'static str)> {
         ("✓", tx("Has just finished")),
         ("3/5", tx("How much of its own to-do list is done")),
         ("–", tx("Not known")),
-        ("■", tx("The windows at the bottom: one for each agent. The light is on where one needs you, and faint where one may")),
         ("", ""),
         (tx("COLUMNS"), ""),
         (tx("Load"), tx("Share of its computer's total CPU. The small graph shows the last 30 seconds.")),
@@ -406,7 +414,7 @@ fn help() -> Vec<(&'static str, &'static str)> {
             tx("Cost"),
             tx("Estimated cost since the session began, including subagents, at API prices. Subscriptions are billed differently."),
         ),
-        (tx("Today"), tx("Estimated cost of all omp sessions on a computer since midnight, including archived and closed ones")),
+        (tx("omp today"), tx("Estimated cost of all omp sessions on a computer since midnight, including archived and closed ones")),
         (
             tx("Limits"),
             tx(

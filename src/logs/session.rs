@@ -15,6 +15,7 @@ use super::{LINE_LIMIT, Reader, TAIL, claude, codex, omp, tail_start};
 use crate::clock;
 use crate::docker::{Named, named};
 use crate::json::{self, is_some, list, str_of};
+use crate::lang::tx;
 use crate::model::{Provider, Step};
 use crate::text::{first, joined};
 use crate::words::discreet;
@@ -249,6 +250,16 @@ impl Session {
         self.turn_over = over;
         self.ended = self.when.clone().filter(|_| over);
         self.asks.clear();
+    }
+
+    /// Its program is gone: what was going on has ended in the middle.
+    pub fn cut_off(&mut self) {
+        self.running.clear();
+        self.approvals.clear();
+        self.escalated.clear();
+        self.gated.clear();
+        self.turn(true);
+        self.error = tx("Its program ended in the middle of the work").into();
     }
 
     /// The user wrote this.

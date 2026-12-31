@@ -11,6 +11,7 @@ use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers, MouseBu
 use crossterm::terminal;
 
 use crate::canvas::{Cell, Color, Grid, Style};
+use crate::lang::tx;
 use crate::screen::Key;
 
 /// How the colors are written.
@@ -55,6 +56,7 @@ impl Colors {
         const LAMP: (&str, &str) = ("2;255;196;90", "5;221");
         const CAT: (&str, &str) = ("2;13;19;48", "5;233");
         let light = match self {
+            Colors::Many(None) if color == Color::Lamp => return ";33".into(), // on white, that of the light would not be read
             Colors::Many(light) => light == Some(true),
             Colors::Few => {
                 let codes = [";34", ";34;44", ";33", ";30;43", ";33;44", ";36", ";30;46", ";30;44", ";33;44", ";33;40"];
@@ -184,8 +186,8 @@ impl Term {
     /// Why it cannot be used, if it cannot.
     pub fn problem() -> Option<&'static str> {
         match env::var("TERM").as_deref() {
-            Err(_) | Ok("") => Some("TERM is not set"),
-            Ok("dumb") => Some("it cannot move the cursor"),
+            Err(_) | Ok("") => Some(tx("TERM is not set")),
+            Ok("dumb") => Some(tx("it cannot move the cursor")),
             _ => None,
         }
     }

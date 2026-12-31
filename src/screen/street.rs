@@ -2,12 +2,12 @@
 //! on, with a cat in it, where one needs the user. Where one may, the light is faint and the cat wonders. Where all are dark, only
 //! its eyes are seen. Every agent keeps its place in the row.
 
-use super::{Hit, Screen, Section, TALL, wrapped};
+use super::{Failure, Hit, Screen, Section, TALL, wrapped};
 use crate::canvas::{Canvas, Color, Parts, part, wide};
 use crate::lang::tx;
 use crate::model::{Agent, View};
 use crate::text::shorten;
-use crate::tf;
+use crate::{clock, tf};
 
 /// How many lines the windows take: where there is room, and in a low window, where only the head of the cat fits.
 pub const TALLEST: i32 = CAT.len() as i32 / 2;
@@ -166,6 +166,8 @@ pub(super) enum About {
     Needs,
     Maybe,
     Stuck,
+    /// One that is gone.
+    Ended,
     /// All is well.
     Nobody,
     /// Not everything is known.
@@ -235,6 +237,7 @@ pub(super) fn painted_large(x: i32, drawing: Drawing) -> Vec<Parts> {
 
 /// A drawing, line by line, from column x.
 pub(super) fn painted(x: i32, drawing: Drawing) -> Vec<Parts> {
+    let faint = drawing.iter().any(|row| row.contains('.'));
     let cell = |(upper, lower): (char, char)| {
         let has = |pixel| upper == pixel || lower == pixel;
         let (front, color) = match () {
@@ -243,6 +246,8 @@ pub(super) fn painted(x: i32, drawing: Drawing) -> Vec<Parts> {
             () if has('-') => ('-', Color::Edge),
             () if has(':') => (':', Color::Window),
             () if has('.') => ('#', Color::Dusk),
+            // Without colors this is what sets the cat off from the light.
+            () if faint => ('#', Color::Dusk),
             () => ('#', Color::Cat),
         };
         let sign = match (upper == front, lower == front) {
@@ -407,11 +412,6 @@ fn marked(w: i32, high: i32) -> Option<Vec<String>> {
     (left >= 1 && above + tall <= high).then(|| (0..high).map(row).collect())
 }
 
-/// Whoever deserves a look though nobody needs the user.
-pub(super) fn odd<'a>(agents: &[&'a Agent]) -> Option<&'a Agent> {
-    agents.iter().find(|a| a.stuck || a.failing).copied()
-}
-
 /// How many lines the windows have at the bottom of a window of `h` lines. A very low one has none for them.
 pub(super) fn high(h: i32) -> i32 {
     match h {
@@ -432,12 +432,19 @@ impl Screen {
         }
     }
 
-    /// The windows of all agents in columns 2 to `end`, `high` lines at most, on the line `ground`. Without a view nobody has
-    /// looked yet.
+    /// Whoever deserves a look though nobody needs the user now: one that may be stuck, or whose question the user has read and
+    /// not answered.
+    pub(super) fn odd<'a>(&self, agents: &[&'a Agent]) -> Option<&'a Agent> {
+        let stuck = agents.iter().find(|a| a.stuck || a.failing);
+        stuck.or_else(|| agents.iter().find(|a| self.is_open(a))).copied()
+    }
+
+    /// The windows of all agents in columns 2 to `end`, `high` lines at most, on the line `ground`; above that of the selected one
+    /// is a line. Without a view nobody has looked yet.
     pub(super) fn street(&mut self, c: &mut Canvas, view: Option<&View>, ground: i32, end: i32, high: i32) {
         let agents = view.map_or(vec![], |view| self.everybody(view));
         let about = view.map(|view| self.verdict(view, 0).about);
-        let odd = odd(&agents).filter(|_| about == Some(About::Stuck)).map(|a| &a.id);
+        let odd = self.odd(&agents).filter(|_| about == Some(About::Stuck)).map(|a| &a.id);
         let light = |a: &Agent| if odd == Some(&a.id) { Light::Eyes } else { self.light(a) };
         let mut lights: Vec<_> = agents.iter().map(|a| (a.id.as_str(), a.full.as_str(), light(a))).collect();
         lights.sort_by_key(|(.., light)| [Light::On, Light::Maybe, Light::Eyes].iter().position(|first| first == light).unwrap_or(3));
@@ -448,6 +455,11 @@ impl Screen {
         let lids = if calm { self.lids() } else { Lids::Open };
         for window in places(&lights, end, high, calm) {
             window.draw(c, ground, high, lids);
+            // In a low window the notes stand right above the highest ones.
+            let has_line = c.grid.h >= 20 || window.h < high;
+            if self.selected.as_deref() == Some(window.id) && has_line && !super::too_small(c.grid.h, c.grid.w) {
+                c.put(ground - window.h - 1, window.x, &"▁".repeat(window.w as usize), Color::Head);
+            }
             let hit = match window.light {
                 Light::Eyes if calm => Hit::Cat, // it only looks out there, that agent is like any other
                 _ if window.id.is_empty() => continue,
@@ -458,9 +470,12 @@ impl Screen {
         }
     }
 
-    /// All is well. The cat says so where its name has room in so many columns.
-    pub(super) fn all_dark(&self, room: i32) -> String {
-        let text = tf!("All dark. Nobody needs you, says %s.", self.cat());
+    /// All is well. The cat has a part in it where its name has room in so many columns.
+    pub(super) fn all_dark(&self, view: &View, room: i32) -> String {
+        if view.now.agents.is_empty() {
+            return tx("All dark. Nobody is here.").into(); // or whodo cannot see them
+        }
+        let text = tf!("All dark. %s checked: nobody needs you.", self.cat());
         if self.cat().is_empty() || wide(&text) > room { tx("All dark. Nobody needs you.").into() } else { text }
     }
 
@@ -468,7 +483,12 @@ impl Screen {
     pub(super) fn verdict(&self, view: &View, room: i32) -> Verdict {
         let agents = self.everybody(view);
         let of = |light| agents.iter().filter(move |a| self.light(a) == light);
-        let named = |a: &Agent, text: fn(&str) -> String| text(&shorten(&a.name, (room - wide(&text(""))).max(8) as usize));
+        // What the user wrote may read like a sentence of its own.
+        let named = |a: &Agent, text: fn(&str) -> String| {
+            let name = |room: i32| shorten(&a.name, room.max(8) as usize).into_owned();
+            let room = room - wide(&text(""));
+            text(&if a.untitled { format!("“{}”", name(room - 2)) } else { name(room) })
+        };
         let is = |text, color, about| Verdict { text, color, about };
         let unknown = || is(tx("Not everything is known right now.").into(), Color::Wait, About::Nothing);
         if self.stale() {
@@ -490,9 +510,20 @@ impl Screen {
         if !Self::is_sure(view, &agents) {
             return unknown();
         }
-        match odd(&agents) {
-            Some(odd) => is(named(odd, |name| tf!("All dark, but have a look at %s.", name)), Color::Wait, About::Stuck),
-            None => is(self.all_dark(room), Color::Plain, About::Nobody),
+        if let Some(end) = self.failures.front().filter(|failure| !matches!(failure, Failure::Act(_))) {
+            let text = |room: i32| tf!("All dark, but %s.", end.text(room));
+            return is(text(room - wide(&tf!("All dark, but %s.", ""))), Color::Wait, About::Ended);
+        }
+        let open = agents.iter().filter(|a| self.is_open(a)).count();
+        match self.odd(&agents) {
+            Some(a) if a.stuck || a.failing => {
+                is(named(a, |name| tf!("All dark, but have a look at %s.", name)), Color::Wait, About::Stuck)
+            }
+            Some(a) if open == 1 => {
+                is(named(a, |name| tf!("All dark, but %s still waits for your answer.", name)), Color::Plain, About::Stuck)
+            }
+            Some(_) => is(tf!("All dark, but %d agents still wait for your answer.", open), Color::Plain, About::Stuck),
+            None => is(self.all_dark(view, room), Color::Plain, About::Nobody),
         }
     }
 
@@ -509,12 +540,22 @@ impl Screen {
         let shorter = || std::iter::once(i32::MAX).chain((1..=h).rev().map(|lines| lines * (w - 4))).map(says);
         let within = |most: i32| shorter().find(|(text, _)| wrapped(2, text, usize::MAX, w).len() as i32 <= most);
         let (text, color) = within(h - LOW).or_else(|| within(h)).unwrap_or_else(|| says(w - 4));
+        if view.as_deref().is_some_and(|view| self.verdict(view, 0).about == About::Ended) {
+            self.seen.get_or_insert_with(clock::mono);
+        }
         let lines = wrapped(2, &text, h as usize, w);
         for (y, line) in lines.iter().enumerate() {
             c.put_bold(y as i32, 2, line, color);
         }
         let mut y = lines.len() as i32;
         if let Some(high) = [TALLEST, LOW].into_iter().find(|high| h - y >= *high) {
+            // What for, where that is one thing.
+            let agents = view.as_deref().map_or(vec![], |view| self.everybody(view));
+            let mut lit = agents.iter().filter(|a| self.light(a) == Light::On);
+            if let (Some(a), None) = (lit.next().filter(|a| !a.question.is_empty() && h - y > high), lit.next()) {
+                c.put(y, 2, &crate::text::clip(&a.question, (w - 4) as usize), Color::Plain);
+                y += 1;
+            }
             let spare = h - y - high;
             if let Some(view) = view.as_deref().filter(|_| spare > 0 && !self.stale()) {
                 self.counts(c, view, self.verdict(view, w).about, y, 2, w - 2);

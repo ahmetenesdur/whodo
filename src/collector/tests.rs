@@ -718,10 +718,73 @@ fn a_finished_agent_stays_so_whatever_is_written_afterwards() {
 }
 
 #[test]
+fn a_second_account_in_paseo_has_its_own_folder() {
+    let home = |id: &str, env: Value| {
+        let mut home = home(&[]);
+        home.facts().procs.clear();
+        home.folder.write(&format!("work/projects/w/{OTHER}.jsonl"), &[claude("user", 9, json!("Pay the bills"), json!({}))]);
+        let providers = json!({"claude-work": {"extends": "claude", "env": env}, "claude-fast": {"extends": "claude-work"}});
+        home.folder.write(".paseo/config.json", &[json!({"agents": {"providers": providers}})]);
+        let meta = json!({"lastStatus": "running", "provider": id, "persistence": {"nativeHandle": OTHER}});
+        home.paseo("one", id, meta);
+        home.agent()
+    };
+    let a = home("claude-work", json!({"CLAUDE_CONFIG_DIR": "~/work"}));
+    assert_eq!((a.task.as_str(), a.tool.as_str(), a.limited_by.as_str()), ("Pay the bills", "claude-work", ""));
+    assert_eq!(home("claude-fast", json!({"CLAUDE_CONFIG_DIR": "~/work"})).task, "Pay the bills");
+    assert_eq!(home("claude-work", json!({})).task, ""); // it shares the usual folder, where this one is not
+}
+
+#[test]
+fn work_that_was_cut_off_is_told() {
+    let at_work = [task(), said(20, "toolUse", "x"), bash("a", 10, "make")];
+    let ends = |log: &[Value], last: Option<Value>| {
+        let mut home = home(log);
+        home.agent();
+        let all = [&[json!({"type": "session", "cwd": "/w/shop"})], log, last.as_slice()].concat();
+        home.folder.write(&session_file(), &all);
+        home.facts().procs.clear();
+        assert!(home.look().cut.is_empty()); // it may only move to another process
+        home.collector.going.values_mut().for_each(|work| work.gone = work.gone.map(|at| at - 5.0));
+        home.look().cut.into_iter().map(|cut| cut.name).collect::<Vec<_>>()
+    };
+    assert_eq!(ends(&at_work, None), ["Fix the cart"]);
+    assert_eq!(ends(&at_work, Some(said(0, "stop", "Done."))), [""; 0]); // it was started for that alone
+    assert_eq!(ends(&[task(), said(20, "stop", "Done.")], None), [""; 0]);
+}
+
+#[test]
+fn a_program_that_watches_the_code_hides_nothing() {
+    let below = |args: &str, age: f64| (11, Proc { ppid: 10, ..proc(args, age) });
+    let result = message("toolResult", 650, json!({"toolCallId": "a", "isError": false}));
+    let mut home = home(&[task(), said(700, "toolUse", "x"), bash("a", 690, "make"), result]);
+    home.facts().procs.push(below("node /w/shop/node_modules/typescript/bin/tsc --watch", 500.0));
+    let a = home.agent();
+    assert_eq!((a.doing.as_str(), a.stuck), ("No response from the model (10 min)", true));
+    let mut home = self::home(&[task(), said(700, "toolUse", "x"), started("a", "bash", 690, json!({"command": "make"}))]);
+    home.facts().procs.push(below("node /w/shop/node_modules/typescript/bin/tsc --watch", 695.0));
+    assert_eq!(home.agent().doing, "Running a command (11 min)"); // that began before the command
+    home.facts().procs[1].1.age = 600.0;
+    assert_eq!(home.agent().doing, "Checking code for errors (11 min)");
+}
+
+#[test]
+fn the_servers_of_its_tools_are_no_jobs() {
+    let log = [task(), said(700, "toolUse", "x"), started("a", "wait", 690, json!({}))];
+    let doing = |age: f64| {
+        let mut home = home(&log);
+        home.facts().procs.push((11, Proc { ppid: 10, ..proc("node /x/mcp-server.js", age) }));
+        home.agent().doing
+    };
+    assert_eq!(doing(598.0), "Waiting for an update (11 min)"); // the program itself began two seconds before it
+    assert_eq!(doing(300.0), "Waiting for its background job");
+}
+
+#[test]
 fn a_question_at_the_end_is_for_whoever_reads_the_reply() {
     // A server tells only what has changed: that there is no question any more has to be told too.
-    let answered = home(&[task(), said(5, "toolUse", "I push it.")]).agent();
-    assert_eq!(serde_json::to_value(&answered).unwrap()["asks"], "");
+    let answered = serde_json::to_value(home(&[task(), said(5, "toolUse", "I push it.")]).agent()).unwrap();
+    assert_eq!((&answered["asks"], &answered["app"]), (&json!(""), &json!("")));
     let mut home = home(&[task(), said(5, "stop", "Done. Shall I push it?")]);
     let a = home.agent();
     assert!(a.alone && a.group == Group::Idle && a.asks == "Shall I push it?" && a.question.is_empty());
@@ -1421,6 +1484,13 @@ fn codex_in_a_terminal() {
     own.facts().procs.push((33, Proc { ppid: 30, ..proc("/bin/zsh -c git push", 8.0) }));
     assert_eq!(own.agent().group, Group::Working);
     assert_eq!(codex("codex --no-daemon", true, &[exec(1)]).agent().group, Group::Working); // it may just begin
+
+    // One that was opened again goes on with nothing, whatever its log was in the middle of.
+    let mut again = codex("codex resume --last --no-daemon", true, &[exec(9)]);
+    again.facts().procs[0].1.age = 4.0;
+    let a = again.agent();
+    assert_eq!((a.group, a.doing.as_str()), (Group::Needs, "Failed and stopped"));
+    assert_eq!(a.note, "Its program ended in the middle of the work");
 
     // Codex starts the host of its tools with the first call, so that says nothing. A call that has to ask is certain.
     let host = Proc { ppid: 30, ..proc("/x/bin/codex-code-mode-host --listen grpc+stdio://", 8.0) };

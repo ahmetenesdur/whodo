@@ -18,7 +18,7 @@ use serde_json::{Map, Value, json};
 use crate::act::Outcome;
 use crate::config::{MachineRule, Rules, rules};
 use crate::lang::{lang, tx};
-use crate::model::{Agent, MachineLook, Other, Snapshot, View, sum};
+use crate::model::{Agent, Cut, MachineLook, Other, Snapshot, View, sum};
 use crate::run::quoted;
 use crate::screen::EVERY;
 use crate::{clock, json as records, tf};
@@ -229,7 +229,7 @@ impl Link {
             (state.pipe, state.process, state.ready) = (None, None, false);
             state.orders.clear(); // whoever waits for an answer hears that there is none
         }
-        let _ = ssh.kill();
+        end(ssh.id(), libc::SIGKILL);
         let code = ssh.wait()?.code();
         let said = errors.join().unwrap_or_default();
         Ok(match code {
@@ -355,6 +355,12 @@ fn writer(mut to: ChildStdin) -> mpsc::SyncSender<Letter> {
     send
 }
 
+/// End ssh, with whatever it has started: the program of a `ProxyCommand` would keep the pipe open that is read to its end.
+fn end(ssh: u32, signal: libc::c_int) {
+    // SAFETY: only sends a signal. It leads a group of its own, and is waited for only later, so the number is its own.
+    unsafe { libc::kill(-(ssh as i32), signal) };
+}
+
 /// About how many bytes of memory it takes.
 fn weight(value: &Value) -> u64 {
     8 + match value {
@@ -375,8 +381,7 @@ impl State {
     fn hang_up(&mut self) {
         self.pipe = None;
         if let Some(pid) = self.process.take() {
-            // SAFETY: only sends a signal. The process is not waited for before `process` is emptied, so the number is its own.
-            unsafe { libc::kill(pid as i32, libc::SIGTERM) };
+            end(pid, libc::SIGTERM);
         }
     }
 
@@ -495,7 +500,7 @@ impl Machine {
 
 /// One view of all machines.
 pub fn merged(looks: Vec<MachineLook>) -> View {
-    let mut now = Snapshot { time: clock::wall(), omp: true, ..Snapshot::default() };
+    let mut now = Snapshot { time: clock::wall(), ..Snapshot::default() };
     let small = tx("Kernel and small jobs");
     for m in &looks {
         let Some(s) = &m.look else { continue };
@@ -509,12 +514,14 @@ pub fn merged(looks: Vec<MachineLook>) -> View {
             }
             a
         }));
+        now.cut.extend(s.cut.iter().map(|cut| Cut { id: id(&cut.id), ..cut.clone() }));
         let big = s.others.iter().filter(|o| (o.cpu >= 5.0 || !o.containers.is_empty()) && o.name != small);
         now.others.extend(big.map(|o| Other { id: id(&o.id), machine: machine.clone(), ..o.clone() }));
         crate::limits::add(&mut now.limits, &s.limits);
     }
     now.others.sort_by(|a, b| b.cpu.total_cmp(&a.cpu));
     let seen = || looks.iter().filter_map(|m| m.look.as_ref());
+    now.omp = seen().any(|s| s.omp);
     now.today = seen().any(|s| s.today.is_some()).then(|| sum(seen().filter_map(|s| s.today)));
     if seen().any(|s| !s.hourly.is_empty()) {
         now.hourly = (0..24).map(|hour| sum(seen().filter_map(|s| s.hourly.get(hour).copied()))).collect();

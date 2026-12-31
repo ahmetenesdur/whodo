@@ -7,9 +7,9 @@ use std::sync::Arc;
 use crate::act::Outcome;
 use crate::canvas::{Canvas, Color, Parts, part, wide};
 use crate::lang::{Lang, tx};
-use crate::model::{Agent, Container, Group, Job, Off, Other, Request, Trouble, View, sum};
+use crate::model::{Agent, Container, Cut, Group, Job, Off, Other, Request, Trouble, View, sum};
 use crate::state::State;
-use crate::text::{fold, wrap};
+use crate::text::{fold, shorten, wrap};
 use crate::{clock, tf, words};
 
 mod details;
@@ -34,6 +34,8 @@ const TALL: i32 = 36;
 const AWAY: f64 = 600.0;
 /// Seconds between two times that the user's last look is written down.
 const NOTE: f64 = 20.0;
+/// Seconds that a question has to be there before a key can answer it.
+const SETTLED: f64 = 0.5;
 /// Seconds between two looks.
 pub const EVERY: f64 = 3.0;
 
@@ -178,6 +180,11 @@ pub struct Ask {
 }
 
 impl Ask {
+    /// The seconds until it can be answered; None if it can be now.
+    fn settles(&self) -> Option<f64> {
+        Some(self.at + SETTLED - clock::mono()).filter(|left| *left > 0.0)
+    }
+
     /// Whether the message can join a running turn. A command of the program itself or a program that takes none meanwhile
     /// would make Paseo cut the turn off, so then it waits for the end.
     fn joins(&self) -> bool {
@@ -223,6 +230,33 @@ pub enum Task {
     Save(Choice),
     /// Write down that the user looked at whodo now.
     Looked,
+}
+
+/// What went wrong. It stays until a key was pressed in its sight.
+enum Failure {
+    /// What the user confirmed could not be done.
+    Act(String),
+    /// An agent is gone in the middle of its work.
+    Cut { name: String, untitled: bool },
+    /// So many of Paseo's agents were at work when it was closed.
+    Paseo(usize),
+}
+
+impl Failure {
+    /// In `room` columns, as far as that can be done with a shorter name.
+    fn text(&self, room: i32) -> String {
+        match self {
+            Failure::Act(text) => text.clone(),
+            Failure::Cut { name, untitled } => {
+                let text = |name: &str| tf!("%s ended in the middle of its work", name);
+                let quoted = |room: i32| shorten(name, (room - wide(&text(""))).max(8) as usize).into_owned();
+                // What the user wrote may read like a sentence of its own.
+                text(&if *untitled { format!("“{}”", quoted(room - 2)) } else { quoted(room) })
+            }
+            Failure::Paseo(1) => tf!("Paseo was closed while %d of its agents was at work", 1),
+            Failure::Paseo(count) => tf!("Paseo was closed while %d of its agents were at work", *count),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -404,8 +438,9 @@ pub struct Screen {
     /// Permission requests answered here: they are not asked again while Paseo still lists them.
     /// False while the answer is still on its way.
     answered: HashMap<(Who, String), bool>,
-    /// What could not be done, until it was seen.
-    failures: VecDeque<String>,
+    failures: VecDeque<Failure>,
+    /// The ends that were told already.
+    cut: HashSet<Cut>,
     /// Since when the first of them is shown.
     seen: Option<f64>,
     /// When the key that is handled next was pressed.
@@ -480,6 +515,7 @@ impl Screen {
             ask: None,
             answered: HashMap::new(),
             failures: VecDeque::new(),
+            cut: HashSet::new(),
             seen: None,
             pressed: None,
             drafts: HashMap::new(),
@@ -555,8 +591,14 @@ impl Screen {
         let now = words::news(&view);
         // What a machine's first look finds was there before, and what a lost one told holds until it is back.
         // Answered elsewhere, and asked for something else before this look.
-        for a in view.now.agents.iter().filter(|a| a.group == Group::Needs && !a.requests.is_empty()) {
-            let ids: HashSet<String> = a.requests.iter().map(|r| r.id.clone()).collect();
+        for a in view.now.agents.iter().filter(|a| a.group == Group::Needs) {
+            let mut ids: HashSet<String> = a.requests.iter().map(|r| r.id.clone()).collect();
+            if a.alone && ids.is_empty() && !a.question.is_empty() {
+                ids.insert(words::first_asked(&a.question).to_owned()); // its log has no better sign of another one
+            }
+            if ids.is_empty() {
+                continue;
+            }
             if self.asked.get(&whose(a)).is_some_and(|before| before.is_disjoint(&ids)) {
                 self.urgent.retain(|key| (&key.0, &key.1) != (&whose(a).0, &a.full));
             }
@@ -589,6 +631,7 @@ impl Screen {
             !view.now.agents.iter().find(is).is_some_and(goes_on)
         });
         self.finished(&view);
+        self.find_ends(&view);
         self.check_request(&view);
         self.view = Some(Arc::new(view));
         self.follow();
@@ -637,6 +680,31 @@ impl Screen {
         }
     }
 
+    /// Whoever is gone in the middle of its work is in no list any more, so that is told by itself.
+    fn find_ends(&mut self, view: &View) {
+        let new = |cut: &&Cut| !self.cut.contains(*cut);
+        let mut ends: Vec<Failure> =
+            view.now.cut.iter().filter(new).map(|cut| Failure::Cut { name: cut.name.clone(), untitled: cut.untitled }).collect();
+        self.cut = view.now.cut.iter().cloned().collect();
+        // Paseo's agents end with it.
+        let closed = |view: &View, name: Option<&str>| match name {
+            None => view.now.off == Off::Closed,
+            Some(name) => view.machines.iter().any(|m| m.name == name && m.is_closed()),
+        };
+        if let Some(before) = &self.view {
+            let is_cut = |a: &&Agent| {
+                let machine = a.machine.as_deref();
+                !a.alone && a.group != Group::Idle && !a.lost && !closed(before, machine) && closed(view, machine)
+            };
+            let count = before.now.agents.iter().filter(is_cut).count();
+            ends.extend((count > 0).then_some(Failure::Paseo(count)));
+        }
+        if self.kept.alerts {
+            self.tasks.extend(ends.iter().map(|end| Task::Notify(words::plainly(&end.text(i32::MAX)))));
+        }
+        self.failures.extend(ends);
+    }
+
     /// An agent that finishes while the screen is open stays in sight for a minute, even if idle ones are hidden.
     fn finished(&mut self, view: &View) {
         let now = clock::mono();
@@ -672,6 +740,7 @@ impl Screen {
             });
             if now.is_none() {
                 self.leave_details();
+                self.reading.clear(); // nobody has turned this page
             } else {
                 self.detail = now;
             }
@@ -726,7 +795,7 @@ impl Screen {
             self.say(text, true, 4.0);
         } else {
             self.said_until = 0.0; // it is no longer on its way
-            self.failures.push_back(text);
+            self.failures.push_back(Failure::Act(text));
         }
         self.tasks.push(Task::Refresh);
     }
@@ -772,13 +841,16 @@ impl Screen {
         let said = Some(self.said_until - now).filter(|left| *left > 0.0);
         let stale = Some(self.at + 20.0 - now).filter(|left| *left > 0.0);
         let blink = self.touched.map(|_| self.blink().map_or(0.0, |(_, left)| left));
-        said.into_iter().chain(stale).chain(self.until_noted()).chain(blink).fold(f64::INFINITY, f64::min).max(0.01)
+        let ready = self.ask.as_ref().and_then(Ask::settles);
+        said.into_iter().chain(stale).chain(self.until_noted()).chain(blink).chain(ready).fold(f64::INFINITY, f64::min).max(0.01)
     }
 
-    /// The title of the terminal's tab, with whodo's cat: whether someone waits for the user.
+    /// The title of the terminal's tab, with whodo's cat: whether someone waits for the user, or nobody can tell.
     pub fn title(&self, name: &str) -> String {
+        let is_sure = |view: &Arc<View>| !self.stale() && Self::is_sure(view, &self.everybody(view));
         match self.needy().len() {
-            0 => format!("🐈‍⬛ {name}"),
+            0 if self.view.as_ref().is_none_or(is_sure) => format!("🐈‍⬛ {name}"),
+            0 => format!("🐈‍⬛ ? · {name}"),
             1 => format!("🐈‍⬛ {} · {name}", tf!("%d needs you", 1)),
             needs => format!("🐈‍⬛ {} · {name}", tf!("%d need you", needs)),
         }
@@ -836,7 +908,8 @@ impl Screen {
         };
         let matches = |a: &&Agent| {
             let program = words::program(&a.tool);
-            let known = [a.name.as_str(), &a.project, &a.doing, self.doing(a).0, &a.id, &program]; // the id has the machine
+            let stuck = if a.stuck { tx("may be stuck") } else { "" };
+            let known = [a.name.as_str(), &a.project, &a.doing, self.doing(a).0, &a.id, &program, stuck]; // the id has the machine
             speaks_of(query, known.into_iter().chain(a.tools.iter().map(String::as_str)).chain(in_containers(&a.containers)))
         };
         let found = view.now.agents.iter().filter(shown).filter(matches);
@@ -905,9 +978,10 @@ impl Screen {
         if clock::now() - self.kept.last > AWAY { Some(self.kept.last) } else { self.away }
     }
 
-    /// The agents that finished since then, latest first.
-    fn ended(view: &View, since: f64) -> Vec<&Agent> {
-        let since_then = |a: &&Agent| a.group == Group::Idle && a.ended.as_ref().is_some_and(|at| clock::moment(at) as f64 >= since);
+    /// The agents that finished since then, latest first; not those with a question that is still to be read.
+    fn ended<'a>(&self, view: &'a View, since: f64) -> Vec<&'a Agent> {
+        let since_then =
+            |a: &&Agent| a.group == Group::Idle && !self.asks(a) && a.ended.as_ref().is_some_and(|at| clock::moment(at) as f64 >= since);
         let mut ended: Vec<&Agent> = view.now.agents.iter().filter(since_then).collect();
         ended.sort_by(|a, b| b.ended.cmp(&a.ended));
         ended
@@ -1090,16 +1164,21 @@ impl Screen {
         if self.ask.is_some() {
             return None;
         }
-        if let Some(text) = self.failures.front() {
+        if let Some(failure) = self.failures.front() {
             self.seen.get_or_insert_with(clock::mono);
-            return Some((format!("! {text}"), Color::Bad));
+            let is_list = !self.help && !self.leaving && self.summary.is_none() && self.detail.is_none() && !self.menu;
+            // The first sentence there tells it, if nothing matters more.
+            let is_told = |view: &Arc<View>| is_list && self.folder.is_none() && self.verdict(view, 0).about == street::About::Ended;
+            if !self.view.as_ref().is_some_and(is_told) {
+                return Some((format!("! {}", failure.text(i32::MAX)), Color::Bad));
+            }
         }
         let (sign, color) = if self.said_well { ("✓", Color::Ok) } else { ("!", Color::Bad) };
         (clock::mono() < self.said_until).then(|| (format!("{sign} {}", self.said), color))
     }
 
-    /// Key hints as (key, what it does), on the last line but one. When room is short the later ones drop out, but never the
-    /// very last.
+    /// Key hints as (key, what it does), on the last line. When room is short the later ones drop out, but neither the very last
+    /// nor how to leave.
     fn footer(&mut self, c: &mut Canvas, mut keys: Vec<(&'static str, String)>) {
         let (h, w) = (c.grid.h, c.grid.w);
         if let Some((text, color)) = self.told() {
@@ -1109,8 +1188,10 @@ impl Screen {
             return;
         }
         let width = |(key, text): &(&str, String)| wide(key) + 1 + wide(text);
-        while keys.len() > 1 && 2 + keys.iter().map(|key| width(key) + 3).sum::<i32>() - 3 > w - 1 {
-            keys.remove(keys.len() - 2);
+        while 2 + keys.iter().map(|key| width(key) + 3).sum::<i32>() - 3 > w - 1
+            && let Some(last) = keys[..keys.len() - 1].iter().rposition(|(key, _)| *key != "q").or((keys.len() > 1).then_some(0))
+        {
+            keys.remove(last);
         }
         let mut x = 2;
         for hint in &keys {
