@@ -31,7 +31,7 @@ const EACH: Duration = Duration::from_millis(if cfg!(test) { 300 } else { 1500 }
 const LATEST: usize = 40;
 const NEW: usize = 4;
 /// Bytes that are too many for messages that are asked for all the time, and for how many milliseconds only the last one is then.
-const HEAVY: usize = 4 << 20;
+const HEAVY: usize = if cfg!(test) { 64 << 10 } else { 4 << 20 };
 const LIGHTER: f64 = 5.0 * 60.0 * 1000.0;
 /// Bytes that are enough for one look; what is left has to wait for the next one.
 const ENOUGH: usize = 64 << 20;
@@ -199,6 +199,8 @@ struct Server<'a> {
     pace: Duration,
     length: usize,
     total: usize,
+    /// Whether one of them took too long.
+    late: bool,
     /// The sessions at work.
     active: IndexSet<String>,
     /// Session -> what goes on for it in the background, whether its turn is over or not, and may ask for something: a script, or
@@ -214,7 +216,7 @@ impl Server<'_> {
     fn open(service: &Service) -> io::Result<Server<'_>> {
         let (talk, end) = (Talk::at_port(service.port, &service.key, PATIENCE)?, Instant::now() + PATIENCE);
         let (active, jobs, commands, all) = (IndexSet::new(), vec![], HashSet::new(), IndexMap::new());
-        Ok(Server { service, talk, end, pace: PATIENCE, length: 0, total: 0, active, jobs, commands, all })
+        Ok(Server { service, talk, end, pace: PATIENCE, length: 0, total: 0, late: false, active, jobs, commands, all })
     }
 
     /// What it answers, or the status with which it refuses to; 0 if that is too much, as with many pictures, and 408 if it takes
@@ -238,6 +240,7 @@ impl Server<'_> {
             Err(e) if is_late(&e) && Instant::now() >= self.end => Err(e),
             Err(e) => {
                 self.talk = Talk::at_port(self.service.port, &self.service.key, PATIENCE)?;
+                self.late |= is_late(&e);
                 Ok(Err(if is_late(&e) { 408 } else { 0 }))
             }
         }
@@ -432,7 +435,7 @@ impl Server<'_> {
         match self.get(&format!("/api/session/{id}/message?type=user&limit=1&order={order}"))? {
             Ok(said) => Ok(list(&said).next().map(|m| json!({"id": m["id"], "text": m["text"]})).unwrap_or_default()),
             Err(0 | 404) => Ok(json!({"text": ""})),
-            Err(408) => Ok(false.into()),
+            Err(408) => Ok(Value::Null),
             Err(_) => Err(odd()),
         }
     }
@@ -440,7 +443,7 @@ impl Server<'_> {
     /// Whether nothing has happened in a session since all was told about it.
     fn is_same(&self, id: &str, known: &Value) -> bool {
         let same = |key: &str| self.all[id]["time"][key] == known["info"]["time"][key];
-        let is_all = known["active"] == false && known["unsure"].is_null() && known["first"] != false;
+        let is_all = known["active"] == false && known["unsure"].is_null() && known["late"] == false;
         is_all && !self.active.contains(id) && ["updated", "idle"].into_iter().all(same)
     }
 
@@ -494,6 +497,7 @@ impl Server<'_> {
 
     /// The rest about it: what was said, and what those that it has started have cost.
     fn tell_all(&mut self, id: &str, known: &Value, about: &mut Value) -> io::Result<()> {
+        self.late = false;
         if !self.is_same(id, known) {
             self.started(id, known)?;
             self.tell_messages(id, known, about)?;
@@ -501,9 +505,12 @@ impl Server<'_> {
         let mut children: Vec<Value> =
             list(&about["children"]).filter(|child| self.goes_on(str_of(&child["info"], "id"))).cloned().collect();
         for child in &mut children {
-            child["messages"] = self.messages(str_of(&child["info"], "id"), NEW)?.unwrap_or_default().into();
+            if let Some(latest) = self.messages(str_of(&child["info"], "id"), NEW)? {
+                child["messages"] = latest.into();
+            }
         }
         about["children"] = self.with_done(id, children);
+        about["late"] = self.late.into(); // then it is asked for once more, even if nothing happens there
         Ok(())
     }
 
@@ -528,22 +535,14 @@ impl Server<'_> {
             messages.truncate(messages.iter().position(|m| m["id"] == undone).unwrap_or(0));
         }
         let asked = messages.iter().rfind(|m| m["type"] == "user").map(|m| m["text"].clone());
-        let mut last = Value::Null;
         about["asked"] = match asked {
             Some(asked) => asked,
             None if is_undone => Value::Null,
-            None if known["asked"].is_null() => {
-                last = self.wrote(id, "desc")?;
-                last["text"].clone()
-            }
+            None if known["asked"].is_null() => self.wrote(id, "desc")?["text"].clone(),
             None => known["asked"].clone(),
         };
-        let first = if known["first"].is_object() { known["first"].clone() } else { self.wrote(id, "asc")? };
-        about["first"] = match first {
-            _ if last == false => last, // what comes too late is asked for once more
-            first if is_undone && first["id"] == undone => Value::Null,
-            first => first,
-        };
+        let first = if known["first"].is_null() { self.wrote(id, "asc")? } else { known["first"].clone() };
+        about["first"] = if is_undone && first["id"] == undone { Value::Null } else { first };
         let is_plan = |part: &&Value| part["name"] == "todowrite" && part["state"]["status"] == "completed";
         let plan = messages.iter().rev().flat_map(|m| list(&m["content"]).rev()).find(is_plan);
         about["todos"] = match plan {
@@ -1090,6 +1089,15 @@ mod tests {
         assert_eq!((&then[0]["unsure"], &then[0]["first"]["text"]), (&Value::Null, &Value::Null));
         home.facts().broken = None;
         assert_eq!(home.ask(wish(), &then)[0]["first"]["text"], "Go");
+        // So is what was said at last, which would tell that it failed.
+        home.facts().messages.get_mut("ses_a").unwrap().push(json!({"id": "m2", "type": "idle", "outcome": "failed"}));
+        home.facts().sessions[0]["time"]["idle"] = ago(5.0).into();
+        home.facts().broken = Some(("ses_a/message", 1));
+        let then = home.ask(wish(), &first);
+        assert_eq!((&then[0]["unsure"], &then[0]["messages"]), (&Value::Null, &first[0]["messages"]));
+        home.facts().broken = None;
+        assert_eq!(list(&home.ask(wish(), &then)[0]["messages"]).count(), 2);
+        home.facts().messages.get_mut("ses_a").unwrap().pop();
         home.facts().broken = Some(("ses_a/message", 0));
         home.facts().active = vec!["ses_a".into()];
         assert_eq!(home.ask(wish(), &first)[0]["messages"], first[0]["messages"]);
@@ -1135,12 +1143,18 @@ mod tests {
         let mut known = home.ask(Wish::default(), &[]);
         (known[0]["unsure"], known[0]["children"][1]["deaf"]) = (ago(60.0).into(), ago(60.0).into());
         home.facts().permissions = HashMap::from([("ses_b".into(), ask("per_2", "ses_b"))]);
+        home.facts().messages.insert("ses_b".into(), vec![json!({"id": "m1", "type": "assistant"})]);
         let known = home.ask(Wish::default(), &known);
         assert_eq!(asks(&known[0]), (State::Permission, "ses_b/per_2".into()));
+        // What it was called with stays known, too.
+        home.facts().broken = Some(("ses_b/message", 1));
+        let known = home.ask(Wish::default(), &known);
+        assert_eq!(list(&known[0]["children"][0]["messages"]).count(), 1);
         // Now nobody can tell what it waits for either. That holds for a moment, and then it may have been answered.
         home.facts().broken = Some(("/permission", 500));
         let mut known = home.ask(Wish::default(), &known);
         assert_eq!(asks(&known[0]), (State::Permission, "ses_b/per_2".into()));
+        known[0]["unsure"] = ago(60.0).into();
         list_mut(&mut known[0]["children"]).for_each(|child| child["deaf"] = ago(60.0).into());
         assert_eq!(asks(&home.ask(Wish::default(), &known)[0]), (State::Unknown, String::new()));
     }
@@ -1205,10 +1219,12 @@ mod tests {
         assert_eq!((&a["job"], &b["job"], &b["permissions"], list(&a["children"]).count()), (&json!(false), &json!(true), &ask, 2));
         assert_eq!(home.count("ses_d/permission"), 0); // that one has nothing to ask
         assert_eq!(a["others"], true); // that is the command of `ses_quiet`, which is not told
+        home.facts().jobs.retain(|(of, ..)| *of != "ses_quiet");
+        assert_eq!(home.ask(Wish::default(), &[])[0]["others"], false); // the other one is its own
         // They are stopped, too, but no other one's.
         let (outcome, asked) = home.act("stop|ses_a");
         assert_eq!((outcome, asked), (Outcome::Done, vec!["POST /api/experimental/job/cm_1/cancel?quiet=true {}".to_owned()]));
-        assert_eq!(home.facts().jobs.len(), 3);
+        assert_eq!(home.facts().jobs.len(), 2);
         // A server that knows nothing of these would write down each question about them.
         home.folder.write(
             "service.json",

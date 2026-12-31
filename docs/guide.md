@@ -51,7 +51,8 @@ the [Program Status Protocol](https://www.superlogical.com/rex/docs/build/progra
 - **In OpenCode** a yes counts once; to allow something for good, set a rule in OpenCode. A no also denies whatever else the same reply of the agent asks
   for, as it does in OpenCode itself. If you let it work outside its folder, an edit there may follow without another question; whodo shows it to you before.
   If you use a plugin that changes commands, or where they run, decide in OpenCode: its server does not always tell what was changed.
-- **Stopping** an agent of OpenCode also stops its subagents and the scripts that it runs. A command that it has left running in the background goes on.
+- **Stopping** an agent of OpenCode also stops its subagents, its scripts, and a picture or video that is being made for it. A command that it has left running
+  in the background goes on.
 - **Questions** with several options are answered in the Paseo app or in the terminal.
 - **Costs** are known for omp, for OpenCode if it knows a price, and for other agents if Paseo or their log tells them; the total of the day counts omp only. They are
   estimates at API prices; subscriptions are billed differently.
