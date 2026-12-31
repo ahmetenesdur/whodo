@@ -206,10 +206,12 @@ impl Ask {
 
     /// When a message gets to the agent, in words.
     fn arrives(&self) -> &'static str {
-        match self.agent.group {
-            Group::Idle => tx("Idle. Your message will start it again"),
-            _ if self.joins() => tx("Does not interrupt its work"),
-            _ => tx("It gets this once its current turn ends"),
+        if self.agent.group == Group::Idle || has_failed(&self.agent) {
+            tx("Idle. Your message will start it again")
+        } else if self.joins() {
+            tx("Does not interrupt its work")
+        } else {
+            tx("It gets this once its current turn ends")
         }
     }
 }
@@ -1487,7 +1489,7 @@ fn has_failed(a: &Agent) -> bool {
 
 /// Whether there is something to stop. Paseo may still tell the last failure of one that works again, unless it has closed it.
 fn is_at_it(a: &Agent) -> bool {
-    a.group != Group::Idle && !(has_failed(a) && (a.alone || a.found && a.pid.is_none()))
+    a.group != Group::Idle && !(has_failed(a) && (a.alone || a.closed))
 }
 
 /// The same in colors where it is an edit of files that came with its changes: what is new, and what goes.

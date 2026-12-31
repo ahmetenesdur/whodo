@@ -55,11 +55,18 @@ pub fn discreet(text: &str) -> Cow<'_, str> {
             r#"(?:"[^"\n]*"?|'[^'\n]*'?|[^\s'"]+)"#
         };
     }
+    // What kind of key it is may be read, if that is known or too short for one. Else either word may be the key.
+    macro_rules! kind {
+        () => {
+            r"(?:bearer|basic|digest|splunk|negotiate|oauth|(?:(?:access|api|app|auth|bot|genie|service|session)[_-]?)?(?:token|key)|[\w-]{1,5})\s+"
+        };
+    }
     let words = pattern!(concat!(
-        // What kind of key it is may be read, if that is known or too short for one. Else either word may be the key.
         "(?i)(",
         named!("authorization"),
-        r#"["'`]?(?:bearer|basic|digest|splunk|negotiate|oauth|(?:(?:access|api|app|auth|bot|genie|service|session)[_-]?)?(?:token|key)|[\w-]{1,5})\s+)"#,
+        r#"["'`]?"#,
+        kind!(),
+        ")",
         token!(),
         r#"|(authorization["'`]?(?:\*\*)?\s*:(?:\*\*)?\s*["'`]?)"#,
         token!(),
@@ -78,9 +85,19 @@ pub fn discreet(text: &str) -> Cow<'_, str> {
         value!(),
         r"|(\b(?:sshpass|(?:docker|podman|helm)\s(?:[^\n|;&]*?\s)?login)\s(?:[^\n|;&]*?\s)??(?-i:-p)\s*)",
         value!(),
+        // Between quotes both words belong to it.
+        r#"|(["'][^"'\n]*?"#,
+        named!("authorization"),
+        "(?:",
+        kind!(),
+        ")?)",
+        token!(),
+        r"(?:[ \t]+",
+        token!(),
+        ")?",
         r"|\b(?:sk-|[sr]k_(?:live|test)_|gh[pousr]_|github_pat_|glpat-|xox[abprs]-|npm_|hf_|AKIA|AIza|eyJ)[\w.-]{12,}"
     ))
-    .replace_all(text, "${1}${2}${3}${4}${6}${7}${8}${9}${11}${12}•••${5}${10}");
+    .replace_all(text, "${1}${2}${3}${4}${6}${7}${8}${9}${11}${12}${13}•••${5}${10}");
     // Then all that is left between quotes there. This can only hide more. A quote after `token=` may also be the end of one.
     let quoted = pattern!(concat!(
         r"(?i)(",
@@ -598,7 +615,7 @@ pub fn news(view: &View) -> Vec<(Matter, String)> {
     let agents = || view.now.agents.iter();
     let name = |a: &crate::model::Agent| plainly(a.title()) + &a.at_machine();
     let matter = |a: &crate::model::Agent, what: &str| (a.machine.clone().unwrap_or_default(), a.full.clone(), what.to_owned());
-    let needs = agents().filter(|a| a.group == Group::Needs);
+    let needs = agents().filter(|a| a.group == Group::Needs && !a.closed); // that was told before
     let mut out: Vec<_> = needs.map(|a| (matter(a, &a.doing), format!("{}: {}", name(a), a.doing))).collect();
     let failing = agents().filter(|a| a.failing);
     out.extend(failing.map(|a| (matter(a, "failing"), format!("{}: {}", name(a), tx("Failing repeatedly")))));
@@ -753,6 +770,8 @@ mod tests {
             ("AUTHORIZATION=abcdef123456 python3 report.py", "AUTHORIZATION=••• python3 report.py"),
             ("HEADERS=\"Authorization=Api-Token abcdef123456\" x", "HEADERS=\"Authorization=Api-Token •••\" x"),
             ("HEADERS=\"Authorization=GenieKey abcdef123456\" x", "HEADERS=\"Authorization=GenieKey •••\" x"),
+            ("HEADERS=\"Authorization=SharedKeyLite abcdef123456\" x", "HEADERS=\"Authorization=•••\" x"),
+            ("HEADERS='X-One=1,Authorization=SharedKey abcdef123456' x", "HEADERS='X-One=1,Authorization=•••' x"),
             ("AUTHORIZATION=my-secret-token python3 report.py", "AUTHORIZATION=••• python3 report.py"),
             ("AUTHORIZATION=dev-api-key ./deploy.sh", "AUTHORIZATION=••• ./deploy.sh"),
             ("curl -H 'Authorization: abcdef123456' x", "curl -H 'Authorization: •••' x"),

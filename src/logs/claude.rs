@@ -1,6 +1,9 @@
 //! Logs of Claude Code.
 
+use std::sync::LazyLock;
+
 use memchr::memmem::find;
+use regex::Regex;
 use serde_json::Value;
 
 use super::session::{Command, Session, asked_in, files_of, keep, plan_of, reply_in, words_of};
@@ -32,7 +35,9 @@ fn words_or_text(content: &Value) -> &str {
 /// A command that prompts it begins with `<command-message>`.
 fn is_note(content: &Value) -> bool {
     let words = words_or_text(content).trim_start();
-    ["<command-name>", "<local-command-", "<bash-"].iter().any(|sign| words.starts_with(sign))
+    static NOTE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new("^<(?:command-name|(?:local-command|bash)-(?:caveat|input|stdout|stderr))>").unwrap());
+    NOTE.is_match(words)
 }
 
 /// What it asks the user, or how its plan begins.

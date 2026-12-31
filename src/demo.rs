@@ -128,6 +128,7 @@ fn agent(number: i32, name: &str, project: &str, group: Group, doing: impl Into<
         model: "claude-opus-5-6".into(),
         thinking: Some("high".into()),
         found: true,
+        closed: false,
         cpu: 0.0,
         history: vec![0.0; 240],
         mem: 0.3,

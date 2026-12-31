@@ -323,7 +323,8 @@ fn line(view: &View, now: i64, waits: &mut HashMap<String, Wait>, variable: impl
         let paseo = (computer.off == Off::Broken).then(|| "Paseo".to_owned());
         line.unseen.extend(paseo.into_iter().chain(computer.mute.iter().cloned()).map(|what| what + &name));
     }
-    for m in view.machines.iter().filter(|m| !m.problem.is_empty() && !m.is_empty()) {
+    let misses = |m: &crate::model::MachineLook| m.look.as_ref().is_some_and(|s| s.missing);
+    for m in view.machines.iter().filter(|m| !m.problem.is_empty() && !m.is_empty() || misses(m)) {
         match m.name.as_str() {
             name if name != tx("here") => line.unseen.push(name.into()),
             _ if m.problem == tx("Paseo is not responding.") => line.unseen.push("Paseo".into()),
@@ -712,5 +713,9 @@ mod tests {
         let machine = |name: &str, problem: &str| MachineLook { name: name.into(), problem: problem.into(), look: None };
         view.machines = vec![machine("closed", tx("Paseo is not running")), machine("away", tx("not reachable, trying again"))];
         assert_eq!(line(&view, 1070, &mut since, tern).unseen, ["away"]);
+        // Nor does one tell all that still looks for somebody.
+        let look = Snapshot { missing: true, ..Snapshot::default() };
+        view.machines = vec![MachineLook { look: Some(std::sync::Arc::new(look)), ..machine("back", "") }];
+        assert_eq!(line(&view, 1070, &mut since, tern).unseen, ["back"]);
     }
 }

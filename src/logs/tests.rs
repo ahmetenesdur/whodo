@@ -696,8 +696,11 @@ fn a_question_stands_until_somebody_answers() {
         let s = read(Kind::Claude, &[note(login), claude("user", 9, json!("Fix it"), json!({})), turn("end_turn"), note(words)]);
         assert_eq!((s.asks.as_str(), s.task.as_str(), s.asked.as_str(), s.turn_over), (asks, "Fix it", "Fix it", true), "{words}");
     }
-    let trade = "<command-message>trade</command-message>\n<command-name>/trade</command-name>";
-    assert_eq!(read(Kind::Claude, &[turn("end_turn"), note(trade)]).asks, "");
+    for words in
+        ["<command-message>trade</command-message>\n<command-name>/trade</command-name>", "<bash-script>make</bash-script> What is this?"]
+    {
+        assert_eq!(read(Kind::Claude, &[turn("end_turn"), note(words)]).asks, "", "{words}");
+    }
 }
 
 /// Milliseconds as OpenCode tells a time, so many seconds ago.

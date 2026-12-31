@@ -669,6 +669,8 @@ impl Collector {
         let told: Vec<(String, String)> = self.paseo.rows.iter().map(|row| (row.id.clone(), row.status.clone())).collect();
         let has_ended = told.iter().any(|(id, status)| status == "running" && str_of(&self.meta_of(id), "lastStatus") == "idle");
         let patience = if has_ended { 10.0_f64.min(patience) } else { patience };
+        // Whether somebody is still there after the connection was lost.
+        let patience = if self.going.values().any(|work| work.before && work.gone.is_some()) { 5.0 } else { patience };
         let mut is_new = false;
         if self.again || self.paseo.at.is_none_or(|at| now - at > patience) || !ids.is_subset(&self.paseo.ids) {
             let found = self.ask_listing();
@@ -678,7 +680,7 @@ impl Collector {
                 Err(_) => self.paseo.off = Off::Broken, // those it told last go on with what its records say
             }
         }
-        let mut rows = self.paseo.rows.clone();
+        let (mut rows, mut closed) = (self.paseo.rows.clone(), 0);
         rows.retain_mut(|row| {
             if is_new && row.status != "closed" {
                 return true;
@@ -691,9 +693,14 @@ impl Collector {
             if row.status == "closed" {
                 let Some(status) = news(&meta) else { return false };
                 (row.status, row.awaits, row.closed) = (status.into(), 0, true);
+                closed += 1;
             }
-            !is_some(&meta["archivedAt"])
+            !is_some(&meta["archivedAt"]) && closed <= 40
         });
+        if is_new {
+            // The other closed ones have nothing to say any more.
+            self.paseo.rows.retain(|row| row.status != "closed" || rows.iter().any(|kept| kept.id == row.id));
+        }
         rows
     }
 
@@ -707,11 +714,10 @@ impl Collector {
         let whole = |a: &Value| !str_of(a, "id").is_empty() && !str_of(a, "status").is_empty();
         let all = json::parse(said.as_bytes()).filter(|all| all.is_array() && list(all).all(whole)).ok_or(Trouble::Broken)?;
         let (mut closed, all): (Vec<&Value>, Vec<&Value>) = list(&all).partition(|a| a["status"] == "closed");
-        // The latest of those may have news.
-        let since = |a: &Value| clock::now() - clock::moment(str_of(a, "updatedAt")) as f64;
-        closed.retain(|a| since(a) < NEWS);
+        // Those of the last day may have news. What another agent has started, that one reads.
+        let since = |a: &Value| json::stamp(a, "updatedAt").map_or(0.0, |at| clock::now() - clock::moment(at) as f64);
+        closed.retain(|a| since(a) < NEWS && !is_some(&a["labels"]["paseo.parent-agent-id"]));
         closed.sort_by(|a, b| since(a).total_cmp(&since(b)));
-        closed.truncate(40);
         let is_there = |id: &Value| is_some(id) && all.iter().any(|a| a["id"] == *id);
         let row = |a: &&Value| {
             let text = |key: &str| json::text(&a[key]);
@@ -865,7 +871,8 @@ impl Collector {
             }
             let Some(mut log) = self.session_at(Kind::Omp, path.clone()) else { continue };
             // It goes on with what was cut off, but only in the session that it was started for.
-            if procs[&pid].args.split_once(" --restore ").is_some_and(|(_, rest)| rest.contains(&id)) {
+            let restored = procs[&pid].args.split_once(" --restore ").and_then(|(_, rest)| rest.split_once(".jsonl"));
+            if restored.is_some_and(|(path, _)| path.contains(&id)) {
                 log.1.goes_on();
             }
             let s = &log.1;
@@ -1577,7 +1584,9 @@ impl Collector {
         alone.extend(self.direct(&procs, &sessions));
         alone.extend(self.opencode(&procs, &kids, &sessions));
         // One that Paseo has closed may go on in a terminal.
-        let open: HashSet<PathBuf> = alone.iter().filter_map(|row| row.alone.as_ref()?.log.clone()).collect();
+        let of_paseo = rows.iter().filter(|row| !row.closed).filter_map(|row| self.log_in_paseo(row, &metas[&row.id]));
+        let mut open: HashSet<PathBuf> = of_paseo.map(|(_, log)| log).collect();
+        open.extend(alone.iter().filter_map(|row| row.alone.as_ref()?.log.clone()));
         rows.retain(|row| !row.closed || self.log_in_paseo(row, &metas[&row.id]).is_none_or(|(_, log)| !open.contains(&log)));
         // What an agent started is one of its jobs, so the oldest come first.
         let age = |row: &Row| {
@@ -1628,7 +1637,7 @@ impl Collector {
             self.watch_over(row, meta, agent.as_ref(), &procs);
             agents.extend(agent);
         }
-        self.find_cut(&rows, &procs);
+        self.find_cut(&rows, &open, &procs);
         for a in &mut agents {
             for (path, names) in round.edits.iter().filter(|(_, names)| names.len() > 1 && names.contains_key(&a.full)) {
                 let mut others: Vec<String> = names.iter().filter(|(id, _)| **id != a.full).map(|(_, name)| name.clone()).collect();
@@ -1713,8 +1722,9 @@ impl Collector {
 
     /// Remember who is at work, for its end may come before it is done.
     fn watch_over(&mut self, row: &Row, meta: &Value, agent: Option<&Agent>, procs: &Procs) {
-        if procs.is_empty() {
-            return; // nobody knows who is there
+        // Without any process nobody knows who is there, and one that Paseo has closed may have been at work until then.
+        if row.closed || row.alone.is_some() && procs.is_empty() {
+            return;
         }
         match agent.filter(|a| a.is_going()).and_then(|a| self.at_work_as(row, meta, a, procs)) {
             Some(work) => drop(self.going.insert(row.id.clone(), work)),
@@ -1756,27 +1766,41 @@ impl Collector {
         ended
     }
 
-    /// Those that ended before their work did.
-    fn find_cut(&mut self, rows: &[Row], procs: &Procs) {
-        if procs.is_empty() {
-            return; // nobody knows who is there
-        }
+    /// Whether an agent that Paseo does not list as open any more has finished since, or was put away.
+    fn is_done(&mut self, id: &str, work: &Going) -> bool {
+        let meta = self.meta_of(id);
+        let ended = self.finished(work.log.as_ref(), &meta);
+        // Without a log the turn may also be over because Paseo was closed.
+        let is_sure = work.log.is_some() || work.before || meta["attentionReason"] == "finished";
+        is_some(&meta["archivedAt"]) || is_sure && ended.is_some() && ended != work.ended
+    }
+
+    /// Those that ended before their work did. `open`: the logs of all that are listed.
+    fn find_cut(&mut self, rows: &[Row], open: &HashSet<PathBuf>, procs: &Procs) {
         let (now, off) = (clock::mono(), self.paseo.off);
-        let listed: HashSet<&str> = rows.iter().map(|row| row.id.as_str()).collect();
-        let is_gone = |id: &String, work: &mut Going| {
-            if listed.contains(id.as_str()) || work.process.is_none() && off == Off::Broken {
-                return false;
+        let listed: HashSet<&str> = rows.iter().filter(|row| !row.closed).map(|row| row.id.as_str()).collect();
+        let left: Vec<String> = self.going.keys().filter(|id| !listed.contains(id.as_str())).cloned().collect();
+        for id in left {
+            let Some(mut work) = self.going.remove(&id) else { continue };
+            // The same session goes on in a terminal, or in Paseo.
+            if work.log.as_ref().is_some_and(|(_, log)| open.contains(log)) || work.process.is_none() && self.is_done(&id, &work) {
+                continue;
             }
-            let least = match work.process {
-                Some(_) => 5.0, // one that only changed its process is back within seconds
-                None if off == Off::Closed => 0.0,
-                None if work.before => 15.0, // a Paseo that begins anew may start them again
-                None => 30.0,                // it takes them from its list a moment before it is gone
+            let since = now - *work.gone.get_or_insert(now);
+            // Nobody knows, or not yet.
+            let waits = match work.process {
+                // One that only changed its process is back within seconds.
+                Some(_) => procs.is_empty() || since < 5.0,
+                None if off == Off::Closed => false,
+                // It does not answer, or its command is not found.
+                None if off == Off::Broken || off == Off::Missing && self.paseo.daemon.is_some() => true,
+                // A Paseo that begins anew may start them again, and one that ends takes them from its list a moment before.
+                None => since < if work.before { 15.0 } else { 30.0 },
             };
-            now - *work.gone.get_or_insert(now) >= least
-        };
-        let gone: Vec<(String, Going)> = self.going.extract_if(is_gone).collect();
-        for (id, work) in gone {
+            if waits {
+                self.going.insert(id, work);
+                continue;
+            }
             let is_cut = match (work.process, &work.log) {
                 // A window that is still there goes on with another session; one that closes may let go of its log first.
                 (Some((pid, began)), Some((kind, path))) => {
@@ -1789,14 +1813,8 @@ impl Collector {
                             is_cut
                         })
                 }
-                // Whom Paseo closes while it goes on, that one was idle, or its user wanted it.
-                (None, _) if off == Off::Closed || work.before => {
-                    let meta = self.meta_of(&id);
-                    let ended = self.finished(work.log.as_ref(), &meta);
-                    let is_done = ended.is_some() && ended != work.ended && (work.log.is_some() || work.before);
-                    !is_done && !is_some(&meta["archivedAt"])
-                }
-                _ => false,
+                // Whoever leaves a Paseo that goes on was closed by its user.
+                _ => off == Off::Closed || work.before,
             };
             if is_cut {
                 let paseo = work.process.is_none() && off == Off::Closed;
@@ -1820,6 +1838,7 @@ impl Collector {
         let sid = if alone { &row.id } else { str_of(&meta["runtimeInfo"], "sessionId") };
         let pid = match &row.alone {
             Some(a) => a.pid,
+            None if row.closed => None,
             None => self.owners.get(&row.id).or_else(|| self.owners.get(sid)).copied().filter(|pid| procs.contains_key(pid)),
         };
         let roots: Vec<i32> = pid.into_iter().chain(row.alone.as_ref().and_then(|a| a.server)).collect();
@@ -1865,6 +1884,7 @@ impl Collector {
         // Without a readable log Paseo still knows when a finished agent was last at work.
         let ended = match s {
             Some(s) => s.when.clone(),
+            None if row.closed => json::stamp(meta, "attentionTimestamp").map(str::to_owned),
             None => json::stamp(meta, "lastActivityAt").filter(|_| row.status == "idle").map(str::to_owned),
         };
         let quiet = clock::seconds_since(ended.as_deref());
@@ -2021,10 +2041,10 @@ impl Collector {
             waits.chain(s.filter(|_| !shared && !by_child).and_then(|s| asked_for(state, s))).collect::<Vec<_>>()
         };
         // Only for the eyes: these cannot be answered from here.
-        let mut read = if alone || prices && group == Group::Needs { of_log(state) } else { vec![] };
+        let mut read = if alone || prices && group == Group::Needs && !row.closed { of_log(state) } else { vec![] };
         let mut asks = vec![];
         if !alone {
-            if group == Group::Needs && !round.asked {
+            if group == Group::Needs && status != "error" && !round.asked {
                 self.ask_questions();
                 round.asked = true;
             }
@@ -2139,7 +2159,8 @@ impl Collector {
             asked: of(|s| &s.asked),
             model: base_name(&row.provider).into(),
             thinking: row.thinking.clone(),
-            found: row.alone.as_ref().map_or(pid.is_some() || row.closed, |a| a.all), // a closed one has none
+            found: row.alone.as_ref().map_or(pid.is_some() || row.closed, |a| a.all),
+            closed: row.closed,
             cpu,
             history,
             mem: sum(own.iter().map(|pid| procs[pid].mem)),
@@ -2710,7 +2731,7 @@ fn news(meta: &Value) -> Option<&'static str> {
     let at = |key: &str| json::stamp(meta, key).map_or(0, clock::moment);
     let (told, last) = (at("attentionTimestamp"), at("lastActivityAt"));
     // If it did more after that, it was closed in the middle of its work.
-    if last - told > 60 || clock::now() - told as f64 > NEWS {
+    if last - told > 5 || clock::now() - told as f64 > NEWS {
         return None;
     }
     match str_of(meta, "attentionReason") {

@@ -826,7 +826,7 @@ fn a_turn_that_omp_goes_on_with_has_not_failed() {
     assert_eq!(state("omp --continue", &log), (Group::Needs, "Failed and stopped".into()));
     assert_eq!(state(this, &log).0, Group::Working);
     // Another session that was opened in it.
-    assert_eq!(state(&format!("omp --restore /w/2026_{OTHER}.jsonl"), &log), (Group::Needs, "Failed and stopped".into()));
+    assert_eq!(state(&format!("omp --restore /w/2026_{OTHER}.jsonl --cwd /w/{ID}"), &log), (Group::Needs, "Failed and stopped".into()));
     log.push(message("assistant", 35, json!({"stopReason": "error", "errorMessage": "No credit", "content": []})));
     assert_eq!(state(this, &log), (Group::Needs, "Failed and stopped".into()));
 }
@@ -1031,12 +1031,12 @@ fn a_paseo_that_ends_takes_its_agents_with_it() {
     // It is quit in order: it closes them all, and only then it ends.
     for (seconds, told) in [(4.0, &told[..]), (31.0, &[][..])] {
         let mut p = begin();
-        let quits = and(broken_off());
-        for (id, log) in
-            [("cut", &quits), ("waits", &and(said(5, "stop", "I wait for the others."))), ("idle", &and(said(5, "stop", "Done.")))]
-        {
-            p.set(id, "closed", json!({}), log);
-        }
+        // That nobody has read what it said last does not make it done.
+        let unread =
+            json!({"requiresAttention": true, "attentionReason": "finished", "attentionTimestamp": at(5), "lastActivityAt": at(5)});
+        p.set("cut", "closed", json!({}), &and(broken_off()));
+        p.set("waits", "closed", unread, &and(said(5, "stop", "I wait for the others.")));
+        p.set("idle", "closed", json!({}), &and(said(5, "stop", "Done.")));
         p.set("done", "closed", json!({}), &and(said(0, "stop", "Done.")));
         assert_eq!(p.cut(seconds), []);
         p.0.facts().listing = Some(Err("DAEMON_NOT_RUNNING"));
@@ -1046,6 +1046,26 @@ fn a_paseo_that_ends_takes_its_agents_with_it() {
     let mut p = begin();
     p.0.facts().listing = Some(Err("timeout"));
     assert_eq!(p.cut(60.0), []);
+    // Without a log only Paseo tells whether it is done.
+    for (last, count) in [(json!({"attentionReason": "finished", "lastSettledTurnId": "2"}), 0), (json!({"lastSettledTurnId": "2"}), 1)] {
+        let mut p = WithPaseo::new();
+        let of_another = |mut meta: Value| {
+            (meta["provider"], meta["persistence"]) = (json!("gemini"), json!({"nativeHandle": "g"}));
+            meta
+        };
+        p.set("a", "running", of_another(json!({"lastSettledTurnId": "1"})), &[]);
+        assert_eq!(p.listed().len(), 1);
+        p.set("a", "closed", of_another(last), &[]);
+        p.runs(92);
+        assert_eq!(p.cut(0.0).len(), count);
+    }
+    // Where no process can be seen at all, its list is enough.
+    let mut p = WithPaseo::new();
+    p.0.facts().procs.clear();
+    p.set("cut", "running", json!({}), &at_work());
+    assert_eq!(p.listed().len(), 1);
+    p.0.facts().listing = Some(Err("DAEMON_NOT_RUNNING"));
+    assert_eq!(p.cut(0.0), told[..1]);
 }
 
 #[test]
@@ -1087,6 +1107,36 @@ fn what_paseo_did_while_the_connection_was_lost() {
         p.0.facts().listing = if back { rows } else { Some(Ok(json!([]))) };
         assert_eq!((p.cut(15.0), p.0.look().missing), (told, false));
     }
+    let lost = || {
+        let mut p = WithPaseo::new();
+        let log = p.0.folder.write(&session_file(), &at_work());
+        p.set("a", "running", json!({}), &at_work());
+        let running = json!({"provider": "omp", "lastStatus": "running", "persistence": {"nativeHandle": log}});
+        p.0.folder.write(".paseo/agents/shop/a.json", std::slice::from_ref(&running));
+        assert_eq!(p.listed().len(), 1);
+        (p, running)
+    };
+    // Its command is not found, though it runs.
+    let (mut p, _) = lost();
+    p.0.facts().listing = None;
+    p.anew();
+    assert_eq!(p.cut(60.0), []);
+    // It starts its agents again by itself, and is asked soon enough to tell that.
+    let (mut p, running) = lost();
+    let rows = p.0.facts().listing.replace(Ok(json!([])));
+    p.anew();
+    assert!(p.0.look().missing);
+    p.0.facts().listing = rows;
+    p.0.collector.paseo.at = Some(clock::mono() - 6.0);
+    assert_eq!((p.0.look().agents.len(), p.0.look().missing), (1, false));
+    // The user goes on with it in a terminal.
+    p.anew();
+    let mut closed = running;
+    closed["lastStatus"] = json!("closed");
+    p.0.folder.write(".paseo/agents/shop/a.json", &[closed]);
+    p.0.facts().listing = Some(Ok(json!([])));
+    p.0.facts().procs.push((10, proc("omp", 60.0)));
+    assert_eq!((p.cut(15.0), p.0.look().agents.len()), (vec![], 1));
 }
 
 #[test]
@@ -1107,14 +1157,23 @@ fn a_result_that_nobody_has_seen_stays_for_a_day() {
     // Another agent reads what this one has done, though that one is closed too.
     p.set("child", "closed", with(news("finished", 7 * hour), "labels", json!({"paseo.parent-agent-id": "seen"})), &done(7 * hour));
     // This one had gone on by itself, and was at work when Paseo was closed.
-    p.set("cut", "closed", with(news("finished", 7 * hour), "lastActivityAt", json!(at(6 * hour))), &at_work());
+    p.set("cut", "closed", with(news("finished", 7 * hour), "lastActivityAt", json!(at(7 * hour - 30))), &at_work());
+    // Whatever was read is in nobody's way.
+    for i in 0..50 {
+        p.set(&format!("read {i}"), "closed", json!({"requiresAttention": false}), &[]);
+    }
     if let Some(Ok(rows)) = &mut p.0.facts().listing {
         rows[0]["waitingOn"] = json!(1); // whoever that was, it is closed too
+        rows[0].as_object_mut().unwrap().remove("updatedAt");
     }
+    // What it has left running is not the agent.
+    p.0.facts().procs.push((50, proc("claude -p x", 60.0)));
+    p.0.facts().variables = vec![(50, "PASEO_AGENT_ID", "new".into())];
     let listed = p.listed();
     assert_eq!(listed, [("failed".into(), "Failed and stopped".into()), ("new".into(), "Done, not viewed (7 h ago)".into())]);
     let new = p.0.look().agents.into_iter().find(|a| a.id == "new").unwrap();
-    assert!(new.new && new.asks == "Shall I push it?" && new.quiet >= 7 * hour && new.pid.is_none() && new.found);
+    assert!(new.new && new.asks == "Shall I push it?" && new.quiet >= 7 * hour && new.pid.is_none() && new.found && new.closed);
+    assert!(!p.0.facts().asked.iter().any(|asked| asked.contains("permit"))); // nobody can ask any more
     // Somebody looks at it, or goes on with it in a terminal: then it is listed as that.
     p.set("new", "closed", json!({"requiresAttention": false}), &done(7 * hour));
     assert_eq!(p.0.look().agents.len(), 1);
@@ -1127,6 +1186,19 @@ fn a_result_that_nobody_has_seen_stays_for_a_day() {
     p.0.folder.write(".paseo/agents/shop/new.json", &[meta]);
     let agents = p.0.look().agents;
     assert!(agents.iter().any(|a| a.alone && a.group == Group::Working) && !agents.iter().any(|a| a.id == "new"), "{agents:?}");
+    // A child that is closed between two lists is no news either.
+    p.set("child", "running", json!({"labels": {"paseo.parent-agent-id": "seen"}}), &at_work());
+    assert!(p.listed().iter().any(|(id, _)| id == "child"));
+    let of_child = with(with(news("finished", 0), "labels", json!({"paseo.parent-agent-id": "seen"})), "lastStatus", json!("closed"));
+    p.0.folder.write(".paseo/agents/shop/child.json", &[of_child]);
+    assert!(!p.0.look().agents.iter().any(|a| a.id == "child"));
+    // Those of a program whose logs whodo does not know; and more than forty nobody reads.
+    let mut p = WithPaseo::new();
+    for i in 0..45 {
+        let of_another = with(with(news("finished", hour), "provider", json!("gemini")), "lastActivityAt", Value::Null);
+        p.set(&format!("{i:02}"), "closed", with(of_another, "persistence", json!({"nativeHandle": "g"})), &[]);
+    }
+    assert!(p.listed().len() == 40 && p.0.look().agents.iter().all(|a| a.quiet >= hour && a.ended.is_some()));
 }
 
 #[test]

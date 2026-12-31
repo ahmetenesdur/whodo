@@ -2524,6 +2524,22 @@ impl Desk {
 }
 
 #[test]
+fn one_that_paseo_has_closed_has_nothing_left_to_lose() {
+    let mut d = Desk::new();
+    let failed = Agent { alone: false, closed: true, found: true, pid: None, ..agent("f", "needs") };
+    d.screen.kept.alerts = true;
+    (0..3).for_each(|_| d.look());
+    d.agents = vec![Agent { doing: "Failed and stopped".into(), question: String::new(), requests: vec![], ..failed }];
+    d.look();
+    assert!(d.shows("Agent f needs you.") && !d.shows("x stop") && d.screen.tasks.is_empty(), "{}", d.draw()); // told before
+    d.letters("m");
+    assert!(d.shows("Idle. Your message will start it again"), "{}", d.draw());
+    d.keys([Key::Esc]);
+    d.letters("w");
+    assert!(!d.shows("IF YOU RESTART") && !d.shows("will stop"), "{}", d.draw());
+}
+
+#[test]
 fn whether_the_user_can_go() {
     let sleeps = |some: &'static [usize]| move |d: &mut Desk| some.iter().for_each(|i| d.agents[*i].awake = Awake::No);
     let nap = |nap: Nap| {

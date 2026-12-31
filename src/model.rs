@@ -114,6 +114,9 @@ pub struct Agent {
     pub model: String,
     pub thinking: Option<String>,
     pub found: bool,
+    /// Paseo has closed it, for it had done nothing for an hour, or Paseo was closed itself.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub closed: bool,
     pub cpu: f64,
     #[serde(default)]
     pub history: Vec<f64>,

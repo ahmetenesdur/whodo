@@ -367,7 +367,8 @@ impl Screen {
         let agents = || view.now.agents.iter().filter(|a| !a.lost);
         let of = |section| -> Vec<&Agent> { agents().filter(|a| self.section(a) == section).collect() };
         // One that is done may have left something at work, which asks for nothing.
-        let goes_on = |a: &&Agent| a.group != Group::Idle || !a.subagents.is_empty() || a.doing == tx("Done, but a job is still running");
+        let is_busy = |a: &Agent| a.group != Group::Idle || !a.subagents.is_empty() || a.doing == tx("Done, but a job is still running");
+        let goes_on = |a: &&Agent| is_busy(a) && !a.closed; // that one has stopped already
         let all: Vec<&Agent> = agents().filter(goes_on).collect();
         let at_work: Vec<&Agent> = all.iter().copied().filter(|a| self.section(a) > Section::Maybe && !a.stuck).collect();
         // Whoever needs the user stops anyway; one that may do so has to go on once the user has looked at it.
