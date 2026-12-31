@@ -94,7 +94,7 @@ pub struct Agent {
     pub stuck: bool,
     /// Nobody has opened its result yet, as Paseo or OpenCode tells.
     pub new: bool,
-    /// Its window does not tell that, like the one of `opencode mini`.
+    /// Its window does not tell that, like the one of `opencode mini`, and any in a terminal that does not say whether it is in front.
     #[serde(default)]
     pub blind: bool,
     pub question: String,

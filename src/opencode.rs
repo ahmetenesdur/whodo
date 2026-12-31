@@ -36,7 +36,9 @@ const LIGHTER: f64 = 5.0 * 60.0 * 1000.0;
 /// Bytes that are enough for one look; what is left has to wait for the next one.
 const ENOUGH: usize = 64 << 20;
 /// Milliseconds after which a result that nobody has looked at is no news any more.
-const NEWS: f64 = 24.0 * 3600.0 * 1000.0;
+pub const NEWS: f64 = 24.0 * 3600.0 * 1000.0;
+/// Milliseconds after which a window in front would have told that somebody has seen a result.
+const AT_ONCE: f64 = 2000.0;
 
 /// What a process of OpenCode is there for.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -202,6 +204,8 @@ struct Server<'a> {
     /// Session -> what goes on for it in the background, whether its turn is over or not, and may ask for something: a script, or
     /// a picture that is made.
     jobs: Vec<(String, String)>,
+    /// The sessions that have left a command there.
+    commands: HashSet<String>,
     /// All that are known so far, the latest first.
     all: IndexMap<String, Value>,
 }
@@ -209,11 +213,12 @@ struct Server<'a> {
 impl Server<'_> {
     fn open(service: &Service) -> io::Result<Server<'_>> {
         let (talk, end) = (Talk::at_port(service.port, &service.key, PATIENCE)?, Instant::now() + PATIENCE);
-        let (active, jobs, all) = (IndexSet::new(), vec![], IndexMap::new());
-        Ok(Server { service, talk, end, pace: PATIENCE, length: 0, total: 0, active, jobs, all })
+        let (active, jobs, commands, all) = (IndexSet::new(), vec![], HashSet::new(), IndexMap::new());
+        Ok(Server { service, talk, end, pace: PATIENCE, length: 0, total: 0, active, jobs, commands, all })
     }
 
-    /// What it answers, or the status with which it refuses to; 0 if that is too much or takes too long, as with many pictures.
+    /// What it answers, or the status with which it refuses to; 0 if that is too much, as with many pictures, and 408 if it takes
+    /// too long.
     fn get(&mut self, path: &str) -> io::Result<Result<Value, u16>> {
         if Instant::now() >= self.end {
             return Err(ErrorKind::TimedOut.into());
@@ -231,9 +236,9 @@ impl Server<'_> {
             }
             Ok((status, _)) => Ok(Err(status)),
             Err(e) if is_late(&e) && Instant::now() >= self.end => Err(e),
-            Err(_) => {
+            Err(e) => {
                 self.talk = Talk::at_port(self.service.port, &self.service.key, PATIENCE)?;
-                Ok(Err(0))
+                Ok(Err(if is_late(&e) { 408 } else { 0 }))
             }
         }
     }
@@ -253,17 +258,22 @@ impl Server<'_> {
         self.active = active.as_object().ok_or_else(odd)?.keys().cloned().collect();
         // An experiment of OpenCode: a server that knows nothing of it is not asked again.
         static WITHOUT: AtomicI32 = AtomicI32::new(0);
-        self.jobs.clear();
+        (self.jobs, self.commands) = (vec![], HashSet::new());
         if WITHOUT.load(Ordering::Relaxed) != self.service.pid {
             match self.get("/api/experimental/job?status=running")? {
                 Ok(jobs) => {
-                    // A command asks nobody any more, and a subagent has a session of its own.
-                    let jobs = list(&jobs).filter(|job| !matches!(str_of(job, "kind"), "shell" | "subagent"));
-                    let jobs = jobs.map(|job| (str_of(job, "sessionID").to_owned(), str_of(job, "id").to_owned()));
-                    self.jobs = jobs.filter(|(of, job)| is_id(of) && is_id(job)).collect();
+                    for job in list(&jobs) {
+                        let (of, id) = (str_of(job, "sessionID").to_owned(), str_of(job, "id").to_owned());
+                        match str_of(job, "kind") {
+                            "subagent" => {} // it has a session of its own
+                            "shell" => drop(self.commands.insert(of)),
+                            _ if is_id(&of) && is_id(&id) => self.jobs.push((of, id)),
+                            _ => {}
+                        }
+                    }
                 }
-                Err(400..500) => WITHOUT.store(self.service.pid, Ordering::Relaxed),
-                Err(_) => return Err(odd()),
+                Err(0 | 408 | 500..) => return Err(odd()),
+                Err(_) => WITHOUT.store(self.service.pid, Ordering::Relaxed),
             }
         }
         Ok(())
@@ -372,7 +382,7 @@ impl Server<'_> {
         let mut all = match self.get(&format!("/api/session/{id}/message?order=desc&limit={count}"))? {
             Ok(Value::Array(all)) => all,
             Ok(_) | Err(404) => vec![],
-            Err(0) => return Ok(None),
+            Err(0 | 408) => return Ok(None),
             Err(_) => return Err(odd()),
         };
         all.reverse();
@@ -422,6 +432,7 @@ impl Server<'_> {
         match self.get(&format!("/api/session/{id}/message?type=user&limit=1&order={order}"))? {
             Ok(said) => Ok(list(&said).next().map(|m| json!({"id": m["id"], "text": m["text"]})).unwrap_or_default()),
             Err(0 | 404) => Ok(json!({"text": ""})),
+            Err(408) => Ok(Value::Null), // it is asked for once more
             Err(_) => Err(odd()),
         }
     }
@@ -451,6 +462,12 @@ impl Server<'_> {
             return Err(odd());
         }
         self.one(id, about)?;
+        // A result that lay there for a while and is not new any more was seen for sure. One that was seen at once may be in a
+        // terminal that does not tell whether it is in front, like most of tmux.
+        let (idle, viewed) = (time(&self.all[id], "idle"), time(&self.all[id], "viewed"));
+        if idle > viewed && clock::now() * 1000.0 - idle > AT_ONCE {
+            about["lay"] = idle.into();
+        }
         for info in list(&known["children"]).map(|child| &child["info"]) {
             self.all.entry(str_of(info, "id").into()).or_insert_with(|| info.clone());
         }
@@ -615,7 +632,12 @@ fn sessions(service: &Service, tabs: &Tabs, wish: &Wish, known: &[Value]) -> io:
             forget(about); // it may have been answered since
         }
     }
-    Ok(told.into_iter().map(|(_, _, about, _)| about).filter(|about| about["info"].is_object()).collect())
+    let mut told: Vec<Value> = told.into_iter().map(|(_, _, about, _)| about).filter(|about| about["info"].is_object()).collect();
+    // Whether a command runs there for a session that is none of these.
+    let is_told = |of: &String| told.iter().any(|d| std::iter::once(d).chain(list(&d["children"])).any(|d| d["info"]["id"] == *of));
+    let others = !server.commands.iter().all(is_told);
+    told.iter_mut().for_each(|about| about["others"] = others.into());
+    Ok(told)
 }
 
 /// Leave out what a session, and those that it has started, have asked for.
@@ -1051,6 +1073,14 @@ mod tests {
         home.facts().broken = Some(("ses_a/message", 0));
         let then = home.ask(wish(), &[]);
         assert_eq!((&then[0]["unsure"], &then[0]["messages"], &then[0]["first"]["text"]), (&Value::Null, &json!([]), &json!("")));
+        // What only comes late is asked for once more.
+        home.facts().broken = Some(("type=user", 1));
+        home.facts().active = vec!["ses_a".into()];
+        let then = home.ask(Wish::default(), &[]);
+        assert_eq!((&then[0]["unsure"], &then[0]["first"]), (&Value::Null, &Value::Null));
+        home.facts().broken = None;
+        assert_eq!(home.ask(Wish::default(), &then)[0]["first"]["text"], "Go");
+        home.facts().broken = Some(("ses_a/message", 0));
         home.facts().active = vec!["ses_a".into()];
         assert_eq!(home.ask(wish(), &first)[0]["messages"], first[0]["messages"]);
         home.facts().active.clear();
@@ -1099,6 +1129,30 @@ mod tests {
     }
 
     #[test]
+    fn a_result_that_was_seen_only_after_a_while() {
+        let home = home(vec![session("ses_a", "/w/shop", 60.0, false), session("ses_b", "/w/shop", 60.0, true)]);
+        home.tabs(json!({"/w/shop": ["ses_a", "ses_b"]}));
+        let mut known = vec![];
+        let mut seen = || {
+            known = home.ask(windows(&[("/w/shop", 100.0, true)]), &known);
+            known.iter().map(|d| crate::logs::opencode::told(d).seen).collect::<Vec<_>>()
+        };
+        // Of the second one nobody knows: its terminal may only not tell whether it is in front.
+        assert_eq!(seen(), [Some(false), None]);
+        let ends = |home: &Home, id: usize, idle: f64, viewed: bool| {
+            home.facts().sessions[id]["time"] = session("", "", idle, viewed)["time"].clone();
+        };
+        let idle = home.facts().sessions[0]["time"]["idle"].clone();
+        home.facts().sessions[0]["time"]["viewed"] = idle;
+        assert_eq!(seen(), [Some(true), None]);
+        // What came just now, the window in front will have told in a moment.
+        ends(&home, 0, 0.1, false);
+        assert_eq!(seen(), [Some(false), None]);
+        ends(&home, 0, 0.1, true);
+        assert_eq!(seen(), [None, None]);
+    }
+
+    #[test]
     fn what_subagents_have_started_belongs_to_the_first_one() {
         let home = home(vec![session("ses_a", "/w/shop", 60.0, false), child("ses_b", "ses_a"), child("ses_c", "ses_b")]);
         home.tabs(json!({"/w/shop": ["ses_a"]}));
@@ -1132,6 +1186,7 @@ mod tests {
         let b = list(&a["children"]).find(|d| d["info"]["id"] == "ses_b").unwrap();
         assert_eq!((&a["job"], &b["job"], &b["permissions"], list(&a["children"]).count()), (&json!(false), &json!(true), &ask, 2));
         assert_eq!(home.count("ses_d/permission"), 0); // that one has nothing to ask
+        assert_eq!(a["others"], true); // that is the command of `ses_quiet`, which is not told
         // They are stopped, too, but no other one's.
         let (outcome, asked) = home.act("stop|ses_a");
         assert_eq!((outcome, asked), (Outcome::Done, vec!["POST /api/experimental/job/cm_1/cancel?quiet=true {}".to_owned()]));
@@ -1141,8 +1196,9 @@ mod tests {
             "service.json",
             &[json!({"url": format!("http://127.0.0.1:{}", service(&home.folder.0).unwrap().port), "pid": 8, "password": "geheim"})],
         );
-        home.facts().broken = Some(("/experimental/job", 404));
         home.facts().active = vec!["ses_quiet".into()];
+        assert_eq!(home.ask(Wish::default(), &[]).iter().find(|d| d["info"]["id"] == "ses_quiet").unwrap()["others"], true); // of `ses_a`
+        home.facts().broken = Some(("/experimental/job", 404));
         assert_eq!((home.ids(Wish::default()), home.count("/job")), (vec!["ses_quiet".to_owned()], 1));
         assert_eq!((home.ids(Wish::default()), home.count("/job")), (vec!["ses_quiet".to_owned()], 0));
     }

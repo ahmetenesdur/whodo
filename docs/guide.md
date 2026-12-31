@@ -35,15 +35,17 @@ the [Program Status Protocol](https://www.superlogical.com/rex/docs/build/progra
   with, or the latest one in its folder since then. Subagents belong to the session that started them. With several sessions whodo cannot tell which of them
   causes the load of the server, only that of their commands.
 - **An OpenCode that does not tell its state** is version 1, which has no such server, or a window started with `--standalone` or `--server`, which uses
-  another one, as does `opencode run` while no window has started the usual one. OpenCode's own app should show up too, but whodo has not been tried with it yet.
+  another one, as does `opencode run` while no window has started the usual one. OpenCode's own app should show up too, but whodo has not been tried with it
+  yet, nor with OpenCode's experiment of working on other computers.
 - **Claude Code in the Claude app** is told by Claude Code itself, like one in a terminal. Without the `claude` command, whodo reads its notes.
 - **A light also goes on** when an agent stopped because a usage limit is reached, credit is missing or a login failed, and for what a subagent asks.
   A plan that omp shows you, and a tool that a Codex without a server may have to ask for, appear with a `?`: their logs do not tell for sure.
 - **A question at the end,** as in *Shall I push it?*, puts a `?` in the agent's window, and the list shows the question under *May need you*. The
   light is only faint, because the agent has finished. whodo finds the question by its question mark: in the last lines of the reply, or anywhere in it if
   the words turn to you, in English or Turkish. The `?` goes when you answer, when you have opened the question in the overview (`o`), in the agent's
-  details (`Enter`), in OpenCode or in Paseo, when `p` has brought you to its terminal, or after an hour, not counting the time you were away. Until then `w` still
-  tells you about a question that you have read but not answered. What an agent in Paseo tells the agent that started it is not counted.
+  details (`Enter`) or in Paseo, when `p` has brought you to its terminal, or after an hour, not counting the time you were away. It also goes when you come
+  back to it in OpenCode, if the terminal tells OpenCode that it is in front; tmux does so with `focus-events on`. Until then `w` still tells you about a
+  question that you have read but not answered. What an agent in Paseo tells the agent that started it is not counted.
 - **Allowing and denying** in Paseo need only the `paseo` command, not the plugin. When you allow a command of Claude Code, whodo tells Paseo to run exactly
   what you saw: a hook may have changed it on the way, and that change is then left out. [What can be allowed](../README.md#what-works-with-what)
 - **In OpenCode** a yes counts once; to allow something for good, set a rule in OpenCode. A no also denies whatever else the same reply of the agent asks

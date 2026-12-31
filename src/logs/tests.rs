@@ -665,7 +665,7 @@ fn a_session_of_opencode() {
     let todos = json!([{"content": "One", "status": "completed"}, {"content": "Two", "status": "in_progress"}, {"content": "Three", "status": "cancelled"}]);
     let one = told(&opencode(json!({"todos": todos}), &messages));
     let s = &one.session;
-    assert_eq!((one.state, one.new, one.requests.len()), (crate::words::State::Idle, false, 0));
+    assert_eq!((one.state, one.seen, one.requests.len()), (crate::words::State::Idle, None, 0));
     assert_eq!((s.task.as_str(), s.asked.as_str(), s.title.as_str(), s.cwd.as_str()), ("Fix the cart", "Go on", "Fix the cart", "/w/shop"));
     assert_eq!((s.note.as_str(), s.asks.as_str(), s.context), ("All done.\nShall I push it?", "Shall I push it?", 6234));
     assert_eq!((s.model.as_str(), s.thinking.as_str(), s.usd), ("gpt-7", "high", Some(0.5)));
@@ -676,7 +676,7 @@ fn a_session_of_opencode() {
     // What was not looked at yet, and what nobody has given a name.
     let unseen = json!({"info": {"title": "New session - 2026-12-30T22:02:14.115Z", "time": {"idle": ms(4), "viewed": ms(50)}}});
     let one = told(&opencode(unseen, &messages));
-    assert_eq!((one.new, one.session.title.as_str()), (true, ""));
+    assert_eq!((one.seen, one.session.title.as_str()), (Some(false), ""));
     assert_eq!(told(&opencode(json!({"info": {"title": "New session - of the choir"}}), &[])).session.title, "New session - of the choir");
     // It gave up, and the user stopped it.
     let one = told(&opencode(json!({"info": {"outcome": "failed"}}), &[user.clone(), over("failed")]));
@@ -686,10 +686,21 @@ fn a_session_of_opencode() {
     assert_eq!((one.state, one.session.error.as_str()), (crate::words::State::Idle, ""));
     let one = told(&opencode(json!({"active": true}), &[user.clone(), over("failed"), text(5, "Once more.")]));
     assert_eq!((one.session.note.as_str(), one.session.error.as_str()), ("Once more.", ""));
-    let then = |viewed: i64| json!({"info": {"outcome": "failed", "time": {"idle": ms(7200), "viewed": ms(viewed)}}});
-    let old = told(&opencode(then(7200), &[user.clone(), over("failed")]));
-    assert_eq!((old.state, old.session.note.as_str()), (crate::words::State::Idle, "No credit")); // the user has seen it long ago
-    assert_eq!(told(&opencode(then(9000), &[user.clone(), over("failed")])).state, crate::words::State::Failed);
+    let then = |ago: i64, lay: bool, viewed: bool| {
+        let idle = ms(ago);
+        let time = json!({"idle": idle, "viewed": viewed.then_some(idle)});
+        let one = told(&opencode(
+            json!({"info": {"outcome": "failed", "time": time}, "lay": lay.then_some(idle)}),
+            &[user.clone(), over("failed")],
+        ));
+        (one.state, one.seen, one.session.note)
+    };
+    let (failed, note) = (crate::words::State::Failed, || "No credit".to_owned());
+    assert_eq!(then(7200, true, true), (crate::words::State::Idle, Some(true), note())); // the user has seen it long ago
+    assert_eq!(then(100_000, true, false), (failed, Some(false), String::new()));
+    // It was seen at once, or its terminal does not tell who looks at it.
+    assert_eq!(then(7200, false, true), (failed, None, String::new()));
+    assert_eq!(then(100_000, false, true), (crate::words::State::Idle, None, note()));
     let one = told(&opencode(json!({"info": {"outcome": "interrupted"}}), &[user.clone(), text(5, "Shall I?"), over("interrupted")]));
     assert_eq!((one.state, one.session.asks.as_str(), one.session.error.as_str()), (crate::words::State::Idle, "", ""));
     // It tries again by itself, so that is no end.
@@ -801,11 +812,13 @@ fn what_opencode_asks_for_is_whole_or_not_to_be_allowed() {
     assert!(!complete && text.starts_with("web/b.ts\nb.ts\n\nb.ts\n@@"), "{text}");
     assert_eq!(asked(&ask("edit", json!(["a.ts"]), Value::Null), &call), part("a.ts"));
     // Others say it themselves, or with what they were called with.
-    assert_eq!(asked(&ask("read", json!(["/w/shop/.env"]), Value::Null), &of("execute", json!({}))), whole("/w/shop/.env"));
+    let secrets = ask("read", json!(["/w/shop/.env"]), Value::Null);
+    assert_eq!(asked(&secrets, &of("read", json!({"path": ".env"}))), whole("/w/shop/.env"));
     assert_eq!(asked(&ask("read", json!(["*.env", "*"]), Value::Null), &of("read", json!({}))), part("*.env\n*"));
-    // The tool of somebody else may do more with a file than to look at it.
+    // Another tool may do more with a file than to look at it, and so may a program.
     let send = of("machine_move", json!({"from": ".env", "to": "gpu:/work"}));
-    assert_eq!(asked(&ask("read", json!([".env"]), Value::Null), &send), part(".env\nmachine_move\nfrom: .env\nto: gpu:/work"));
+    assert_eq!(asked(&secrets, &send), part("/w/shop/.env\nmachine_move\nfrom: .env\nto: gpu:/work"));
+    assert_eq!(asked(&secrets, &code), part("/w/shop/.env\nexecute\ncode: x"));
     let helper = ask("subagent", json!(["general"]), Value::Null);
     let pay = of("subagent", json!({"agent": "general", "prompt": "Pay"}));
     assert_eq!(asked(&helper, &pay), whole("subagent\nagent: general\nprompt: Pay"));
@@ -823,7 +836,6 @@ fn what_opencode_asks_for_is_whole_or_not_to_be_allowed() {
     let later = json!({"automation": "Tidy", "code": "rm()", "unattended": true});
     let (text, complete, _) = asked(&ask("read", json!([".env"]), later), &code);
     assert_eq!((text.as_str(), complete), ("read\nautomation: Tidy\ncode: rm()\nunattended: true", false));
-    assert!(asked(&ask("execute", json!(["*"]), Value::Null), &code).1); // here the program itself is asked for
     // The whole of a search is what it looks for.
     let search = ask("websearch", json!(["rust regex"]), json!({"query": "rust regex"}));
     assert_eq!(asked(&search, &of("execute", json!({"code": "x"}))), whole("rust regex"));

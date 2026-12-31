@@ -225,7 +225,7 @@ https://github.com/user-attachments/assets/f733bddc-6116-426e-9be8-606dec5f70a8
   changed it, that change is left out; decide in Paseo if you rely on such a hook. Other requests, including all of Codex, do not reach whodo in full. You can
   deny those, or decide in Paseo. This needs only the `paseo` command, not the plugin. Questions with several options are answered in Paseo or in the terminal.
 - **Allowing in OpenCode** counts once. You see the command, or every line that an edit changes. If whodo cannot be sure that this is all, as when a file is
-  moved or when a script asks, you can deny it, or decide in OpenCode.
+  moved or when a script runs a command, you can deny it, or decide in OpenCode.
 - **If whodo is not sure, it says so.** A Codex that runs by itself, as with `codex --no-daemon`, does not always tell whether it waits for you.
   Then it is listed under *May need you*, with a `?` in its window.
 - **Costs and usage limits** come mainly from omp. Costs are estimates at API prices; subscriptions are billed differently.

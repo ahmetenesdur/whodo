@@ -240,7 +240,7 @@ struct Alone {
 /// What else the server of OpenCode tells about a session.
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Served {
-    /// Nobody has looked at its result yet. `blind`: its window does not tell that.
+    /// Nobody has looked at its result yet, or nobody can tell that.
     new: bool,
     blind: bool,
     /// What it asks the user for, and the first of these in few words. Those with an id can be answered from here.
@@ -1080,8 +1080,7 @@ impl Collector {
         // The commands of all sessions are below the server, or below what keeps them.
         let keepers = parts.iter().filter(|(_, part)| *part == Part::Keeper).map(|(pid, _)| *pid);
         let shared: Vec<i32> = keepers.chain([service.pid]).collect();
-        let below: Vec<i32> = shared.iter().flat_map(|pid| kids.get(pid).into_iter().flatten()).copied().collect();
-        for pid in below.iter().filter(|pid| part_of(&procs[*pid].args).is_none()) {
+        for pid in shared.iter().flat_map(|pid| kids.get(pid).into_iter().flatten()).filter(|pid| part_of(&procs[*pid].args).is_none()) {
             if self.commands.contains_key(pid) {
                 continue;
             }
@@ -1096,15 +1095,8 @@ impl Collector {
                 self.commands.insert(*pid, one.ids[0].clone());
             }
         }
-        // A single one has the server to itself, unless a command runs there for one that is not told here. What has just begun is
-        // most likely its own, although nobody has said so yet.
-        let is_other = |pid: &i32| {
-            let p = &procs[pid];
-            let is_shell = ["sh", "bash", "zsh", "fish", "dash"].contains(&program_name(&p.args));
-            let is_its = || self.commands.get(pid).is_some_and(|of| *of == told[0].0.ids[0]);
-            (is_shell || p.ppid != service.pid) && p.age > 10.0 && part_of(&p.args).is_none() && !is_its()
-        };
-        let only = told.len() == 1 && !below.iter().any(is_other);
+        // A single one has the server to itself.
+        let only = told.len() == 1 && !told[0].0.others;
         let several: Vec<i32> = told.iter().flat_map(|(_, near)| near).copied().collect();
         let mut rows = vec![];
         for (mut one, near) in told {
@@ -1118,8 +1110,9 @@ impl Collector {
             let log = told_by_opencode(&id);
             let mut commands: Vec<i32> = self.commands.iter().filter(|(_, of)| **of == id).map(|(pid, _)| *pid).collect();
             commands.sort();
-            // One that shows a single session does not say that somebody has looked at it; another one may have.
-            let blind = one.new && near.iter().any(|pid| parts.contains(&(*pid, Part::Window { several: false })));
+            // A window for a single session does not tell that somebody has looked at it.
+            let is_mini = near.iter().any(|pid| parts.contains(&(*pid, Part::Window { several: false })));
+            let seen = one.seen.filter(|seen| *seen || !is_mini);
             let is_alone = near.len() == 1 && several.iter().filter(|pid| **pid == near[0]).count() == 1;
             let shown = near.is_empty().then_some(app).flatten();
             let about = Alone {
@@ -1135,8 +1128,8 @@ impl Collector {
                 state: Some(one.state),
                 child: one.child,
                 served: Some(Served {
-                    new: one.new && !blind,
-                    blind,
+                    new: seen == Some(false),
+                    blind: seen.is_none(),
                     requests: one.requests,
                     asks: one.asks,
                     subagents: one.subagents,

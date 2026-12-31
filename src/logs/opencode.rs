@@ -10,6 +10,7 @@ use crate::direct::OLD;
 use crate::json::{self, is_some, list, str_of};
 use crate::lang::tx;
 use crate::model::Request;
+use crate::opencode::NEWS;
 use crate::tf;
 use crate::words::State;
 
@@ -19,8 +20,10 @@ pub struct Told {
     pub state: State,
     /// One of its subagents is in this state.
     pub child: bool,
-    /// Nobody has looked at its result yet.
-    pub new: bool,
+    /// Whether somebody has looked at its result, if that is known.
+    pub seen: Option<bool>,
+    /// A command runs on its server for a session that is not told.
+    pub others: bool,
     /// What it asks the user for. Those with an id can be answered.
     pub requests: Vec<Request>,
     /// The first of these in few words.
@@ -159,8 +162,8 @@ fn call(s: &mut Session, part: &Value) {
 }
 
 /// The tools of OpenCode itself with all that they take. It drops whatever else a model writes, so nobody may count on that; only
-/// the description that the shell once took changes nothing.
-const TAKES: [(&str, &[&str]); 9] = [
+/// the description that the shell once took changes nothing. Not the one that runs a program: what that does, it knows alone.
+const TAKES: [(&str, &[&str]); 8] = [
     ("shell", &["command", "workdir", "timeout", "background", "persistent", "description"]),
     ("write", &["path", "content"]),
     ("edit", &["path", "oldString", "newString", "replaceAll"]),
@@ -169,10 +172,9 @@ const TAKES: [(&str, &[&str]); 9] = [
     ("glob", &["path", "pattern", "hidden", "limit"]),
     ("grep", &["path", "pattern", "include", "literal", "caseSensitive", "limit"]),
     ("subagent", &["agent", "description", "prompt", "model", "sessionID"]),
-    ("execute", &["code", "timeout", "background"]),
 ];
 
-/// Whether a call says all that OpenCode's own tool then does; None if it is the tool of somebody else.
+/// Whether a call says all that the tool then does; None if nobody knows that.
 fn takes(tool: &str, input: &Value) -> Option<bool> {
     let (_, known) = TAKES.iter().find(|(name, _)| *name == tool)?;
     Some(input.as_object().is_some_and(|input| input.keys().all(|key| known.contains(&key.as_str()))))
@@ -241,12 +243,11 @@ fn asked_for(ask: &Value, messages: &Value, folder: &str) -> (String, bool, Stri
         return (format!("{action}\n{}", called(more)), false, action.into());
     }
     let own = takes(tool, input);
-    // Somebody else's tool may do more with a file than to look at it: send it to another computer, or publish it.
+    // Another tool may do more with a file than to look at it: send it to another computer, or publish it.
     if action == "read" && own.is_none() && !tool.is_empty() {
         return (format!("{about}\n{tool}\n{}", called(input)), false, action.into());
     }
-    // What a program asks for that the agent has written, that program knows and nobody else.
-    let is_told = own == Some(true) && (tool != "execute" || action == "execute");
+    let is_told = own == Some(true);
     // A command with whatever else it was called with.
     let command = || {
         let more =
@@ -432,9 +433,14 @@ pub fn told(d: &Value) -> Told {
     requests.sort_by_key(|ask| ask.id.is_empty());
     let working: Vec<&Value> = children().filter(goes_on).collect();
     let time = |key: &str| info["time"][key].as_f64().unwrap_or(0.0);
-    let new = time("idle") > time("viewed");
-    // Its tab may stay open for weeks: once somebody has looked at it, an hour later it calls nobody any more.
-    if !new && clock::now() * 1000.0 - time("idle") > 3_600_000.0 {
+    let seen = match time("idle") {
+        idle if idle > time("viewed") => Some(false),
+        idle => (d["lay"] == idle).then_some(true),
+    };
+    // Its tab may stay open for weeks: an hour after it has failed, or a day if nobody knows whether that was seen, it calls nobody
+    // any more.
+    let enough = seen.map_or(NEWS, |seen| if seen { 3_600_000.0 } else { f64::INFINITY });
+    if clock::now() * 1000.0 - time("idle") > enough {
         keep(&mut s.note, std::mem::take(&mut s.error));
     }
     let state = match requests.first().map(|ask| !ask.id.is_empty()) {
@@ -462,7 +468,8 @@ pub fn told(d: &Value) -> Told {
         session: s,
         state,
         child,
-        new,
+        seen,
+        others: d["others"] == true,
         asks: requests.first().map(|ask| brief(d, ask)).unwrap_or_default(),
         requests,
         subagents: working.iter().map(name).collect(),

@@ -1189,23 +1189,16 @@ fn sessions_of_opencode_that_end_alike() {
 
 #[test]
 fn whose_load_the_server_of_opencode_is() {
-    let mut home = opencode(&[(40, "/w/shop")], vec![opencode_says(json!({"active": true}), &[])]);
-    let below = |parent: i32, args: &str, age: f64| Proc { ppid: parent, cpu: 50.0, ..proc(args, age) };
-    home.facts().procs.extend([(60, proc("/x/opencode-pty daemon --name x", 400.0)), (61, below(50, "node /x/tool-server.js", 400.0))]);
-    // It is alone with the server and its tools, until a command runs there that is none of its own: whoever has left it, nobody
-    // can tell what the server does for whom. One that has just begun is its own, which is not said yet.
-    for (pid, parent, args) in [(62, 50, "/bin/zsh -c npm run dev"), (63, 60, "npm run dev")] {
-        for (age, is_alone) in [(5.0, true), (60.0, false)] {
-            home.facts().procs.push((pid, below(parent, args, age)));
-            let a = home.agent();
-            assert_eq!((a.found, a.cpu > 0.0), (is_alone, is_alone), "{args}, {age}");
-            home.facts().procs.retain(|(known, _)| *known != pid);
-        }
+    let mut home = opencode(&[(40, "/w/shop")], vec![]);
+    home.facts().procs.push((61, Proc { ppid: 50, cpu: 50.0, ..proc("node /x/tool-server.js", 400.0) }));
+    // A single one is alone with the server and its tools, until a command runs there for one that is not listed: then nobody can
+    // tell what the server does for whom.
+    for others in [false, true] {
+        home.facts().opencode = Some(vec![opencode_says(json!({"active": true, "others": others}), &[])]);
+        home.collector.look_again.store(true, Ordering::Release);
+        let a = home.agent();
+        assert_eq!((a.found, a.cpu > 0.0), (!others, !others));
     }
-    // It is known whose it is: of one that is closed since.
-    home.facts().procs.push((64, below(60, "npm run dev", 60.0)));
-    home.collector.commands.insert(64, "ses_closed".into());
-    assert!(!home.agent().found);
 }
 
 #[test]
@@ -1213,18 +1206,26 @@ fn a_question_in_a_window_that_does_not_tell_who_read_it() {
     let ends = json!({"info": {"time": {"idle": ms(4)}}});
     let says =
         json!({"id": "msg_9", "type": "assistant", "time": {"created": ms(5)}, "content": [{"type": "text", "text": "Shall I push it?"}]});
-    let mut home = opencode(&[(40, "/w/shop")], vec![opencode_says(ends, &[says, json!({"type": "idle", "outcome": "succeeded"})])]);
-    let a = home.agent();
-    assert_eq!((a.asks.as_str(), a.new, a.is_watched()), ("Shall I push it?", true, true));
-    home.facts().procs[0].1.args = "opencode mini".into();
-    home.collector.look_again.store(true, Ordering::Release);
-    let a = home.agent();
-    assert_eq!((a.asks.as_str(), a.new, a.is_watched()), ("Shall I push it?", false, false)); // as in the terminal of any other
-    // Unless it was read in another window before.
-    home.facts().opencode.as_mut().unwrap()[0]["info"]["time"]["viewed"] = ms(1).into();
-    home.collector.look_again.store(true, Ordering::Release);
-    let a = home.agent();
-    assert_eq!((a.new, a.is_watched()), (false, true));
+    let says = opencode_says(ends, &[says, json!({"type": "idle", "outcome": "succeeded"})]);
+    let mut home = opencode(&[(40, "/w/shop")], vec![says.clone()]);
+    // Seen at once: the terminal may not tell whether it is in front, like most of tmux. Or it lay there before it was seen.
+    let mut at_once = says.clone();
+    at_once["info"]["time"]["viewed"] = says["info"]["time"]["idle"].clone();
+    let mut later = at_once.clone();
+    later["lay"] = says["info"]["time"]["idle"].clone();
+    for (args, said, is_new, is_watched) in [
+        ("opencode", &says, true, true),
+        ("opencode", &at_once, false, false),
+        ("opencode", &later, false, true),
+        ("opencode mini", &says, false, false), // it tells nothing at all
+        ("opencode mini", &later, false, true),
+    ] {
+        home.facts().procs[0].1.args = args.into();
+        home.facts().opencode = Some(vec![said.clone()]);
+        home.collector.look_again.store(true, Ordering::Release);
+        let a = home.agent();
+        assert_eq!((a.asks.as_str(), a.new, a.is_watched()), ("Shall I push it?", is_new, is_watched), "{args}");
+    }
 }
 
 #[test]
