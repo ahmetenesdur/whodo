@@ -53,7 +53,9 @@ fn folder() -> &'static Path {
         }
         let folder = std::env::temp_dir().canonicalize().unwrap().join(format!("whodo-machines-{}", std::process::id()));
         fs::create_dir_all(&folder).unwrap();
-        for (name, text) in [("ssh", SSH), ("paseo", PASEO), ("omp", "#!/bin/sh\nexit 1\n")] {
+        // Over there whodo asks the user's shell for the PATH; that of Debian would begin a new one, without the stand-ins.
+        let shell = "#!/bin/sh\necho WHODO_PATH=$PATH\n";
+        for (name, text) in [("ssh", SSH), ("paseo", PASEO), ("omp", "#!/bin/sh\nexit 1\n"), ("shell", shell)] {
             fs::write(folder.join(name), text).unwrap();
             fs::set_permissions(folder.join(name), fs::Permissions::from_mode(0o755)).unwrap();
         }
@@ -61,6 +63,7 @@ fn folder() -> &'static Path {
         unsafe {
             std::env::set_var("PATH", format!("{}:{}", folder.display(), std::env::var("PATH").unwrap()));
             std::env::set_var("FOLDER", &folder);
+            std::env::set_var("SHELL", folder.join("shell"));
         }
         lang::set(Lang::En);
         PROGRAM.set(PROGRAM_HERE.into()).unwrap();
