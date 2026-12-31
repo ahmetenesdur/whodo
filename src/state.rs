@@ -32,8 +32,9 @@ pub struct State {
 pub fn name_in(text: &str) -> String {
     // The screen draws a letter with two marks on it, and none without a letter.
     let (mut name, mut used, mut marks) = (String::new(), 0, 2);
-    for c in text.trim_start().chars().filter(|c| shows(*c)) {
+    for c in text.chars().filter(|c| shows(*c)) {
         match width_of(c) {
+            _ if c == ' ' && name.is_empty() => continue,
             0 if marks == 2 => continue,
             0 => marks += 1,
             width => (used, marks) = (used + width, 0),
@@ -111,6 +112,7 @@ mod tests {
     fn a_name_for_the_cat_is_seen_and_fits() {
         assert_eq!(name_in(" Miss Kitty\u{202e}\u{1b}[2J"), "Miss Kitty[2J");
         assert_eq!(name_in("🇹🇷\u{200d}"), ""); // terminals disagree about flags, so they are never drawn
+        assert_eq!(name_in("🇹🇷 ABCDEFGHIJKLMNOPQ"), "ABCDEFGHIJKLMNOP");
         assert_eq!(name_in(&"名".repeat(20)).chars().count(), 8);
         assert_eq!(name_in(&"e\u{302}\u{301}".repeat(20)), "e\u{302}\u{301}".repeat(16));
         assert_eq!(name_in(&("\u{301}a".to_owned() + &"\u{301}".repeat(99) + "b")), "a\u{301}\u{301}b");
