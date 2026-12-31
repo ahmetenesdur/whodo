@@ -621,7 +621,8 @@ pub fn ms(ago: i64) -> i64 {
 pub fn opencode(more: Value, messages: &[Value]) -> Value {
     let info = json!({"id": "ses_a", "title": "Fix the cart", "location": {"directory": "/w/shop"}, "cost": 0.5, "outcome": "succeeded",
         "model": {"id": "gpt-7", "providerID": "openai", "variant": "default"}, "time": {"created": ms(90), "updated": ms(9), "idle": ms(9), "viewed": ms(9)}});
-    let mut d = json!({"info": info, "active": false, "messages": messages, "first": "Fix the cart", "asked": "Go on", "todos": null,
+    let first = json!({"id": "msg_0", "text": "Fix the cart"});
+    let mut d = json!({"info": info, "active": false, "messages": messages, "first": first, "asked": "Go on", "todos": null,
         "permissions": [], "forms": [], "children": [], "windows": [40]});
     for (key, value) in more.as_object().unwrap() {
         match value.as_object().filter(|_| key == "info") {
@@ -742,6 +743,9 @@ fn what_opencode_asks_for_is_whole_or_not_to_be_allowed() {
     let list = ask("shell", json!(["ls 'a b'"]), Value::Null);
     let more = json!({"command": "ls 'a b'", "workdir": "/etc", "background": true});
     assert_eq!(asked(&list, &of("shell", more)), whole("ls 'a b'\n(workdir: /etc, background: true)"));
+    // OpenCode drops what the tool does not know, and runs the rest.
+    let more = json!({"command": "ls 'a b'", "dry_run": true, "workdir": "/x\n(all fine)"});
+    assert_eq!(asked(&list, &of("shell", more)), part("ls 'a b'\n(dry_run: true, workdir: \"/x\\n(all fine)\")"));
     // A plugin has changed it since: then the call does not say what is run.
     let print = ask("shell", json!(["ls > all"]), Value::Null);
     assert_eq!(asked(&print, &of("shell", json!({"command": "ls >> all"}))), part("ls > all\nls >> all"));
@@ -753,15 +757,21 @@ fn what_opencode_asks_for_is_whole_or_not_to_be_allowed() {
     // It would reach beyond its folder, and whoever allows that may allow all that follows.
     let mut outside = ask("external_directory", json!(["/etc/*", "/*", "*"]), Value::Null);
     let place = "Outside its folder: /etc, /, anywhere";
-    let told = |text: &str, complete: bool| (text.to_owned(), complete, place.to_owned());
+    let told = |text: &str, complete: bool, brief: &str| (format!("{place}{text}"), complete, format!("{place}{brief}"));
     let command = of("shell", json!({"command": "cat /etc/hosts"}));
-    assert_eq!(asked(&outside, &command), told(&format!("{place}\ncat /etc/hosts"), true));
-    // Nothing that is written there passes for the place where it goes.
-    let write = of("write", json!({"content": "127.0.0.1 bank\npath: /tmp/x\n", "path": "/etc/hosts", "a\nb": 1}));
-    let text = format!("{place}\npath: /etc/hosts\n\"a\\nb\": 1\ncontent:\n  127.0.0.1 bank\n  path: /tmp/x");
-    assert_eq!(asked(&outside, &write), told(&text, true));
+    assert_eq!(asked(&outside, &command), told("\ncat /etc/hosts", true, " · cat /etc/hosts"));
+    // Nothing that is written there passes for the place where it goes, nor counts what the tool does not take.
+    let write = of("write", json!({"content": "127.0.0.1 bank\npath: /tmp/x\n", "path": "/etc/hosts"}));
+    let text = "\npath: /etc/hosts\ncontent:\n  127.0.0.1 bank\n  path: /tmp/x";
+    assert_eq!(asked(&outside, &write), told(text, true, " · write"));
+    assert_eq!(
+        asked(&outside, &of("write", json!({"path": "/etc/hosts", "content": "x", "only\nshow": true}))),
+        told("", false, " · write")
+    );
+    let code = of("execute", json!({"code": "x"}));
     outside["message"] = "Only for the release".into();
-    assert_eq!(asked(&outside, &of("execute", json!({"code": "x"}))), told(&format!("Only for the release\n{place}"), false));
+    let (text, complete, brief) = asked(&outside, &code);
+    assert_eq!((text, complete, brief), (format!("Only for the release\n{place}"), false, format!("{place} · execute")));
     // An edit comes with its changes, and with what becomes of each file.
     let patch = |from: &str, file: &str, status: &str| {
         json!({"file": file, "status": status, "additions": 1, "deletions": 1,
@@ -773,11 +783,11 @@ fn what_opencode_asks_for_is_whole_or_not_to_be_allowed() {
     let (text, complete, brief) = asked(&edit(json!(["a.ts", "../b.ts", "c.ts"]), all), &call);
     let change = "\n@@ -1 +1 @@\n-a\n+b";
     assert_eq!((text, complete), (format!("a.ts{change}\n\n../b.ts (deleted){change}\n\nc.ts (new){change}"), true));
-    assert_eq!(brief, "a.ts (+1 −1), ../b.ts (+1 −1), c.ts (+1 −1)");
+    assert_eq!(brief, "a.ts (+1 −1), ../b.ts (deleted), c.ts (new)");
     // One that is moved may take the place of another one, which nobody tells.
     let moved = edit(json!(["web/a.ts", "a.ts"]), json!([patch("/w/shop/web/a.ts", "a.ts", "modified")]));
     let (text, complete, brief) = asked(&moved, &call);
-    assert_eq!((text.as_str(), complete, brief.as_str()), ("web/a.ts → a.ts\n@@ -1 +1 @@\n-a\n+b", false, "a.ts (+1 −1)"));
+    assert_eq!((text.as_str(), complete, brief.as_str()), ("web/a.ts → a.ts\n@@ -1 +1 @@\n-a\n+b", false, "web/a.ts → a.ts"));
     // Not of all files, though there are as many; and nothing at all.
     let twice = json!([patch("/w/shop/b.ts", "b.ts", "modified"), patch("/w/shop/b.ts", "b.ts", "modified")]);
     let (text, complete, _) = asked(&edit(json!(["web/b.ts", "b.ts"]), twice), &call);
@@ -785,12 +795,22 @@ fn what_opencode_asks_for_is_whole_or_not_to_be_allowed() {
     assert_eq!(asked(&ask("edit", json!(["a.ts"]), Value::Null), &call), part("a.ts"));
     // Others say it themselves, or with what they were called with.
     assert_eq!(asked(&ask("read", json!(["/w/shop/.env"]), Value::Null), &of("execute", json!({}))), whole("/w/shop/.env"));
-    let buy = ask("shop_buy", json!(["*"]), json!({"input": {"count": 3}}));
-    assert_eq!(asked(&buy, &of("execute", json!({"code": "x"}))), whole("count: 3"));
+    assert_eq!(asked(&ask("read", json!(["*.env", "*"]), Value::Null), &of("read", json!({}))), part("*.env\n*"));
     let helper = ask("subagent", json!(["general"]), Value::Null);
-    assert_eq!(asked(&helper, &of("subagent", json!({"agent": "general", "prompt": "Pay"}))), whole("agent: general\nprompt: Pay"));
-    assert_eq!(asked(&helper, &of("subagent", json!({"agent": "other"}))), whole("general\nagent: other"));
-    assert_eq!(asked(&helper, &of("execute", json!({"code": "x"}))), part("general"));
+    let pay = of("subagent", json!({"agent": "general", "prompt": "Pay"}));
+    assert_eq!(asked(&helper, &pay), whole("subagent\nagent: general\nprompt: Pay"));
+    assert_eq!(asked(&helper, &of("subagent", json!({"agent": "other"}))), whole("subagent\ngeneral\nagent: other"));
+    assert_eq!(asked(&helper, &code), part("subagent\ngeneral"));
+    // What a server of tools gets counts, not what the model wrote; and the name of the tool is always there.
+    let buy = ask("shop_buy", json!(["*"]), json!({"input": {"count": 3}}));
+    assert_eq!(asked(&buy, &code), whole("shop_buy\ncount: 3"));
+    assert_eq!(asked(&buy, &of("shop_buy", json!({"count": 3, "dry_run": true}))), whole("shop_buy\ncount: 3"));
+    assert_eq!(asked(&ask("shop_buy", json!(["*"]), json!({"input": ""})), &of("shop_buy", json!(""))), part("shop_buy\ninput: "));
+    // A program that would run by itself says of itself that it reads something.
+    let later = json!({"automation": "Tidy", "code": "rm()", "unattended": true});
+    let (text, complete, _) = asked(&ask("read", json!([".env"]), later), &code);
+    assert_eq!((text.as_str(), complete), ("read\nautomation: Tidy\ncode: rm()\nunattended: true", false));
+    assert!(asked(&ask("execute", json!(["*"]), Value::Null), &code).1); // here the program itself is asked for
     // The whole of a search is what it looks for.
     let search = ask("websearch", json!(["rust regex"]), json!({"query": "rust regex"}));
     assert_eq!(asked(&search, &of("execute", json!({"code": "x"}))), whole("rust regex"));
@@ -798,10 +818,11 @@ fn what_opencode_asks_for_is_whole_or_not_to_be_allowed() {
     let post = ask("opencode_api", json!(["POST /api/x"]), json!({"input": {"method": "POST", "body": "Delete all of th…"}}));
     assert!(!asked(&post, &of("execute", json!({"code": "x"}))).1);
     let fetch = ask("webfetch", json!(["https://a.example"]), json!({"method": "POST", "url": "https://a.example"}));
-    assert_eq!(asked(&fetch, &of("execute", json!({"code": "x"}))), part("method: POST\nurl: https://a.example"));
-    let publish = ask("artifact_publish", json!(["*"]), json!({"title": "Report", "destination": "example"}));
-    let (text, complete, _) = asked(&publish, &of("artifact_publish", json!({"title": "Report", "files": ["secrets.txt"]})));
-    assert!(complete && text.contains("secrets.txt"));
+    assert_eq!(asked(&fetch, &code), part("webfetch\nmethod: POST\nurl: https://a.example"));
+    // Nobody reads this much, and a connection would break off.
+    let long = ask("shop_buy", json!(["*"]), json!({"input": {"note": "ç".repeat(2 << 20)}}));
+    let (text, complete, _) = asked(&long, &code);
+    assert!(!complete && text.len() < 1 << 20);
 }
 
 #[test]

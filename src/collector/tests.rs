@@ -1139,6 +1139,8 @@ fn opencode_in_a_terminal() {
         (a.group, a.doing.as_str(), a.subagents, a.subs_total),
         (Group::Working, "Waiting for 1 subagent", vec!["helper".to_owned()], 1)
     );
+    let a = look(json!({"script": true}));
+    assert_eq!((a.group, a.doing.as_str()), (Group::Working, "Its background job is running"));
     let a = look(json!({"info": {"time": {"idle": ms(4), "viewed": ms(50)}}}));
     assert_eq!((a.group, a.new, a.doing.starts_with("Done, not viewed")), (Group::Idle, true, true));
     let a = look(json!({}));
@@ -1178,6 +1180,37 @@ fn sessions_of_opencode_that_end_alike() {
     let mut ids: Vec<&str> = s.agents.iter().map(|a| a.id.as_str()).collect();
     ids.sort();
     assert_eq!(ids, ["ses_a_project", "ses_b_project", "ses_c"]); // whoever is meant is found by that
+}
+
+#[test]
+fn whose_load_the_server_of_opencode_is() {
+    let mut home = opencode(&[(40, "/w/shop")], vec![opencode_says(json!({"active": true}), &[])]);
+    let below = |parent: i32, args: &str, age: f64| Proc { ppid: parent, cpu: 50.0, ..proc(args, age) };
+    home.facts().procs.extend([(60, proc("/x/opencode-pty daemon --name x", 400.0)), (61, below(50, "node /x/tool-server.js", 400.0))]);
+    // It is alone with the server and its tools, until a command runs there that is none of its own: whoever has left it, nobody
+    // can tell what the server does for whom. One that has just begun is its own, which is not said yet.
+    for (pid, parent, args) in [(62, 50, "/bin/zsh -c npm run dev"), (63, 60, "npm run dev")] {
+        for (age, is_alone) in [(5.0, true), (60.0, false)] {
+            home.facts().procs.push((pid, below(parent, args, age)));
+            let a = home.agent();
+            assert_eq!((a.found, a.cpu > 0.0), (is_alone, is_alone), "{args}, {age}");
+            home.facts().procs.retain(|(known, _)| *known != pid);
+        }
+    }
+}
+
+#[test]
+fn a_question_in_a_window_that_does_not_tell_who_read_it() {
+    let ends = json!({"info": {"time": {"idle": ms(4)}}});
+    let says =
+        json!({"id": "msg_9", "type": "assistant", "time": {"created": ms(5)}, "content": [{"type": "text", "text": "Shall I push it?"}]});
+    let mut home = opencode(&[(40, "/w/shop")], vec![opencode_says(ends, &[says, json!({"type": "idle", "outcome": "succeeded"})])]);
+    let a = home.agent();
+    assert_eq!((a.asks.as_str(), a.new, a.is_watched()), ("Shall I push it?", true, true));
+    home.facts().procs[0].1.args = "opencode mini".into();
+    home.collector.look_again.store(true, Ordering::Release);
+    let a = home.agent();
+    assert_eq!((a.asks.as_str(), a.new, a.is_watched()), ("Shall I push it?", false, false)); // as in the terminal of any other
 }
 
 #[test]

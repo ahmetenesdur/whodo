@@ -98,7 +98,7 @@ impl World for Here {
         Box::new(move || direct::ask_codex(&folder))
     }
     fn opencode(&self, server: opencode::Service, folders: [PathBuf; 2], wish: Wish, known: Arc<Vec<Value>>) -> direct::Question {
-        Box::new(move || opencode::ask(&server, (&folders[0], &folders[1]), &wish, &known))
+        Box::new(move || sys::is_own(server.pid).then(|| opencode::ask(&server, (&folders[0], &folders[1]), &wish, &known)).flatten())
     }
     fn terminal(&self, pid: i32) -> Option<String> {
         sys::terminal(pid)
@@ -240,8 +240,9 @@ struct Alone {
 /// What else the server of OpenCode tells about a session.
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Served {
-    /// Nobody has looked at its result yet.
+    /// Nobody has looked at its result yet. `blind`: its window does not tell that.
     new: bool,
+    blind: bool,
     /// What it asks the user for, and the first of these in few words. Those with an id can be answered from here.
     requests: Vec<Request>,
     asks: String,
@@ -1079,7 +1080,8 @@ impl Collector {
         // The commands of all sessions are below the server, or below what keeps them.
         let keepers = parts.iter().filter(|(_, part)| *part == Part::Keeper).map(|(pid, _)| *pid);
         let shared: Vec<i32> = keepers.chain([service.pid]).collect();
-        for pid in shared.iter().flat_map(|pid| kids.get(pid).into_iter().flatten()).filter(|pid| part_of(&procs[*pid].args).is_none()) {
+        let below: Vec<i32> = shared.iter().flat_map(|pid| kids.get(pid).into_iter().flatten()).copied().collect();
+        for pid in below.iter().filter(|pid| part_of(&procs[*pid].args).is_none()) {
             if self.commands.contains_key(pid) {
                 continue;
             }
@@ -1094,7 +1096,14 @@ impl Collector {
                 self.commands.insert(*pid, one.ids[0].clone());
             }
         }
-        let only = told.len() == 1;
+        // A single one has the server to itself, unless a command runs there for one that is not told here. What has just begun is
+        // most likely its own, although nobody has said so yet.
+        let is_other = |pid: &i32| {
+            let p = &procs[pid];
+            let is_shell = ["sh", "bash", "zsh", "fish", "dash"].contains(&program_name(&p.args));
+            (is_shell || p.ppid != service.pid) && p.age > 10.0 && part_of(&p.args).is_none() && !self.commands.contains_key(pid)
+        };
+        let only = told.len() == 1 && !below.iter().any(is_other);
         let several: Vec<i32> = told.iter().flat_map(|(_, near)| near).copied().collect();
         let mut rows = vec![];
         for (mut one, near) in told {
@@ -1109,7 +1118,7 @@ impl Collector {
             let mut commands: Vec<i32> = self.commands.iter().filter(|(_, of)| **of == id).map(|(pid, _)| *pid).collect();
             commands.sort();
             // One that shows a single session does not say that somebody has looked at it.
-            let tells = near.iter().all(|pid| parts.contains(&(*pid, Part::Window { several: true })));
+            let blind = near.iter().any(|pid| parts.contains(&(*pid, Part::Window { several: false })));
             let is_alone = near.len() == 1 && several.iter().filter(|pid| **pid == near[0]).count() == 1;
             let shown = near.is_empty().then_some(app).flatten();
             let about = Alone {
@@ -1125,7 +1134,8 @@ impl Collector {
                 state: Some(one.state),
                 child: one.child,
                 served: Some(Served {
-                    new: one.new && tells,
+                    new: one.new && !blind,
+                    blind,
                     requests: one.requests,
                     asks: one.asks,
                     subagents: one.subagents,
@@ -1904,6 +1914,7 @@ impl Collector {
             doing: text,
             stuck,
             new: group == Group::Idle && attention == Some("finished"),
+            blind: served.is_some_and(|served| served.blind),
             question,
             asks: if ends { of(|s| &s.asks) } else { String::new() },
             requests: asks,
@@ -2389,8 +2400,8 @@ fn omp_asks(args: &str, settings: &[String]) -> Option<bool> {
     }
 }
 
-/// Whether a rule of OpenCode's settings asks for a permission, those of the project included. Without one it asks for hardly
-/// anything: to read a file with passwords.
+/// Whether a rule of OpenCode's settings asks for a permission, those of the project included. Without one it asks only before it
+/// reads a file with passwords.
 fn opencode_asks(settings: &Path, cwd: &str) -> bool {
     static ASKS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?m):\s*["']?ask["']?\s*(?:$|[,}])"#).unwrap());
     // Not a pipe, which would never end.

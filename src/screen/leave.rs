@@ -616,14 +616,14 @@ impl Screen {
             well(any && crew.sleeps.is_empty(), stays_awake(view));
             let near = crew.risks.iter().any(|risk| risk.limit);
             well(any && crew.limits && !near, far_from_limits(view, &crew.all));
+            let mut say =
+                |what: &str| notes.push(Note { mark: "–", color: Color::Dim, who: String::new(), what: what.into(), cut: false });
+            // It does so without any setting.
+            if crew.all.iter().any(|a| a.alone && a.tool == "opencode" && a.may_ask == Some(false)) {
+                say(tx("OpenCode asks before it reads a .env file"));
+            }
             if !crew.limits {
-                notes.push(Note {
-                    mark: "–",
-                    color: Color::Dim,
-                    who: String::new(),
-                    what: tx("usage limits are not known").into(),
-                    cut: false,
-                });
+                say(tx("usage limits are not known"));
             }
         }
         Way { window: window(light), title: tx("IF YOU WALK AWAY").into(), outcome, notes, aside: false }
@@ -700,7 +700,7 @@ fn restart(view: &View, here: &[&Agent], ends: &[&Agent], crew: &Crew, goes_on: 
         }));
     }
     if here.iter().any(|a| a.alone && a.tool == "opencode") {
-        notes.push(Note::plain(tx("OpenCode goes on with its work once it runs again.")));
+        notes.push(Note::plain(tx("OpenCode goes on by itself once you open it again.")));
     }
     // How each of the others opens a session again.
     let again = [("claude", "claude --resume"), ("codex", "codex resume"), ("omp", "omp --restore")];

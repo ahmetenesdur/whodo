@@ -12,7 +12,7 @@ Beside the words are up to six small windows, one for each agent that has not fi
 
 ## One press
 
-whodo opens in a place of its own that is not in your list of workspaces, and stays there until you quit it. At the top is who needs you and what for. Agents in Paseo you can message, stop and deny there, and allow shell commands of Claude Code and omp. OpenCode in a terminal you can message, stop, allow and deny too; any other one in a terminal you answer in that terminal. On a computer a second press on the row, or q in whodo, takes you back to where you were. On a phone the arrows turn the pages, Tab goes to the next button and Enter presses it. "Open whodo" is also in the Command Center, and you can give it keys in Settings › Shortcuts.
+whodo opens in a place of its own that is not in your list of workspaces, and stays there until you quit it. At the top is who needs you and what for. You can message and stop agents in Paseo there, deny what they ask for, and allow shell commands of Claude Code and omp. With whodo 1.11 or later you can also message, stop, allow and deny OpenCode 2 in a terminal. Any other agent in a terminal you answer in that terminal. On a computer a second press on the row, or q in whodo, takes you back to where you were. On a phone the arrows turn the pages, Tab goes to the next button and Enter presses it. "Open whodo" is also in the Command Center, and you can give it keys in Settings › Shortcuts.
 
 ## When you are away
 
@@ -30,13 +30,13 @@ To see agents on your servers, add them once with `whodo --add-machine me@server
 
 ## What it reads and sends
 
-The plugin starts `whodo --watch` and reads what it prints about each agent: its title, project, program, place and state, and since when it waits. Commands, questions and replies are not part of that. whodo finds the sessions through the system's list of processes, the `paseo` command, the logs of these programs and what Codex and OpenCode themselves run on the computer to tell about them. To other computers it connects only if you added them.
+The plugin starts `whodo --watch` and reads what it prints about each agent: its title, project, program, place and state, and since when it waits. Commands, questions and replies are not part of that. whodo finds the sessions through the system's list of processes, the `paseo` command, the logs of these programs, and the servers that Codex and OpenCode run on the computer. To other computers it connects only if you added them.
 
 - **The row** gets numbers only, no names. Only the owner of the daemon gets them.
 - **A notification** has the name of the program, the title of the session, unless you turn that off, and where it runs. It travels the way of all Paseo notifications: Paseo decides on which device it appears, and for a phone it goes through push services on the internet. On a Paseo that you share, everybody who may see all of it can get them.
 - **whodo itself** shows more: tasks, commands and replies. Only the owner can open it with the plugin, but it runs in an ordinary terminal of Paseo. People you share this Paseo with can look at that terminal too, as at all the others, or start whodo in one of their own.
 
-The plugin cannot allow, stop or message an agent. whodo can do that for agents in Paseo and for OpenCode, after you confirmed what is on the screen.
+The plugin cannot allow, stop or message an agent. whodo can do that for agents in Paseo and for OpenCode, once you have confirmed what is on the screen.
 
 whodo is open source, in the same repository as this plugin. GitHub builds its releases and signs a record of that, which `gh attestation verify` checks.
 

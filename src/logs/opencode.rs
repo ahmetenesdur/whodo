@@ -157,6 +157,24 @@ fn call(s: &mut Session, part: &Value) {
     }
 }
 
+/// The tools of OpenCode itself with all that they take. It drops whatever else a model writes, so nobody may count on that.
+const TAKES: [(&str, &[&str]); 9] = [
+    ("shell", &["command", "workdir", "timeout", "background", "persistent", "description"]),
+    ("write", &["path", "content"]),
+    ("edit", &["path", "oldString", "newString", "replaceAll"]),
+    ("patch", &["patchText"]),
+    ("read", &["path", "offset", "limit"]),
+    ("glob", &["path", "pattern", "hidden", "limit"]),
+    ("grep", &["path", "pattern", "include", "literal", "caseSensitive", "limit"]),
+    ("subagent", &["agent", "description", "prompt", "model", "sessionID"]),
+    ("execute", &["code", "timeout", "background"]),
+];
+
+fn takes(tool: &str, input: &Value) -> bool {
+    let known = TAKES.iter().find(|(name, _)| *name == tool).map_or(&[][..], |(_, keys)| keys);
+    input.as_object().is_some_and(|input| !known.is_empty() && input.keys().all(|key| known.contains(&key.as_str())))
+}
+
 /// What a tool was called with. What has several lines comes last and stands in from the edge, so that none of them passes for
 /// something else.
 fn called(input: &Value) -> String {
@@ -174,7 +192,7 @@ fn called(input: &Value) -> String {
     lines.join("\n")
 }
 
-/// Where a request would reach beyond the folder of its session.
+/// Where a request would reach outside of the folder of its session.
 fn beyond(ask: &Value) -> String {
     let place = |path: &str| match path.strip_suffix("/*").unwrap_or(path) {
         "" => "/".to_owned(),
@@ -188,107 +206,140 @@ fn beyond(ask: &Value) -> String {
 /// What a request is about, and whether that is surely all of it, with the tool that it is for. `messages`: those of the session
 /// that asks, in this `folder`.
 fn asked_for(ask: &Value, messages: &Value, folder: &str) -> (String, bool, String) {
-    let source = &ask["source"];
+    let (action, source) = (str_of(ask, "action"), &ask["source"]);
     let mut calls = list(messages).filter(|m| m["id"] == source["messageID"]).flat_map(|m| list(&m["content"]));
     let call = calls.rfind(|part| part["id"] == source["id"] && is_some(&source["id"])).unwrap_or(&Value::Null);
     let (tool, input, more) = (str_of(call, "name"), &call["state"]["input"], &ask["metadata"]);
+    // It would let a program run by itself later on, and often says only that it reads something.
+    if more["unattended"] == true {
+        return (format!("{action}\n{}", called(more)), false, action.into());
+    }
     // What a program asks for that the agent has written, that program knows and nobody else.
-    let is_told = !matches!(tool, "" | "execute");
+    let is_told = takes(tool, input) && (tool != "execute" || action == "execute");
     let resources = || list(&ask["resources"]).filter_map(Value::as_str);
     let about = resources().collect::<Vec<_>>().join("\n");
     // A command with whatever else it was called with.
     let command = || {
         let more =
             input.as_object().into_iter().flatten().filter(|(key, _)| !["command", "description", "timeout"].contains(&key.as_str()));
-        let more: Vec<String> = more.map(|(key, value)| format!("{key}: {}", json::text(value))).collect();
+        let text = |value: &Value| Some(json::text(value)).filter(|text| !text.contains('\n')).unwrap_or_else(|| value.to_string());
+        let more: Vec<String> = more.map(|(key, value)| format!("{key}: {}", text(value))).collect();
         let more = if more.is_empty() { String::new() } else { format!("\n({})", more.join(", ")) };
         (tool == "shell" && is_some(&input["command"])).then(|| str_of(input, "command").to_owned() + &more)
     };
-    let (text, known) = match str_of(ask, "action") {
+    let (text, known) = match action {
         "shell" => match command() {
             // The request names the parts of what is run. If one is not in the call, a plugin has changed the command since.
             Some(text) => match resources().all(|part| str_of(input, "command").contains(part)) {
-                true => (text, true),
+                true => (text, is_told),
                 false => (format!("{about}\n{text}"), false),
             },
             None => (about, false),
         },
-        // Where, and with what: an edit may follow without another question.
+        // It asks for the place alone. With what it goes there is asked for by itself, or the user has allowed that for good.
         "external_directory" => match command().or_else(|| is_told.then(|| called(input))) {
-            Some(text) => (format!("{}\n{text}", beyond(ask)), true),
+            Some(text) => (format!("{}\n{text}", beyond(ask)), is_told),
             None => (beyond(ask), false),
         },
         "edit" => changes(list(&more["files"]), &resources().collect::<Vec<_>>(), folder).unwrap_or((about, false)),
         // These say it themselves.
-        "read" | "websearch" | "skill" => {
+        "read" => {
+            let known = !about.is_empty() && !about.contains('*');
+            (about, known)
+        }
+        "websearch" | "skill" => {
             let known = !about.is_empty() && about != "*";
             (about, known)
         }
-        action => {
-            // What OpenCode adds to a request for its own programs may be only the beginning.
-            let told = &more["input"];
-            let whole = if is_told { Some(input) } else { (!action.starts_with("opencode_")).then_some(told) };
-            let whole = whole.filter(|with| !with.is_null());
+        _ => {
+            // What a server of tools gets is with its request; with one of OpenCode's own this may be only the beginning.
+            let sent = Some(&more["input"]).filter(|sent| sent.is_object() && !action.starts_with("opencode_"));
+            let whole = if is_told { Some(input) } else { sent };
             let with = called(whole.unwrap_or(more));
             // It often names only what the call says as well.
             let says_more = |about: &&str| *about != "*" && !with.contains(about);
-            let lines: Vec<&str> = resources().filter(says_more).chain(Some(with.as_str()).filter(|with| !with.is_empty())).collect();
+            let with = Some(with.as_str()).filter(|with| !with.is_empty());
+            let lines: Vec<&str> = [action].into_iter().chain(resources().filter(says_more)).chain(with).collect();
             (lines.join("\n"), whole.is_some())
         }
     };
     // Whoever set the rule may have written something to it.
     let why = str_of(ask, "message");
-    let tool = if str_of(ask, "action") == "external_directory" { tool } else { str_of(ask, "action") };
+    let tool = if action == "external_directory" { tool } else { action };
     (if why.is_empty() { text } else { format!("{why}\n{text}") }, known, tool.into())
+}
+
+/// Where a path leads, without a look at the disk.
+fn full(folder: &str, path: &str) -> PathBuf {
+    let mut full = PathBuf::new();
+    for part in Path::new(folder).join(path).components() {
+        match part {
+            Component::ParentDir => drop(full.pop()),
+            part => full.push(part),
+        }
+    }
+    full
+}
+
+/// The name of a file that is changed, with what becomes of it; empty if nobody tells. `moved`: it comes from another place.
+struct Title {
+    text: String,
+    moved: bool,
+}
+
+fn title(file: &Value, folder: &str) -> Title {
+    let name = str_of(file, "file");
+    // The patch names the file as it was called before, and often with its whole path.
+    let from = str_of(file, "patch").lines().find_map(|line| line.strip_prefix("--- ")).unwrap_or("");
+    let moved = !from.is_empty() && full(folder, from) != full(folder, name);
+    let text = match str_of(file, "status") {
+        _ if from.is_empty() => String::new(),
+        _ if moved => format!("{} → {name}", from.strip_prefix(folder).and_then(|from| from.strip_prefix('/')).unwrap_or(from)),
+        "added" => format!("{name} ({})", tx("new")),
+        "deleted" => format!("{name} ({})", tx("deleted")),
+        _ => name.to_owned(),
+    };
+    Title { text, moved }
 }
 
 /// The changes to files, each with its name and what becomes of it, and whether that is all; nothing if they are not told.
 fn changes<'a>(files: impl Iterator<Item = &'a Value>, targets: &[&str], folder: &str) -> Option<(String, bool)> {
-    // Where a path leads, without a look at the disk.
-    let full = |path: &str| {
-        let mut full = PathBuf::new();
-        for part in Path::new(folder).join(path).components() {
-            match part {
-                Component::ParentDir => drop(full.pop()),
-                part => full.push(part),
-            }
-        }
-        full
-    };
     let (mut all, mut named, mut known) = (vec![], vec![], true);
     for file in files {
-        let (name, patch, status) = (str_of(file, "file"), str_of(file, "patch"), str_of(file, "status"));
-        // That names the file as it was called before, and often with its whole path.
-        let from = patch.lines().find_map(|line| line.strip_prefix("--- "))?;
-        let is_moved = full(from) != full(name);
-        let from = from.strip_prefix(folder).and_then(|from| from.strip_prefix('/')).unwrap_or(from);
-        // Nobody tells what it is written over there.
-        known &= !is_moved;
-        named.push(full(name));
-        let title = match status {
-            _ if is_moved => format!("{from} → {name}"),
-            "added" => format!("{name} ({})", tx("new")),
-            "deleted" => format!("{name} ({})", tx("deleted")),
-            _ => name.to_owned(),
-        };
+        let (title, patch) = (title(file, folder), str_of(file, "patch"));
+        if title.text.is_empty() {
+            return None;
+        }
+        // Nobody tells what one that is moved takes the place of.
+        known &= !title.moved;
+        named.push(full(folder, str_of(file, "file")));
         // The lines before the first change name the file once more.
         let body = patch.find("\n@@").map_or("", |at| &patch[at..]);
-        all.push(title + body.trim_end());
+        all.push(title.text + body.trim_end());
     }
-    if known && !targets.iter().all(|target| named.contains(&full(target))) {
+    if known && !targets.iter().all(|target| named.contains(&full(folder, target))) {
         all.insert(0, targets.join("\n"));
         known = false;
     }
     (!named.is_empty()).then(|| (all.join("\n\n"), known))
 }
 
-/// A request in few words: of an edit only what it changes, and how much.
+/// A request in few words: where it goes and with what, and of an edit only what becomes of each file.
 fn brief(d: &Value, ask: &Request) -> String {
     let mut all = std::iter::once(d).chain(list(&d["children"])).flat_map(|d| list(&d["permissions"]));
     let same = |p: &&Value| ask.id.rsplit('/').next() == p["id"].as_str();
-    let change = |f: &Value| format!("{} (+{} −{})", str_of(f, "file"), json::text(&f["additions"]), json::text(&f["deletions"]));
+    let change = |file: &Value| {
+        let (name, title) = (str_of(file, "file"), title(file, str_of(&d["info"]["location"], "directory")).text);
+        let is_plain = title.is_empty() || title == name;
+        if is_plain { format!("{name} (+{} −{})", json::text(&file["additions"]), json::text(&file["deletions"])) } else { title }
+    };
     match all.find(same).map(|p| (str_of(p, "action"), p)) {
-        Some(("external_directory", p)) => beyond(p),
+        Some(("external_directory", p)) => {
+            let place = beyond(p);
+            let command = ask.text.split_once(&place).map_or("", |(_, command)| command.trim());
+            let what = if ask.tool == "shell" { command } else { &ask.tool };
+            if what.is_empty() { place } else { format!("{place} · {what}") }
+        }
         Some(("edit", p)) if is_some(&p["metadata"]["files"]) => list(&p["metadata"]["files"]).map(change).collect::<Vec<_>>().join(", "),
         _ => ask.text.clone(),
     }
@@ -296,13 +347,12 @@ fn brief(d: &Value, ask: &Request) -> String {
 
 /// What a session waits for: first what can be answered with yes or no, then its questions.
 fn requests_of(d: &Value) -> Vec<Request> {
-    let ask = |id: String, (text, complete, tool): (String, bool, String)| Request {
-        id,
-        tool,
-        text,
-        complete,
-        checking: false,
-        input: String::new(),
+    // Nobody reads more than that, and it may have to go through a connection.
+    const MOST: usize = 1 << 20;
+    let ask = |id: String, (text, complete, tool): (String, bool, String)| {
+        let is_short = text.len() <= MOST;
+        let text = if is_short { text } else { text.chars().take(MOST / 4).collect() };
+        Request { id, tool, text, complete: complete && is_short, checking: false, input: String::new() }
     };
     let permissions = list(&d["permissions"]).map(|p| {
         let id = format!("{}/{}", str_of(p, "sessionID"), str_of(p, "id"));
@@ -323,7 +373,7 @@ pub fn told(d: &Value) -> Told {
     let mut s = Session::new(Kind::OpenCode);
     s.cwd = str_of(&info["location"], "directory").into();
     s.title = name_of(info).into();
-    s.task = words_of(&d["first"]);
+    s.task = words_of(&d["first"]["text"]);
     s.asked = words_of(&d["asked"]);
     list(&d["messages"]).for_each(|m| add(&mut s, m));
     keep(&mut s.model, str_of(&info["model"], "id"));

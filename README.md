@@ -30,8 +30,8 @@ The demo shows made-up agents and touches none of yours; <kbd>q</kbd> quits. The
 
 ### Who needs you?
 
-The first line tells you. At the bottom are the windows of your agents. A dark one is good news: its agent runs by itself. When all is well, only two
-eyes look out. If an agent may be stuck, they look out of its window.
+The first line tells you. At the bottom are the windows of your agents. A dark one is good news: its agent runs by itself. When nobody needs you, only two
+eyes look out: from the window of an agent that may be stuck or keeps failing, if there is one.
 
 <p>
 <picture>
@@ -41,7 +41,7 @@ eyes look out. If an agent may be stuck, they look out of its window.
 </p>
 
 A light means that you are needed. When you no longer are, the window is dark again. A `?` means that an agent may need you: it ended with a question, or
-whodo cannot be sure. OpenCode and your agents in Paseo you can answer from whodo. The others it only watches, and you answer in their terminals:
+whodo cannot be sure. You can answer OpenCode and your agents in Paseo from whodo. It only watches the others; answer them in their terminal or app:
 [what you can allow](#what-works-with-what).
 
 <p>
@@ -213,7 +213,7 @@ https://github.com/user-attachments/assets/f733bddc-6116-426e-9be8-606dec5f70a8
 | | See&nbsp;it | Answer it |
 |---|:---:|---|
 | Claude Code, Codex or omp in a terminal | ✓ | in that terminal; <kbd>p</kbd> tries to go there, on this computer |
-| OpenCode 2 | ✓ | in whodo: message, stop, allow or deny; you answer its questions in its window |
+| OpenCode 2, outside Paseo | ✓ | in whodo: message, stop, allow or deny; you answer its questions in its window |
 | Claude Code in the Claude app, Codex in the ChatGPT app | ✓ | in that app; <kbd>p</kbd> brings it to the front |
 | Your agents in Paseo | ✓ | in whodo: message, stop, deny; allow shell commands of Claude Code and omp |
 
@@ -224,8 +224,8 @@ https://github.com/user-attachments/assets/f733bddc-6116-426e-9be8-606dec5f70a8
 - **Allowing in Paseo** works once whodo knows the whole command, and then exactly the command you see is run. If a hook of Claude Code
   changed it, that change is left out; decide in Paseo if you rely on such a hook. Other requests, including all of Codex, do not reach whodo in full. You can
   deny those, or decide in Paseo. This needs only the `paseo` command, not the plugin. Questions with several options are answered in Paseo or in the terminal.
-- **OpenCode** tells whodo the whole command, and of an edit every line that would change. When you allow that, it counts once. The few requests that come without all
-  of it you can deny, or decide in OpenCode.
+- **Allowing in OpenCode** counts once. You see the command, or every line that an edit changes. If whodo cannot be sure that this is all, as when a file is
+  moved or when a script asks, you can deny it, or decide in OpenCode.
 - **If whodo is not sure, it says so.** A Codex that runs by itself, as with `codex --no-daemon`, does not always tell whether it waits for you.
   Then it is listed under *May need you*, with a `?` in its window.
 - **Costs and usage limits** come mainly from omp. Costs are estimates at API prices; subscriptions are billed differently.
@@ -298,7 +298,7 @@ whether the app you run whodo in may control Terminal or iTerm2. [Window sizes a
 - **No telemetry, no server of mine.** whodo connects only to machines you add. To check your usage limits it runs `omp usage`, which
   contacts your providers with the accounts you set up in omp.
 - **It acts only when you confirm.** To allow a long permission request, you have to scroll to its end first. If whodo cannot verify the
-  full request, you can only deny it or decide where the agent runs: its own description of a command is never taken for the command.
+  full request, you can only deny it, or decide in the agent's own window: its description of a command is never taken for the command.
 - **It keeps** only its settings and when you last looked at it, nothing of what your agents do. The plugin for Tern also keeps which finished agents
   you have seen, by ID and time. From your servers, it gets what your agents do there over SSH.
 
@@ -309,15 +309,18 @@ whether the app you run whodo in may control Terminal or iTerm2. [Window sizes a
 <details>
 <summary>What it asks and what it reads</summary>
 
-- **It asks** `claude agents --json --all`, the `paseo` command, and the servers that Codex and OpenCode run on your computer for the state of their
-  sessions. It joins none of them and starts no server. OpenCode's server wants a password, which OpenCode keeps in a file for its own windows; whodo reads it
-  there and tells it only to that server. When the computer goes to sleep and what keeps it awake it asks the system: with `pmset` and `ioreg` on
-  a Mac, with `loginctl`, `systemd-inhibit`, `systemd-detect-virt` and `gsettings` on Linux. It changes none of that.
+- **It asks** `claude agents --json --all`, the `paseo` command, and the servers that Codex and OpenCode run on your computer about their sessions: how they are
+  doing, and of OpenCode also the latest messages, your first and last prompt and what it waits for. It joins none of them and starts no server. OpenCode's
+  server wants a password, which OpenCode keeps in a file for its own windows; whodo reads it there and tells it only to that server.
+- **It asks the system** when the computer goes to sleep and what keeps it awake: with `pmset` and `ioreg` on a Mac, with `loginctl`, `systemd-inhibit`,
+  `systemd-detect-virt` and `gsettings` on Linux. It changes none of that.
 - **It asks Docker,** if that runs, for its running containers and how busy they are. It starts, stops and changes none. On Linux it first asks `systemctl`
   whether Docker is just being stopped, for then a question would start it again.
-- **It reads** the session logs of omp, Claude Code and Codex, the notes that these programs, OpenCode and Paseo keep about their sessions, omp's
-  history of your prompts for a session that has no log yet, the settings of omp, Claude Code and OpenCode for whether an agent may ask for a permission, OpenCode's also for whether its windows have tabs, those of Docker for where its engine is, and the system's list of processes, with their commands, folders, open files and environment, where it looks for
-  a few variables that tell which agent each one belongs to and which Docker it uses.
+- **It reads** the session logs of omp, Claude Code and Codex, the notes that these programs, OpenCode and Paseo keep about their sessions, and omp's
+  history of your prompts for a session that has no log yet. It reads the settings of omp, Claude Code and OpenCode for whether an agent may ask for
+  permission, OpenCode's also for whether its windows have tabs, and those of Docker for where its engine is.
+- **It reads the system's list of processes,** with their commands, folders, open files and environment, where it looks for a few variables that tell which
+  agent each one belongs to and which Docker it uses.
 
 </details>
 
@@ -345,7 +348,7 @@ finished and what each one uses.
 <summary>Do I have to start my agents through whodo?</summary>
 
 No, start them as always. Tools like herdr, claude-squad or agent-deck run your agents for you. whodo looks at those
-that already run; only OpenCode and agents in Paseo you can also message, stop, or answer from it.
+that already run, and lets you message, stop and answer OpenCode and agents in Paseo.
 
 </details>
 
@@ -360,7 +363,7 @@ Only if they run in Paseo. There is no version for Windows.
 <summary>An agent is missing, or something looks wrong.</summary>
 
 **An agent is missing.** Most idle agents are hidden until you press <kbd>i</kbd>; the latest results stay. Look whether
-`claude agents --json --all` names the session of Claude Code, or `paseo ls` the agent in Paseo: whodo asks them. Of OpenCode it needs version 2;
+`claude agents --json --all` names the session of Claude Code, or `paseo ls` the agent in Paseo: whodo asks them. OpenCode has to be version 2:
 [which of its sessions are listed](docs/guide.md#what-whodo-knows)
 
 **It says "may be stuck," but the agent is waiting for something real.** whodo saw no running job. If your project has a command that

@@ -92,8 +92,11 @@ pub struct Agent {
     pub group: Group,
     pub doing: String,
     pub stuck: bool,
-    /// Its result was not opened in Paseo yet.
+    /// Nobody has opened its result yet, as Paseo or OpenCode tells.
     pub new: bool,
+    /// Its window does not tell that, like the one of `opencode mini`.
+    #[serde(default)]
+    pub blind: bool,
     pub question: String,
     /// The question to the user that its last reply ended with, while nobody has written to it since. It is told when it is
     /// empty too: a server tells only what has changed.
@@ -358,6 +361,11 @@ impl Agent {
     /// Whether whodo can answer it, write to it and stop it: Paseo and the server of OpenCode take orders.
     pub fn takes_orders(&self) -> bool {
         !self.alone || self.tool == "opencode"
+    }
+
+    /// Whether its program tells when somebody has looked at its result.
+    pub fn is_watched(&self) -> bool {
+        self.takes_orders() && !self.blind
     }
 
     /// The process on this computer that leads to where it is answered.

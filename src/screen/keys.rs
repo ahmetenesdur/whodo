@@ -6,6 +6,11 @@ use crate::lang::{Lang, lang, tx};
 use crate::state::SORTS;
 use crate::{clock, tf};
 
+/// Where to answer an agent, if that is no terminal: its app, or OpenCode if no window of it is known.
+fn app_of(a: &Agent) -> &str {
+    if a.app.is_empty() && a.tool == "opencode" && a.pid.is_none() && a.near.is_empty() { "OpenCode" } else { &a.app }
+}
+
 /// How far a key moves the selection or scrolls: a line or, with `false`, ten and more.
 fn step_of(key: &Key) -> Option<(i32, bool)> {
     Some(match key {
@@ -458,7 +463,7 @@ impl Screen {
         let asks = |a: &Agent| kind == Kind::Permit && self.requests(a).is_empty() && Self::asks_more(a);
         if agent.alone && (!agent.takes_orders() || asks(&agent)) {
             let there = super::near(&agent) && Self::has_place(&agent) && !self.is_held();
-            let text = match (agent.app.as_str(), there) {
+            let text = match (app_of(&agent), there) {
                 ("", true) => tx("Reply in its own terminal. Press p to go there").into(),
                 ("", false) => tx("Reply in its own terminal").into(),
                 (app, true) => tf!("Reply in %s. Press p to go there", app),
@@ -523,8 +528,8 @@ impl Screen {
         self.moved = true; // it stays the selected one, wherever it stands next
         if a.alone {
             match (&a.machine, a.process()) {
-                (Some(machine), _) if machine != tx("here") && !a.app.is_empty() => {
-                    self.say(tf!("It runs in %s", &format!("{}, {machine}", a.app)), false, 4.0)
+                (Some(machine), _) if machine != tx("here") && !app_of(&a).is_empty() => {
+                    self.say(tf!("It runs in %s", &format!("{}, {machine}", app_of(&a))), false, 4.0)
                 }
                 (Some(machine), _) if machine != tx("here") => self.say(tf!("It runs in a terminal on %s", machine), false, 4.0),
                 (_, Some(_)) if a.tool == "opencode" && !a.app.is_empty() => {
@@ -533,9 +538,7 @@ impl Screen {
                     self.tasks.push(Task::Open(format!("opencode://session/{}", escaped(&a.full)), text));
                 }
                 (_, Some(pid)) => self.tasks.push(Task::GoTo(pid)),
-                _ if a.tool == "opencode" && a.near.is_empty() => {
-                    self.say(tf!("No window shows it. To open one: opencode -s %s", &a.full), false, 12.0)
-                }
+                _ if a.tool == "opencode" && a.near.is_empty() => self.say(tf!("No window shows it: opencode -s %s", &a.full), false, 12.0),
                 _ => self.say(tf!("Its terminal is not known. The agent works in: %s", &a.project), false, 5.0),
             }
             return;

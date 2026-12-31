@@ -112,6 +112,7 @@ fn agent(number: i32, name: &str, project: &str, group: Group, doing: impl Into<
         doing: doing.into(),
         stuck: false,
         new: false,
+        blind: false,
         question: String::new(),
         asks: String::new(),
         requests: vec![],

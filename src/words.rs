@@ -9,7 +9,7 @@ use regex::Regex;
 use crate::config::{rule_for, rules};
 use crate::lang::{ago, lasted, money, percent, span, tx};
 use crate::limits::together;
-use crate::logs::Session;
+use crate::logs::{Kind, Session};
 use crate::model::{Agent, Group, Job, Off, View};
 use crate::paths::base_name;
 use crate::sys::{MAC, Proc, Procs, cores, tree};
@@ -284,6 +284,10 @@ pub fn doing(f: &Facts) -> (Group, String, bool) {
         Some(State::Question) => return told(Group::Needs, tx("Asking you a question")),
         Some(State::Blocked) => return told(Group::Needs, tx("Waiting for you")),
         Some(State::Failed) => return told(Group::Needs, tx("Failed and stopped")),
+        // A script that it has left in the background.
+        Some(State::Between) if f.subagents == 0 && f.session.is_some_and(|s| s.kind == Kind::OpenCode) => {
+            return told(Group::Working, tx("Its background job is running"));
+        }
         Some(State::Between) if f.subagents == 0 => return told(Group::Waiting, tx("Between two steps")),
         Some(State::Unknown) => return told(Group::Waiting, tx("State unknown")),
         Some(State::Working | State::Between | State::Idle | State::Menu) | None => {}
@@ -481,7 +485,7 @@ pub fn alarms(view: &View) -> Vec<Notice> {
             let help = match name.as_str() {
                 "Paseo" => tx("Its paseo command is not on your PATH"),
                 "Claude Code" => tx("Is claude on your PATH? If so, updating it may help"),
-                "OpenCode" => tx("whodo needs version 2, and the server that its windows share"),
+                "OpenCode" => tx("whodo needs version 2 and its shared server"),
                 _ => tx("Updating it may help"),
             };
             tell(false, tf!("%s does not tell its state", name) + &place, help.into());

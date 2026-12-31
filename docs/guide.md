@@ -8,8 +8,8 @@ The [README](../README.md) tells what whodo is for and how to install it. This i
 
 The first line says who needs you. At the bottom are the windows of your agents, as many as fit. The one that needs you is lit, with a cat in it.
 Where one may need you the light is faint: the cat sits there and wonders, or a `?` stands there if there are several. When all is dark, you see only the
-cat's eyes: in the window of an agent that may be stuck, or in any if all is well. They are gone while whodo does not know everything. Each agent keeps
-its place in the row.
+cat's eyes: in the window of an agent that may be stuck or keeps failing, or in any if all is well. They are gone while whodo does not know everything.
+Each agent keeps its place in the row.
 
 With at least 140 columns and 20 lines, the details of the selected agent are beside the list. The list itself needs 76 columns by 10 lines, or 32 by 12.
 A smaller pane, down to 20 columns by 4 lines, shows who needs you, and the windows where they fit, for a corner of your screen. No key works there
@@ -29,11 +29,13 @@ the [Program Status Protocol](https://www.superlogical.com/rex/docs/build/progra
 - **Codex in the ChatGPT app** has a server of its own that nobody else can ask, so whodo reads the logs of the chats that are open there.
   With several chats in one folder it may not be able to tell whose command runs; then it says so. Apps and editors that start Codex the
   same way should show up too, but only the ChatGPT app has been tried.
-- **OpenCode 2** has one server in the background for all its windows, and whodo asks that one. The list has every session at work, with a window or without; every
-  one with a tab in a window that is open; and for a day those that have finished since anybody looked, if they have a tab or OpenCode's app is open.
-  Subagents belong to the session that started them. With several sessions whodo cannot tell which of them causes the load of the server, only that of their
-  commands. Version 1 has no such server, and a window started with `--standalone` or `--server` uses another one, as does `opencode run` while no window has
-  started the usual one: then whodo says that OpenCode does not tell its state. OpenCode's own app should show up too, but whodo has not been tried with it yet.
+- **OpenCode 2** has one server in the background for all its windows, and whodo asks that one. The list has every session at work, with a window or without,
+  and every one with a tab in a window that is open. One that has finished stays for a day if you have not looked at it in OpenCode yet, and it has a tab or
+  OpenCode's app is open. A window without tabs, like that of `opencode mini`, does not tell which session it shows: whodo takes the one that it was opened
+  with, or the latest one in its folder since then. Subagents belong to the session that started them. With several sessions whodo cannot tell which of them
+  causes the load of the server, only that of their commands.
+- **An OpenCode that does not tell its state** is version 1, which has no such server, or a window started with `--standalone` or `--server`, which uses
+  another one, as does `opencode run` while no window has started the usual one. OpenCode's own app should show up too, but whodo has not been tried with it yet.
 - **Claude Code in the Claude app** is told by Claude Code itself, like one in a terminal. Without the `claude` command, whodo reads its notes.
 - **A light also goes on** when an agent stopped because a usage limit is reached, credit is missing or a login failed, and for what a subagent asks.
   A plan that omp shows you, and a tool that a Codex without a server may have to ask for, appear with a `?`: their logs do not tell for sure.
@@ -43,9 +45,10 @@ the [Program Status Protocol](https://www.superlogical.com/rex/docs/build/progra
   details (`Enter`), in OpenCode or in Paseo, when `p` has brought you to its terminal, or after an hour, not counting the time you were away. Until then `w` still
   tells you about a question that you have read but not answered. What an agent in Paseo tells the agent that started it is not counted.
 - **Allowing and denying** in Paseo need only the `paseo` command, not the plugin. When you allow a command of Claude Code, whodo tells Paseo to run exactly
-  what you saw: a hook may have changed it on the way, and that change is then left out. In OpenCode a yes counts once; a rule for the next
-  times you make there. A no also denies whatever else the same reply of the agent asks for, as it does in OpenCode itself. [What can be allowed](../README.md#what-works-with-what)
-- **Stopping** an agent of OpenCode also stops its subagents at work. A command that it has left in the background may go on.
+  what you saw: a hook may have changed it on the way, and that change is then left out. [What can be allowed](../README.md#what-works-with-what)
+- **In OpenCode** a yes counts once; to allow something for good, set a rule in OpenCode. A no also denies whatever else the same reply of the agent asks
+  for, as it does in OpenCode itself. If you let it work outside its folder, an edit there may follow without another question; whodo shows it to you before.
+- **Stopping** an agent of OpenCode also stops its subagents and the scripts that it runs. A command that it has left running in the background goes on.
 - **Questions** with several options are answered in the Paseo app or in the terminal.
 - **Costs** are known for omp, for OpenCode if it knows a price, and for other agents if Paseo or their log tells them; the total of the day counts omp only. They are
   estimates at API prices; subscriptions are billed differently.
@@ -95,9 +98,10 @@ That is how Claude Code 2.1, Codex 0.180, OpenCode 2.7, omp 19.9 and Paseo 0.23 
 checks every week who keeps a Mac awake at work, and who stops with a window. To see what keeps the computer awake now, whodo does not rely on the table but asks
 the system; only the gap is something it knows about Claude Code.
 
-- **Permissions:** whodo looks at how each agent is set. Claude Code may stop to ask you in *default*, *accept edits* and *plan*, Codex if you are its reviewer,
-  and omp and OpenCode if their settings or the way you started omp say so; by themselves both ask for hardly anything, except omp in an editor. Where a model decides instead of you, as in the *auto* mode of
-  Claude Code, whodo expects the agent to go on, although it can still turn to you now and then. An agent whose setting is not known is listed with a `?`.
+- **Permissions:** whodo looks at how each agent is set. Claude Code may stop to ask you in *default*, *accept edits* and *plan*, Codex if you are its reviewer.
+  By itself omp asks for hardly anything, except in an editor, and OpenCode only before it reads a `.env` file; their settings, or the way you started omp,
+  can change that. Where a model decides instead of you, as in the *auto* mode of Claude Code, whodo expects the agent to go on, although it can still turn to
+  you now and then. An agent whose setting is not known is listed with a `?`.
 - **Sleep:** agents on a computer that sleeps pause until it wakes up, and one that was in the middle of a reply may end with an error then. If nothing
   keeps your Mac awake, `caffeinate -i` in a terminal does, for as long as it runs. Locking the screen stops nobody; what counts is whether the computer sleeps.
 - **The lid:** a laptop normally sleeps when you close it, also with `caffeinate`. A Mac stays awake if a display and power are connected.
@@ -106,9 +110,10 @@ the system; only the gap is something it knows about Claude Code.
 - **Quitting an app:** in tmux, screen or zellij, and in the terminals of Rex and Tern, agents go on without a window. When you quit Paseo, it stops the
   agents it runs, unless *Keep daemon running after quit* is on in its settings or you have started its daemon yourself. If whodo does not know the app
   around an agent, it says so.
-- **A restart** stops every agent on that computer. You can open the sessions again: `claude --resume`, `codex resume`, `omp --restore`. OpenCode goes on by itself once you open it again. Agents in Paseo go on when you send
-  them a message, or by themselves if `agents.resumeOnStartup` is `true` in `~/.paseo/config.json`. A Mac also empties `/tmp`, as many Linux systems do: whodo
-  names the agents that were started there, and those whose commands and edits are about a Git repository there.
+- **A restart** stops every agent on that computer. You can open the sessions again: `claude --resume`, `codex resume`, `omp --restore`. OpenCode goes on by
+  itself once you open it again. Agents in Paseo go on when you send them a message, or by themselves if `agents.resumeOnStartup` is `true` in
+  `~/.paseo/config.json`. A Mac also empties `/tmp`, as many Linux systems do: whodo names the agents that were started there, and those whose commands and
+  edits are about a Git repository there.
 - **Usage limits:** whodo warns you from 80% of a five-hour limit and 95% of a weekly one; if only omp uses it, the average of your accounts counts, for omp
   goes on with another one as long as one has room. whodo knows the limits from omp, or else what Codex wrote down last; otherwise it says that they are not known.
 - **On Linux** whodo asks systemd, and in a session of GNOME also its power settings. Where another desktop or the computer around a container decides,

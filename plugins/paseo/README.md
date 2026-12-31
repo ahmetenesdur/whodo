@@ -7,7 +7,8 @@ you see who it is and what for: Claude Code, Codex, OpenCode and omp in Paseo, i
 
 ## Install
 
-You need whodo 1.6.0 or later on the computer that runs Paseo (macOS or Linux), and Paseo 0.22.4 or later with plugins turned on:
+You need whodo 1.6.0 or later on the computer that runs Paseo (macOS or Linux), 1.11.0 for OpenCode in a terminal, and Paseo 0.22.4 or later with plugins
+turned on:
 
 ```sh
 brew install ahmetenesdur/tap/whodo

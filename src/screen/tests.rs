@@ -1259,12 +1259,14 @@ fn an_agent_of_opencode_takes_orders() {
     d.letters("m/go on\n");
     d.later();
     d.letters("yx");
-    assert!(!d.shows("Its subagents stop, too."));
-    d.keys([Key::Esc]);
-    d.agents[1].subagents = vec!["helper".into()];
-    d.look();
-    d.letters("x");
-    assert!(d.shows("Its subagents stop, too."));
+    assert!(!d.shows("stop, too.") && !d.shows("stops, too."));
+    for (count, text) in [(1, "Its subagent stops, too."), (2, "Its 2 subagents stop, too.")] {
+        d.keys([Key::Esc]);
+        d.agents[1].subagents = vec!["helper".into(); count];
+        d.look();
+        d.letters("x");
+        assert!(d.shows(text));
+    }
     d.later();
     d.letters("y");
     assert_eq!(d.sent(), ["opencode queue ses_b --prompt=/go on", "opencode stop ses_b"]);
@@ -1306,6 +1308,25 @@ fn an_agent_of_opencode_takes_orders() {
     d.look();
     d.letters("p");
     assert!(d.shows("opencode -s ses_b"));
+    // Its question waits nowhere but in OpenCode, and on another computer it is the same.
+    d.letters("a");
+    assert!(d.shows("Reply in OpenCode") && !d.shows("terminal. Press"));
+    d.agents[1].machine = Some("server".into());
+    d.look();
+    d.letters("p");
+    assert!(d.shows("It runs in OpenCode, server"));
+}
+
+#[test]
+fn a_question_that_opencode_mini_ends_with() {
+    let mut d = Desk::new();
+    let a = &mut d.agents[2];
+    (a.alone, a.tool, a.asks, a.quiet) = (true, "opencode".into(), "Shall I push it?".into(), 60);
+    d.look();
+    assert!(!d.shows("MAY NEED YOU")); // it was opened there
+    d.agents[2].blind = true;
+    d.look();
+    assert!(d.shows("MAY NEED YOU") && d.shows("Shall I push it?"));
 }
 
 #[test]
@@ -1948,6 +1969,8 @@ fn whether_the_user_can_go() {
         ),
         (&|d| d.agents[0].may_ask = Some(true), &["You can go, but Agent a may stop.", "? Agent a may stop to ask for a permission"]),
         (&|d| d.agents[1].may_ask = None, &["You can go, but Agent b may stop.", "whodo cannot tell"]),
+        // That is no setting, but whoever leaves should know it.
+        (&|d| (d.agents[1].alone, d.agents[1].tool) = (true, "opencode".into()), &["– OpenCode asks before it reads a .env file"]),
         // It sleeps for sure, once somebody is done, or once another program lets it.
         (&sleeps(&[0, 1]), &["Not yet:", "goes to sleep within 10 min.", "All 2 pause until you are back.", "▲ nothing keeps"]),
         (&sleeps(&[1]), &["You can go, but Agent b may stop.", "goes to sleep once Agent a is done"]),

@@ -185,7 +185,7 @@ impl Ask {
         if self.request.as_ref().is_some_and(|r| r.checking) {
             tx("Checking for a few seconds whether this is the whole request…")
         } else if self.agent.alone {
-            tx("whodo cannot verify the full request, so you cannot allow it here. Deny it, or decide where the agent runs.")
+            tx("whodo cannot verify the full request, so you cannot allow it here. Deny it, or decide in OpenCode.")
         } else {
             tx("whodo cannot verify the full request, so you cannot allow it here. Deny it, or decide in Paseo.")
         }
@@ -706,7 +706,7 @@ impl Screen {
         if there && !self.is_held() {
             // Now the user reads there what it asks. Of their own agents Paseo and OpenCode tell that themselves.
             let agents = self.view.iter().flat_map(|view| &view.now.agents);
-            let agent = agents.filter(|a| !a.takes_orders() && a.process() == Some(pid) && !a.asks.is_empty()).find(|a| Self::has_place(a));
+            let agent = agents.filter(|a| !a.is_watched() && a.process() == Some(pid) && !a.asks.is_empty()).find(|a| Self::has_place(a));
             self.read.extend(agent.map(|a| (whose(a), a.asks.clone())));
         }
     }
@@ -895,7 +895,7 @@ impl Screen {
     /// Whether it ended with a question that the user may not have read, here or there: Paseo and OpenCode tell whether a result
     /// was opened.
     fn asks(&self, a: &Agent) -> bool {
-        (!a.takes_orders() || a.group != Group::Idle || a.new) && self.read.get(&whose(a)) != Some(&a.asks) && self.is_open(a)
+        (!a.is_watched() || a.group != Group::Idle || a.new) && self.read.get(&whose(a)) != Some(&a.asks) && self.is_open(a)
     }
 
     /// Whether it ended with a question that nobody has answered. After an hour with the user nobody will.
@@ -1297,9 +1297,9 @@ fn has_failed(a: &Agent) -> bool {
     a.question.is_empty() && a.doing == tx("Failed and stopped")
 }
 
-/// Whether there is something to stop.
+/// Whether there is something to stop. Paseo may still tell the last failure of one that works again.
 fn is_at_it(a: &Agent) -> bool {
-    a.group != Group::Idle && !has_failed(a)
+    a.group != Group::Idle && !(a.alone && has_failed(a))
 }
 
 /// The same in colors where it is an edit of files that came with its changes: what is new, and what goes.

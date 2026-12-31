@@ -9,7 +9,7 @@ What matters most here:
 - a permission request that shows something other than what is actually allowed;
 - a name, log or machine that makes whodo run a command or control your terminal;
 - anything that reaches a session of Claude Code, Codex or omp in a terminal: whodo only looks at these;
-- the password of OpenCode's server getting to anybody but that server;
+- whodo telling the password of OpenCode's server to anybody but that server;
 - a password or key that shows up where it should be masked.
 
 Fixes go into the latest release only. Two earlier ones matter here: [1.4.1](https://github.com/ahmetenesdur/whodo/releases/tag/v1.4.1)

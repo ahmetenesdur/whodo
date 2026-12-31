@@ -70,6 +70,12 @@ pub fn owner(path: impl AsRef<std::path::Path>) -> Option<u32> {
     std::fs::metadata(path).ok().map(|about| about.uid())
 }
 
+/// Whether a process belongs to this user. A Mac does not tell anybody the arguments of another one's.
+pub fn is_own(pid: i32) -> bool {
+    // SAFETY: only asks for a number.
+    if MAC { !arguments(pid).is_empty() } else { owner(format!("/proc/{pid}")) == Some(unsafe { libc::geteuid() }) }
+}
+
 /// (free, whole) bytes of the disk with a path.
 pub fn disk(path: &std::path::Path) -> (f64, f64) {
     use std::os::unix::ffi::OsStrExt;

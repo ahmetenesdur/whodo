@@ -32,6 +32,8 @@ const NEW: usize = 4;
 /// Bytes that are too many for messages that are asked for all the time, and for how many milliseconds only the last one is then.
 const HEAVY: usize = 4 << 20;
 const LIGHTER: f64 = 5.0 * 60.0 * 1000.0;
+/// Bytes that are enough for one look; what is left has to wait for the next one.
+const ENOUGH: usize = 64 << 20;
 /// Milliseconds after which a result that nobody has looked at is no news any more.
 const NEWS: f64 = 24.0 * 3600.0 * 1000.0;
 
@@ -190,9 +192,10 @@ struct Server<'a> {
     service: &'a Service,
     talk: Talk,
     end: Instant,
-    /// How long one answer may take, and how many bytes the last one had.
+    /// How long one answer may take, and how many bytes the last one had, and all together.
     pace: Duration,
     length: usize,
+    total: usize,
     /// The sessions at work.
     active: IndexSet<String>,
     /// Session -> a script of its own that goes on in the background, whether its turn is over or not.
@@ -205,7 +208,7 @@ impl Server<'_> {
     fn open(service: &Service) -> io::Result<Server<'_>> {
         let (talk, end) = (Talk::at_port(service.port, &service.key, PATIENCE)?, Instant::now() + PATIENCE);
         let (active, scripts, all) = (IndexSet::new(), vec![], IndexMap::new());
-        Ok(Server { service, talk, end, pace: PATIENCE, length: 0, active, scripts, all })
+        Ok(Server { service, talk, end, pace: PATIENCE, length: 0, total: 0, active, scripts, all })
     }
 
     /// What it answers, or the status with which it refuses to; 0 if that is too much or takes too long, as with many pictures.
@@ -217,6 +220,10 @@ impl Server<'_> {
         match self.talk.ask(path).and_then(|()| self.talk.heard(end)) {
             Ok((status, said)) if is_yes(status) => {
                 self.length = said.len();
+                self.total += self.length;
+                if self.total > ENOUGH {
+                    self.end = Instant::now();
+                }
                 let mut said = json::parse(&said).ok_or_else(odd)?;
                 Ok(Ok(said.get_mut("data").map(Value::take).unwrap_or_default()))
             }
@@ -384,11 +391,11 @@ impl Server<'_> {
         Ok(before.to_vec())
     }
 
-    /// What the user wrote first or last; he may have sent nothing but pictures.
+    /// The first or last message of the user. He may have sent nothing but pictures.
     fn wrote(&mut self, id: &str, order: &str) -> io::Result<Value> {
         match self.get(&format!("/api/session/{id}/message?type=user&limit=1&order={order}"))? {
-            Ok(said) => Ok(list(&said).next().map(|m| m["text"].clone()).unwrap_or_default()),
-            Err(0 | 404) => Ok("".into()),
+            Ok(said) => Ok(list(&said).next().map(|m| json!({"id": m["id"], "text": m["text"]})).unwrap_or_default()),
+            Err(0 | 404) => Ok(json!({"text": ""})),
             Err(_) => Err(odd()),
         }
     }
@@ -452,14 +459,11 @@ impl Server<'_> {
         about["asked"] = match asked {
             Some(asked) => asked,
             None if is_undone => Value::Null,
-            None if known["asked"].is_null() => self.wrote(id, "desc")?,
+            None if known["asked"].is_null() => self.wrote(id, "desc")?["text"].clone(),
             None => known["asked"].clone(),
         };
-        about["first"] = match &known["first"] {
-            _ if is_undone && messages.is_empty() => Value::Null,
-            Value::Null => self.wrote(id, "asc")?,
-            first => first.clone(),
-        };
+        let first = if known["first"].is_null() { self.wrote(id, "asc")? } else { known["first"].clone() };
+        about["first"] = if is_undone && first["id"] == undone { Value::Null } else { first };
         let is_plan = |part: &&Value| part["name"] == "todowrite" && part["state"]["status"] == "completed";
         let plan = messages.iter().rev().flat_map(|m| list(&m["content"]).rev()).find(is_plan);
         about["todos"] = match plan {
@@ -490,7 +494,7 @@ fn is_id(id: &str) -> bool {
 
 /// Leave out what is long and not needed: what a tool has said, what was written to a file, and pictures.
 fn trim(message: &mut Value) {
-    const KEPT: [&str; 11] = ["id", "type", "time", "text", "content", "model", "tokens", "error", "retry", "outcome", "metadata"];
+    const KEPT: [&str; 10] = ["id", "type", "time", "text", "content", "model", "tokens", "error", "retry", "outcome"];
     let Some(about) = message.as_object_mut() else { return };
     about.retain(|key, _| KEPT.contains(&key.as_str()));
     for part in message["content"].as_array_mut().into_iter().flatten().filter_map(Value::as_object_mut) {
@@ -517,7 +521,7 @@ pub fn ask(service: &Service, (states, settings): (&Path, &Path), wish: &Wish, k
 fn sessions(service: &Service, tabs: &Tabs, wish: &Wish, known: &[Value]) -> io::Result<Vec<Value>> {
     let mut server = Server::open(service)?;
     server.look()?;
-    server.list("archived=false")?;
+    server.list("archived=false&parentID=null")?;
     server.pace = EACH;
     let mut wanted: IndexSet<String> = wish.named.iter().cloned().collect();
     // Session -> the windows that show it.
@@ -543,8 +547,9 @@ fn sessions(service: &Service, tabs: &Tabs, wish: &Wish, known: &[Value]) -> io:
                     roots.insert(first);
                 }
             }
-            Ok(None) => {} // it was deleted
-            Err(_) => drop(roots.insert(id.clone())),
+            // Nobody can tell now what it is, so it stays what it was.
+            Err(_) if known.iter().any(|d| d["info"]["id"] == **id) => drop(roots.insert(id.clone())),
+            _ => {} // it was deleted, or nothing is known about it yet
         }
     }
     let nothing = Value::Null;
@@ -573,7 +578,7 @@ fn sessions(service: &Service, tabs: &Tabs, wish: &Wish, known: &[Value]) -> io:
 /// session.
 pub fn act(args: &[String]) -> Outcome {
     // A server that was killed leaves its note behind, and somebody else may listen there now.
-    let is_there = |pid: i32| part_of(&sys::arguments(pid).join(" ")) == Some(Part::Server);
+    let is_there = |pid: i32| sys::is_own(pid) && part_of(&sys::arguments(pid).join(" ")) == Some(Part::Server);
     let service = service(&Folders::own().opencode).filter(|service| is_there(service.pid));
     service.map_or(Outcome::Failed, |service| carry_out(&service, args))
 }
@@ -695,8 +700,8 @@ mod tests {
                 }
                 ("GET", ["", "api", "session"]) => {
                     let fits = |s: &&Value| match of("parentID") {
-                        Some(id) => s["parentID"] == id,
-                        None => !is_some(&s["time"]["archived"]) && !is_some(&s["side"]),
+                        Some("null") => !is_some(&s["parentID"]) && !is_some(&s["time"]["archived"]) && !is_some(&s["side"]),
+                        id => Some(str_of(s, "parentID")) == id,
                     };
                     (200, json!({"data": self.sessions.iter().filter(fits).collect::<Vec<_>>()}))
                 }
@@ -994,7 +999,7 @@ mod tests {
         assert_eq!(home.ask(wish(), &[]), first);
         home.facts().broken = Some(("ses_a/message", 0));
         let then = home.ask(wish(), &[]);
-        assert_eq!((&then[0]["unsure"], &then[0]["messages"], &then[0]["first"]), (&Value::Null, &json!([]), &json!("")));
+        assert_eq!((&then[0]["unsure"], &then[0]["messages"], &then[0]["first"]["text"]), (&Value::Null, &json!([]), &json!("")));
         home.facts().active = vec!["ses_a".into()];
         assert_eq!(home.ask(wish(), &first)[0]["messages"], first[0]["messages"]);
         home.facts().active.clear();
@@ -1097,7 +1102,15 @@ mod tests {
         home.facts().messages.insert("ses_a".into(), all);
         home.facts().sessions[0]["revert"] = Value::Null;
         let (_, asked, todos, d) = told(&[d]);
-        assert_eq!((&asked, &todos, &d["first"]), (&json!("Oh"), &json!([]), &json!("Go")));
+        assert_eq!((&asked, &todos, &d["first"]["text"]), (&json!("Oh"), &json!([]), &json!("Go")));
+        // Of a turn so long that its beginning is not told any more: then the first task is still there.
+        let steps = (6..60).map(|id| json!({"id": format!("m{id}"), "type": "assistant"}));
+        home.facts().messages.get_mut("ses_a").unwrap().extend(steps);
+        home.facts().sessions[0]["revert"] = json!({"messageID": "m4"});
+        for known in [&[][..], &[d]] {
+            let (ids, asked, _, d) = told(known);
+            assert_eq!((ids.as_str(), &asked, &d["first"]["text"]), ("", &Value::Null, &json!("Go")));
+        }
     }
 
     #[test]
@@ -1112,7 +1125,7 @@ mod tests {
         let ids = |d: &Value| list(&d["messages"]).map(|m| str_of(m, "id").to_owned()).collect::<Vec<_>>();
         let first = home.ask(wish(), &[]);
         assert_eq!((ids(&first[0]).len(), count(&home)), (40, 3)); // its latest ones, and the first and last of the user
-        assert_eq!((&first[0]["first"], &first[0]["asked"]), (&json!("t0"), &json!("t0")));
+        assert_eq!((&first[0]["first"], &first[0]["asked"]), (&json!({"id": "m0", "text": "t0"}), &json!("t0")));
         let second = home.ask(wish(), &first);
         assert_eq!((&second, count(&home)), (&first, 0));
         // While it works only the end is asked for.

@@ -13,9 +13,13 @@ use crate::{clock, tf};
 /// What stopping an agent means.
 pub(super) fn stopping(a: &Agent) -> String {
     let what = tx("This interrupts its current work. The agent is not deleted; a message resumes it.");
-    let subagents = if a.alone && !a.subagents.is_empty() { tx(" Its subagents stop, too.") } else { "" };
+    let subagents = match if a.alone { a.subagents.len() } else { 0 } {
+        0 => String::new(),
+        1 => tx(" Its subagent stops, too.").into(),
+        many => tf!(" Its %d subagents stop, too.", many),
+    };
     let containers = if a.containers.is_empty() { "" } else { tx(" Its containers may keep running.") };
-    [what, subagents, containers].concat()
+    what.to_owned() + &subagents + containers
 }
 
 impl Ask {
@@ -376,7 +380,7 @@ fn help() -> Vec<(&'static str, &'static str)> {
         (
             tx("Idle"),
             tx(
-                "Finished. 'Not viewed': you have not opened its result in Paseo or OpenCode yet. 'Your turn': it is waiting in its terminal for your next message.",
+                "Finished. 'Not viewed': you have not opened its result in Paseo or OpenCode yet. 'Your turn': it waits for your next message.",
             ),
         ),
         (
