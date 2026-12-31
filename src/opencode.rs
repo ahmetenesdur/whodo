@@ -194,6 +194,8 @@ impl Tabs {
 struct Server<'a> {
     service: &'a Service,
     talk: Talk,
+    /// Since when it is asked, in Unix milliseconds, and until when.
+    begun: f64,
     end: Instant,
     /// How long one answer may take, and how many bytes the last one had, and all together.
     pace: Duration,
@@ -216,7 +218,8 @@ impl Server<'_> {
     fn open(service: &Service) -> io::Result<Server<'_>> {
         let (talk, end) = (Talk::at_port(service.port, &service.key, PATIENCE)?, Instant::now() + PATIENCE);
         let (active, jobs, commands, all) = (IndexSet::new(), vec![], HashSet::new(), IndexMap::new());
-        Ok(Server { service, talk, end, pace: PATIENCE, length: 0, total: 0, late: false, active, jobs, commands, all })
+        let begun = clock::now() * 1000.0;
+        Ok(Server { service, talk, begun, end, pace: PATIENCE, length: 0, total: 0, late: false, active, jobs, commands, all })
     }
 
     /// What it answers, or the status with which it refuses to; 0 if that is too much, as with many pictures, and 408 if it takes
@@ -455,21 +458,25 @@ impl Server<'_> {
         about["info"] = self.all[id].clone();
         about["active"] = active.into();
         about["job"] = (self.goes_on(id) && !active).into();
-        let (since, mut is_told) = (about["deaf"].as_f64().unwrap_or(now), true);
+        let mut is_told = true;
         for (key, what) in [("permissions", "permission"), ("forms", "form")] {
-            match self.of(id, what) {
-                Ok(said) => about[key] = said,
-                Err(_) if now - since > OLD * 1000.0 => (about[key], is_told) = (json!([]), false),
-                Err(_) => is_told = false,
+            if let Ok(said) = self.of(id, what) {
+                (about[key], about["deaf"][key]) = (said, Value::Null);
+                continue;
+            }
+            is_told = false;
+            let since = about["deaf"][key].as_f64().unwrap_or(now);
+            about["deaf"][key] = since.into();
+            if now - since > OLD * 1000.0 {
+                about[key] = json!([]);
             }
         }
-        about["deaf"] = if is_told { Value::Null } else { since.into() };
         is_told
     }
 
     /// The same of one that nobody has started, with those that it has started.
     fn waits(&mut self, id: &str, known: &Value, about: &mut Value) -> bool {
-        let mut is_told = matches!(self.knows(id), Ok(true));
+        let is_known = matches!(self.knows(id), Ok(true));
         let infos = std::iter::once(known).chain(list(&known["children"])).map(|d| &d["info"]);
         for info in infos.filter(|info| info.is_object()) {
             self.all.entry(str_of(info, "id").into()).or_insert_with(|| info.clone());
@@ -477,11 +484,11 @@ impl Server<'_> {
         if !self.all.contains_key(id) {
             return false;
         }
-        is_told &= self.one(id, about);
+        let mut is_told = self.one(id, about) && is_known;
         // A result that lay there for a while and is not new any more was seen for sure. One that was seen at once may be in a
         // terminal that does not tell whether it is in front, like most of tmux.
         let (idle, viewed) = (time(&about["info"], "idle"), time(&about["info"], "viewed"));
-        if idle > viewed && clock::now() * 1000.0 - idle > AT_ONCE {
+        if is_known && idle > viewed && self.begun - idle > AT_ONCE {
             about["lay"] = idle.into();
         }
         let mut children = vec![];
@@ -1141,7 +1148,7 @@ mod tests {
         }
         // That one was answered and another one waits, while for a minute already nobody can tell about a third one.
         let mut known = home.ask(Wish::default(), &[]);
-        (known[0]["unsure"], known[0]["children"][1]["deaf"]) = (ago(60.0).into(), ago(60.0).into());
+        (known[0]["unsure"], known[0]["children"][1]["deaf"]["permissions"]) = (ago(60.0).into(), ago(60.0).into());
         home.facts().permissions = HashMap::from([("ses_b".into(), ask("per_2", "ses_b"))]);
         home.facts().messages.insert("ses_b".into(), vec![json!({"id": "m1", "type": "assistant"})]);
         let known = home.ask(Wish::default(), &known);
@@ -1155,7 +1162,7 @@ mod tests {
         let mut known = home.ask(Wish::default(), &known);
         assert_eq!(asks(&known[0]), (State::Permission, "ses_b/per_2".into()));
         known[0]["unsure"] = ago(60.0).into();
-        list_mut(&mut known[0]["children"]).for_each(|child| child["deaf"] = ago(60.0).into());
+        list_mut(&mut known[0]["children"]).for_each(|child| child["deaf"]["permissions"] = ago(60.0).into());
         assert_eq!(asks(&home.ask(Wish::default(), &known)[0]), (State::Unknown, String::new()));
     }
 
