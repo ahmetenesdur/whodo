@@ -1,6 +1,6 @@
 //! What the keys do. Nothing here sends anything: a confirmed action becomes a `Task`.
 
-use super::{Agent, Ask, Choice, Flow, Group, Hit, Key, Kind, Row, Screen, Task, whose};
+use super::{Agent, Ask, Choice, Flow, Hit, Key, Kind, Row, Screen, Task, whose};
 use crate::canvas::{Canvas, Color};
 use crate::lang::{Lang, lang, tx};
 use crate::state::SORTS;
@@ -469,7 +469,7 @@ impl Screen {
         if agent.lost {
             return self.say(tx("No connection to its machine"), false, 2.0);
         }
-        if kind == Kind::Stop && agent.group == Group::Idle {
+        if kind == Kind::Stop && !super::is_at_it(&agent) {
             return self.say(tx("It is not running"), false, 1.5);
         }
         let (mut text, mut request, mut place) = (String::new(), None, String::new());

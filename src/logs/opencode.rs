@@ -8,7 +8,9 @@ use super::session::{Command, Kind, Session, asked_in, files_of, keep, plan_of, 
 use crate::clock;
 use crate::direct::OLD;
 use crate::json::{self, is_some, list, str_of};
+use crate::lang::tx;
 use crate::model::Request;
+use crate::tf;
 use crate::words::State;
 
 /// A session with those that it has started.
@@ -155,8 +157,37 @@ fn call(s: &mut Session, part: &Value) {
     }
 }
 
-/// What a request is about, and whether that is surely all of it. `messages`: those of the session that asks, in this `folder`.
-fn asked_for(ask: &Value, messages: &Value, folder: &str) -> (String, bool) {
+/// What a tool was called with. What has several lines comes last and stands in from the edge, so that none of them passes for
+/// something else.
+fn called(input: &Value) -> String {
+    let Some(input) = input.as_object() else { return json::text(input) };
+    let (mut lines, mut texts) = (vec![], vec![]);
+    for (key, value) in input {
+        let is_plain = key.chars().all(|c| c.is_ascii_alphanumeric() || "_-.$".contains(c));
+        let (key, value) = (if is_plain { key.clone() } else { json!(key).to_string() }, json::text(value));
+        match value.contains(['\n', '\r']) {
+            true => texts.push(format!("{key}:\n  {}", value.trim_end().replace('\n', "\n  "))),
+            false => lines.push(format!("{key}: {value}")),
+        }
+    }
+    lines.append(&mut texts);
+    lines.join("\n")
+}
+
+/// Where a request would reach beyond the folder of its session.
+fn beyond(ask: &Value) -> String {
+    let place = |path: &str| match path.strip_suffix("/*").unwrap_or(path) {
+        "" => "/".to_owned(),
+        "*" => tx("anywhere").to_owned(),
+        path => path.to_owned(),
+    };
+    let places: Vec<String> = list(&ask["resources"]).filter_map(Value::as_str).map(place).collect();
+    tf!("Outside its folder: %s", &places.join(", "))
+}
+
+/// What a request is about, and whether that is surely all of it, with the tool that it is for. `messages`: those of the session
+/// that asks, in this `folder`.
+fn asked_for(ask: &Value, messages: &Value, folder: &str) -> (String, bool, String) {
     let source = &ask["source"];
     let mut calls = list(messages).filter(|m| m["id"] == source["messageID"]).flat_map(|m| list(&m["content"]));
     let call = calls.rfind(|part| part["id"] == source["id"] && is_some(&source["id"])).unwrap_or(&Value::Null);
@@ -173,8 +204,6 @@ fn asked_for(ask: &Value, messages: &Value, folder: &str) -> (String, bool) {
         let more = if more.is_empty() { String::new() } else { format!("\n({})", more.join(", ")) };
         (tool == "shell" && is_some(&input["command"])).then(|| str_of(input, "command").to_owned() + &more)
     };
-    // Any other call, whole.
-    let called = |input: &Value| serde_json::to_string_pretty(input).unwrap_or_default();
     let (text, known) = match str_of(ask, "action") {
         "shell" => match command() {
             // The request names the parts of what is run. If one is not in the call, a plugin has changed the command since.
@@ -184,11 +213,10 @@ fn asked_for(ask: &Value, messages: &Value, folder: &str) -> (String, bool) {
             },
             None => (about, false),
         },
-        // It would reach beyond its folder: where, and with what. An edit may follow without another question.
-        "external_directory" => match command() {
-            Some(text) => (format!("{about}\n{text}"), true),
-            None if is_told => (format!("{about}\n{tool} {}", called(input)), true),
-            None => (about, false),
+        // Where, and with what: an edit may follow without another question.
+        "external_directory" => match command().or_else(|| is_told.then(|| called(input))) {
+            Some(text) => (format!("{}\n{text}", beyond(ask)), true),
+            None => (beyond(ask), false),
         },
         "edit" => changes(list(&more["files"]), &resources().collect::<Vec<_>>(), folder).unwrap_or((about, false)),
         // These say it themselves.
@@ -201,14 +229,17 @@ fn asked_for(ask: &Value, messages: &Value, folder: &str) -> (String, bool) {
             let told = &more["input"];
             let whole = if is_told { Some(input) } else { (!action.starts_with("opencode_")).then_some(told) };
             let whole = whole.filter(|with| !with.is_null());
-            let with = whole.unwrap_or(more);
-            let with = if with.is_null() { String::new() } else { called(with) };
-            (format!("{}\n{with}", if about == "*" { "" } else { &about }).trim().to_owned(), whole.is_some())
+            let with = called(whole.unwrap_or(more));
+            // It often names only what the call says as well.
+            let says_more = |about: &&str| *about != "*" && !with.contains(about);
+            let lines: Vec<&str> = resources().filter(says_more).chain(Some(with.as_str()).filter(|with| !with.is_empty())).collect();
+            (lines.join("\n"), whole.is_some())
         }
     };
     // Whoever set the rule may have written something to it.
     let why = str_of(ask, "message");
-    (if why.is_empty() { text } else { format!("{why}\n{text}") }, known)
+    let tool = if str_of(ask, "action") == "external_directory" { tool } else { str_of(ask, "action") };
+    (if why.is_empty() { text } else { format!("{why}\n{text}") }, known, tool.into())
 }
 
 /// The changes to files, each with its name and what becomes of it, and whether that is all; nothing if they are not told.
@@ -236,8 +267,9 @@ fn changes<'a>(files: impl Iterator<Item = &'a Value>, targets: &[&str], folder:
         named.push(full(name));
         let title = match status {
             _ if is_moved => format!("{from} → {name}"),
-            "" | "modified" => name.to_owned(),
-            status => format!("{name} ({status})"),
+            "added" => format!("{name} ({})", tx("new")),
+            "deleted" => format!("{name} ({})", tx("deleted")),
+            _ => name.to_owned(),
         };
         // The lines before the first change name the file once more.
         let body = patch.find("\n@@").map_or("", |at| &patch[at..]);
@@ -253,20 +285,20 @@ fn changes<'a>(files: impl Iterator<Item = &'a Value>, targets: &[&str], folder:
 /// A request in few words: of an edit only what it changes, and how much.
 fn brief(d: &Value, ask: &Request) -> String {
     let mut all = std::iter::once(d).chain(list(&d["children"])).flat_map(|d| list(&d["permissions"]));
-    let same = |p: &&Value| p["action"] == "edit" && ask.id.rsplit('/').next() == p["id"].as_str();
-    let files = all.find(same).map(|edit| list(&edit["metadata"]["files"]).collect::<Vec<_>>()).unwrap_or_default();
-    if files.is_empty() {
-        return ask.text.clone();
+    let same = |p: &&Value| ask.id.rsplit('/').next() == p["id"].as_str();
+    let change = |f: &Value| format!("{} (+{} −{})", str_of(f, "file"), json::text(&f["additions"]), json::text(&f["deletions"]));
+    match all.find(same).map(|p| (str_of(p, "action"), p)) {
+        Some(("external_directory", p)) => beyond(p),
+        Some(("edit", p)) if is_some(&p["metadata"]["files"]) => list(&p["metadata"]["files"]).map(change).collect::<Vec<_>>().join(", "),
+        _ => ask.text.clone(),
     }
-    let files = files.iter().map(|f| format!("{} (+{} −{})", str_of(f, "file"), json::text(&f["additions"]), json::text(&f["deletions"])));
-    files.collect::<Vec<_>>().join(", ")
 }
 
 /// What a session waits for: first what can be answered with yes or no, then its questions.
 fn requests_of(d: &Value) -> Vec<Request> {
-    let ask = |id: String, tool: &str, (text, complete): (String, bool)| Request {
+    let ask = |id: String, (text, complete, tool): (String, bool, String)| Request {
         id,
-        tool: tool.into(),
+        tool,
         text,
         complete,
         checking: false,
@@ -274,13 +306,13 @@ fn requests_of(d: &Value) -> Vec<Request> {
     };
     let permissions = list(&d["permissions"]).map(|p| {
         let id = format!("{}/{}", str_of(p, "sessionID"), str_of(p, "id"));
-        ask(id, str_of(p, "action"), asked_for(p, &d["messages"], str_of(&d["info"]["location"], "directory")))
+        ask(id, asked_for(p, &d["messages"], str_of(&d["info"]["location"], "directory")))
     });
     let forms = list(&d["forms"]).map(|form| {
         let field = |field: &Value| Some(str_of(field, "description")).filter(|text| !text.is_empty()).map(str::to_owned);
         let asked: Vec<String> = list(&form["fields"]).filter_map(field).collect();
         let asked = if asked.is_empty() { str_of(form, "title").to_owned() } else { asked.join(" ") };
-        ask(String::new(), "ask", (asked, false))
+        ask(String::new(), (asked, false, "ask".into()))
     });
     permissions.chain(forms).collect()
 }

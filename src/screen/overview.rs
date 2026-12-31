@@ -13,7 +13,9 @@ use crate::{clock, tf};
 /// What stopping an agent means.
 pub(super) fn stopping(a: &Agent) -> String {
     let what = tx("This interrupts its current work. The agent is not deleted; a message resumes it.");
-    what.to_owned() + if a.containers.is_empty() { "" } else { tx(" Its containers may keep running.") }
+    let subagents = if a.alone && !a.subagents.is_empty() { tx(" Its subagents stop, too.") } else { "" };
+    let containers = if a.containers.is_empty() { "" } else { tx(" Its containers may keep running.") };
+    [what, subagents, containers].concat()
 }
 
 impl Ask {

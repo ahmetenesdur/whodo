@@ -1259,9 +1259,24 @@ fn an_agent_of_opencode_takes_orders() {
     d.letters("m/go on\n");
     d.later();
     d.letters("yx");
+    assert!(!d.shows("Its subagents stop, too."));
+    d.keys([Key::Esc]);
+    d.agents[1].subagents = vec!["helper".into()];
+    d.look();
+    d.letters("x");
+    assert!(d.shows("Its subagents stop, too."));
     d.later();
     d.letters("y");
     assert_eq!(d.sent(), ["opencode queue ses_b --prompt=/go on", "opencode stop ses_b"]);
+    // One that gave up has nothing left to stop, only to be told to go on.
+    d.agents[1].subagents.clear();
+    d.agents[1].doing = "Failed and stopped".into();
+    d.screen.said_until = 0.0;
+    d.look();
+    assert!(d.shows("m message") && !d.shows("x stop"));
+    d.letters("x");
+    assert!(d.screen.ask.is_none() && d.shows("It is not running"));
+    d.agents[1].doing = "Waiting for you".into();
     // What a question is answered with is chosen in its window. With two of them nobody knows in which.
     d.agents[1].question = "Which color?".into();
     d.screen.said_until = 0.0;

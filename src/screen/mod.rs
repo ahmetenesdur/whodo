@@ -1141,10 +1141,9 @@ impl Screen {
         if !self.requests(a).is_empty() {
             keys.push(("a", tx("allow or deny").into()));
         } else if more && near(a) && Self::has_place(a) {
-            let failed = a.question.is_empty() && a.doing == tx("Failed and stopped");
             let text = match () {
                 () if !a.alone => tx("answer in Paseo").into(),
-                () if failed => go_there(a),
+                () if has_failed(a) => go_there(a),
                 () => answer_there(a, tx("answer in its terminal")),
             };
             keys.push(("p", text));
@@ -1153,7 +1152,7 @@ impl Screen {
             return keys; // nobody but its own terminal or app can talk to it
         }
         keys.push(("m", tx("message").into()));
-        if a.group != Group::Idle {
+        if is_at_it(a) {
             keys.push(("x", tx("stop").into()));
         }
         keys
@@ -1291,6 +1290,16 @@ fn told(x: i32, text: &str, limit: usize, width: i32) -> Vec<String> {
 /// for something else.
 fn whole(text: &str, width: i32) -> Vec<String> {
     colored(text, "", width).into_iter().map(|(line, _)| line).collect()
+}
+
+/// Whether it gave up, and waits for nothing but a look.
+fn has_failed(a: &Agent) -> bool {
+    a.question.is_empty() && a.doing == tx("Failed and stopped")
+}
+
+/// Whether there is something to stop.
+fn is_at_it(a: &Agent) -> bool {
+    a.group != Group::Idle && !has_failed(a)
 }
 
 /// The same in colors where it is an edit of files that came with its changes: what is new, and what goes.
