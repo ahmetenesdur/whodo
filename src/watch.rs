@@ -7,7 +7,6 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Read;
 use std::os::unix::process::CommandExt;
-use std::process::Command;
 use std::time::Duration;
 
 use serde::Serialize;
@@ -19,7 +18,7 @@ use crate::lang::tx;
 use crate::model::{Agent, Group, Off, Snapshot, View};
 use crate::screen::Screen;
 use crate::text::clip;
-use crate::{clock, config, state, sys, words};
+use crate::{clock, config, run, state, sys, words};
 
 #[derive(Debug, Default, PartialEq, Serialize)]
 struct Line {
@@ -408,7 +407,7 @@ pub fn serve() -> ! {
         }
         if config::is_changed() {
             // Other machines, perhaps: begin again as the same process, so that nobody notices.
-            let failed = Command::new(std::env::current_exe().unwrap_or_else(|_| "whodo".into())).arg("--watch").exec();
+            let failed = run::again().arg("--watch").exec();
             eprintln!("whodo: {failed}");
             std::process::exit(1);
         }

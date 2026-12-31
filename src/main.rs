@@ -1,6 +1,6 @@
 use std::io::IsTerminal;
 use std::os::unix::process::CommandExt;
-use std::process::{Command, exit};
+use std::process::exit;
 
 use whodo::app::{self, Computers, End, World};
 use whodo::collector::Collector;
@@ -8,7 +8,7 @@ use whodo::lang::{self, Lang, tx};
 use whodo::model::{Trouble, View};
 use whodo::screen::{Flow, Screen};
 use whodo::term::{self, Colors, Term};
-use whodo::{config, demo, far, machine, state, tf, watch, words};
+use whodo::{config, demo, far, machine, run, state, tf, watch, words};
 
 fn main() {
     let args: Vec<String> = std::env::args_os().skip(1).map(|arg| arg.to_string_lossy().into_owned()).collect();
@@ -141,7 +141,7 @@ fn show(mut world: impl World, kept: state::State) -> i32 {
     match end {
         Ok(End::Flow(flow @ (Flow::Speak(_) | Flow::Again))) => {
             // Every text was chosen at the start, and so were the machines: the program starts itself again.
-            let mut me = Command::new(std::env::current_exe().unwrap_or_else(|_| "whodo".into()));
+            let mut me = run::again();
             me.args(std::env::args_os().skip(1));
             match flow {
                 Flow::Speak(lang) => me.env("WHODO_LANG", lang.code()).env(SPOKE, "1").env_remove(AGAIN),

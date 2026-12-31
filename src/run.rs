@@ -2,6 +2,8 @@
 
 use std::io::{self, ErrorKind, Read};
 use std::os::fd::AsRawFd;
+use std::os::unix::process::CommandExt;
+use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -92,6 +94,16 @@ pub fn start(program: &str, args: &[&str]) -> io::Result<()> {
     let mut child = Command::new(program).args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()?;
     std::thread::spawn(move || child.wait());
     Ok(())
+}
+
+/// whodo itself once more. After an update Linux still names the file that ran, which Homebrew has removed; the name that
+/// whodo was started with leads to the new one. That name stays, for the next time.
+pub fn again() -> Command {
+    let name = std::env::args_os().next().unwrap_or_else(|| "whodo".into());
+    let file = std::env::current_exe().ok().filter(|file| file.exists());
+    let mut whodo = Command::new(file.as_deref().map_or(name.as_os_str(), Path::as_os_str));
+    whodo.arg0(name);
+    whodo
 }
 
 /// A word as a shell takes it literally.

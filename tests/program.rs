@@ -1,7 +1,8 @@
 //! The program from outside.
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
+use std::io::{BufRead, BufReader};
+use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
@@ -88,8 +89,35 @@ fn watching_ends_with_whoever_started_it() {
     whodo.arg("--watch").env_clear().env("HOME", &home.0).env("PATH", path).env("SHELL", "/bin/sh");
     let mut child = whodo.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
     let mut line = String::new();
-    std::io::BufRead::read_line(&mut std::io::BufReader::new(child.stdout.take().unwrap()), &mut line).unwrap();
+    BufReader::new(child.stdout.take().unwrap()).read_line(&mut line).unwrap();
     assert!(line.starts_with("{\"v\":1,\"needs\":["), "{line}");
     drop(child.stdin.take());
     assert!(child.wait().unwrap().success());
+}
+
+#[test]
+fn after_an_update_whodo_begins_anew_as_the_new_one() {
+    let home = Home::new("update");
+    let link = home.0.join("whodo");
+    fs::copy(env!("CARGO_BIN_EXE_whodo"), home.0.join("old")).unwrap();
+    symlink("old", &link).unwrap();
+    home.program("new", r#"echo "the new one: $*""#);
+    home.program("shell", "echo WHODO_PATH=$PATH"); // whodo asks the user's own where programs are
+    let path = format!("{}:/usr/bin:/bin", home.0.display());
+    let mut whodo = Command::new("whodo"); // by its name, as from a shell
+    whodo.arg("--watch").env_clear().env("HOME", &home.0).env("PATH", path).env("SHELL", home.0.join("shell"));
+    let mut child = whodo.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines().map(Result::unwrap);
+    let config = home.0.join(".config/whodo/config.ini");
+    fs::create_dir_all(config.parent().unwrap()).unwrap();
+    assert!(lines.next().unwrap().starts_with("{\"v\":1"));
+    fs::write(&config, "").unwrap(); // it begins anew, still as the old one
+    assert!(lines.next().unwrap().starts_with("{\"v\":1"));
+    // What Homebrew does.
+    fs::remove_file(&link).unwrap();
+    symlink("new", &link).unwrap();
+    fs::remove_file(home.0.join("old")).unwrap();
+    fs::write(&config, "\n").unwrap();
+    assert_eq!(lines.find(|line| !line.starts_with('{')).as_deref(), Some("the new one: --watch"));
+    child.wait().unwrap();
 }
