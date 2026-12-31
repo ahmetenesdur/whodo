@@ -215,6 +215,26 @@ fn claude_code() {
 }
 
 #[test]
+fn what_failed_before_the_last_message_counts_no_more() {
+    let fails = |id: &str| {
+        [
+            claude(
+                "assistant",
+                9,
+                json!([{"type": "tool_use", "id": id, "name": "Bash", "input": {"command": "npm test"}}]),
+                json!({"stop_reason": "tool_use"}),
+            ),
+            claude("user", 8, json!([{"type": "tool_result", "tool_use_id": id, "is_error": true}]), json!({})),
+        ]
+    };
+    let mut log = [fails("a"), fails("b"), fails("c")].concat();
+    assert!(read(Kind::Claude, &log).failing());
+    log.push(claude("user", 5, json!("Try the other one"), json!({})));
+    log.extend(fails("d"));
+    assert!(!read(Kind::Claude, &log).failing());
+}
+
+#[test]
 fn codex_logs() {
     let item = |ago, item: Value| codex("event_msg", ago, json!({"type": "item_completed", "item": item}));
     let words = |ago, kind: &str, text: &str| item(ago, json!({"type": kind, "content": [{"type": "text", "text": text}]}));

@@ -253,6 +253,7 @@ impl Session {
     pub(super) fn told(&mut self, text: String) {
         if !text.is_empty() {
             self.asked = text;
+            self.failed.clear(); // whoever writes knows about these
         }
         if self.task.is_empty() {
             self.task.clone_from(&self.asked); // whodo may have known the session before its first message
