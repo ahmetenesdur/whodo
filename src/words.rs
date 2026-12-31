@@ -774,6 +774,7 @@ mod tests {
             ("run --secret \"password: abcdef123\" x", "run --secret \"•••\" x"),
             ("run --password basic --api-key abcdef123 x", "run --password basic --api-key ••• x"),
             ("PASSWORD='correct horse batt", "PASSWORD='•••"),
+            ("gpg --passphrase abcdef123 x; PASSPHRASE=abcdef123 x", "gpg --passphrase ••• x; PASSPHRASE=••• x"),
             ("TOKEN=\"$TOKEN\" SECRET='abc' run 'the tests'", "TOKEN=\"$TOKEN\" SECRET='abc' run 'the tests'"),
             // A quote that ends one.
             ("Set `API_KEY=`, then `token:` and run it", "Set `API_KEY=`, then `token:` and run it"),

@@ -1039,10 +1039,130 @@ fn a_notification_is_sent_once_and_names_no_command() {
     let works = |a: &mut Agent| a.group = Group::Working;
     assert!(told(false, needs).is_empty()); // not asked for
     told(false, works);
-    let texts = told(true, needs);
-    assert!(texts.len() == 1 && texts[0].contains("Agent b") && !texts[0].contains("secret"), "{texts:?}");
+    let texts = told(true, |a| {
+        (a.group, a.name) = (Group::Needs, "Agent\u{1b}[2J b\nof mine".into());
+    });
+    assert!(texts.len() == 1 && texts[0].contains("b of mine: ") && !texts[0].contains(['\u{1b}', '\n']), "{texts:?}");
+    assert!(!texts[0].contains("secret"));
     assert!(told(true, needs).is_empty() && told(true, |a| a.question = "ls".into()).is_empty() && told(true, works).is_empty());
     assert_eq!(told(true, needs).len(), 1);
+}
+
+#[test]
+fn a_search_is_typed_like_anywhere_else() {
+    let mut d = Desk::new();
+    d.letters("/agent nobody");
+    assert!(d.shows("Nothing matches"));
+    d.keys([Key::DeleteWord]);
+    let before = d.screen.selected.clone();
+    d.keys([Key::Down]);
+    assert!(d.screen.typing && d.screen.query.trim() == "agent" && d.screen.selected != before);
+    d.keys([Key::Esc]);
+    d.agents[0].stuck = true;
+    d.look();
+    d.letters("/stuck\n");
+    assert!(!d.shows("Nothing matches") && !d.shows("Agent b"), "{}", d.draw());
+}
+
+#[test]
+fn paging_leaves_out_no_line() {
+    let lines = |d: &mut Desk| d.draw().lines().map(str::trim).filter(|line| line.len() > 9).map(str::to_owned).collect::<Vec<_>>();
+    let mut d = Desk::new();
+    d.size = (200, 110);
+    d.letters("?");
+    let all = lines(&mut d);
+    let mut d = Desk::new();
+    d.size = (24, 110);
+    d.letters("?");
+    let mut seen = lines(&mut d);
+    for _ in 0..all.len() / 20 + 1 {
+        d.keys([Key::PageDown]);
+        seen.extend(lines(&mut d));
+    }
+    let missed: Vec<_> = all.iter().filter(|line| !seen.contains(line)).collect();
+    assert!(all.len() > 60 && missed.is_empty(), "{missed:?}");
+}
+
+#[test]
+fn how_to_leave_is_told_on_every_width() {
+    let mut d = Desk::new();
+    for w in 76..150 {
+        d.size = (30, w);
+        let last = d.draw().trim_end().lines().last().unwrap().to_owned();
+        assert!(last.contains("q quit") && last.ends_with("? all keys"), "{w} {last}");
+    }
+}
+
+#[test]
+fn a_tab_tells_whether_whodo_is_sure() {
+    let mut d = Desk::new();
+    assert_eq!(d.screen.title("shop"), "🐈‍⬛ shop");
+    d.agents[0].lost = true;
+    d.look();
+    assert_eq!(d.screen.title("shop"), "🐈‍⬛ ? · shop");
+    d.agents[1].group = Group::Needs;
+    d.look();
+    assert_eq!(d.screen.title("shop"), "🐈‍⬛ 1 needs you · shop");
+}
+
+#[test]
+fn a_line_is_above_the_window_of_the_selected_agent() {
+    let mut d = Desk::new();
+    for size in [(40, 120), (24, 80)] {
+        d.size = size;
+        for _ in 0..3 {
+            d.keys([Key::Down]);
+            let selected = d.screen.selected.clone().unwrap();
+            let grid = d.grid();
+            let is_line = |(_, cell): &(usize, &crate::canvas::Cell)| cell.style.color == Color::Head && cell.sign[0] == '▁';
+            let line = (0..grid.h).find_map(|y| Some((y, grid.row(y).iter().enumerate().find(is_line)?.0 as i32)));
+            let (y, x) = line.unwrap_or_else(|| panic!("{size:?} {selected}\n{}", d.draw()));
+            let below = d.screen.zones.iter().find(|(line, from, to, _)| *line == y + 1 && (*from..*to).contains(&x));
+            assert_eq!(below.map(|(.., hit)| hit.clone()), Some(Hit::Row(selected)), "{size:?}");
+        }
+    }
+}
+
+#[test]
+fn no_answer_looks_more_usual_than_another() {
+    for (lang, answers) in [(Lang::En, ["Allow", "Deny"]), (Lang::Tr, ["İzin ver", "Reddet"])] {
+        for size in [(36, 44), (17, 36), (14, 34), (12, 32)] {
+            let mut d = Desk::new();
+            crate::lang::set(lang);
+            d.size = size;
+            d.asks(&["touch one"]);
+            d.letters("a");
+            d.later();
+            let grid = d.grid();
+            let look = |word: &str| {
+                let (y, text) = (0..grid.h).map(|y| (y, grid.text(y))).filter(|(_, text)| text.contains(word)).last()?;
+                let x = text[..text.find(word)?].chars().count();
+                Some(grid.row(y)[x].style)
+            };
+            assert!(look(answers[0]).is_some() && look(answers[0]) == look(answers[1]), "{size:?}\n{}", d.draw());
+        }
+    }
+    crate::lang::set(Lang::En);
+}
+
+#[test]
+fn a_small_window_says_what_for() {
+    let mut d = Desk::new();
+    d.size = (9, 60);
+    (d.agents[0].group, d.agents[0].question) = (Group::Needs, "git push origin release/2.4".into());
+    d.look();
+    assert!(d.shows("Agent a needs you.") && d.shows("git push origin release/2.4"), "{}", d.draw());
+}
+
+#[test]
+fn todays_cost_is_that_of_omp() {
+    let mut d = Desk::new();
+    d.now.today = Some(71.1);
+    d.look();
+    assert!(d.shows("omp today $71.10"));
+    d.now.omp = false; // nobody else tells
+    d.look();
+    assert!(!d.shows("omp today") && d.shows("Disk"));
 }
 
 #[test]
@@ -2073,6 +2193,15 @@ fn an_agent_that_is_gone_in_the_middle_of_its_work_is_told_until_that_was_seen()
     d.size = FULL;
     d.look();
     assert!(!d.shows("Fix the cart")); // and not told again
+    // Beside something else the last line has it, and says what happened whatever the name.
+    let mut d = Desk::new();
+    d.size = (24, 80);
+    d.screen.kept.alerts = true;
+    d.agents[0].group = Group::Needs;
+    d.now.cut = vec![cut(&"Round the totals of the shopping cart once ".repeat(5))];
+    d.look();
+    assert!(d.shows("! Round the totals") && d.shows(" ended in the middle of its work"), "{}", d.draw());
+    assert!(matches!(&d.screen.tasks[..], [Task::Notify(text)] if text.ends_with(" ended in the middle of its work")));
     let long = Failure::Cut(vec![Cut { untitled: true, ..cut("A name that is far too long for this") }]);
     assert_eq!(long.text(60, false), "“A name that is… for this” ended in the middle of its work");
     assert_eq!(long.text(60, true), "Shop ended in the middle of its work"); // a locked screen may show it
@@ -2103,6 +2232,37 @@ fn many_that_end_at_once_are_one_message() {
     d.now.cut = vec![cut("Write the docs")];
     d.look();
     assert!(d.shows("! It failed") && d.shows("All dark, but Write the docs ended in the middle of its work."), "{}", d.draw());
+}
+
+#[test]
+fn a_computer_that_comes_back_without_its_agents_says_so() {
+    use crate::model::MachineLook;
+    let studio = |problem: &str, agents: &[&str]| {
+        let work = |name: &&str| Agent { machine: Some("studio".into()), lost: !problem.is_empty(), ..agent(name, "working") };
+        let look = Snapshot { agents: agents.iter().map(work).collect(), ..Snapshot::default() };
+        let here = MachineLook { name: "here".into(), problem: String::new(), look: Some(Snapshot::default().into()) };
+        let there = MachineLook { name: "studio".into(), problem: problem.into(), look: (!agents.is_empty()).then(|| look.clone().into()) };
+        Ok(View { now: look, machines: vec![here, there] })
+    };
+    let first = |d: &mut Desk| d.draw().lines().next().unwrap().trim().to_owned();
+    // It was started anew, and nobody has opened Paseo there; or they are there again; or only one of them.
+    for (problem, agents, says) in [
+        ("Paseo is not running", &[][..], "studio is back without 2 agents that were at work: Agent a, Agent b."),
+        ("", &["a", "b"], "Nochka checked: nobody needs you."),
+        ("", &["b", "c"], "studio is back without Agent a, which was at work."),
+    ] {
+        let mut d = Desk::new();
+        d.screen.looked(studio("", &["a", "b"]));
+        d.screen.looked(studio("not reachable, trying again", &["a", "b"]));
+        d.screen.looked(studio("not reachable, trying again", &[]));
+        d.screen.looked(studio(problem, agents));
+        assert!(!first(&mut d).contains("is back"), "{}", d.draw()); // the first look may not have all of them
+        d.screen.parted.values_mut().for_each(|(_, back)| *back = back.map(|at| at - 16.0));
+        for _ in 0..2 {
+            d.screen.looked(studio(problem, agents));
+        }
+        assert!(first(&mut d).contains(says) && d.screen.failures.len() < 2, "{says}\n{}", d.draw());
+    }
 }
 
 #[test]
@@ -2168,11 +2328,23 @@ fn paseo_that_is_closed_takes_its_agents_with_it() {
     d.agents.truncate(1);
     d.now.off = Off::Closed;
     d.look();
-    assert!(d.shows("All dark, but Paseo was closed while 2 of its agents were at work."));
+    assert!(d.shows("All dark, but Paseo was closed while 2 of its agents were at work."), "{}", d.draw());
     d.read();
     d.letters("j");
     d.look();
     assert!(!d.shows("were at work"));
+    // It takes them from its list a moment before it is gone, but one that left long ago left by itself.
+    for (ago, told) in [(4.0, true), (40.0, false)] {
+        let mut d = Desk::new();
+        d.agents.remove(1);
+        d.look();
+        assert!(d.shows("nobody needs you."));
+        d.screen.left.iter_mut().for_each(|(_, at)| *at -= ago);
+        d.now.off = Off::Closed;
+        d.agents[0].alone = true;
+        d.look();
+        assert_eq!(d.shows("Paseo was closed while 1 of its agents was at work."), told, "{}", d.draw());
+    }
     // Where there is nothing else to see, and one that had failed before is none that was at work.
     let mut d = Desk::new();
     (d.agents[1].group, d.agents[1].doing) = (Group::Needs, "Failed and stopped".into());

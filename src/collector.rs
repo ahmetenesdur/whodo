@@ -332,7 +332,7 @@ struct Going {
     kind: Kind,
     log: PathBuf,
     pid: i32,
-    /// Since when it is not there any more.
+    /// Since when it is not listed any more.
     gone: Option<f64>,
 }
 
@@ -837,7 +837,10 @@ impl Collector {
             if sessions.contains(&id) || INSIDE.is_match(&procs[&pid].args) {
                 continue;
             }
-            let Some(log) = self.session_at(Kind::Omp, path.clone()) else { continue };
+            let Some(mut log) = self.session_at(Kind::Omp, path.clone()) else { continue };
+            if procs[&pid].args.contains(" --restore") {
+                log.1.goes_on(); // with what was cut off
+            }
             let s = &log.1;
             if !s.task.is_empty() {
                 static WITHOUT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^omp acp\b|^omp .*--mode[ =](?:rpc|acp)\b").unwrap());
@@ -1279,11 +1282,18 @@ impl Collector {
     /// Whether an agent may stop to ask for a permission, if that is known.
     fn may_ask(&self, row: &Row, meta: &Value, s: Option<&Session>, args: &str) -> Option<bool> {
         let mode = [&meta["lastModeId"], &meta["runtimeInfo"]["modeId"]].into_iter().find_map(Value::as_str);
+        let provider = row.provider.split('/').next().unwrap_or("");
         // A rule for some tools asks in every mode of Claude Code.
         let has_rule = || {
             let managed = ["/Library/Application Support/ClaudeCode", "/etc/claude-code"]
                 .map(|folder| Path::new(folder).join("managed-settings.json"));
-            let folders = Path::new(&row.cwd).ancestors().map(|folder| folder.join(".claude")).chain([self.folders.claude.clone()]);
+            // Another account has settings of its own.
+            let own = match &row.alone {
+                Some(a) => a.pid.and_then(|pid| self.started.get(&pid)?.set.clone()),
+                None => self.derived.get(provider).and_then(|(_, folder)| folder.clone()),
+            };
+            let own = own.unwrap_or_else(|| self.folders.claude.clone());
+            let folders = Path::new(&row.cwd).ancestors().map(|folder| folder.join(".claude")).chain([own]);
             let files = folders.flat_map(|folder| ["settings.json", "settings.local.json"].map(|name| folder.join(name)));
             let mut files = files.chain(managed);
             !self.frugal
@@ -1292,7 +1302,7 @@ impl Collector {
                 })
         };
         let claude = |asks: Option<bool>| asks.map(|asks| asks || has_rule());
-        let (log, args) = match (&row.alone, self.base_of(row.provider.split('/').next().unwrap_or("")), mode) {
+        let (log, args) = match (&row.alone, self.base_of(provider), mode) {
             (Some(a), ..) if a.kind == Kind::Claude => return claude(s?.may_ask),
             (Some(a), ..) if a.kind == Kind::Codex => return s?.may_ask,
             (Some(a), ..) if a.kind == Kind::OpenCode => {
@@ -1675,15 +1685,11 @@ impl Collector {
     /// was started for a single task has written that it is done.
     fn find_cut(&mut self, rows: &[Row], procs: &Procs) {
         let now = clock::mono();
-        // Its window may go on with another session.
-        self.going.retain(|id, work| !procs.contains_key(&work.pid) || rows.iter().any(|row| row.id == *id));
-        let is_gone = |(id, work): (&String, &mut Going)| {
-            let over = !procs.contains_key(&work.pid) && now - *work.gone.get_or_insert(now) >= 5.0;
-            over.then(|| id.clone())
-        };
-        let gone: Vec<String> = self.going.iter_mut().filter_map(is_gone).collect();
-        for id in gone {
-            let Some(Going { name, untitled, project, kind, log, .. }) = self.going.remove(&id) else { continue };
+        let listed: HashSet<&str> = rows.iter().map(|row| row.id.as_str()).collect();
+        let is_gone = |id: &String, work: &mut Going| !listed.contains(id.as_str()) && now - *work.gone.get_or_insert(now) >= 5.0;
+        let gone: Vec<(String, Going)> = self.going.extract_if(is_gone).collect();
+        // A window that is still there goes on with another session; one that closes may let go of its log first.
+        for (id, Going { name, untitled, project, kind, log, .. }) in gone.into_iter().filter(|(_, work)| !procs.contains_key(&work.pid)) {
             let Some(log) = self.session_at(kind, log) else { continue };
             if !log.1.turn_over || !log.1.error.is_empty() {
                 let at = clock::stamp_of(clock::now() as i64);

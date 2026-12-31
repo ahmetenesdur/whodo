@@ -262,6 +262,14 @@ impl Session {
         self.error = tx("Its program ended in the middle of the work").into();
     }
 
+    /// If that is so, its program goes on with it by itself.
+    pub fn goes_on(&mut self) {
+        if self.error == tx("Its program ended in the middle of the work") {
+            self.turn(false);
+            self.error.clear();
+        }
+    }
+
     /// The user wrote this.
     pub(super) fn told(&mut self, text: String) {
         if !text.is_empty() {

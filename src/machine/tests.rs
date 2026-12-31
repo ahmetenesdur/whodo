@@ -36,6 +36,18 @@ fn unchanged_facts_are_sent_once_and_kept() {
 }
 
 #[test]
+fn who_is_gone_on_another_computer_is_told_with_its_name() {
+    let mut one = machine();
+    let mut said: Value = serde_json::from_slice(&look(json!([agent()]))).unwrap();
+    let gone = |i: usize| json!({"id": i.to_string(), "name": "Fix the cart", "untitled": false, "at": ""});
+    said["look"]["cut"] = (0..5000).map(gone).collect();
+    one.link.hear(said.to_string().as_bytes()).unwrap();
+    let now = merged(vec![one.look()]).now;
+    assert!(now.omp && now.cut.len() == 100);
+    assert_eq!((now.cut[0].id.as_str(), now.cut[0].machine.as_deref()), ("one/0", Some("one")));
+}
+
+#[test]
 fn an_outage_is_no_load() {
     let mut one = machine();
     let seen = |one: &mut Machine| one.look().look.unwrap().agents[0].history.clone();

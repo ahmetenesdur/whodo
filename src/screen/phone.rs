@@ -550,7 +550,7 @@ impl Screen {
 
     /// News of what was just done, above the bar.
     fn news(&mut self, c: &mut Canvas, bottom: i32) {
-        let Some((text, color)) = self.told() else { return };
+        let Some((text, color)) = self.told(3 * (c.grid.w - 4)) else { return }; // four lines, as words break
         let lines = wrapped(2, &text, 4, c.grid.w);
         let top = bottom - lines.len() as i32;
         self.zones.retain(|(line, ..)| !(top..bottom).contains(line));

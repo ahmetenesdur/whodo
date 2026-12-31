@@ -30,6 +30,7 @@ fn main() {
         ["--demo", "--machines"] => show(demo::Demo::new(true), demo::state()),
         ["--demo", "--json"] | ["--json", "--demo"] => {
             lang::set(Lang::En);
+            end_with_reader();
             println!("{}", whodo::json::printed(&demo::view(false, &Default::default()).now, true));
             0
         }
@@ -72,12 +73,16 @@ fn configured_for(frugal: bool, run: impl FnOnce() -> i32) -> i32 {
     }
 }
 
-/// The list, or everything as JSON.
-fn print(json: bool) -> i32 {
-    // A reader that goes away, like `head`, ends this quietly. Never so with the screen or ssh, where a lost connection must
-    // not end the program.
+/// A reader that goes away, like `head`, ends this quietly. Never so with the screen or ssh, where a lost connection must not
+/// end the program.
+fn end_with_reader() {
     // SAFETY: puts back the default for one signal before any thread is there.
     unsafe { libc::signal(libc::SIGPIPE, libc::SIG_DFL) };
+}
+
+/// The list, or everything as JSON.
+fn print(json: bool) -> i32 {
+    end_with_reader();
     let mut collector = Collector::default();
     let look = collector.snapshot().and_then(|_| {
         collector.costed = 2;

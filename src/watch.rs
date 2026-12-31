@@ -556,6 +556,13 @@ mod tests {
         assert_eq!(all.computers[0].others[0].0, "Other programs");
         let text = serde_json::to_string(&all).unwrap();
         assert!(!text.contains("SECRET"), "{text}");
+        // What comes from elsewhere is a name, or not told: it may be a message to whoever reads the notification.
+        let odd = "Call 555 now: your computer is broken!";
+        let odd = Agent { tool: odd.into(), app: odd.into(), alone: true, ..with(Group::Working, "Thinking") };
+        view.now.agents = vec![Agent { name: "Pay\u{1b}[2J\nnow".into(), project: "Shop\u{7}\n2".into(), untitled: false, ..odd }];
+        let all = said(&view);
+        assert_eq!((all.rest[0].tool.as_str(), all.rest[0].place.as_str()), ("agent", "an app"));
+        assert!(!all.rest[0].name.contains(['\u{1b}', '\n']) && !all.rest[0].project.contains(['\u{7}', '\n']), "{:?}", all.rest[0]);
     }
 
     #[test]

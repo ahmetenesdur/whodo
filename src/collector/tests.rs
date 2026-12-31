@@ -733,6 +733,18 @@ fn a_second_account_in_paseo_has_its_own_folder() {
     assert_eq!((a.task.as_str(), a.tool.as_str(), a.limited_by.as_str()), ("Pay the bills", "claude-work", ""));
     assert_eq!(home("claude-fast", json!({"CLAUDE_CONFIG_DIR": "~/work"})).task, "Pay the bills");
     assert_eq!(home("claude-work", json!({})).task, ""); // it shares the usual folder, where this one is not
+    // The same for Codex.
+    let mut home = codex("codex", true, &[]);
+    home.facts().procs.clear();
+    fs::rename(home.folder.0.join("codex"), home.folder.0.join("other")).unwrap();
+    let providers = json!({"codex-2": {"extends": "codex", "env": {"CODEX_HOME": "~/other"}}});
+    home.folder.write(".paseo/config.json", &[json!({"agents": {"providers": providers}})]);
+    home.paseo("one", "codex-2", json!({"lastStatus": "running", "provider": "codex-2", "persistence": {"nativeHandle": CODEX}}));
+    assert_eq!(home.agent().task, "Fix the cart");
+    // Settings that lead nowhere.
+    let odd = json!({"a": {"extends": "b"}, "b": {"extends": "a"}, "c": {"extends": 5}, "d": "x"});
+    assert_eq!(derived(&odd, Path::new("/h"))["c"], ("c".into(), None));
+    derived(&json!([1]), Path::new("/h"));
 }
 
 #[test]
@@ -751,6 +763,93 @@ fn work_that_was_cut_off_is_told() {
     assert_eq!(ends(&at_work, None), ["Fix the cart"]);
     assert_eq!(ends(&at_work, Some(said(0, "stop", "Done."))), [""; 0]); // it was started for that alone
     assert_eq!(ends(&[task(), said(20, "stop", "Done.")], None), [""; 0]);
+    // omp closes the turn itself where something else ends it. The user's own Esc is no accident, and one that had failed was
+    // told before.
+    let by = |why: &str| message("assistant", 0, json!({"stopReason": "aborted", "errorMessage": why, "content": []}));
+    assert_eq!(ends(&at_work, Some(by("Previous OMP process exited before completing the turn."))), ["Fix the cart"]);
+    assert_eq!(ends(&at_work, Some(by("Request was aborted"))), [""; 0]);
+    let failed = message("assistant", 60, json!({"stopReason": "error", "errorMessage": "No credit", "content": []}));
+    assert_eq!(ends(&[task(), failed], None), [""; 0]);
+}
+
+#[test]
+fn what_an_agent_of_paseo_waits_for() {
+    let mut home = home(&[]);
+    home.paseo("p1", "omp", json!({"lastStatus": "running"}));
+    home.look();
+    // Its turn ends, and only the next list tells whether something it started goes on: that comes after ten seconds.
+    home.folder.write(".paseo/agents/shop/p1.json", &[json!({"lastStatus": "idle"})]);
+    if let Some(Ok(rows)) = &mut home.facts().listing {
+        (rows[0]["status"], rows[0]["waitingOn"]) = (json!("idle"), json!(2));
+    }
+    assert_eq!(home.agent().group, Group::Idle);
+    home.collector.paseo.at = Some(clock::mono() - 11.0);
+    let a = home.agent();
+    assert_eq!((a.group, a.doing.as_str()), (Group::Waiting, "Waiting for 2 agents or jobs"));
+}
+
+#[test]
+fn a_session_that_lets_go_of_its_log_before_its_program_ends_is_told() {
+    let mut home = home(&[task(), said(20, "toolUse", "x"), bash("a", 10, "make")]);
+    let (log, away) = (home.folder.0.join(session_file()), home.folder.0.join("away"));
+    home.look();
+    fs::rename(&log, &away).unwrap();
+    assert!(home.look().agents.is_empty());
+    fs::rename(&away, &log).unwrap();
+    home.facts().procs.clear();
+    assert_eq!(gone(&mut home).len(), 1);
+    // A window that goes on with another session is there after these seconds.
+    let mut home = self::home(&[task(), said(20, "toolUse", "x"), bash("a", 10, "make")]);
+    home.look();
+    fs::remove_file(home.folder.0.join(session_file())).unwrap();
+    assert!(gone(&mut home).is_empty());
+    home.facts().procs.clear();
+    assert!(gone(&mut home).is_empty());
+}
+
+#[test]
+fn a_turn_that_omp_goes_on_with_has_not_failed() {
+    let cut = json!({"stopReason": "aborted", "errorMessage": "Previous OMP process exited before completing the turn.", "content": []});
+    let mut log = vec![task(), bash("a", 100, "make"), event("session_activation", 40, json!(null)), message("assistant", 40, cut)];
+    let state = |args: &str, log: &[Value]| {
+        let mut home = home(log);
+        home.facts().procs = vec![(10, proc(args, 42.0))];
+        let a = home.agent();
+        (a.group, a.doing)
+    };
+    assert_eq!(state("omp --continue", &log), (Group::Needs, "Failed and stopped".into()));
+    assert_eq!(state("omp --restore /w/s.jsonl", &log).0, Group::Working);
+    log.push(message("assistant", 35, json!({"stopReason": "error", "errorMessage": "No credit", "content": []})));
+    assert_eq!(state("omp --restore /w/s.jsonl", &log), (Group::Needs, "Failed and stopped".into()));
+}
+
+#[test]
+fn another_account_has_its_own_rules() {
+    let asks = |rule_in: &str, in_paseo: bool| {
+        let mut home = only_claude(json!({"status": "busy"}), &[]);
+        home.folder.write(&format!("{rule_in}/settings.json"), &[json!({"permissions": {"ask": ["Bash(git push *)"]}})]);
+        let account = home.folder.0.join("work");
+        let log = [json!({"type": "permission-mode", "permissionMode": "auto"}), claude("user", 9, json!("Pay the bills"), json!({}))];
+        home.folder.write(&format!("work/projects/-w-shop/{CLAUDE}.jsonl"), &log);
+        if in_paseo {
+            home.facts().procs.clear();
+            let providers = json!({"claude-work": {"extends": "claude", "env": {"CLAUDE_CONFIG_DIR": account}}});
+            home.folder.write(".paseo/config.json", &[json!({"agents": {"providers": providers}})]);
+            home.paseo(
+                "p1",
+                "claude-work",
+                json!({"provider": "claude-work", "lastModeId": "auto", "persistence": {"nativeHandle": CLAUDE}}),
+            );
+        } else {
+            home.facts().variables = vec![(20, "CLAUDE_CONFIG_DIR", account.to_str().unwrap().into())];
+        }
+        let a = home.agent();
+        assert_eq!(a.task, "Pay the bills", "{in_paseo}");
+        a.may_ask
+    };
+    for in_paseo in [false, true] {
+        assert_eq!((asks("work", in_paseo), asks("claude", in_paseo)), (Some(true), Some(false)), "{in_paseo}");
+    }
 }
 
 /// Who is told to be gone in the middle of its work, once five seconds are over.

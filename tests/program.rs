@@ -79,6 +79,19 @@ fn options() {
     assert!(done.status.code() == Some(2) && text(&done.stderr).contains("[lod.x]"));
     let demo = home.run(&["--demo"]); // no terminal
     assert!(demo.status.code() == Some(1) && text(&demo.stderr).contains("not a terminal"));
+    assert!(text(&home.run(&["--demo", "--json", "--help"]).stdout).contains("--add-machine"));
+}
+
+#[test]
+fn a_reader_that_goes_away_ends_it_quietly() {
+    let mut whodo = Command::new(env!("CARGO_BIN_EXE_whodo"));
+    let mut child = whodo.args(["--demo", "--json"]).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    let mut out = BufReader::new(child.stdout.take().unwrap());
+    let mut line = String::new();
+    out.read_line(&mut line).unwrap(); // like `head -1`
+    drop(out);
+    let done = child.wait_with_output().unwrap();
+    assert_eq!((line.as_str(), text(&done.stderr).as_str()), ("{\n", ""));
 }
 
 #[test]
