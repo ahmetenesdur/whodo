@@ -23,9 +23,14 @@ fn memory_color(used: i64, fine: Color) -> Color {
 }
 
 /// What omp has cost today; nothing without omp, for the others do not tell that.
-fn today(s: &Snapshot) -> Parts {
+fn today(s: &Snapshot, label: &str) -> Parts {
     let cost = if s.today.is_none() { "…".into() } else { money(s.today) }; // still counting
-    if s.omp { piece(tx("omp today"), cost, Color::Plain) } else { vec![] }
+    if s.omp { piece(label, cost, Color::Plain) } else { vec![] }
+}
+
+/// The same for several computers.
+fn sum_of(view: &View) -> Option<Parts> {
+    Some(today(&view.now, tx("omp today, all"))).filter(|sum| !view.machines.is_empty() && !sum.is_empty())
 }
 
 impl Screen {
@@ -46,13 +51,10 @@ impl Screen {
         let (text, color) = if s.off == Off::Broken { (broken.as_str(), Color::Bad) } else { (time, Color::Dim) };
         // Who it is matters more than how many others there are.
         let end = w - 6 - wide(text);
-        let mut says = self.verdict(view, (w / 2 - 4).clamp(50, 72).min(end));
-        if says.about == About::Ended {
-            says = self.verdict(view, end); // it stands nowhere else who that was
-        }
+        let mut says = self.verdict(view, end);
         if says.about == About::Nobody {
             // How many do what matters more than the name of the cat.
-            let counts: i32 = self.states(view, says.about).iter().map(|(text, _)| wide(text) + 3).sum();
+            let counts: i32 = self.states(view, says.about).iter().map(|(text, ..)| wide(text) + 3).sum();
             says.text = self.all_dark(view, end - 2 - counts);
         }
         c.put_bold(0, 2, &says.text, says.color);
@@ -64,8 +66,7 @@ impl Screen {
     pub(super) fn computers(&mut self, c: &mut Canvas, view: &View, mut y: i32, x: i32, end: i32) -> i32 {
         let (s, room, tall) = (&view.now, end - x, c.grid.h >= TALL);
         let mut left = if tall { c.grid.h / 4 } else { 3 };
-        let sum = (!view.machines.is_empty()).then(|| today(s)); // for all of them
-        let mut all = flow(sum.into_iter().chain(limits(view, room)).collect(), x, end, 3);
+        let mut all = flow(sum_of(view).into_iter().chain(limits(view, room)).collect(), x, end, 3);
         let mut lines: Vec<Parts>;
         if !view.machines.is_empty() {
             lines = if tall { machine_lines(view, x, end, left) } else { machines(view, x, end, left) };
@@ -106,8 +107,8 @@ impl Screen {
         at
     }
 
-    /// How many agents are in which state; what is said already is left out.
-    fn states(&self, view: &View, said: About) -> Vec<(String, Color)> {
+    /// How many agents are in which state, and the same in short for those that matter; what is said already is left out.
+    fn states(&self, view: &View, said: About) -> Vec<(String, String, Color)> {
         let count = |section| view.now.agents.iter().filter(|a| self.section(a) == section).count();
         let (needs, maybe, stuck) = (count(Section::Needs), count(Section::Maybe), self.stuck(view).len());
         let (working, waiting, idle) = (count(Section::Working), count(Section::Waiting), count(Section::Idle));
@@ -115,20 +116,23 @@ impl Screen {
             (
                 if said == About::Needs { 0 } else { needs },
                 if needs == 1 { tf!("%d needs you", needs) } else { tf!("%d need you", needs) },
+                Section::Needs.mark(),
                 Color::Bad,
             ),
-            (if said == About::Maybe { 0 } else { maybe }, tf!("%d may need you", maybe), Color::Wait),
-            (if said == About::Stuck && stuck == 1 { 0 } else { stuck }, tf!("%d may be stuck", stuck), Color::Wait),
-            (working, tf!("%d working", working), Color::Ok),
-            (waiting, tf!("%d waiting", waiting), Color::Plain),
-            (idle, tf!("%d idle", idle), Color::Dim),
+            (if said == About::Maybe { 0 } else { maybe }, tf!("%d may need you", maybe), Section::Maybe.mark(), Color::Wait),
+            (if said == About::Stuck && stuck == 1 { 0 } else { stuck }, tf!("%d may be stuck", stuck), "!", Color::Wait),
+            (working, tf!("%d working", working), "", Color::Ok),
+            (waiting, tf!("%d waiting", waiting), "", Color::Plain),
+            (idle, tf!("%d idle", idle), "", Color::Dim),
         ];
-        all.into_iter().filter(|(n, ..)| *n > 0).map(|(_, text, color)| (text, color)).collect()
+        let short = |mark: &str, n| if mark.is_empty() { String::new() } else { format!("{mark} {n}") };
+        all.into_iter().filter(|(n, ..)| *n > 0).map(|(n, text, mark, color)| (text, short(mark, n), color)).collect()
     }
 
     /// The same in line y, as far as there is room between two columns.
     pub(super) fn counts(&self, c: &mut Canvas, view: &View, said: About, y: i32, mut x: i32, end: i32) {
-        for (text, color) in self.states(view, said) {
+        for (text, short, color) in self.states(view, said) {
+            let text = if x + wide(&text) <= end || short.is_empty() { text } else { short };
             if x + wide(&text) > end {
                 break;
             }
@@ -175,7 +179,7 @@ fn figures(s: &Snapshot) -> Vec<Parts> {
             used.map_or("?".into(), |used| percent(used as f64)),
             used.map_or(Color::Plain, |used| memory_color(used, Color::Plain)),
         ),
-        today(s),
+        today(s, tx("omp today")),
     ];
     all.retain(|piece| !piece.is_empty());
     all
@@ -187,7 +191,9 @@ fn disk(s: &Snapshot) -> Parts {
 
 /// The same in one line from column x, as much as fits in a window of `w` columns.
 pub(super) fn figures_line(s: &Snapshot, x: i32, w: i32) -> Parts {
-    flow(figures(s), x, w - 1, 2).into_iter().next().unwrap_or_default()
+    let mut lines = [2, 1].map(|gap| flow(figures(s), x, w - 2, gap)).into_iter();
+    let whole = lines.clone().find(|lines| lines.len() == 1).or_else(|| lines.next());
+    whole.and_then(|lines| lines.into_iter().next()).unwrap_or_default()
 }
 
 /// How many columns the limits have.
@@ -204,7 +210,7 @@ pub(super) fn width_of_limits(view: &View) -> i32 {
 pub(super) fn status_lines(view: &View, w: i32, most: i32) -> Vec<Parts> {
     let (s, x, end) = (&view.now, 2, w - 1);
     if !view.machines.is_empty() {
-        let sum = || [today(s)].into_iter(); // for all of them
+        let sum = || sum_of(view).into_iter();
         let mut lines = if most > 1 { machine_lines(view, x, end, most - 1) } else { machines(view, x, end, 1) };
         let at = lines.last().filter(|_| most == 1).map_or(x, |line| width_of(line) + 3);
         let more = if most > 1 { sum().chain(limits(view, end - x)).collect() } else { limits(view, end - at) };
@@ -292,7 +298,7 @@ fn machine_lines(view: &View, x: i32, end: i32, most: i32) -> Vec<Parts> {
                         piece(tx("Memory"), memory, used.map_or(Color::Plain, |used| memory_color(used, Color::Plain))),
                         wide(tx("Memory")) + 5,
                     ),
-                    (today(s), wide(tx("omp today")) + 8),
+                    (today(s, tx("omp today")), wide(tx("omp today")) + 8),
                     (disk(s), width_of(&disk(s))),
                 ] {
                     if at + width > end {
@@ -316,11 +322,13 @@ fn machine_lines(view: &View, x: i32, end: i32, most: i32) -> Vec<Parts> {
     lines
 }
 
-/// How much of each subscription is used, in pieces of `room` columns at most: `Claude 40%/5h 58%/7d`.
+/// How much of each subscription is used, in pieces of `room` columns at most: `Claude 40%/5h 58%/7d`, or with `×2` for the
+/// average of two accounts.
 fn limits(view: &View, room: i32) -> Vec<Parts> {
     let window = |key: i64| if key >= 86400 { tf!("%dd", key / 86400) } else { tf!("%dh", key / 3600) };
     let look = |p: &Provider| {
-        let mut parts = vec![part(0, p.name.as_str(), Color::Dim)];
+        let many = if p.accounts.len() > 1 { format!(" ×{}", p.accounts.len()) } else { String::new() };
+        let mut parts = vec![part(0, p.name.clone() + &many, Color::Dim)];
         for t in together(p).iter().filter(|t| t.tier.is_empty()) {
             let (at, number, window) = (width_of(&parts) + 1, percent(t.used), format!("/{}", window(t.key)));
             if at + wide(&number) + wide(&window) > room {
@@ -378,7 +386,7 @@ pub(super) fn limit_lines(view: &View, w: i32) -> Vec<Parts> {
         }
         for (i, t) in kinds.iter().enumerate() {
             let tier = if t.tier.is_empty() { String::new() } else { format!(" {}", titled(&t.tier)) };
-            title.push(part(first + i as i32 * column, span(t.key) + &tier, Color::Dim));
+            title.push(part(first + 1 + i as i32 * column, span(t.key) + &tier, Color::Dim)); // over the numbers
         }
         lines.push(title);
         for a in &p.accounts {

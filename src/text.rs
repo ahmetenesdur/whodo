@@ -196,7 +196,12 @@ pub fn broken(line: &str, room: usize) -> Vec<String> {
 pub fn wrap(text: &str, width: usize, limit: Option<usize>) -> Vec<String> {
     let width = width.max(2); // a double-width letter fits
     let (mut lines, mut line, mut used) = (vec![], String::new(), 0);
-    for word in text.split_whitespace() {
+    let mut words = text.split_whitespace().peekable();
+    while let Some(word) = words.next() {
+        // `(25 min)` stays in one piece.
+        let opens = word.starts_with('(') && !word.ends_with(')');
+        let rest = words.next_if(|next| opens && next.len() < 8 && next.ends_with(')'));
+        let word = &rest.map_or(Cow::Borrowed(word), |rest| Cow::Owned(format!("{word} {rest}")));
         let size = cells(word);
         if used > 0 && (used + 1 + size <= width || size > width && used + 3 <= width) {
             line.push(' ');
@@ -329,6 +334,7 @@ mod tests {
         assert_eq!(wrap("abcdefghij", 4, None), ["abcd", "efgh", "ij"]);
         assert_eq!(wrap("店店店 ab 店", 6, None), ["店店店", "ab 店"]);
         assert_eq!(wrap("abcdefghij", 4, Some(1)), ["ab …"]);
+        assert_eq!(wrap("no jobs running (25 min)", 20, None), ["no jobs running", "(25 min)"]);
         assert_eq!(wrap("", 5, None), Vec::<String>::new());
         let long = "x".repeat(2_000_000);
         assert_eq!(wrap(&long, 100, None).len(), 20_000);

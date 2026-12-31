@@ -1512,6 +1512,71 @@ fn a_light_is_on_where_somebody_needs_the_user() {
     assert!(d.shows("Agent a needs you.") && seen(&mut d) == ("", 0));
 }
 
+#[test]
+fn the_first_line_leaves_out_what_matters_least() {
+    let mut d = Desk::new();
+    d.size = (24, 80);
+    d.agents = ["a", "b", "c", "d"].map(|id| agent(id, "working")).into();
+    d.agents[0].group = Group::Needs;
+    d.agents[0].name = "Release notes for the next version".into();
+    d.agents[1].stuck = true;
+    let first = |d: &mut Desk| {
+        d.look();
+        d.draw().lines().next().unwrap().to_owned()
+    };
+    assert!(first(&mut d).contains("Release notes for the next version needs you.   1 may be stuck"));
+    // Where the words have no room, the marks of the list say it.
+    (d.agents[2].group, d.agents[2].doing) = (Group::Waiting, "State unknown".into());
+    let line = first(&mut d);
+    assert!(line.contains("needs you.   1 may need you   ! 1") && !line.contains("working"), "{line}");
+    d.size = (30, 110);
+    assert!(first(&mut d).contains("needs you.   1 may need you   1 may be stuck   2 working"));
+    // A name of the usual length is whole, one that is a whole message is not.
+    (d.agents[0].group, d.agents[1].stuck, d.agents[2].group) = (Group::Working, false, Group::Working);
+    d.agents[3] = Agent { group: Group::Idle, asks: "Shall I push it?".into(), name: "Tax rules for 2027".into(), ..d.agents[3].clone() };
+    d.screen.read.insert(whose(&d.agents[3]), "Shall I push it?".into());
+    assert!(first(&mut d).contains("All dark, but Tax rules for 2027 still waits for your answer.   3 working"), "{}", d.draw());
+    d.agents[3].name = "Go through every page of the shop and write down what is wrong".into();
+    assert!(first(&mut d).contains("Go through every page of the shop and… what is wrong still waits for your answer."), "{}", d.draw());
+    // On a phone the list says so too, among those that are done.
+    (d.size, d.agents[3].name) = ((36, 44), "Tax rules for 2027".into());
+    d.look();
+    assert!(d.draw().lines().any(|line| line.contains("Tax rules for 2027") && line.ends_with("Has a question")), "{}", d.draw());
+}
+
+#[test]
+fn what_was_done_is_told_on_its_own_page() {
+    let mut d = Desk::new();
+    d.letters("mhi\n");
+    d.later();
+    d.letters("y");
+    let Some(Task::Act(ask, _)) = d.screen.tasks.pop() else { panic!() };
+    d.screen.acted(*ask, Outcome::Done);
+    d.keys([Key::Down]);
+    assert!(d.shows("Message sent"), "{}", d.draw());
+    d.letters("w"); // which has its own keys on that line
+    assert!(!d.shows("Message sent") && d.shows("Esc back"), "{}", d.draw());
+}
+
+#[test]
+fn a_phone_tells_what_has_room() {
+    let mut d = Desk::new();
+    d.agents = ["a", "b", "c", "d", "e"].map(|id| agent(id, "working")).into();
+    d.agents[4].group = Group::Idle;
+    d.now.shared = vec![("/shop/api.ts".into(), vec!["Agent a".into(), "Search results page".into()])];
+    d.screen.kept.last = clock::now() - 7200.0;
+    let ended = clock::stamp_of(clock::now() as i64 - 600) + ".000Z";
+    (d.agents[4].ended, d.agents[4].quiet, d.agents[4].new) = (Some(ended), 600, true);
+    // One notice too many does not hide the others.
+    let seen = (12..40).map(|h| {
+        d.size = (h, 44);
+        d.look();
+        [d.shows("! Same file"), d.shows("✓ 1 finished")]
+    });
+    let seen: Vec<_> = seen.collect();
+    assert!(seen.contains(&[false, true]) && seen.last() == Some(&[true, true]), "{seen:?}\n{}", d.draw());
+}
+
 /// The third one, in a terminal, ended with a question so many minutes ago.
 fn asked(minutes: i64) -> Desk {
     let mut d = Desk::new();

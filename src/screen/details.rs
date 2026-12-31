@@ -129,10 +129,11 @@ impl Screen {
         (lines, asked)
     }
 
-    /// `3 / 12`: which row of the list it is.
+    /// `3 / 12`: which row of the list it is, if there are others.
     fn place_of(&self, view: &View, row: Row) -> String {
         let rows = self.rows_here(view);
-        rows.iter().position(|other| other.id() == row.id()).map_or(String::new(), |at| format!("{} / {}", at + 1, rows.len()))
+        let at = rows.iter().position(|other| other.id() == row.id()).filter(|_| rows.len() > 1);
+        at.map_or(String::new(), |at| format!("{} / {}", at + 1, rows.len()))
     }
 
     fn title_lines(&self, row: Row, w: i32, pane: bool, place: Part) -> Vec<Parts> {

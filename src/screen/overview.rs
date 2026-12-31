@@ -233,6 +233,8 @@ impl Screen {
         let w = if two { window / 2 } else { window }.min(100);
         let (mut left, mut right): (Vec<Parts>, Vec<Parts>) = (vec![], vec![]);
         let mut lines = &mut left;
+        // The explanations stand right of the longest word, which may have a mark.
+        let x = 6 + help().iter().filter(|(_, text)| !text.is_empty()).map(|(key, _)| wide(key)).max().unwrap_or(0);
         for (key, text) in help() {
             if two && key == tx("GROUPS") {
                 lines = &mut right;
@@ -244,16 +246,15 @@ impl Screen {
             let words = [tx("Needs you"), tx("May need you"), tx("Working"), tx("Waiting"), tx("Idle")];
             let section = Section::ALL.into_iter().zip(words).find(|(_, word)| *word == key).map(|(section, _)| section);
             let word = section.map_or(key.to_owned(), |section| format!("{} {key}", section.mark()));
-            let color = section.map_or(Color::Plain, Section::color);
+            let color = if key == "▁" { Color::Head } else { section.map_or(Color::Plain, Section::color) };
             if w < PHONE {
                 // The explanation goes below its word.
                 lines.push(vec![bold(2, word, color)]);
                 lines.extend(text_lines(4, wrapped_in(4, text, 9, w), Color::Plain));
                 continue;
             }
-            const TEXT: i32 = 23; // right of the longest word in both languages
-            for (i, line) in wrapped_in(TEXT, text, 4, w).into_iter().enumerate() {
-                lines.push(vec![bold(2, if i == 0 { word.as_str() } else { "" }, color), part(TEXT, line, Color::Plain)]);
+            for (i, line) in wrapped_in(x, text, 4, w).into_iter().enumerate() {
+                lines.push(vec![bold(2, if i == 0 { word.as_str() } else { "" }, color), part(x, line, Color::Plain)]);
             }
         }
         left.resize(left.len().max(right.len()), vec![]);
@@ -351,13 +352,13 @@ fn help() -> Vec<(&'static str, &'static str)> {
         ("?", tx("A faint light: this agent may need you")),
         (tx("Dark"), tx("whodo knows of nothing that this agent needs from you")),
         (tx("Eyes"), tx("The cat looks out where a look is worth it. If nobody needs you, it just looks out.")),
-        ("▁", tx("The window of the selected agent. There are as many windows as fit.")),
+        ("▁", tx("A line above a window: it is that of the selected agent. There are as many windows as fit.")),
         ("", ""),
         (tx("NAVIGATION"), ""),
         ("↑ ↓", tx("Select a row (PgUp / PgDn to go faster)")),
         ("Enter", tx("Open or close the selected row's details")),
         ("Esc", tx("Go back or clear the search")),
-        ("← →", tx("In a narrow window: the page beside")),
+        ("← →", tx("In a narrow window: the previous or the next page")),
         ("Tab", tx("In a narrow window: the next button. Enter presses it.")),
         ("/", tx("Search by name, project, machine, activity or tool")),
         ("s", tx("Sort by project and name, by load or by cost")),
@@ -381,7 +382,7 @@ fn help() -> Vec<(&'static str, &'static str)> {
         ("Ctrl+C", tx("Quit from anywhere")),
         ("", ""),
         (tx("GROUPS"), ""),
-        (tx("Needs you"), tx("Asks for permission, has a question, or failed and stopped. Look here first.")),
+        (tx("Needs you"), tx("Asks for permission, cannot go on without your answer, or failed and stopped. Look here first.")),
         (
             tx("May need you"),
             tx("Ended with a question that you have not read yet, or whodo cannot tell for sure whether it waits for you"),

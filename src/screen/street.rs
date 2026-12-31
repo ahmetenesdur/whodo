@@ -479,14 +479,14 @@ impl Screen {
         if self.cat().is_empty() || wide(&text) > room { tx("All dark. Nobody needs you.").into() } else { text }
     }
 
-    /// What the windows mean, in `room` columns.
+    /// What the windows mean, in `room` columns. A name gets half of them at most, or 40.
     pub(super) fn verdict(&self, view: &View, room: i32) -> Verdict {
         let agents = self.everybody(view);
         let of = |light| agents.iter().filter(move |a| self.light(a) == light);
         // What the user wrote may read like a sentence of its own.
         let named = |a: &Agent, text: fn(&str) -> String| {
             let name = |room: i32| shorten(&a.name, room.max(8) as usize).into_owned();
-            let room = room - wide(&text(""));
+            let room = (room - wide(&text(""))).min((room / 2).max(40));
             text(&if a.untitled { format!("“{}”", name(room - 2)) } else { name(room) })
         };
         let is = |text, color, about| Verdict { text, color, about };

@@ -39,6 +39,14 @@ fn centered(text: &str, w: i32) -> String {
     format!("{}{text}{}", " ".repeat(left as usize), " ".repeat((w - wide(&text) - left).max(0) as usize))
 }
 
+/// The only computer with a problem, and what the title says about it if it has room.
+fn ill_one(view: &View, w: i32) -> Option<(&str, String)> {
+    let mut ill = view.machines.iter().filter(|m| header::ill(m));
+    let m = ill.next().filter(|_| ill.next().is_none())?;
+    let text = if m.look.is_none() { tf!("%s offline", &m.name) } else { m.name.clone() };
+    (wide(&text) <= w - 8 - wide(tx("MY AGENTS"))).then_some((m.name.as_str(), text))
+}
+
 /// How a button looks. There is one filled one on a screen at most.
 #[derive(Clone, Copy, PartialEq)]
 enum Look {
@@ -120,18 +128,10 @@ impl Screen {
             c.parts(0, &heading(&title, color, &self.rows_here(view).len().to_string(), w));
         } else {
             c.put_bold(0, 2, tx("MY AGENTS"), Color::Head);
-            let ill: Vec<_> = view.machines.iter().filter(|m| header::ill(m)).collect();
-            // Which one it is, if there is room for that.
-            let named = match &ill[..] {
-                [m] if m.look.is_none() => tf!("%s offline", &m.name),
-                [m] => m.name.clone(),
-                _ => String::new(),
-            };
-            let room = w - 8 - wide(tx("MY AGENTS"));
-            match ill.len() {
-                0 => c.put_right(0, w - 2, crate::text::first(&s.time, 5), Color::Dim),
-                1 if wide(&named) <= room => c.put_right(0, w - 2, &format!("! {named}"), Color::Wait),
-                ill => c.put_right(0, w - 2, &format!("! {}", tf!("problems: %d", ill)), Color::Wait),
+            match (view.machines.iter().filter(|m| header::ill(m)).count(), ill_one(view, w)) {
+                (0, _) => c.put_right(0, w - 2, crate::text::first(&s.time, 5), Color::Dim),
+                (_, Some((_, text))) => c.put_right(0, w - 2, &format!("! {text}"), Color::Wait),
+                (ill, None) => c.put_right(0, w - 2, &format!("! {}", tf!("problems: %d", ill)), Color::Wait),
             }
         }
         if c.grid.h >= 18 { 2 } else { 1 }
@@ -202,20 +202,29 @@ impl Screen {
         lines.extend(front);
 
         let mut free = room - lines.len() as i32 - folded;
-        let mut notes: Vec<Line> = vec![];
-        for note in alarms(view).iter().filter(|note| !note.urgent).take(2) {
-            warn(&mut notes, &note.what, &note.text, Color::Wait);
-        }
-        for m in view.machines.iter().filter(|m| !m.problem.is_empty() && m.problem != tx("connecting…")).take(2) {
-            warn(&mut notes, &m.name, &m.problem, Color::Wait);
-        }
+        let mut notes: Vec<Vec<Line>> = vec![];
+        let mut tell = |what: &str, text: &str| {
+            notes.push(vec![]);
+            notes.last_mut().into_iter().for_each(|note| warn(note, what, text, Color::Wait));
+        };
+        alarms(view).iter().filter(|note| !note.urgent).take(2).for_each(|note| tell(&note.what, &note.text));
+        // The one that the title names is known.
+        let ill = view.machines.iter().filter(|m| !m.problem.is_empty() && m.problem != tx("connecting…"));
+        ill.take(2).filter(|m| ill_one(view, w).is_none_or(|(one, _)| one != m.name)).for_each(|m| tell(&m.name, &m.problem));
         if let Some(ended) = self.absent().map(|since| self.ended(view, since).len()).filter(|ended| *ended > 0) {
             let parts = vec![bold(2, "✓", Color::Ok), part(4, tf!("%d finished", ended), Color::Plain)];
-            notes.push(line(Some(Hit::Key(Key::Char('o'))), parts));
+            notes.push(vec![line(Some(Hit::Key(Key::Char('o'))), parts)]);
         }
-        if !notes.is_empty() && self.query.is_empty() && notes.len() as i32 + 1 + 2 * i32::from(!sections.is_empty()) <= free {
-            free -= notes.len() as i32 + 1;
-            lines.append(&mut notes);
+        // As many as have room; what the sections say in short comes before them.
+        let (mut told, least) = (0, 1 + 2 * i32::from(!sections.is_empty()));
+        for mut note in notes.into_iter().filter(|_| self.query.is_empty()) {
+            if told + note.len() as i32 + least <= free {
+                told += note.len() as i32;
+                lines.append(&mut note);
+            }
+        }
+        if told > 0 {
+            free -= told + 1;
             lines.push(Line::default());
         }
         if !self.query.is_empty() {
@@ -373,7 +382,7 @@ impl Screen {
             None => lines.push(line(None, vec![part(2, tx("Answer in Paseo"), Color::Dim)])),
         }
         lines.push(Line::default());
-        // Whoever else waits: two lines and a gap for each.
+        // Whoever else waits, with a question in two lines at most.
         for other in waits.iter().skip(1) {
             let hit = Some(Hit::Row(other.id.clone()));
             let lit = self.moved && self.selected.as_ref() == Some(&other.id);
@@ -383,7 +392,8 @@ impl Screen {
             let (mark, color) = (self.section(other).mark(), color_of(other));
             let title = vec![bold(2, mark, color), bold(4, name, Color::Plain), part(w - 2 - wide(&place), place, Color::Dim)];
             lines.push(Line { hit: hit.clone(), parts: title, lit });
-            lines.push(Line { hit: hit.clone(), parts: vec![part(4, clip(says, (w - 6).max(1) as usize), color)], lit });
+            let says = text_lines(4, wrapped(4, says, if tall { 2 } else { 1 }, w), color);
+            lines.extend(says.map(|parts| Line { hit: hit.clone(), parts, lit }));
             lines.push(line(hit, vec![]));
         }
         lines
@@ -440,7 +450,7 @@ impl Screen {
 
     /// A section in one line: whoever deserves a look, else the names.
     fn folded(&self, section: Section, agents: &[&Agent], w: i32) -> Parts {
-        if let Some(a) = agents.iter().find(|a| self.sign(a).is_some()) {
+        if let Some(a) = agents.iter().find(|a| self.sign(a).is_some()).or_else(|| agents.iter().find(|a| self.is_open(a))) {
             return self.brief(a, w);
         }
         if let [a] = agents {
@@ -460,6 +470,7 @@ impl Screen {
     /// Someone who can wait: the name, and in a word or two what it does.
     fn brief(&self, a: &Agent, w: i32) -> Parts {
         let (text, since) = split_time(&a.doing);
+        let open = a.group == Group::Idle && self.is_open(a);
         let (says, color) = match self.kept.sort {
             _ if a.lost => (text.to_owned(), Color::Dim),
             _ if a.stuck => {
@@ -469,6 +480,7 @@ impl Screen {
             }
             1 if a.found => (percent(Row::Agent(a).load()), Color::Dim),
             2 => (if a.priced { money(a.usd) } else { "–".into() }, Color::Dim),
+            _ if open => (tx("Has a question").into(), Color::Plain),
             _ if a.group == Group::Idle && !since.is_empty() => (since.to_owned(), Color::Dim),
             // The section says already that it waits.
             _ => (
@@ -481,7 +493,7 @@ impl Screen {
         let name_w = wide(&a.name).min((room - wide(&says)).max(room * 11 / 20));
         let name = shorten(&a.name, name_w.max(1) as usize);
         let says = clip(&says, (room - wide(&name)).max(1) as usize).into_owned();
-        let name = if a.group == Group::Idle { part(4, name, Color::Dim) } else { part(4, name, Color::Plain) };
+        let name = part(4, name, if a.group == Group::Idle && !open { Color::Dim } else { Color::Plain });
         let mut parts = vec![name, part(w - 2 - wide(&says), says, color)];
         parts.extend(self.sign(a).map(|(sign, color)| bold(2, sign, color)));
         parts
@@ -548,14 +560,20 @@ impl Screen {
     fn rule(c: &mut Canvas, y: i32, left: i32) {
         let w = c.grid.w;
         c.put(y, 2, &"─".repeat((w - 4).max(0) as usize), Color::Line);
-        Self::follows(c, y, left);
+        Self::follows(c, y, left, 0..0);
     }
 
-    /// How many lines follow, on the line below the page.
-    fn follows(c: &mut Canvas, y: i32, left: i32) {
-        if left > 0 {
-            let text = format!(" {} ", super::below(left));
-            c.put_right(y, c.grid.w - 4, &text, Color::Dim);
+    /// How many lines follow, on the line below the page, beside the columns that are `taken`.
+    fn follows(c: &mut Canvas, y: i32, left: i32, taken: std::ops::Range<i32>) {
+        if left <= 0 {
+            return;
+        }
+        let (long, short) = (format!(" {} ", super::below(left)), format!(" ↓ {left} "));
+        let right = |text: &str| c.grid.w - 4 - wide(text);
+        let places = [(right(&long), &long), (right(&short), &short), (4, &short)];
+        let free = |(x, text): &(i32, &String)| *x >= taken.end || x + wide(text) <= taken.start;
+        if let Some((x, text)) = places.into_iter().find(free) {
+            c.put(y, x, text, Color::Dim);
         }
     }
 
@@ -582,13 +600,16 @@ impl Screen {
                 self.zones.extend([zone(y), zone(y + 1), zone(y + 2)]);
             }
             if i == 1 && news && active != 1 {
-                c.put_bold(y + 1, at + wide(text) + 1, "!", Color::Wait);
+                // In a very narrow window it would stand closer to the next word.
+                let gap = i32::from(wide(text) + 2 < third);
+                c.put_bold(y + 1, at + wide(text) + gap, "!", Color::Wait);
             }
         }
         if self.keys_only {
             c.put(y + 2, 2, &centered(tx("← → page   Tab, Enter press a button"), w - 4), Color::Dim);
         }
-        Self::follows(c, y, left);
+        let x = 2 + active as i32 * third;
+        Self::follows(c, y, left, x..x + third);
     }
 
     fn bar(&mut self, c: &mut Canvas, bar: Bar, left: i32) {

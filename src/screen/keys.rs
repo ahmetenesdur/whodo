@@ -85,6 +85,21 @@ impl Screen {
             },
         };
         let at = self.pressed.take().unwrap_or_else(clock::mono);
+        let before = (self.shown_page(), self.said_until);
+        let flow = self.pressed_at(key, at, h);
+        // What was done on another page is told there.
+        if self.shown_page() != before.0 && self.said_until == before.1 && self.ask.is_none() {
+            self.said_until = 0.0;
+        }
+        flow
+    }
+
+    /// Which page is open, for whatever belongs to one.
+    fn shown_page(&self) -> (bool, bool, bool, bool, bool) {
+        (self.help, self.leaving, self.summary.is_some(), self.detail.is_some(), self.menu)
+    }
+
+    fn pressed_at(&mut self, key: Key, at: f64, h: i32) -> Flow {
         self.welcome = false;
         self.look_up();
         if !self.has_seen(at) && self.phone {
