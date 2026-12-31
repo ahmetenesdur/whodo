@@ -6,8 +6,9 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
-use std::io;
+use std::io::{self, ErrorKind};
 use std::path::Path;
+use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
@@ -22,11 +23,15 @@ use crate::paths::{Folders, entries};
 use crate::words::program_name;
 use crate::{clock, sys};
 
-/// How long all answers together may take.
+/// How long all answers together may take, and each of them once it is known which sessions there are.
 const PATIENCE: Duration = Duration::from_secs(5);
+const EACH: Duration = Duration::from_millis(if cfg!(test) { 300 } else { 1500 }); // tests do not wait that long
 /// How many of its latest messages tell what a session does, and how many are new at most since the last look at it.
 const LATEST: usize = 40;
 const NEW: usize = 4;
+/// Bytes that are too many for messages that are asked for all the time, and for how many milliseconds only the last one is then.
+const HEAVY: usize = 4 << 20;
+const LIGHTER: f64 = 5.0 * 60.0 * 1000.0;
 /// Milliseconds after which a result that nobody has looked at is no news any more.
 const NEWS: f64 = 24.0 * 3600.0 * 1000.0;
 
@@ -185,27 +190,38 @@ struct Server<'a> {
     service: &'a Service,
     talk: Talk,
     end: Instant,
+    /// How long one answer may take, and how many bytes the last one had.
+    pace: Duration,
+    length: usize,
     /// The sessions at work.
     active: IndexSet<String>,
+    /// Session -> a script of its own that goes on in the background, whether its turn is over or not.
+    scripts: Vec<(String, String)>,
     /// All that are known so far, the latest first.
     all: IndexMap<String, Value>,
 }
 
 impl Server<'_> {
     fn open(service: &Service) -> io::Result<Server<'_>> {
-        let talk = Talk::at_port(service.port, &service.key, PATIENCE)?;
-        Ok(Server { service, talk, end: Instant::now() + PATIENCE, active: IndexSet::new(), all: IndexMap::new() })
+        let (talk, end) = (Talk::at_port(service.port, &service.key, PATIENCE)?, Instant::now() + PATIENCE);
+        let (active, scripts, all) = (IndexSet::new(), vec![], IndexMap::new());
+        Ok(Server { service, talk, end, pace: PATIENCE, length: 0, active, scripts, all })
     }
 
-    /// What it answers, or the status with which it refuses to; 0 if that is too much, as with many pictures.
+    /// What it answers, or the status with which it refuses to; 0 if that is too much or takes too long, as with many pictures.
     fn get(&mut self, path: &str) -> io::Result<Result<Value, u16>> {
-        match self.talk.ask(path).and_then(|()| self.talk.heard(self.end)) {
+        if Instant::now() >= self.end {
+            return Err(ErrorKind::TimedOut.into());
+        }
+        let end = self.end.min(Instant::now() + self.pace);
+        match self.talk.ask(path).and_then(|()| self.talk.heard(end)) {
             Ok((status, said)) if is_yes(status) => {
+                self.length = said.len();
                 let mut said = json::parse(&said).ok_or_else(odd)?;
                 Ok(Ok(said.get_mut("data").map(Value::take).unwrap_or_default()))
             }
             Ok((status, _)) => Ok(Err(status)),
-            Err(e) if is_late(&e) => Err(e),
+            Err(e) if is_late(&e) && Instant::now() >= self.end => Err(e),
             Err(_) => {
                 self.talk = Talk::at_port(self.service.port, &self.service.key, PATIENCE)?;
                 Ok(Err(0))
@@ -226,7 +242,25 @@ impl Server<'_> {
     fn look(&mut self) -> io::Result<()> {
         let active = self.get("/api/session/active")?.map_err(|_| odd())?;
         self.active = active.as_object().ok_or_else(odd)?.keys().cloned().collect();
+        // An experiment of OpenCode: a server that knows nothing of it is not asked again.
+        static WITHOUT: AtomicI32 = AtomicI32::new(0);
+        self.scripts.clear();
+        if WITHOUT.load(Ordering::Relaxed) != self.service.pid {
+            match self.get("/api/experimental/job?kind=codemode&status=running")? {
+                Ok(jobs) => {
+                    let of = |job: &Value| (str_of(job, "sessionID").to_owned(), str_of(job, "id").to_owned());
+                    self.scripts = list(&jobs).map(of).filter(|(of, script)| is_id(of) && is_id(script)).collect();
+                }
+                Err(400..500) => WITHOUT.store(self.service.pid, Ordering::Relaxed),
+                Err(_) => return Err(odd()),
+            }
+        }
         Ok(())
+    }
+
+    /// Whether a session is at work, or a script of its own is.
+    fn goes_on(&self, id: &str) -> bool {
+        self.active.contains(id) || self.scripts.iter().any(|(of, _)| of == id)
     }
 
     /// Get to know those that a list tells.
@@ -323,21 +357,31 @@ impl Server<'_> {
     }
 
     /// Its latest messages, with those that are `known` already.
-    fn go_on(&mut self, id: &str, known: &Value) -> io::Result<Vec<Value>> {
-        let known = known.as_array().map_or(&[][..], Vec::as_slice);
-        if !known.is_empty()
-            && let Some(new) = self.messages(id, NEW)?
-            && let Some(at) = new.first().and_then(|first| known.iter().position(|m| m["id"] == first["id"]))
-        {
-            let kept = (at + new.len()).saturating_sub(LATEST).min(at);
-            return Ok(known[kept..at].iter().cloned().chain(new).collect());
+    fn go_on(&mut self, id: &str, known: &Value, about: &mut Value) -> io::Result<Vec<Value>> {
+        let (before, now) = (known["messages"].as_array().map_or(&[][..], Vec::as_slice), clock::now() * 1000.0);
+        if known["heavy"].as_f64().is_some_and(|since| now - since < LIGHTER) {
+            about["heavy"] = known["heavy"].clone();
+            return Ok(joined(before, self.messages(id, 1)?.unwrap_or_default()));
+        }
+        if !before.is_empty() {
+            let new = self.messages(id, NEW)?;
+            if new.is_none() || self.length > HEAVY {
+                about["heavy"] = now.into();
+            }
+            match new {
+                Some(new) if new.first().is_some_and(|first| before.iter().any(|m| m["id"] == first["id"])) => {
+                    return Ok(joined(before, new));
+                }
+                None => return Ok(joined(before, self.messages(id, 1)?.unwrap_or_default())),
+                _ => {} // more has happened since, or some of it was taken back
+            }
         }
         for count in [LATEST, NEW, 1] {
             if let Some(all) = self.messages(id, count)? {
                 return Ok(all);
             }
         }
-        Ok(known.to_vec())
+        Ok(before.to_vec())
     }
 
     /// What the user wrote first or last; he may have sent nothing but pictures.
@@ -358,12 +402,17 @@ impl Server<'_> {
     /// What a session is and what it waits for: the user has to allow something, or to answer. What it has left in the background
     /// may ask too, when its own turn is over.
     fn one(&mut self, id: &str) -> io::Result<Value> {
-        let (permissions, forms) = (self.of(id, "permission")?, self.of(id, "form")?);
-        Ok(json!({"info": self.all[id], "active": self.active.contains(id), "permissions": permissions, "forms": forms}))
+        let (permissions, forms, active) = (self.of(id, "permission")?, self.of(id, "form")?, self.active.contains(id));
+        Ok(
+            json!({"info": self.all[id], "active": active, "script": self.goes_on(id) && !active, "permissions": permissions, "forms": forms}),
+        )
     }
 
     /// All about one that nobody has started, with those that it has. `known`: what was told about it the last time.
     fn whole(&mut self, id: &str, known: &Value) -> io::Result<Value> {
+        if !self.knows(id)? {
+            return Err(odd());
+        }
         let mut about = self.one(id)?;
         if self.is_same(id, known) {
             for child in list(&known["children"]).map(|child| &child["info"]) {
@@ -377,7 +426,7 @@ impl Server<'_> {
         let family: Vec<String> = self.all.keys().filter(|one| *one != id && self.top(one) == id).cloned().collect();
         let mut children = vec![];
         for id in &family {
-            children.push(match self.active.contains(id) {
+            children.push(match self.goes_on(id) {
                 true => {
                     let mut child = self.one(id)?;
                     child["messages"] = self.messages(id, NEW)?.unwrap_or_default().into();
@@ -392,7 +441,7 @@ impl Server<'_> {
 
     /// What was said in it. Of a long turn the beginning, and of its plan what is not told any more, is known from before.
     fn tell_all(&mut self, id: &str, known: &Value, about: &mut Value) -> io::Result<()> {
-        let mut messages = self.go_on(id, &known["messages"])?;
+        let mut messages = self.go_on(id, known, about)?;
         // What the user took back stays there until he writes on, and what came before that is all that counts.
         let undone = self.all[id]["revert"]["messageID"].clone();
         let is_undone = is_some(&undone);
@@ -425,6 +474,13 @@ impl Server<'_> {
 
 fn time(info: &Value, key: &str) -> f64 {
     info["time"][key].as_f64().unwrap_or(0.0)
+}
+
+/// The latest messages of those that were there and those that are `new`; one that is among both is there once.
+fn joined(before: &[Value], new: Vec<Value>) -> Vec<Value> {
+    let at = new.first().and_then(|first| before.iter().position(|m| m["id"] == first["id"])).unwrap_or(before.len());
+    let kept = (at + new.len()).saturating_sub(LATEST).min(at);
+    before[kept..at].iter().cloned().chain(new).collect()
 }
 
 /// One that can be a part of an address, as OpenCode makes them; the user may name his sessions himself.
@@ -462,6 +518,7 @@ fn sessions(service: &Service, tabs: &Tabs, wish: &Wish, known: &[Value]) -> io:
     let mut server = Server::open(service)?;
     server.look()?;
     server.list("archived=false")?;
+    server.pace = EACH;
     let mut wanted: IndexSet<String> = wish.named.iter().cloned().collect();
     // Session -> the windows that show it.
     let mut windows: HashMap<String, Vec<i32>> = HashMap::new();
@@ -477,34 +534,37 @@ fn sessions(service: &Service, tabs: &Tabs, wish: &Wish, known: &[Value]) -> io:
         }
     }
     let mut roots = IndexSet::new();
-    for id in server.active.clone().iter().chain(&wanted) {
+    let scripts: Vec<String> = server.scripts.iter().map(|(of, _)| of.clone()).collect();
+    for id in server.active.clone().iter().chain(&scripts).chain(&wanted) {
         match server.first(id) {
             Ok(Some(first)) => {
                 let archived = is_some(&server.all[&first]["time"]["archived"]);
-                if server.active.contains(id) || first == *id && !archived {
+                if server.goes_on(id) || first == *id && !archived {
                     roots.insert(first);
                 }
             }
-            Err(e) if is_late(&e) => return Err(e),
-            _ => {} // it was deleted, or nobody can tell now
+            Ok(None) => {} // it was deleted
+            Err(_) => drop(roots.insert(id.clone())),
         }
     }
     let nothing = Value::Null;
     let mut told = vec![];
     for id in &roots {
         let known = known.iter().find(|d| d["info"]["id"] == *id).unwrap_or(&nothing);
-        let mut about = match server.whole(id, known) {
-            Err(e) if is_late(&e) => return Err(e),
-            // One that it cannot tell about hides no other.
-            Err(_) => {
-                let mut about = if known.is_object() { known.clone() } else { json!({}) };
-                (about["info"], about["unsure"]) = (server.all[id].clone(), true.into());
-                about
+        // One that it cannot tell about hides no other, and what was known about it holds for a while.
+        let about = server.whole(id, known).ok().or_else(|| {
+            let info = server.all.get(id).or(Some(&known["info"])).filter(|info| info.is_object())?;
+            let mut about = if known.is_object() { known.clone() } else { json!({"unsure": 0}) };
+            if about["unsure"].is_null() {
+                about["unsure"] = now.into();
             }
-            about => about?,
-        };
-        about["windows"] = windows.get(id).cloned().unwrap_or_default().into();
-        told.push(about);
+            (about["info"], about["active"]) = (info.clone(), server.active.contains(id).into());
+            Some(about)
+        });
+        told.extend(about.map(|mut about| {
+            about["windows"] = windows.get(id).cloned().unwrap_or_default().into();
+            about
+        }));
     }
     Ok(told)
 }
@@ -548,8 +608,8 @@ impl Server<'_> {
         self.talk.tell(path, what, self.end)
     }
 
-    /// Stop a session and all that it has started, until none of them is at work. Its subagents go on by themselves once its own
-    /// turn is over, and each tells it when it ends, which starts it again.
+    /// Stop a session and all that it has started, until none of them is at work. Its subagents and scripts go on by themselves once
+    /// its own turn is over, and each tells it when it ends, which starts it again.
     fn stop(&mut self, id: &str) -> io::Result<bool> {
         const MOMENT: Duration = Duration::from_millis(100);
         if !self.knows(id)? {
@@ -559,9 +619,12 @@ impl Server<'_> {
         while quiet < 4 && Instant::now() < end {
             self.look()?;
             quiet += 1;
-            for one in self.active.clone() {
-                if self.first(&one)?.is_some_and(|first| first == id) {
-                    self.tell(&format!("/api/session/{one}/interrupt"), &json!({}))?;
+            let turns = self.active.iter().map(|of| (of.clone(), format!("/api/session/{of}/interrupt")));
+            let cancel = |script: &String| format!("/api/experimental/job/{script}/cancel?quiet=true");
+            let scripts = self.scripts.iter().map(|(of, script)| (of.clone(), cancel(script)));
+            for (of, how) in scripts.chain(turns).collect::<Vec<_>>() {
+                if self.first(&of)?.is_some_and(|first| first == id) {
+                    self.tell(&how, &json!({}))?;
                     quiet = 0;
                 }
             }
@@ -594,7 +657,9 @@ mod tests {
         ending: Vec<String>,
         /// A child that ends starts its parent again.
         wakes: Option<String>,
-        /// What it cannot tell now, and how it says so; with 0 it only hangs up.
+        /// Session and script that it has left in the background.
+        scripts: Vec<(&'static str, &'static str)>,
+        /// What it cannot tell now, and how it says so; with 0 it only hangs up, and with 1 it says nothing.
         broken: Option<(&'static str, u16)>,
     }
 
@@ -639,6 +704,14 @@ mod tests {
                     Some(info) => (200, json!({"data": info})),
                     None => (404, json!({"message": "Session not found"})),
                 },
+                ("GET", ["", "api", "experimental", "job"]) => {
+                    let one = |(of, id): &(&str, &str)| json!({"kind": "codemode", "id": id, "sessionID": of, "status": "running"});
+                    (200, json!({"data": self.scripts.iter().map(one).collect::<Vec<_>>()}))
+                }
+                ("POST", ["", "api", "experimental", "job", id, "cancel"]) => {
+                    self.scripts.retain(|(_, script)| script != id);
+                    (204, Value::Null)
+                }
                 ("GET", ["", "api", "experimental", "session", id, "side", "metadata"]) => {
                     let main = &self.sessions.iter().find(|s| s["id"] == *id).unwrap()["aside"];
                     (200, json!({"data": is_some(main).then(|| json!({"mainSessionID": main}))}))
@@ -686,8 +759,10 @@ mod tests {
                 true => facts.answer(verb, path, body),
                 false => (401, Value::Null),
             };
+            drop(facts);
             let answer = match status {
                 0 => return, // it is gone before it says anything
+                1 => continue,
                 204 => "HTTP/1.1 204 No Content\r\n\r\n".to_owned(),
                 _ => format!("HTTP/1.1 {status} X\r\nContent-Length: {}\r\n\r\n{answer}", answer.to_string().len()),
             };
@@ -745,6 +820,11 @@ mod tests {
 
         fn ids(&self, wish: Wish) -> Vec<String> {
             self.shown(wish).into_iter().map(|(id, _)| id).collect()
+        }
+
+        /// How often it was asked for such a thing in the last look.
+        fn count(&self, what: &str) -> usize {
+            self.facts().asked.iter().filter(|asked| format!("{asked} ").contains(what)).count()
         }
 
         fn act(&self, words: &str) -> (Outcome, Vec<String>) {
@@ -894,19 +974,21 @@ mod tests {
         home.facts().messages.insert("ses_a".into(), vec![json!({"id": "m1", "type": "user", "text": "Go"})]);
         let first = home.ask(wish(), &[]);
         assert_eq!((&first[0]["permissions"], &first[0]["active"]), (&ask, &json!(false))); // what it left in the background asks too
-        for broken in [("ses_a/permission", 500), ("ses_a/message", 500), ("parentID=ses_a", 500), ("ses_a/permission", 0)] {
+        for broken in
+            [("ses_a/permission", 500), ("ses_a/message", 500), ("parentID=ses_a", 500), ("ses_a/permission", 0), ("ses_a/form", 1)]
+        {
             home.facts().broken = Some(broken);
             home.facts().active = vec!["ses_a".into()];
             let then = home.ask(wish(), &first);
-            assert_eq!(
-                (&then[0]["unsure"], &then[0]["messages"], &then[1]),
-                (&json!(true), &first[0]["messages"], &first[1]),
-                "{broken:?}"
-            );
+            let since = time(&json!({"time": then[0]}), "unsure");
+            assert_eq!((since >= ago(5.0), &then[0]["messages"], &then[1]), (true, &first[0]["messages"], &first[1]), "{broken:?}");
+            assert_eq!(home.ask(wish(), &then)[0]["unsure"], then[0]["unsure"]); // since the first time
             home.facts().broken = None;
             home.facts().active.clear();
             assert_eq!(home.ask(wish(), &then), first); // it is asked for all of it once more
         }
+        home.facts().broken = Some(("ses_a/form", 1));
+        assert_eq!(home.ask(wish(), &[])[0]["unsure"], 0); // nothing was ever known about it
         // Its latest messages are too much, with their pictures; the last one is not. That is no reason to know nothing.
         home.facts().broken = Some(("ses_a/message?order=desc&limit=4", 0));
         assert_eq!(home.ask(wish(), &[]), first);
@@ -925,6 +1007,65 @@ mod tests {
             home.facts().broken = Some((broken, 500));
             assert_eq!(home.may_ask(&wish(), &[]), None);
         }
+    }
+
+    #[test]
+    fn scripts_that_go_on_in_the_background() {
+        let child = |id: &str, of: &str| {
+            let mut info = session(id, "/w/shop", 60.0, true);
+            info["parentID"] = of.into();
+            info
+        };
+        let all = ["ses_a", "ses_c", "ses_quiet"].map(|id| session(id, "/w/shop", 60.0, true));
+        let home = home(all.into_iter().chain([child("ses_b", "ses_a"), child("ses_d", "ses_a")]).collect());
+        home.facts().scripts = vec![("ses_b", "cm_1"), ("ses_c", "cm_2")];
+        let ask = json!([{"id": "per_1", "sessionID": "ses_b"}]);
+        home.facts().permissions.insert("ses_b".into(), ask.clone());
+        // Both turns are over, no window is open, and still the user has to know who asks.
+        let told = home.ask(Wish::default(), &[]);
+        let mut ids: Vec<&str> = told.iter().map(|d| str_of(&d["info"], "id")).collect();
+        ids.sort();
+        assert_eq!(ids, ["ses_a", "ses_c"]);
+        let a = told.iter().find(|d| d["info"]["id"] == "ses_a").unwrap();
+        let b = list(&a["children"]).find(|d| d["info"]["id"] == "ses_b").unwrap();
+        assert_eq!((&a["script"], &b["script"], &b["permissions"], list(&a["children"]).count()), (&json!(false), &json!(true), &ask, 2));
+        assert_eq!(home.count("ses_d/permission"), 0); // that one has nothing to ask
+        // They are stopped, too, but no other one's.
+        let (outcome, asked) = home.act("stop|ses_a");
+        assert_eq!((outcome, asked), (Outcome::Done, vec!["POST /api/experimental/job/cm_1/cancel?quiet=true {}".to_owned()]));
+        assert_eq!(home.facts().scripts, [("ses_c", "cm_2")]);
+        // A server that knows no scripts would write down each question about them.
+        home.folder.write(
+            "service.json",
+            &[json!({"url": format!("http://127.0.0.1:{}", service(&home.folder.0).unwrap().port), "pid": 8, "password": "geheim"})],
+        );
+        home.facts().broken = Some(("/experimental/job", 404));
+        home.facts().active = vec!["ses_quiet".into()];
+        assert_eq!((home.ids(Wish::default()), home.count("/job")), (vec!["ses_quiet".to_owned()], 1));
+        assert_eq!((home.ids(Wish::default()), home.count("/job")), (vec!["ses_quiet".to_owned()], 0));
+    }
+
+    #[test]
+    fn many_pictures_are_not_asked_for_all_the_time() {
+        let home = home(vec![session("ses_a", "/w/shop", 60.0, true)]);
+        let says = |id: usize, bytes: usize| json!({"id": format!("m{id}"), "type": "user", "text": format!("t{id}"), "files": ["x".repeat(bytes)]});
+        home.facts().active = vec!["ses_a".into()];
+        home.facts().messages.insert("ses_a".into(), (0..10).map(|id| says(id, 0)).collect());
+        let ids = |d: &Value| list(&d["messages"]).map(|m| str_of(m, "id").to_owned()).collect::<Vec<_>>().join(" ");
+        let first = home.ask(Wish::default(), &[]);
+        home.facts().messages.get_mut("ses_a").unwrap().push(says(10, HEAVY));
+        let second = home.ask(Wish::default(), &first);
+        assert_eq!((ids(&second[0]).ends_with("m9 m10"), home.count("limit=4 "), home.count("limit=1 ")), (true, 1, 0));
+        // From now on only the last one, and what was known stays.
+        home.facts().messages.get_mut("ses_a").unwrap().extend([says(11, 0), says(12, 0)]);
+        let third = home.ask(Wish::default(), &second);
+        assert_eq!((ids(&third[0]), home.count("limit=4 "), home.count("limit=1 ")), (ids(&second[0]) + " m12", 0, 1));
+        // After a while the latest are light again.
+        let mut later = third.clone();
+        later[0]["heavy"] = ago(400.0).into();
+        home.facts().messages.get_mut("ses_a").unwrap().extend((13..17).map(|id| says(id, 0)));
+        let fourth = home.ask(Wish::default(), &later);
+        assert_eq!((&fourth[0]["heavy"], ids(&fourth[0]).ends_with("m9 m10 m11 m12 m13 m14 m15 m16")), (&Value::Null, true));
     }
 
     #[test]

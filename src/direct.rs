@@ -18,7 +18,7 @@ use crate::words::State;
 use crate::{clock, run};
 
 /// Seconds after which an answer is too old to go by.
-const OLD: f64 = 30.0;
+pub const OLD: f64 = 30.0;
 
 /// A session as its program tells it.
 #[derive(Clone, Debug, PartialEq)]

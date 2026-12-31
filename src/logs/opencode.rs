@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 
 use super::session::{Command, Kind, Session, asked_in, files_of, keep, plan_of, reply_in, words_of};
 use crate::clock;
+use crate::direct::OLD;
 use crate::json::{self, is_some, list, str_of};
 use crate::model::Request;
 use crate::words::State;
@@ -300,7 +301,7 @@ pub fn told(d: &Value) -> Told {
     s.may_ask = list(&info["permissions"]).any(|rule| rule["effect"] == "ask").then_some(true);
 
     let children = || list(&d["children"]);
-    let works = |d: &&Value| d["active"] == true;
+    let goes_on = |d: &&Value| d["active"] == true || d["script"] == true;
     // A plan costs nothing for each answer; then it says how many it has given.
     let cost = |d: &Value| d["info"]["cost"].as_f64().unwrap_or(0.0);
     let usd: f64 = std::iter::once(d).chain(children()).map(cost).fold(0.0, |all, usd| all + usd);
@@ -318,7 +319,7 @@ pub fn told(d: &Value) -> Told {
     let child = own.is_empty() && !theirs.is_empty();
     let mut requests: Vec<Request> = own.into_iter().chain(theirs).collect();
     requests.sort_by_key(|ask| ask.id.is_empty());
-    let working: Vec<&Value> = children().filter(works).collect();
+    let working: Vec<&Value> = children().filter(goes_on).collect();
     let time = |key: &str| info["time"][key].as_f64().unwrap_or(0.0);
     let new = time("idle") > time("viewed");
     // Its tab may stay open for weeks: once somebody has looked at it, an hour later it calls nobody any more.
@@ -326,11 +327,11 @@ pub fn told(d: &Value) -> Told {
         keep(&mut s.note, std::mem::take(&mut s.error));
     }
     let state = match requests.first().map(|ask| !ask.id.is_empty()) {
-        _ if d["unsure"] == true => State::Unknown,
+        _ if d["unsure"].as_f64().is_some_and(|since| clock::now() - since / 1000.0 > OLD) => State::Unknown,
         Some(true) => State::Permission,
         Some(false) => State::Question,
-        None if works(&d) => State::Working,
-        None if !working.is_empty() => State::Between,
+        None if d["active"] == true => State::Working,
+        None if goes_on(&d) || !working.is_empty() => State::Between,
         None if !s.error.is_empty() => State::Failed,
         None => State::Idle,
     };

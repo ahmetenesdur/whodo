@@ -694,8 +694,11 @@ fn a_session_of_opencode() {
     again["retry"] = json!({"attempt": 2, "error": {"type": "provider.rate-limit", "message": "Too many requests"}});
     let one = told(&opencode(json!({"active": true, "info": {"outcome": "failed"}}), &[user, again]));
     assert_eq!((one.state, one.session.note.as_str(), one.session.error.as_str()), (crate::words::State::Working, "Too many requests", ""));
-    // Its server knew nothing about it the last time.
-    assert_eq!(told(&opencode(json!({"unsure": true, "active": true}), &messages)).state, crate::words::State::Unknown);
+    // Its server cannot tell about it: what was known holds for a while.
+    let since = |ago: i64| told(&opencode(json!({"unsure": ms(ago), "active": true}), &messages)).state;
+    assert_eq!((since(5), since(60)), (crate::words::State::Working, crate::words::State::Unknown));
+    // Its turn is over, and a script of its own goes on.
+    assert_eq!(told(&opencode(json!({"script": true}), &messages)).state, crate::words::State::Between);
     // Whether it asks before it does something may be a rule of its own.
     let rule = |effect: &str| json!({"info": {"permissions": [{"action": "shell", "resource": "*", "effect": effect}]}});
     let asks = |effect: &str| told(&opencode(rule(effect), &[])).session.may_ask;
