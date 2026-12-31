@@ -1,9 +1,9 @@
 {
   "name": "paseo-whodo",
   "private": true,
-  "version": "1.6.0",
+  "version": "1.12.0",
   "type": "module",
-  "description": "A light goes on when Claude Code or Codex in a terminal needs you.",
+  "description": "A light goes on when one of your AI coding agents needs you, in Paseo or in a terminal.",
   "license": "MIT",
   "repository": {
     "type": "git",

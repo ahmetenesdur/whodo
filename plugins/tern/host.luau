@@ -36,7 +36,7 @@ type Load = { name: string, cpu: number, place: string }
 
 local OPEN = "plugin.whodo.open"
 local HOME = "https://github.com/ahmetenesdur/whodo"
-local TOOLS = { claude = "Claude Code", codex = "Codex", omp = "omp" }
+local TOOLS = { claude = "Claude Code", codex = "Codex", opencode = "OpenCode", omp = "omp" }
 local KINDS = { permission = "asks for permission", question = "asks a question" }
 -- A card is a look, not a list to scroll: so many agents, and so many windows.
 local AGENTS, WINDOWS = 5, 14
@@ -171,6 +171,7 @@ local function ask(card: { Row }, one: Agent, sure: boolean)
 	local what = if sure
 		then KINDS[one.kind] or "needs you"
 		elseif one.state == "stuck" then "may be stuck"
+		elseif one.doing == "Has a question" then "ended with a question"
 		else "may need you"
 	local name: Row = { text = called(one), label = if one.since > 0 then lasted(one.since) else nil, heading = true }
 	local agent, server = one.agent or "", one.server or ""

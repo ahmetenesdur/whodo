@@ -21,7 +21,7 @@ export function Settings({ theme }: PluginSurfaceProps) {
       <SettingsCard>
         <SettingsSwitch
           label="When an agent outside Paseo needs you"
-          hint="Everybody you gave access to this Paseo gets them, on their phones too."
+          hint="On a Paseo that you share, everybody who may see all of it can get them, on their phones too."
           error={saveError ?? undefined}
           value={values.alerts}
           disabled={saving}

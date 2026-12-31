@@ -29,8 +29,8 @@ Next to the cat is the first of these that is true:
 | | |
 |---|---|
 | **2 need you** | they ask for permission, wait for your answer or stopped with an error; only this is amber |
-| 1 may need you | it may be stuck, or whodo cannot be sure, as with a Codex that runs without its app server |
-| 2 finished | since you last looked at whodo, in Tern or anywhere else, also those that ended with a question |
+| 1 may need you | it ended with a question that you have not read (with whodo 1.12 or later), it may be stuck, or whodo cannot be sure, as with a Codex that runs without its app server |
+| 2 finished | since you last looked at whodo, in Tern or anywhere else |
 | 3 working | |
 | only the cat | no agent is working outside Tern |
 
@@ -46,8 +46,8 @@ Rest the pointer on the cat to see the card:
 - what keeps this computer busy, once it is at least half busy: up to three programs, or agents with the jobs they started, that use 10 % or
   more, also those in Tern
 
-The card names five agents at most, those who need you first, and counts the rest. A click on the cat opens whodo in a tab, or goes to the one that is open. That clears
-the finished ones too.
+The card names up to five agents, those who need you first, and counts the rest; what keeps the computer busy comes after them. A click on the cat opens whodo in
+a tab, or goes to the one that is open. That clears the finished ones and the questions too.
 
 To see agents on your servers, add them to whodo: `whodo --add-machine me@server`.
 
@@ -57,7 +57,7 @@ What it knows about agents comes from `whodo --watch`. It also reads the titles 
 one processor core.
 
 It cannot allow, stop or message an agent, and it sends no notices of its own. It stores which finished agents you marked as seen, by their
-ids and times, and forgets those older than 30 days the next time you do.
+ids and times, and forgets those older than 30 days the next time you do, unless they are still news.
 
 The titles of your sessions, what each agent does in a few plain words ("Running tests") and the names of busy programs are shown in
 every Tern window attached to this computer, also on your other devices. Commands, questions and replies are not, and a session

@@ -5,8 +5,8 @@ A light in Paseo's sidebar goes on when one of your AI coding agents needs you: 
 | The window | The words | |
 | --- | --- | --- |
 | Lit, with a cat in it | "1 needs you" | An agent asks for permission, waits for your answer, or failed and stopped |
-| Two eyes in the dark | None, or "3 finished" | Nobody needs you. Finished means since you last looked at whodo, in Paseo or anywhere else; an agent that ended with a question is among them |
-| Dark | "1 may need you", "1 may be stuck", "cannot see everyone" | whodo is not sure, or cannot reach a server |
+| Two eyes in the dark | None, or "3 finished" | Nobody needs you. Finished means since you last looked at whodo, in Paseo or anywhere else |
+| Dark | "1 may need you", "1 may be stuck", "cannot see everyone" | An agent ended with a question that you have not read (with whodo 1.12 or later), whodo is not sure, or it cannot reach a server |
 
 Beside the words are up to six small windows, one for each agent that has not finished.
 
@@ -24,9 +24,9 @@ If `enableTerminalAgentHooks` is on in Paseo, Paseo itself notifies you about Cl
 
 The plugin needs the whodo command, version 1.6.0 or later, on the computer that runs Paseo (macOS or Linux), and Paseo 0.22.4 or later.
 
-If whodo is missing or too old, a press on the row opens a terminal that shows the command for it: `brew install ahmetenesdur/tap/whodo` or, without Homebrew, a download from the [releases of whodo](https://github.com/ahmetenesdur/whodo/releases). It runs only if you press Enter there or answer y. After any other answer, or if you close the tab, nothing is installed.
+If whodo is missing or too old, a press on the row opens a terminal that shows the command for it: `brew install ahmetenesdur/tap/whodo` or, without Homebrew, a download from the [releases of whodo](https://github.com/ahmetenesdur/whodo/releases). It runs only if you press Enter there or answer y or yes. After any other answer, or if you close the tab before, nothing is installed. An older whodo is updated in the same way.
 
-To see agents on your servers, add them once with `whodo --add-machine me@server`. From then on whodo connects to them over SSH while the plugin runs. It copies a small helper to `~/.cache/whodo` on the server and runs it there; the helper comes with whodo and is not downloaded.
+To see agents on your servers, add them once with `whodo --add-machine me@server`. From then on whodo connects to them over SSH while the plugin runs. It copies a small helper to the cache folder of the server, usually `~/.cache/whodo`, and runs it there; the helper comes with whodo and is not downloaded.
 
 ## What it reads and sends
 

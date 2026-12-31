@@ -1,7 +1,7 @@
 {
   "id": "whodo",
   "name": "whodo",
-  "description": "A light goes on when Claude Code or Codex in a terminal needs you.",
+  "description": "A light goes on when one of your AI coding agents needs you, in Paseo or in a terminal.",
   "icon": "assets/icon.png",
   "media": ["assets/1.png", "assets/2.webp", "assets/3.webp", "assets/4.webp"],
   "requirements": { "paseo": ">=0.22.4" }
