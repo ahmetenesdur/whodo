@@ -38,7 +38,7 @@ background of your terminal, dark or light, if the terminal tells it. `NO_COLOR=
   With several chats in one folder it may not be able to tell whose command runs; then it says so. Apps and editors that start Codex the
   same way should show up too, but only the ChatGPT app has been tried.
 - **OpenCode 2** has one server in the background for all its windows, and whodo asks that one. The list has every session at work, with a window or without,
-  and every one with a tab in a window that is open. One that has finished stays for a day if you have not looked at it in OpenCode yet, and it has a tab or
+  and every one with a tab in a window that is open. One that has finished stays for three days if you have not looked at it in OpenCode yet, and it has a tab or
   OpenCode's app is open. A window without tabs, like that of `opencode mini`, does not tell which session it shows: whodo takes the one that it was opened
   with, or the latest one in its folder since then. Subagents belong to the session that started them. With several sessions whodo cannot tell which of them
   causes the load of the server, only that of their commands.
@@ -47,7 +47,8 @@ background of your terminal, dark or light, if the terminal tells it. `NO_COLOR=
   yet, nor with OpenCode's experiment of working on other computers.
 - **Claude Code in the Claude app** is told by Claude Code itself, like one in a terminal. Without the `claude` command, whodo reads its notes.
 - **An agent in Paseo that has finished** is closed by Paseo once it has done nothing for an hour. If you have not looked at it in Paseo yet, it stays on
-  the list for a day, with its result, its question or its error, and a message starts it again. What another agent started is left to that one.
+  the list for three days, with its result, its question or its error, and a message starts it again. What another agent started is left to that one.
+  An agent that only watches its pull request counts as done, and one that you go on with in a terminal is shown there.
 - **A light also goes on** when an agent stopped because a usage limit is reached, credit is missing or a login failed, when a session of omp or Codex was
   opened again after its program had ended in the middle of the work, and for what a subagent asks. A plan that omp shows you, and a tool that a Codex without
   a server may have to ask for, appear with a `?`: their logs do not tell for sure.

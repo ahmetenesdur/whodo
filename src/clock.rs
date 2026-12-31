@@ -5,9 +5,22 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use regex::Regex;
 
+#[cfg(test)]
+thread_local! {
+    /// How many seconds later it is for a test.
+    pub static LATER: std::cell::Cell<f64> = const { std::cell::Cell::new(0.0) };
+}
+
+fn later() -> f64 {
+    #[cfg(test)]
+    return LATER.get();
+    #[cfg(not(test))]
+    0.0
+}
+
 /// Seconds since 1970.
 pub fn now() -> f64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or(Duration::ZERO).as_secs_f64()
+    SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or(Duration::ZERO).as_secs_f64() + later()
 }
 
 /// Seconds since this program started, whatever happens to the computer's clock. `Instant` stands still while the computer
@@ -22,7 +35,7 @@ pub fn mono() -> f64 {
     // SAFETY: fills in the struct it gets.
     unsafe { libc::clock_gettime(CLOCK, &mut t) };
     let now = t.tv_sec as f64 + t.tv_nsec as f64 / 1e9;
-    now - START.get_or_init(|| now)
+    now - START.get_or_init(|| now) + later()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

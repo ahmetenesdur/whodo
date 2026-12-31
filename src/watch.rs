@@ -237,7 +237,7 @@ fn one(a: &Agent, state: &'static str, since: i64, variable: &impl Fn(i32, &str)
         state,
         doing: doing(a),
         fresh: false,
-        asks: asks(a) && a.quiet < 86400,
+        asks: asks(a) && (a.new || a.quiet < 86400),
         steps,
         steps_done,
         cpu: a.cpu.round() as i64,
@@ -480,15 +480,17 @@ mod tests {
             all.maybe.into_iter().map(|one| (one.name, one.state, one.kind)).collect::<Vec<_>>()
         };
         assert_eq!((asks(1).len(), asks(20)), (0, vec![("Tax rules for 2027".to_owned(), "maybe", "question")]));
-        // Also after a long lunch, but not for days.
+        // Also after a long lunch, but not for days, unless it is known that nobody has read it.
         let mut view = view.clone();
-        let mut after = |hours: i64| {
+        let mut after = |hours: i64, alone: bool| {
             let a = view.now.agents.iter_mut().find(|a| !a.asks.is_empty()).unwrap();
+            (a.alone, a.new) = (alone, !alone);
             (a.quiet, a.ended) = (3600 * hours, Some(clock::stamp_of(clock::now() as i64 - 3600 * hours)));
             let all = said(&view).since(clock::now() as i64 - 200 * 3600);
             all.maybe.into_iter().map(|one| one.doing).collect::<Vec<_>>()
         };
-        assert_eq!((after(3), after(30)), (vec!["Has a question".to_owned()], vec![]));
+        let question = vec!["Has a question".to_owned()];
+        assert_eq!([after(3, true), after(30, true), after(30, false)], [question.clone(), vec![], question]);
         // However many others have finished since.
         let done = view.now.agents.iter().find(|a| a.name == "Dark mode contrast").unwrap().clone();
         view.now.agents.extend((0..2 * FINISHED).map(|i| Agent { full: i.to_string(), ..done.clone() }));

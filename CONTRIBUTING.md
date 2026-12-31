@@ -6,6 +6,7 @@ a larger change, so that no work is wasted.
 | | |
 |---|---|
 | `cargo test` | run the tests |
+| `WEEKS=40 cargo test --release a_week` | let a made-up Paseo and its user live for forty weeks; whatever happens, what whodo says has to be true. `cargo test` does two of them |
 | `cargo fmt && cargo clippy --all-targets -- -D warnings` | tidy up, as the checks on GitHub want it |
 | `cargo run -- --demo --machines` | see the screen with made-up agents on three computers |
 | `cargo build --release` | for the next three, which need tmux |

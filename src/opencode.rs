@@ -16,7 +16,7 @@ use indexmap::{IndexMap, IndexSet};
 use serde_json::{Value, json};
 
 use crate::act::Outcome;
-use crate::collector::bundle;
+use crate::collector::{NEWS, bundle};
 use crate::direct::OLD;
 use crate::http::{Talk, is_late, is_yes, odd};
 use crate::json::{self, is_some, list, str_of};
@@ -35,8 +35,6 @@ const HEAVY: usize = if cfg!(test) { 64 << 10 } else { 4 << 20 };
 const LIGHTER: f64 = 5.0 * 60.0 * 1000.0;
 /// Bytes that are enough for one look; what is left has to wait for the next one.
 const ENOUGH: usize = 64 << 20;
-/// Milliseconds after which a result that nobody has looked at is no news any more.
-pub const NEWS: f64 = 24.0 * 3600.0 * 1000.0;
 /// Milliseconds after which a window in front would have told that somebody has seen a result.
 const AT_ONCE: f64 = 1000.0;
 
@@ -618,7 +616,7 @@ fn sessions(service: &Service, tabs: &Tabs, wish: &Wish, known: &[Value]) -> io:
     }
     let (have_tab, now): (HashSet<&String>, f64) = (tabs.own.values().flatten().chain(&tabs.all).collect(), clock::now() * 1000.0);
     for (id, info) in server.all.iter().filter(|(_, info)| !is_some(&info["parentID"])) {
-        if time(info, "idle") > time(info, "viewed").max(now - NEWS) && (wish.app || have_tab.contains(id)) {
+        if time(info, "idle") > time(info, "viewed").max(now - NEWS * 1000.0) && (wish.app || have_tab.contains(id)) {
             wanted.insert(id.clone());
         }
     }
@@ -974,7 +972,7 @@ mod tests {
             session("ses_tab", "/w/shop", 5000.0, true),
             session("ses_other", "/w/shop", 10.0, true),
             session("ses_news", "/w/blog", 60.0, false),
-            session("ses_old", "/w/blog", 90_000.0, false),
+            session("ses_old", "/w/blog", 300_000.0, false),
             session("ses_run", "/w/blog", 30.0, false),
         ]);
         home.tabs(json!({"/w/shop": ["ses_tab", "ses_gone"], "/w/blog": ["ses_news", "ses_old"]}));

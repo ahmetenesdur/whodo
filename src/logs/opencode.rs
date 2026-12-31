@@ -10,7 +10,6 @@ use crate::direct::OLD;
 use crate::json::{self, is_some, list, str_of};
 use crate::lang::tx;
 use crate::model::Request;
-use crate::opencode::NEWS;
 use crate::tf;
 use crate::words::State;
 
@@ -436,7 +435,7 @@ pub fn told(d: &Value) -> Told {
     };
     // Its tab may stay open for weeks: an hour after it has failed, or a day if nobody knows whether that was seen, it calls nobody
     // any more.
-    let enough = seen.map_or(NEWS, |seen| if seen { 3_600_000.0 } else { f64::INFINITY });
+    let enough = seen.map_or(24.0, |seen| if seen { 1.0 } else { f64::INFINITY }) * 3_600_000.0;
     if clock::now() * 1000.0 - time("idle") > enough {
         keep(&mut s.note, std::mem::take(&mut s.error));
     }

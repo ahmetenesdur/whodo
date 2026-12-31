@@ -6,6 +6,8 @@ use super::*;
 use crate::logs::tests::{Folder, at, called, claude, event, message, ms, opencode as opencode_says, said, started, task};
 use crate::sys::Proc;
 
+mod week;
+
 const ID: &str = "01a2b3a6-fe7e-727d-8b76-732b8c883830";
 const OTHER: &str = "01a2b3a6-fe7e-727d-8b76-732b8c883831";
 
@@ -259,14 +261,14 @@ fn paseo_db(home: &Home, records: &[(&str, Value)], old: usize) -> rusqlite::Con
          insert into schema_versions values ('agents', 2, 1);
          create table agent_storage_meta (key text primary key, value text);
          insert into agent_storage_meta values ('legacy_json_import_v1', '{}');
-         create table agents (id text primary key, archived_at text, record_json text);",
+         create table agents (id text primary key, last_status text, archived_at text, record_json text);",
     )
     .unwrap();
     for (id, record) in records {
-        db.execute("insert into agents values (?1, null, ?2)", [*id, &record.to_string()]).unwrap();
+        db.execute("insert into agents values (?1, ?2, null, ?3)", [*id, str_of(record, "lastStatus"), &record.to_string()]).unwrap();
     }
     for i in 0..old {
-        db.execute("insert into agents values (?1, 'long ago', '{}')", [format!("old{i}")]).unwrap();
+        db.execute("insert into agents values (?1, 'closed', 'long ago', '{}')", [format!("old{i}")]).unwrap();
     }
     db
 }
@@ -281,11 +283,26 @@ fn the_records_of_paseo_in_its_database() {
     assert_eq!((home.look().agents[0].group, asked(&home)), (Group::Working, 1));
     db.execute("update agents set record_json = '{\"lastStatus\": \"idle\"}'", []).unwrap();
     assert_eq!((home.look().agents[0].group, asked(&home)), (Group::Idle, 1));
-    db.execute("insert into agents values ('p2', null, '{}')", []).unwrap(); // a new agent
+    db.execute("insert into agents values ('p2', 'running', null, '{}')", []).unwrap(); // a new agent
     home.look();
     assert_eq!(asked(&home), 2);
     db.execute("update schema_versions set min_reader_version = 3", []).unwrap(); // from a Paseo this program does not know
     assert!(records(&home.folder.0.join(".paseo")).is_none());
+}
+
+#[test]
+fn a_closed_agent_that_goes_on_is_seen_at_once() {
+    let mut p = WithPaseo::new();
+    // Its result was read, and after an hour Paseo has closed it.
+    p.set("a", "closed", json!({}), &and(said(5, "stop", "Done.")));
+    let log = p.0.folder.0.join("a.jsonl");
+    let record = |status: &str| json!({"provider": "omp", "lastStatus": status, "persistence": {"nativeHandle": log}});
+    let db = paseo_db(&p.0, &[("a", record("closed"))], 0);
+    assert!(p.listed().is_empty());
+    // The user writes to it.
+    p.set("a", "running", json!({}), &at_work());
+    db.execute("update agents set last_status = 'running', record_json = ?1", [record("running").to_string()]).unwrap();
+    assert_eq!(p.0.look().agents.len(), 1);
 }
 
 #[test]
@@ -502,7 +519,7 @@ fn a_subagent_asks_after_the_turn_of_its_agent() {
         let asks = json!([{"type": "tool_use", "id": "x", "name": "Bash", "input": {"command": "rm -r x"}}]);
         let child = format!("claude/projects/w/{OTHER}/subagents/agent-1.jsonl");
         home.folder.write(&child, &[claude("assistant", 50, asks, json!({"stop_reason": "tool_use"}))]);
-        assert_eq!(look(&mut home), done); // it works
+        assert_eq!(look(&mut home), (Group::Working, "Waiting for 1 subagent".into(), None));
         home.facts().permits = json!([{"id": "r", "agentId": "p1", "name": "Bash", "description": "-"}]).to_string();
         assert_eq!(look(&mut home), (Group::Needs, "Needs your permission".into(), Some(false)));
     }
@@ -1107,11 +1124,12 @@ fn a_paseo_that_ends_takes_its_agents_with_it() {
 #[test]
 fn what_paseo_did_while_the_connection_was_lost() {
     // An agent at work, and what the next far end finds of it: whether it says that somebody is missing, and whom it tells.
-    let after = |status: &str, more: Value, log: &[Value], listing: bool| {
+    let with = |daemon: i32, status: &str, more: Value, log: &[Value], listing: bool| {
         let mut p = WithPaseo::new();
         p.set("a", "running", json!({}), &at_work());
         assert_eq!(p.listed().len(), 1);
         p.set("a", status, more, log);
+        p.runs(daemon);
         if !listing {
             p.0.facts().listing = Some(Err("DAEMON_NOT_RUNNING"));
         }
@@ -1119,8 +1137,17 @@ fn what_paseo_did_while_the_connection_was_lost() {
         let missing = p.0.collector.snapshot().is_ok_and(|s| s.missing);
         (missing, p.cut(15.0))
     };
+    let after = |status: &str, more: Value, log: &[Value], listing: bool| with(92, status, more, log, listing);
     let cut = |paseo: bool| vec![("a".to_owned(), paseo)];
     let done = || and(said(0, "stop", "Done."));
+    // The same Paseo goes on. It closes nobody but those that have done nothing for an hour: this one had failed or was stopped.
+    let failed = || message("assistant", 0, json!({"stopReason": "error", "errorMessage": "Usage limit", "content": []}));
+    for last in [failed(), broken_off()] {
+        assert_eq!(with(91, "closed", json!({}), &and(last), true).1, []);
+    }
+    // That it has failed is told already.
+    let error = json!({"requiresAttention": true, "attentionReason": "error", "attentionTimestamp": at(0)});
+    assert_eq!(after("closed", error, &and(failed()), true).1, []);
     // It was done, and after an hour Paseo has closed it. Somebody has looked at it since, or put it away.
     assert_eq!(after("closed", json!({}), &done(), true).1, []);
     assert_eq!(after("closed", json!({}), &done(), false).1, []);
@@ -1141,6 +1168,7 @@ fn what_paseo_did_while_the_connection_was_lost() {
     }
     assert_eq!(p.listed(), [("a".into(), "Waiting for 1 agent or job".into())]);
     p.anew();
+    p.runs(92);
     let unread = json!({"requiresAttention": true, "attentionReason": "finished", "attentionTimestamp": at(5), "lastActivityAt": at(5)});
     p.set("a", "closed", unread, &waits);
     assert_eq!((p.cut(11.0), p.cut(5.0)), (vec![], cut(false)));
@@ -1151,6 +1179,7 @@ fn what_paseo_did_while_the_connection_was_lost() {
         assert_eq!(p.listed().len(), 1);
         let rows = p.0.facts().listing.replace(Err("timeout"));
         p.anew();
+        p.runs(92);
         assert_eq!(p.cut(60.0), []);
         p.0.facts().listing = if back { rows } else { Some(Ok(json!([]))) };
         assert_eq!((p.cut(15.0), p.0.look().missing), (told, false));
@@ -1168,6 +1197,7 @@ fn what_paseo_did_while_the_connection_was_lost() {
     let (mut p, _) = lost();
     p.0.facts().listing = None;
     p.anew();
+    p.runs(92);
     assert_eq!(p.cut(60.0), []);
     // It starts its agents again by itself, and is asked soon enough to tell that.
     let (mut p, running) = lost();
@@ -1188,7 +1218,7 @@ fn what_paseo_did_while_the_connection_was_lost() {
 }
 
 #[test]
-fn a_result_that_nobody_has_seen_stays_for_a_day() {
+fn a_result_that_nobody_has_seen_stays_for_three_days() {
     let hour = 3600;
     let news = |reason: &str, ago: i64| json!({"requiresAttention": true, "attentionReason": reason, "attentionTimestamp": at(ago), "lastActivityAt": at(ago)});
     let with = |mut meta: Value, key: &str, value: Value| {
@@ -1200,7 +1230,7 @@ fn a_result_that_nobody_has_seen_stays_for_a_day() {
     p.set("new", "closed", news("finished", 7 * hour), &done(7 * hour));
     p.set("failed", "closed", news("error", 7 * hour), &done(7 * hour));
     p.set("seen", "closed", with(news("finished", 7 * hour), "requiresAttention", json!(false)), &done(7 * hour));
-    p.set("old", "closed", news("finished", 25 * hour), &done(25 * hour));
+    p.set("old", "closed", news("finished", 73 * hour), &done(73 * hour));
     p.set("put away", "closed", with(news("finished", 7 * hour), "archivedAt", json!(at(hour))), &done(7 * hour));
     // Another agent reads what this one has done, though that one is closed too.
     p.set("child", "closed", with(news("finished", 7 * hour), "labels", json!({"paseo.parent-agent-id": "seen"})), &done(7 * hour));
@@ -1240,13 +1270,86 @@ fn a_result_that_nobody_has_seen_stays_for_a_day() {
     let of_child = with(with(news("finished", 0), "labels", json!({"paseo.parent-agent-id": "seen"})), "lastStatus", json!("closed"));
     p.0.folder.write(".paseo/agents/shop/child.json", &[of_child]);
     assert!(!p.0.look().agents.iter().any(|a| a.id == "child"));
-    // Those of a program whose logs whodo does not know; and more than forty nobody reads.
+    // Those of a program whose logs whodo does not know, whatever they did since; and more than forty nobody reads.
     let mut p = WithPaseo::new();
     for i in 0..45 {
-        let of_another = with(with(news("finished", hour), "provider", json!("gemini")), "lastActivityAt", Value::Null);
+        let of_another = with(with(news("finished", hour), "provider", json!("gemini")), "lastActivityAt", json!(at(600)));
         p.set(&format!("{i:02}"), "closed", with(of_another, "persistence", json!({"nativeHandle": "g"})), &[]);
     }
     assert!(p.listed().len() == 40 && p.0.look().agents.iter().all(|a| a.quiet >= hour && a.ended.is_some()));
+}
+
+#[test]
+fn claude_code_in_paseo_waits_for_its_subagents() {
+    let mut p = WithPaseo::new();
+    // Its turn is over, and Paseo calls that finished; but its subagent works in the background, and then it goes on.
+    let of_a =
+        json!({"provider": "claude", "requiresAttention": true, "attentionReason": "finished", "persistence": {"nativeHandle": OTHER}});
+    p.set("a", "idle", of_a.clone(), &[]);
+    p.0.facts().procs.push((20, Proc { ppid: 91, ..proc("claude", 0.0) })); // it has begun in the same second
+    p.0.facts().variables = vec![(20, "PASEO_AGENT_ID", "a".into())];
+    let over = claude("assistant", 60, json!([{"type": "text", "text": "A subagent reads the code."}]), json!({"stop_reason": "end_turn"}));
+    p.0.folder.write(&format!("claude/projects/w/{OTHER}.jsonl"), &[claude("user", 90, json!("Review it"), json!({})), over]);
+    let reads = json!([{"type": "tool_use", "id": "x", "name": "Read", "input": {"file_path": "a.rs"}}]);
+    let child = format!("claude/projects/w/{OTHER}/subagents/agent-1.jsonl");
+    p.0.folder.write(&child, &[claude("assistant", 5, reads, json!({"stop_reason": "tool_use"}))]);
+    assert_eq!(p.listed(), [("a".into(), "Waiting for 1 subagent".into())]);
+    // Paseo is quit, and that ends both.
+    p.set("a", "closed", of_a, &[]);
+    p.runs(92);
+    assert_eq!(p.cut(0.0), [("a".to_owned(), true)]);
+}
+
+#[test]
+fn an_agent_that_only_watches_its_pull_request_is_done() {
+    let mut p = WithPaseo::new();
+    let unread = json!({"requiresAttention": true, "attentionReason": "finished", "attentionTimestamp": at(5), "lastActivityAt": at(5)});
+    for id in ["done", "waits"] {
+        p.set(id, "idle", unread.clone(), &and(said(5, "stop", "The pull request is open.")));
+    }
+    // Paseo counts the pull request like whatever else an agent has started.
+    if let Some(Ok(rows)) = &mut p.0.facts().listing {
+        (rows[0]["waitingOn"], rows[1]["waitingOn"]) = (json!(1), json!(2));
+    }
+    let watched = |id: &str| json!({"url": format!("https://x.dev/{id}"), "watchers": [{"agentId": id}]});
+    p.0.folder.write(".paseo/change-request-watches.json", &[json!([watched("done"), watched("waits")])]);
+    let listed = [("done", "Done, not viewed (just now)"), ("waits", "Waiting for 1 agent or job")];
+    assert_eq!(p.listed(), listed.map(|(id, doing)| (id.to_owned(), doing.to_owned())));
+    // It is quit, and goes on watching once it is back.
+    p.runs(92);
+    assert_eq!(p.cut(0.0), [("waits".to_owned(), true)]);
+}
+
+#[test]
+fn what_nobody_has_seen_on_friday_is_there_on_monday() {
+    let mut p = WithPaseo::new();
+    let friday = 64 * 3600; // at five; now it is nine
+    for (id, reason) in [("asks", "finished"), ("failed", "error")] {
+        let unread =
+            json!({"requiresAttention": true, "attentionReason": reason, "attentionTimestamp": at(friday), "lastActivityAt": at(friday)});
+        p.set(id, "closed", unread, &[task(), said(friday, "stop", "Shall I push it?")]);
+    }
+    let agents = p.0.look().agents;
+    assert_eq!(
+        agents.iter().map(|a| (a.group, a.asks.as_str())).collect::<Vec<_>>(),
+        [(Group::Needs, ""), (Group::Idle, "Shall I push it?")]
+    );
+}
+
+#[test]
+fn a_result_after_a_job_in_the_background_is_news_as_well() {
+    // It was done, a job that it had left in the background ended days later, and it went on by itself until it was done again. As
+    // long as nobody looks Paseo keeps the first time, and an hour after the second one it has closed the agent.
+    let hour = 3600;
+    let unread = json!({"requiresAttention": true, "attentionReason": "finished", "attentionTimestamp": at(100 * hour), "lastActivityAt": at(7 * hour - 300)});
+    let goes_on = json!({"type": "custom_message", "customType": "async-notify", "timestamp": at(7 * hour)});
+    let log = |last: Value| vec![task(), said(100 * hour, "stop", "The tests run now."), goes_on.clone(), last];
+    let mut p = WithPaseo::new();
+    p.set("done", "closed", unread.clone(), &log(said(7 * hour - 300, "stop", "They pass. Shall I merge it?")));
+    // This one was at work when Paseo was closed.
+    p.set("cut", "closed", unread, &log(said(7 * hour - 300, "toolUse", "x")));
+    assert_eq!(p.listed(), [("done".into(), "Done, not viewed (6 h ago)".into())]);
+    assert_eq!(p.0.look().agents[0].asks, "Shall I merge it?");
 }
 
 #[test]
@@ -1555,6 +1658,69 @@ fn claude_in_a_terminal() {
     assert_eq!((a.group, a.asks.as_str()), (Group::Working, "")); // it is at work again
     let a = only_claude(json!({"status": "dreaming"}), &[done]).agent();
     assert_eq!((a.group, a.doing.as_str(), a.stuck), (Group::Waiting, "State unknown", false));
+}
+
+#[test]
+fn claude_code_is_not_done_while_its_subagents_work() {
+    let done = |ago: i64| claude("assistant", ago, json!([{"type": "text", "text": "I wait."}]), json!({"stop_reason": "end_turn"}));
+    let ends = |subagent: bool, goes_on: bool| {
+        let mut p = WithPaseo(only_claude(json!({"status": "idle", "state": "working"}), &[done(50)]));
+        let reads = call("x", "Read", json!({"file_path": "a.rs"}));
+        if subagent {
+            p.0.folder.write(&format!(".claude/projects/-w-shop/{CLAUDE}/subagents/agent-1.jsonl"), &[reads]);
+        }
+        assert_eq!(p.0.agent().doing, if subagent { "Waiting for 1 subagent" } else { "Between two steps" });
+        if goes_on {
+            p.0.folder.append(&format!(".claude/projects/-w-shop/{CLAUDE}.jsonl"), &crate::logs::tests::line(&done(2)));
+        }
+        // Its window is closed.
+        (p.0.facts().procs, p.0.facts().claude) = (alone_there(), Some(vec![]));
+        p.cut(6.0).len()
+    };
+    // A server that it has left running is not its work.
+    assert_eq!([ends(true, false), ends(true, true), ends(false, false)], [1, 0, 0]);
+}
+
+#[test]
+fn who_goes_on_with_an_agent_in_a_terminal_has_read_what_it_said() {
+    let hour = 3600;
+    let unread =
+        |why: &str| json!({"requiresAttention": true, "attentionReason": why, "attentionTimestamp": at(hour), "lastActivityAt": at(hour)});
+    let mut p = WithPaseo::new();
+    for life in ["idle", "closed"] {
+        let there = [message("user", 60, json!({"content": "Go on"})), said(30, "stop", "Done again.")];
+        p.set(life, life, unread("finished"), &[&[task(), said(hour, "stop", "Done.")][..], &there].concat());
+    }
+    // What is written after one has failed is no work.
+    let failed = message("assistant", hour, json!({"stopReason": "error", "errorMessage": "429", "content": []}));
+    let closed = json!({"type": "custom", "customType": "session_exit", "timestamp": at(0), "data": {"kind": "normal"}});
+    p.set("failed", "closed", unread("error"), &[task(), failed, closed]);
+    let listed = [("failed", "Failed and stopped"), ("idle", "Idle (just now)")];
+    assert_eq!(p.listed(), listed.map(|(id, doing)| (id.to_owned(), doing.to_owned())));
+    assert!(!p.0.look().agents.iter().any(|a| a.new));
+}
+
+#[test]
+fn an_agent_that_is_done_in_paseo_may_go_on_in_a_terminal() {
+    let with = |status: &str, ago: i64, terminal: Value, last: &Value| {
+        let mut home = only_claude(terminal, std::slice::from_ref(last));
+        home.collector.folders.claude = home.folder.0.join(".claude");
+        home.paseo("p1", "claude", json!({"provider": "claude", "persistence": {"nativeHandle": CLAUDE}, "lastActivityAt": at(ago)}));
+        if let Some(Ok(rows)) = &mut home.facts().listing {
+            rows[0]["status"] = json!(status);
+        }
+        let a = home.agent();
+        (a.alone, a.group, a.question)
+    };
+    // The user goes on with it there within the hour that Paseo keeps it open, and it asks for something.
+    let asks = json!({"status": "waiting", "waitingFor": "permission prompt"});
+    let push = call("a", "Bash", json!({"command": "git push"}));
+    for status in ["idle", "error"] {
+        assert_eq!(with(status, 600, asks.clone(), &push), (true, Group::Needs, "git push".into()), "{status}");
+    }
+    // It goes on in Paseo, and the terminal is only still open.
+    let done = claude("assistant", 5, json!([{"type": "text", "text": "Done."}]), json!({"stop_reason": "end_turn"}));
+    assert_eq!(with("idle", 5, json!({"status": "idle"}), &done), (false, Group::Idle, String::new()));
 }
 
 #[test]
