@@ -38,7 +38,7 @@ const ENOUGH: usize = 64 << 20;
 /// Milliseconds after which a result that nobody has looked at is no news any more.
 pub const NEWS: f64 = 24.0 * 3600.0 * 1000.0;
 /// Milliseconds after which a window in front would have told that somebody has seen a result.
-const AT_ONCE: f64 = 2000.0;
+const AT_ONCE: f64 = 1000.0;
 
 /// What a process of OpenCode is there for.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -432,53 +432,64 @@ impl Server<'_> {
         match self.get(&format!("/api/session/{id}/message?type=user&limit=1&order={order}"))? {
             Ok(said) => Ok(list(&said).next().map(|m| json!({"id": m["id"], "text": m["text"]})).unwrap_or_default()),
             Err(0 | 404) => Ok(json!({"text": ""})),
-            Err(408) => Ok(Value::Null), // it is asked for once more
+            Err(408) => Ok(false.into()),
             Err(_) => Err(odd()),
         }
     }
 
-    /// Whether nothing has happened in a session since something was told about it.
+    /// Whether nothing has happened in a session since all was told about it.
     fn is_same(&self, id: &str, known: &Value) -> bool {
         let same = |key: &str| self.all[id]["time"][key] == known["info"]["time"][key];
-        !self.active.contains(id) && known["active"] == false && known["unsure"].is_null() && ["updated", "idle"].into_iter().all(same)
+        let is_all = known["active"] == false && known["unsure"].is_null() && known["first"] != false;
+        is_all && !self.active.contains(id) && ["updated", "idle"].into_iter().all(same)
     }
 
     /// What a session is and what it waits for: the user has to allow something, or to answer. What it has left in the background
-    /// may ask too, when its own turn is over.
-    fn one(&mut self, id: &str, about: &mut Value) -> io::Result<()> {
-        let active = self.active.contains(id);
+    /// may ask too, when its own turn is over. `about`: what was known about it before. What nobody can tell now stays as it was
+    /// for a moment; then it may have been answered. Whether all was told.
+    fn one(&mut self, id: &str, about: &mut Value) -> bool {
+        let (active, now) = (self.active.contains(id), clock::now() * 1000.0);
         about["info"] = self.all[id].clone();
         about["active"] = active.into();
         about["job"] = (self.goes_on(id) && !active).into();
-        about["permissions"] = self.of(id, "permission")?;
-        about["forms"] = self.of(id, "form")?;
-        Ok(())
+        let (since, mut is_told) = (about["deaf"].as_f64().unwrap_or(now), true);
+        for (key, what) in [("permissions", "permission"), ("forms", "form")] {
+            match self.of(id, what) {
+                Ok(said) => about[key] = said,
+                Err(_) if now - since > OLD * 1000.0 => (about[key], is_told) = (json!([]), false),
+                Err(_) => is_told = false,
+            }
+        }
+        about["deaf"] = if is_told { Value::Null } else { since.into() };
+        is_told
     }
 
-    /// What one that nobody has started waits for, with those that it has started. `about`: what was known about it before; that
-    /// stays where nobody can tell now.
-    fn waits(&mut self, id: &str, known: &Value, about: &mut Value) -> io::Result<()> {
-        if !self.knows(id)? {
-            return Err(odd());
+    /// The same of one that nobody has started, with those that it has started.
+    fn waits(&mut self, id: &str, known: &Value, about: &mut Value) -> bool {
+        let mut is_told = matches!(self.knows(id), Ok(true));
+        let infos = std::iter::once(known).chain(list(&known["children"])).map(|d| &d["info"]);
+        for info in infos.filter(|info| info.is_object()) {
+            self.all.entry(str_of(info, "id").into()).or_insert_with(|| info.clone());
         }
-        self.one(id, about)?;
+        if !self.all.contains_key(id) {
+            return false;
+        }
+        is_told &= self.one(id, about);
         // A result that lay there for a while and is not new any more was seen for sure. One that was seen at once may be in a
         // terminal that does not tell whether it is in front, like most of tmux.
-        let (idle, viewed) = (time(&self.all[id], "idle"), time(&self.all[id], "viewed"));
+        let (idle, viewed) = (time(&about["info"], "idle"), time(&about["info"], "viewed"));
         if idle > viewed && clock::now() * 1000.0 - idle > AT_ONCE {
             about["lay"] = idle.into();
         }
-        for info in list(&known["children"]).map(|child| &child["info"]) {
-            self.all.entry(str_of(info, "id").into()).or_insert_with(|| info.clone());
-        }
         let mut children = vec![];
         for id in self.family(id, true) {
-            let mut child = json!({});
-            self.one(&id, &mut child)?;
+            let before = list(&known["children"]).find(|child| child["info"]["id"] == id);
+            let mut child = before.cloned().unwrap_or_else(|| json!({}));
+            is_told &= self.one(&id, &mut child);
             children.push(child);
         }
         about["children"] = self.with_done(id, children);
-        Ok(())
+        is_told
     }
 
     /// The rest about it: what was said, and what those that it has started have cost.
@@ -517,14 +528,22 @@ impl Server<'_> {
             messages.truncate(messages.iter().position(|m| m["id"] == undone).unwrap_or(0));
         }
         let asked = messages.iter().rfind(|m| m["type"] == "user").map(|m| m["text"].clone());
+        let mut last = Value::Null;
         about["asked"] = match asked {
             Some(asked) => asked,
             None if is_undone => Value::Null,
-            None if known["asked"].is_null() => self.wrote(id, "desc")?["text"].clone(),
+            None if known["asked"].is_null() => {
+                last = self.wrote(id, "desc")?;
+                last["text"].clone()
+            }
             None => known["asked"].clone(),
         };
-        let first = if known["first"].is_null() { self.wrote(id, "asc")? } else { known["first"].clone() };
-        about["first"] = if is_undone && first["id"] == undone { Value::Null } else { first };
+        let first = if known["first"].is_object() { known["first"].clone() } else { self.wrote(id, "asc")? };
+        about["first"] = match first {
+            _ if last == false => last, // what comes too late is asked for once more
+            first if is_undone && first["id"] == undone => Value::Null,
+            first => first,
+        };
         let is_plan = |part: &&Value| part["name"] == "todowrite" && part["state"]["status"] == "completed";
         let plan = messages.iter().rev().flat_map(|m| list(&m["content"]).rev()).find(is_plan);
         about["todos"] = match plan {
@@ -619,31 +638,23 @@ fn sessions(service: &Service, tabs: &Tabs, wish: &Wish, known: &[Value]) -> io:
     for id in &roots {
         let known = known.iter().find(|d| d["info"]["id"] == *id).unwrap_or(&nothing);
         let mut about = known.clone();
-        let waits = server.waits(id, known, &mut about).is_ok();
+        let is_told = server.waits(id, known, &mut about);
         about["windows"] = windows.get(id).cloned().unwrap_or_default().into();
-        told.push((id, known, about, waits));
+        told.push((id, known, about, is_told));
     }
-    for (id, known, about, waits) in &mut told {
+    told.retain(|(id, ..)| server.all.contains_key(*id));
+    for (id, known, about, is_told) in &mut told {
         // One that it cannot tell about hides no other, and what was known about it holds for a while.
-        let is_all = *waits && server.tell_all(id, known, about).is_ok();
+        let is_all = server.tell_all(id, known, about).is_ok() && *is_told;
         let since = known["unsure"].as_f64().unwrap_or(if known["info"].is_object() { now } else { 0.0 });
         about["unsure"] = if is_all { Value::Null } else { since.into() };
-        if !*waits && now - since > OLD * 1000.0 {
-            forget(about); // it may have been answered since
-        }
     }
-    let mut told: Vec<Value> = told.into_iter().map(|(_, _, about, _)| about).filter(|about| about["info"].is_object()).collect();
+    let mut told: Vec<Value> = told.into_iter().map(|(_, _, about, _)| about).collect();
     // Whether a command runs there for a session that is none of these.
     let is_told = |of: &String| told.iter().any(|d| std::iter::once(d).chain(list(&d["children"])).any(|d| d["info"]["id"] == *of));
     let others = !server.commands.iter().all(is_told);
     told.iter_mut().for_each(|about| about["others"] = others.into());
     Ok(told)
-}
-
-/// Leave out what a session, and those that it has started, have asked for.
-fn forget(about: &mut Value) {
-    (about["permissions"], about["forms"]) = (json!([]), json!([]));
-    about["children"].as_array_mut().into_iter().flatten().for_each(forget);
 }
 
 /// Carry out an order: `allow` or `deny` with a request, `steer` or `queue` with a session and `--prompt=…`, `stop` with a
@@ -1073,13 +1084,12 @@ mod tests {
         home.facts().broken = Some(("ses_a/message", 0));
         let then = home.ask(wish(), &[]);
         assert_eq!((&then[0]["unsure"], &then[0]["messages"], &then[0]["first"]["text"]), (&Value::Null, &json!([]), &json!("")));
-        // What only comes late is asked for once more.
+        // What only comes late is asked for once more, even if nothing happens there.
         home.facts().broken = Some(("type=user", 1));
-        home.facts().active = vec!["ses_a".into()];
-        let then = home.ask(Wish::default(), &[]);
-        assert_eq!((&then[0]["unsure"], &then[0]["first"]), (&Value::Null, &Value::Null));
+        let then = home.ask(wish(), &[]);
+        assert_eq!((&then[0]["unsure"], &then[0]["first"]["text"]), (&Value::Null, &Value::Null));
         home.facts().broken = None;
-        assert_eq!(home.ask(Wish::default(), &then)[0]["first"]["text"], "Go");
+        assert_eq!(home.ask(wish(), &then)[0]["first"]["text"], "Go");
         home.facts().broken = Some(("ses_a/message", 0));
         home.facts().active = vec!["ses_a".into()];
         assert_eq!(home.ask(wish(), &first)[0]["messages"], first[0]["messages"]);
@@ -1095,6 +1105,10 @@ mod tests {
         }
     }
 
+    fn list_mut(all: &mut Value) -> impl Iterator<Item = &mut Value> {
+        all.as_array_mut().unwrap().iter_mut()
+    }
+
     /// One that another one has started.
     fn child(id: &str, of: &str) -> Value {
         let mut info = session(id, "/w/shop", 60.0, true);
@@ -1104,27 +1118,30 @@ mod tests {
 
     #[test]
     fn who_needs_the_user_comes_first() {
-        let home = home(vec![session("ses_a", "/w/shop", 60.0, true), child("ses_b", "ses_a")]);
+        let home = home(vec![session("ses_a", "/w/shop", 60.0, true), child("ses_b", "ses_a"), child("ses_c", "ses_a")]);
         let ask = |id: &str, of: &str| json!([{"id": id, "sessionID": of, "action": "read", "resources": [".env"]}]);
         let asks = |d: &Value| {
             let told = crate::logs::opencode::told(d);
             (told.state, told.requests.into_iter().map(|ask| ask.id).collect::<Vec<_>>().join(" "))
         };
-        home.facts().active = vec!["ses_a".into(), "ses_b".into()];
+        home.facts().active = ["ses_a", "ses_b", "ses_c"].map(String::from).into();
         home.facts().permissions.insert("ses_b".into(), ask("per_1", "ses_b"));
+        // Nothing hides it: neither what was said, nor what another one waits for.
+        for broken in [("/message", 500), ("ses_a/form", 500), ("ses_b/form", 500), ("ses_c/permission", 500)] {
+            home.facts().broken = Some(broken);
+            assert_eq!(asks(&home.ask(Wish::default(), &[])[0]), (State::Permission, "ses_b/per_1".into()), "{broken:?}");
+        }
+        // That one was answered and another one waits, while for a minute already nobody can tell about a third one.
         let mut known = home.ask(Wish::default(), &[]);
-        assert_eq!(asks(&known[0]), (State::Permission, "ses_b/per_1".into()));
-        // That one was answered and another one waits, while for a minute already nobody can tell what was said.
-        known[0]["unsure"] = ago(60.0).into();
-        home.facts().permissions = HashMap::from([("ses_a".into(), ask("per_2", "ses_a"))]);
-        home.facts().broken = Some(("/message", 500));
-        let mut known = home.ask(Wish::default(), &known);
-        assert_eq!(asks(&known[0]), (State::Permission, "ses_a/per_2".into()));
+        (known[0]["unsure"], known[0]["children"][1]["deaf"]) = (ago(60.0).into(), ago(60.0).into());
+        home.facts().permissions = HashMap::from([("ses_b".into(), ask("per_2", "ses_b"))]);
+        let known = home.ask(Wish::default(), &known);
+        assert_eq!(asks(&known[0]), (State::Permission, "ses_b/per_2".into()));
         // Now nobody can tell what it waits for either. That holds for a moment, and then it may have been answered.
         home.facts().broken = Some(("/permission", 500));
-        known[0]["unsure"] = ago(5.0).into();
-        assert_eq!(asks(&home.ask(Wish::default(), &known)[0]), (State::Permission, "ses_a/per_2".into()));
-        known[0]["unsure"] = ago(60.0).into();
+        let mut known = home.ask(Wish::default(), &known);
+        assert_eq!(asks(&known[0]), (State::Permission, "ses_b/per_2".into()));
+        list_mut(&mut known[0]["children"]).for_each(|child| child["deaf"] = ago(60.0).into());
         assert_eq!(asks(&home.ask(Wish::default(), &known)[0]), (State::Unknown, String::new()));
     }
 
@@ -1139,16 +1156,17 @@ mod tests {
         };
         // Of the second one nobody knows: its terminal may only not tell whether it is in front.
         assert_eq!(seen(), [Some(false), None]);
-        let ends = |home: &Home, id: usize, idle: f64, viewed: bool| {
-            home.facts().sessions[id]["time"] = session("", "", idle, viewed)["time"].clone();
+        let look = || {
+            let mut facts = home.facts();
+            let idle = facts.sessions[0]["time"]["idle"].clone();
+            facts.sessions[0]["time"]["viewed"] = idle;
         };
-        let idle = home.facts().sessions[0]["time"]["idle"].clone();
-        home.facts().sessions[0]["time"]["viewed"] = idle;
+        look();
         assert_eq!(seen(), [Some(true), None]);
-        // What came just now, the window in front will have told in a moment.
-        ends(&home, 0, 0.1, false);
+        // What came just now, a window that believes to be in front will have told in a moment.
+        home.facts().sessions[0]["time"] = session("", "", 0.1, false)["time"].clone();
         assert_eq!(seen(), [Some(false), None]);
-        ends(&home, 0, 0.1, true);
+        look();
         assert_eq!(seen(), [None, None]);
     }
 

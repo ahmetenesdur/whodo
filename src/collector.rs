@@ -1095,8 +1095,8 @@ impl Collector {
                 self.commands.insert(*pid, one.ids[0].clone());
             }
         }
-        // A single one has the server to itself.
-        let only = told.len() == 1 && !told[0].0.others;
+        // A single one has the server to itself, unless a command runs there for another one.
+        let only = told.len() == 1 && !told[0].0.others && self.commands.values().all(|of| *of == told[0].0.ids[0]);
         let several: Vec<i32> = told.iter().flat_map(|(_, near)| near).copied().collect();
         let mut rows = vec![];
         for (mut one, near) in told {

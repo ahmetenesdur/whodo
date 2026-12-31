@@ -183,16 +183,17 @@ fn takes(tool: &str, input: &Value) -> Option<bool> {
 /// Whether a command has this part, from one sign of the shell to the next. A plugin may have changed the command since: to one
 /// with other parts, or from `npm publish --dry-run` to `npm publish`.
 fn has_part(command: &str, part: &str) -> bool {
-    const SIGNS: [char; 13] = ['\r', '\n', ';', '&', '|', '(', ')', '{', '}', '`', '#', '"', '\''];
+    const BEFORE: [char; 10] = ['\r', '\n', ';', '&', '|', '(', ')', '{', '}', '`'];
+    const AFTER: [char; 8] = ['\r', '\n', ';', '&', '|', ')', '`', '#'];
     const WORDS: [&str; 11] = ["if", "then", "elif", "else", "fi", "while", "until", "do", "done", "esac", "!"];
     let on_one_line = |text: &str| text.replace("\\\r\n", " ").replace("\\\n", " ");
     let (command, part) = (on_one_line(command), on_one_line(part));
     command.match_indices(&part).any(|(at, _)| {
         let before = command[..at].trim_end_matches([' ', '\t']);
         let after = command[at + part.len()..].trim_start_matches([' ', '\t']);
-        let word = before.rsplit(|c: char| c.is_whitespace() || SIGNS.contains(&c)).next().unwrap_or("");
-        let begins = before.is_empty() || before.ends_with(SIGNS) || WORDS.contains(&word);
-        begins && (after.is_empty() || after.starts_with(SIGNS))
+        let word = before.rsplit(|c: char| c.is_whitespace() || BEFORE.contains(&c)).next().unwrap_or("");
+        let begins = before.is_empty() || before.ends_with(BEFORE) || WORDS.contains(&word);
+        begins && (after.is_empty() || after.starts_with(AFTER))
     })
 }
 
@@ -201,7 +202,7 @@ fn has_part(command: &str, part: &str) -> bool {
 fn called(input: &Value) -> String {
     let Some(input) = input.as_object() else { return json::text(input) };
     // A tool may take "false" for something else than false.
-    let is_word = |text: &str| matches!(json::parse(text.as_bytes()), Some(Value::Null | Value::Bool(_) | Value::Number(_)));
+    let is_like = |text: &str| json::parse(text.as_bytes()).is_some();
     let (mut lines, mut texts) = (vec![], vec![]);
     for (key, value) in input {
         let is_plain = key.chars().all(|c| c.is_ascii_alphanumeric() || "_-.$".contains(c));
@@ -210,7 +211,7 @@ fn called(input: &Value) -> String {
             Some(text) if text.contains(['\n', '\r']) => {
                 texts.push(format!("{key}:\n  {}", text.strip_suffix('\n').unwrap_or(text).replace('\n', "\n  ")));
             }
-            Some(text) if !is_word(text) => lines.push(format!("{key}: {text}")),
+            Some(text) if !is_like(text) => lines.push(format!("{key}: {text}")),
             _ => lines.push(format!("{key}: {value}")),
         }
     }
@@ -274,7 +275,7 @@ fn asked_for(ask: &Value, messages: &Value, folder: &str) -> (String, bool, Stri
         "edit" => changes(list(&more["files"]), &resources().collect::<Vec<_>>(), folder).unwrap_or((about, false)),
         // These say it themselves.
         "read" => {
-            let known = !about.is_empty() && !about.contains('*');
+            let known = own.is_some() && !about.is_empty() && !about.contains('*');
             (about, known)
         }
         "websearch" | "skill" => {
