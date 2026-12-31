@@ -996,6 +996,10 @@ impl Screen {
             (self.folder, self.menu, self.finger) = (None, false, None);
         } else if self.ask.is_some() {
             return self.phone_ask(c);
+        } else if self.naming.is_some() && !self.menu {
+            // It is typed on the page More, at its place there.
+            let at = self.choices().iter().position(|(key, ..)| *key == Key::Char('c'));
+            (self.menu, self.choice, self.show) = (true, at, true);
         }
         if self.help {
             return self.help_view(c);

@@ -44,7 +44,6 @@ impl Screen {
             Key::Resize => {
                 self.finger = None;
                 self.show = true; // what is chosen has to stay in sight
-                self.show_naming();
                 return Flow::GoOn;
             }
             Key::Look => {
@@ -253,10 +252,7 @@ impl Screen {
                 self.typing = true;
                 self.query.clear();
             }
-            (Key::Char('c' | 'C'), _) => {
-                self.naming = Some(self.cat().to_owned());
-                self.show_naming();
-            }
+            (Key::Char('c' | 'C'), _) => self.naming = Some(self.cat().to_owned()),
             (Key::Char('s' | 'S'), _) => {
                 self.kept.sort = (self.kept.sort + 1) % SORTS;
                 self.tasks.push(Task::Save(Choice::Sort(self.kept.sort)));
@@ -436,14 +432,6 @@ impl Screen {
             Key::DeleteWord | Key::DeleteAll => self.query.clear(),
             Key::Char(c) if crate::text::printable(c) => self.query.push(c),
             _ => {}
-        }
-    }
-
-    /// On a phone a name is typed on the page More, at its place there.
-    fn show_naming(&mut self) {
-        if self.phone && self.naming.is_some() {
-            let at = self.choices().iter().position(|(key, ..)| *key == Key::Char('c'));
-            (self.menu, self.choice, self.show) = (true, at, true);
         }
     }
 

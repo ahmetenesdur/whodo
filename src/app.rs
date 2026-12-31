@@ -4,7 +4,7 @@ use std::collections::{HashMap, VecDeque};
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use crate::act::Outcome;
 use crate::canvas::Canvas;
@@ -258,15 +258,21 @@ pub fn run(term: &mut Term, screen: &mut Screen, world: &mut impl World, (to, fr
                 if key == Key::Resize {
                     term.forget();
                 } else if matches!(key, Key::Enter | Key::Next) && screen.is_typing() {
-                    // More right behind it: a line break or a tab inside a text that a terminal pastes letter by letter.
-                    let end = Instant::now() + Duration::from_millis(20);
-                    while let Ok(next) = from.recv_timeout(end.saturating_duration_since(Instant::now())) {
-                        let is_input = matches!(next, Event::Input(..)); // and not a look at the agents that came in between
-                        if matches!(next, Event::Input(Input::Key(Key::Char(_) | Key::Enter | Key::Next), _)) {
+                    // More right behind it: a line break or a tab inside a text that a terminal pastes letter by letter. What
+                    // comes from elsewhere in between, like a look at the agents, is not the end of that text.
+                    let end = at + 0.02;
+                    while let Ok(next) = from.recv_timeout(Duration::from_secs_f64((end - clock::mono()).max(0.0))) {
+                        let typed = match &next {
+                            Event::Input(Input::Key(Key::Look | Key::Resize), _) => None,
+                            Event::Input(Input::Key(typed), then) => Some((typed, *then)),
+                            _ => None,
+                        };
+                        let is_last = typed.is_some();
+                        if typed.is_some_and(|(typed, then)| then < end && matches!(typed, Key::Char(_) | Key::Enter | Key::Next)) {
                             key = Key::Paste(" ".into());
                         }
                         waiting.push_back(next);
-                        if is_input {
+                        if is_last {
                             break;
                         }
                     }

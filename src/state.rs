@@ -30,10 +30,14 @@ pub struct State {
 
 /// What of a text can be a name for the cat: the beginning, without anything that would not be seen.
 pub fn name_in(text: &str) -> String {
-    let (mut name, mut used) = (String::new(), 0);
-    // Marks on a letter take no column, but not everything can be marks.
-    for c in text.trim_start().chars().filter(|c| shows(*c)).take(2 * LONGEST) {
-        used += width_of(c);
+    // The screen draws a letter with two marks on it, and none without a letter.
+    let (mut name, mut used, mut marks) = (String::new(), 0, 2);
+    for c in text.trim_start().chars().filter(|c| shows(*c)) {
+        match width_of(c) {
+            0 if marks == 2 => continue,
+            0 => marks += 1,
+            width => (used, marks) = (used + width, 0),
+        }
         if used > LONGEST {
             break;
         }
@@ -108,7 +112,7 @@ mod tests {
         assert_eq!(name_in(" Miss Kitty\u{202e}\u{1b}[2J"), "Miss Kitty[2J");
         assert_eq!(name_in("🇹🇷\u{200d}"), ""); // terminals disagree about flags, so they are never drawn
         assert_eq!(name_in(&"名".repeat(20)).chars().count(), 8);
-        assert_eq!(name_in(&"e\u{301}".repeat(20)), "e\u{301}".repeat(16));
-        assert!(name_in(&("a".to_owned() + &"\u{301}".repeat(9999))).len() < 99);
+        assert_eq!(name_in(&"e\u{302}\u{301}".repeat(20)), "e\u{302}\u{301}".repeat(16));
+        assert_eq!(name_in(&("\u{301}a".to_owned() + &"\u{301}".repeat(99) + "b")), "a\u{301}\u{301}b");
     }
 }

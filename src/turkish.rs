@@ -66,7 +66,7 @@ pub const TURKISH: &[(&str, &str)] = &[
     ("The cat's name", "Kedinin adı"),
     ("The black cat in the windows", "Pencerelerdeki siyah kedi"),
     ("The cat's name: %s▏", "Kedinin adı: %s▏"),
-    ("Enter save (empty: no name)   Esc cancel", "Enter kaydet (boşsa adsız kalır)   Esc vazgeç"),
+    ("Enter save (empty: none)   Esc cancel", "Enter kaydet (boşsa adsız)   Esc vazgeç"),
     ("empty: no name", "boşsa adsız"),
     ("none", "yok"),
     ("The cat is called %s now", "Kedinin adı artık %s"),

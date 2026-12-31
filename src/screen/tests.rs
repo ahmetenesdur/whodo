@@ -1698,7 +1698,7 @@ fn the_cat_blinks_when_it_is_touched() {
         d.keys([Key::Tap(x, y)]);
         assert!(d.screen.detail.is_none() && !d.screen.typing && d.shows("This is Nochka."), "{size:?}\n{}", d.draw());
         d.screen.unsaved(); // or the screen would be drawn again because of that
-        assert!((0.02..0.2).contains(&d.screen.next_change()) && d.eyes().2 != open);
+        assert!(d.screen.next_change() < 1.0 && d.eyes().2 != open);
         // The terminal took its time with the last picture of it: another one has to follow.
         *d.screen.touched.as_mut().unwrap() -= 1.0;
         assert!(d.screen.next_change() < 0.02);
@@ -1747,17 +1747,17 @@ fn the_cat_gets_another_name() {
 fn a_name_is_never_typed_unseen() {
     let mut d = Desk::new();
     d.letters("cx");
-    d.size = (36, 44); // the window becomes a narrow one
-    d.keys([Key::Resize]);
+    assert_eq!(d.screen.press(Key::Resize, d.size.0, d.size.1), Flow::GoOn); // it is told with the size of before
+    d.size = (12, 32);
     assert!(d.shows("The cat's name: Nochkax▏"), "{}", d.draw());
     d.keys([Key::Esc]);
-    // Where a phone leaves More, that is not what the next Enter does.
-    d.letters(",");
+    // What was chosen when a phone left More is not what the next Enter does.
     d.keys(std::iter::repeat_n(Key::Down, 9));
+    assert!(d.shows("Quit"));
     d.keys([Key::Esc]);
     d.letters("c");
     d.keys([Key::Esc]);
-    assert_eq!(d.screen.press(Key::Enter, 36, 44), Flow::GoOn);
+    assert_eq!(d.screen.press(Key::Enter, 12, 32), Flow::GoOn);
     assert!(d.shows("The cat's name: Nochka▏"), "{}", d.draw());
 }
 

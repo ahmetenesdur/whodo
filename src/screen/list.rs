@@ -234,7 +234,7 @@ impl Screen {
         if let Some(name) = &self.naming {
             let text = tf!("The cat's name: %s▏", name);
             c.put_bold(h - 1, 2, &text, Color::Head);
-            return c.put(h - 1, 4 + wide(&text), tx("Enter save (empty: no name)   Esc cancel"), Color::Dim);
+            return c.put(h - 1, 4 + wide(&text), tx("Enter save (empty: none)   Esc cancel"), Color::Dim);
         }
         if self.typing {
             let search = tf!("Search: %s▏", &self.query);
