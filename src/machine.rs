@@ -18,7 +18,7 @@ use serde_json::{Map, Value, json};
 use crate::act::Outcome;
 use crate::config::{MachineRule, Rules, rules};
 use crate::lang::{lang, tx};
-use crate::model::{Agent, Cut, MachineLook, Off, Other, Snapshot, View, sum};
+use crate::model::{Agent, Cut, MachineLook, Other, Snapshot, View, sum};
 use crate::run::quoted;
 use crate::screen::EVERY;
 use crate::{clock, json as records, tf};
@@ -92,8 +92,6 @@ struct State {
     heard: f64,
     ready: bool,
     problem: String,
-    /// Paseo was closed there since the last look at this, if only for a moment.
-    closed: bool,
     rows: IndexMap<String, Map<String, Value>>,
     limits: Value,
     /// Who is at work there, in words that only the far end reads: it gets them back when it begins anew.
@@ -252,11 +250,9 @@ impl Link {
             state.heard = clock::mono();
             let mut reply = vec![];
             if kind == "ready" {
-                reply = serde_json::to_vec(&Rules { machine: vec![], ..rules().clone() }).unwrap_or_default();
-                reply.push(b'\n');
-                if !state.going.is_null() {
-                    reply.extend((json!({"going": state.going}).to_string() + "\n").bytes());
-                }
+                let mut first = serde_json::to_value(Rules { machine: vec![], ..rules().clone() }).unwrap_or_default();
+                first["going"] = state.going.clone();
+                reply.extend((first.to_string() + "\n").bytes());
             } else if let Some(part) = part_for(kind) {
                 reply.extend(format!("{}\n", part.len()).bytes());
                 reply.extend(part);
@@ -279,7 +275,6 @@ impl Link {
         }
         let there = message["now"].as_i64();
         if let Some(problem) = message["problem"].as_str() {
-            state.closed |= problem == "closed";
             state.data = None;
             state.problem = match problem {
                 "closed" => tx("Paseo is not running"),
@@ -295,10 +290,9 @@ impl Link {
                 state.ahead = if ahead.abs() > 10 { ahead } else { 0 };
             }
             let look = state.whole(look).ok_or(Unknown)?;
-            if let Some(going) = message.get_mut("going").map(Value::take).filter(|going| weight(going) < 1_000_000) {
-                state.going = going;
+            if let Some(going) = message.get_mut("going").map(Value::take) {
+                state.going = if weight(&going) < 1_000_000 { going } else { Value::Null };
             }
-            state.closed |= look.off == Off::Closed;
             state.data = Some(Arc::new(Snapshot { ahead: state.ahead, ..look }));
             state.at = Some(clock::mono());
             state.problem.clear();
@@ -467,13 +461,13 @@ impl Machine {
     /// The latest snapshot, and what is wrong. Called once per refresh, which is what the graphs count in.
     pub fn look(&mut self) -> MachineLook {
         let now = clock::mono();
-        let (data, at, mut problem, closed) = {
+        let (data, at, mut problem) = {
             let mut state = self.link.state();
             // Before it is ready it may still take the program, over a slow line.
             if state.process.is_some() && now - state.heard > if state.ready { 90.0 } else { 600.0 } {
                 state.hang_up();
             }
-            (state.data.clone(), state.at.unwrap_or(f64::NEG_INFINITY), state.problem.clone(), std::mem::take(&mut state.closed))
+            (state.data.clone(), state.at.unwrap_or(f64::NEG_INFINITY), state.problem.clone())
         };
         if data.is_some() && problem.is_empty() && now - at > 45.0 {
             problem = tx("no response, trying again").into(); // connected, but it stopped looking
@@ -485,8 +479,7 @@ impl Machine {
             }
             self.well = now;
         }
-        let look = data.filter(|_| is_well || now - at <= 90.0).map(|s| self.with_history(&s, is_well));
-        let look = look.map(|s| Snapshot { off: if closed && s.off == Off::No { Off::Closed } else { s.off }, ..s }.into());
+        let look = data.filter(|_| is_well || now - at <= 90.0).map(|s| Arc::new(self.with_history(&s, is_well)));
         MachineLook { name: self.name.clone(), problem, look }
     }
 

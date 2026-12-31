@@ -95,8 +95,13 @@ pub fn add(s: &mut Session, d: &Value) {
             }
         }
         "async-notify" | "session-stop-continuation" => s.turn(false),
-        // It was opened again, and goes on with nothing by itself.
-        "session_activation" if !s.turn_over && !s.task.is_empty() && s.error.is_empty() => s.cut_off(),
+        "session_exit" => s.closed = data["kind"] == "normal",
+        "session_activation" => {
+            s.closed = false;
+            if !s.turn_over && !s.task.is_empty() && s.error.is_empty() {
+                s.cut_off(); // it was opened again, and goes on with nothing by itself
+            }
+        }
         _ => {}
     }
     let msg = &d["message"];
@@ -148,6 +153,7 @@ pub fn add(s: &mut Session, d: &Value) {
                 .collect();
             let why = str_of(msg, "stopReason");
             s.turn(matches!(why, "stop" | "aborted"));
+            s.stopped = why == "aborted";
             if why == "stop" {
                 s.asks = asked_in(&msg["content"]);
             }

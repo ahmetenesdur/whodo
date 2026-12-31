@@ -553,9 +553,10 @@ impl Screen {
 
     /// News of what was just done, above the bar.
     fn news(&mut self, c: &mut Canvas, bottom: i32) {
-        let Some((text, color)) = self.told(c.grid.w) else { return };
-        let lines = wrapped(2, &text, 4, c.grid.w);
+        self.note = bottom;
+        let Some((lines, color)) = self.told(c.grid.h, c.grid.w) else { return };
         let top = bottom - lines.len() as i32;
+        self.note = top;
         self.zones.retain(|(line, ..)| !(top..bottom).contains(line));
         for (i, text) in lines.iter().enumerate() {
             c.grid.clear_row(top + i as i32);
@@ -700,10 +701,9 @@ impl Screen {
             }
         }
         let left = (count - room - self.scroll).max(0);
-        let seen = self.scroll as usize..(self.scroll + room) as usize;
         if let (true, Some(view)) = (tabs, view) {
             self.tabs(c, view, 1, left);
-            return seen;
+            return self.in_sight(room);
         }
         let back = match self.folder {
             _ if above && self.menu => tx("More").to_owned(),
@@ -736,7 +736,7 @@ impl Screen {
             }
         }
         self.bar(c, bar, left);
-        seen
+        self.in_sight(room)
     }
 
     // ---- More

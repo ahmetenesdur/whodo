@@ -689,6 +689,15 @@ fn a_question_stands_until_somebody_answers() {
     // In the middle of its work it goes on by itself.
     assert_eq!(read(Kind::Omp, &[task(), said(5, "toolUse", "Is it the cache?")]).asks, "");
     assert_eq!(read(Kind::Claude, &[turn("tool_use")]).asks, "");
+    // A command to Claude Code itself, or to the shell, answers nothing, and is no task. One that prompts the model is a message.
+    let note = |words: &str| claude("user", 2, json!(words), json!({}));
+    let login = "<command-name>/login</command-name>\n  <command-message>login</command-message>\n  <command-args></command-args>";
+    for words in [login, "<local-command-stdout>Login successful</local-command-stdout>", "<bash-input>git status</bash-input>"] {
+        let s = read(Kind::Claude, &[note(login), claude("user", 9, json!("Fix it"), json!({})), turn("end_turn"), note(words)]);
+        assert_eq!((s.asks.as_str(), s.task.as_str(), s.asked.as_str(), s.turn_over), (asks, "Fix it", "Fix it", true), "{words}");
+    }
+    let trade = "<command-message>trade</command-message>\n<command-name>/trade</command-name>";
+    assert_eq!(read(Kind::Claude, &[turn("end_turn"), note(trade)]).asks, "");
 }
 
 /// Milliseconds as OpenCode tells a time, so many seconds ago.

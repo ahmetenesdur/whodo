@@ -80,6 +80,8 @@ pub struct Session {
     /// Tool calls without a result yet.
     pub running: IndexMap<String, Step>,
     pub turn_over: bool,
+    /// It was broken off, not ended by the agent.
+    pub stopped: bool,
     /// When it was over. What is written later, like a new title, is no work.
     pub ended: Option<String>,
     /// The shell commands among them, complete.
@@ -113,6 +115,8 @@ pub struct Session {
     pub never_asks: bool,
     /// Whether it may stop to ask for a permission, if the log tells its mode.
     pub may_ask: Option<bool>,
+    /// omp: its user has left it.
+    pub closed: bool,
     /// What its commands and edits name in /tmp, the latest last.
     pub in_tmp: IndexSet<String>,
     /// The names that it gave to containers of Docker, the latest last, and those in commands that still run: call -> names
@@ -248,7 +252,7 @@ impl Session {
 
     /// The latest record ends the turn, or goes on with it.
     pub(super) fn turn(&mut self, over: bool) {
-        self.turn_over = over;
+        (self.turn_over, self.stopped) = (over, false);
         self.ended = self.when.clone().filter(|_| over);
         self.asks.clear();
     }

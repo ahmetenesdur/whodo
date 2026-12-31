@@ -48,19 +48,6 @@ fn who_is_gone_on_another_computer_is_told_with_its_name() {
 }
 
 #[test]
-fn a_paseo_that_was_closed_between_two_looks_is_noticed() {
-    let mut one = machine();
-    let mut hear = |off: &str| {
-        let mut said: Value = serde_json::from_slice(&look(json!([]))).unwrap();
-        said["look"]["off"] = off.into();
-        one.link.hear(said.to_string().as_bytes()).unwrap();
-        (off.is_empty()).then(|| one.look().look.unwrap().off)
-    };
-    // Of two answers only the last one is seen, and that it was closed stood in the first.
-    assert_eq!([hear(""), hear("closed"), hear(""), hear("")], [Some(Off::No), None, Some(Off::Closed), Some(Off::No)]);
-}
-
-#[test]
 fn a_far_end_gets_back_what_it_knew() {
     let mut said: Value = serde_json::from_slice(&look(json!([agent()]))).unwrap();
     said["going"] = json!({"one": {"pid": 5}});
@@ -69,15 +56,18 @@ fn a_far_end_gets_back_what_it_knew() {
     let hello = || {
         one.link.state().pipe = Some(pipe.clone());
         one.link.hear(br#"{"far":"ready"}"#).unwrap();
-        String::from_utf8(sent.try_iter().last().unwrap().bytes).unwrap()
+        let first = sent.try_iter().last().unwrap().bytes;
+        assert_eq!(first.iter().position(|b| *b == b'\n'), Some(first.len() - 1)); // all in one line
+        serde_json::from_slice::<Value>(&first).unwrap()
     };
-    assert_eq!(hello().lines().count(), 1); // the rules alone
+    assert!(hello()["load"].is_array() && hello()["going"].is_null());
     one.link.hear(said.to_string().as_bytes()).unwrap();
     one.link.hear(&look(json!([]))).unwrap(); // nothing new about that
-    assert_eq!(hello().lines().nth(1), Some(r#"{"going":{"one":{"pid":5}}}"#));
+    assert_eq!(hello()["going"], said["going"]);
+    // More than any computer has, and what it had told before is no longer so.
     said["going"] = json!({"one": "x".repeat(2_000_000)});
     one.link.hear(said.to_string().as_bytes()).unwrap();
-    assert!(hello().len() < 100_000);
+    assert!(hello()["going"].is_null());
 }
 
 #[test]

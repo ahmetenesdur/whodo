@@ -322,29 +322,31 @@ struct Row {
     worker: bool,
     /// How many agents and jobs it has started and still waits for, as Paseo counts them. Their end starts it again.
     awaits: i64,
+    /// Paseo has closed it, and it still has news.
+    closed: bool,
     alone: Option<Alone>,
 }
 
-/// A session without Paseo that was at work when it was seen last.
+/// Someone who was at work when seen last.
 #[derive(Serialize, Deserialize)]
 struct Going {
     name: String,
     untitled: bool,
     project: String,
-    kind: Kind,
-    log: PathBuf,
-    pid: i32,
-    /// When that process began, by the clock: after a restart its number may be that of another one.
-    began: f64,
+    /// None for a program whose logs whodo does not know: Paseo has agents of those too.
+    log: Option<(Kind, PathBuf)>,
+    /// Its process, and when that began, by the clock: after a restart the number may be that of another one. An agent of Paseo
+    /// has none, for it ends with Paseo.
+    process: Option<(i32, f64)>,
+    /// Of an agent of Paseo: the end of its last turn, as `finished` tells. If it waits for what it has started, it is still at
+    /// work after that.
+    ended: Option<String>,
+    /// It was at work before the connection was lost, and was not seen since.
+    #[serde(skip)]
+    before: bool,
     /// Since when it is not listed any more.
     #[serde(skip)]
     gone: Option<f64>,
-}
-
-impl Going {
-    fn is_there(&self, procs: &Procs) -> bool {
-        procs.get(&self.pid).is_some_and(|p| (clock::now() - p.age - self.began).abs() < 60.0)
-    }
 }
 
 /// The agents that Paseo knows. The paseo command costs a third of a second of processor time, so in between, its records
@@ -667,25 +669,30 @@ impl Collector {
         let told: Vec<(String, String)> = self.paseo.rows.iter().map(|row| (row.id.clone(), row.status.clone())).collect();
         let has_ended = told.iter().any(|(id, status)| status == "running" && str_of(&self.meta_of(id), "lastStatus") == "idle");
         let patience = if has_ended { 10.0_f64.min(patience) } else { patience };
+        let mut is_new = false;
         if self.again || self.paseo.at.is_none_or(|at| now - at > patience) || !ids.is_subset(&self.paseo.ids) {
             let found = self.ask_listing();
             (self.paseo.at, self.paseo.ids) = (Some(clock::mono()), ids);
             match found {
-                Ok((rows, off)) => {
-                    (self.paseo.rows, self.paseo.off) = (rows, off);
-                    return self.paseo.rows.clone();
-                }
+                Ok((rows, off)) => (self.paseo.rows, self.paseo.off, is_new) = (rows, off, true),
                 Err(_) => self.paseo.off = Off::Broken, // those it told last go on with what its records say
             }
         }
         let mut rows = self.paseo.rows.clone();
         rows.retain_mut(|row| {
+            if is_new && row.status != "closed" {
+                return true;
+            }
             let meta = self.meta_of(&row.id);
             let status = str_of(&meta, "lastStatus");
             if !status.is_empty() {
                 row.status = status.into();
             }
-            row.status != "closed" && !is_some(&meta["archivedAt"])
+            if row.status == "closed" {
+                let Some(status) = news(&meta) else { return false };
+                (row.status, row.awaits, row.closed) = (status.into(), 0, true);
+            }
+            !is_some(&meta["archivedAt"])
         });
         rows
     }
@@ -699,7 +706,12 @@ impl Collector {
         };
         let whole = |a: &Value| !str_of(a, "id").is_empty() && !str_of(a, "status").is_empty();
         let all = json::parse(said.as_bytes()).filter(|all| all.is_array() && list(all).all(whole)).ok_or(Trouble::Broken)?;
-        let all: Vec<&Value> = list(&all).filter(|a| a["status"] != "closed").collect();
+        let (mut closed, all): (Vec<&Value>, Vec<&Value>) = list(&all).partition(|a| a["status"] == "closed");
+        // The latest of those may have news.
+        let since = |a: &Value| clock::now() - clock::moment(str_of(a, "updatedAt")) as f64;
+        closed.retain(|a| since(a) < NEWS);
+        closed.sort_by(|a, b| since(a).total_cmp(&since(b)));
+        closed.truncate(40);
         let is_there = |id: &Value| is_some(id) && all.iter().any(|a| a["id"] == *id);
         let row = |a: &&Value| {
             let text = |key: &str| json::text(&a[key]);
@@ -718,10 +730,11 @@ impl Collector {
                 label: json::text(&a["labels"]["project"]),
                 worker: is_there(&a["labels"]["paseo.parent-agent-id"]),
                 awaits: a["waitingOn"].as_i64().unwrap_or(0),
+                closed: false,
                 alone: None,
             }
         };
-        Ok((all.iter().map(row).collect(), Off::No))
+        Ok((all.iter().chain(&closed).map(row).collect(), Off::No))
     }
 
     /// The agents that Paseo has a record of.
@@ -851,9 +864,8 @@ impl Collector {
                 continue;
             }
             let Some(mut log) = self.session_at(Kind::Omp, path.clone()) else { continue };
-            // It goes on with what was cut off, but only as it starts: not with a session that is opened in it later.
-            let began = clock::now() - procs[&pid].age;
-            if procs[&pid].args.contains(" --restore") && log.1.when.as_deref().is_some_and(|at| clock::moment(at) as f64 - began < 60.0) {
+            // It goes on with what was cut off, but only in the session that it was started for.
+            if procs[&pid].args.split_once(" --restore ").is_some_and(|(_, rest)| rest.contains(&id)) {
                 log.1.goes_on();
             }
             let s = &log.1;
@@ -890,6 +902,7 @@ impl Collector {
             label: String::new(),
             worker: s.child,
             awaits: 0,
+            closed: false,
             alone: Some(alone),
         }
     }
@@ -1558,10 +1571,14 @@ impl Collector {
             rows.iter().map(|row| row.id.clone()).collect::<Vec<_>>().into_iter().map(|id| (id.clone(), self.meta_of(&id))).collect();
         let ids =
             |meta: &Value| [str_of(&meta["runtimeInfo"], "sessionId"), str_of(&meta["persistence"], "nativeHandle")].map(str::to_owned);
-        let sessions = metas.values().flat_map(ids).filter(|id| !id.is_empty()).collect();
+        let of_paseo = rows.iter().filter(|row| !row.closed).filter_map(|row| metas.get(&row.id));
+        let sessions = of_paseo.flat_map(ids).filter(|id| !id.is_empty()).collect();
         let mut alone = self.alone(&procs, &sessions);
         alone.extend(self.direct(&procs, &sessions));
         alone.extend(self.opencode(&procs, &kids, &sessions));
+        // One that Paseo has closed may go on in a terminal.
+        let open: HashSet<PathBuf> = alone.iter().filter_map(|row| row.alone.as_ref()?.log.clone()).collect();
+        rows.retain(|row| !row.closed || self.log_in_paseo(row, &metas[&row.id]).is_none_or(|(_, log)| !open.contains(&log)));
         // What an agent started is one of its jobs, so the oldest come first.
         let age = |row: &Row| {
             let own = row.alone.iter().flat_map(|a| a.pid.iter().chain(a.served.iter().flat_map(|served| &served.commands)));
@@ -1608,7 +1625,7 @@ impl Collector {
         for row in &rows {
             let meta = metas.get(&row.id).unwrap_or(&Value::Null);
             let agent = self.agent(row, meta, &procs, &kids, &mut round);
-            self.watch_over(row, agent.as_ref(), &procs);
+            self.watch_over(row, meta, agent.as_ref(), &procs);
             agents.extend(agent);
         }
         self.find_cut(&rows, &procs);
@@ -1670,6 +1687,7 @@ impl Collector {
             off: if off == Off::Missing { Off::No } else { off },
             mute: self.mute(&procs),
             cut: self.cut.iter().map(|(cut, _)| cut.clone()).collect(),
+            missing: self.going.values().any(|work| work.before && work.gone.is_some()),
             shared: shared.collect(),
             today,
             hourly,
@@ -1688,48 +1706,104 @@ impl Collector {
     }
 
     /// What `at_work` told last, before the connection was lost.
-    pub fn remember(&mut self, going: &Value) {
-        let known: HashMap<String, Going> = serde_json::from_value(going.clone()).unwrap_or_default();
-        for (id, work) in known {
-            self.going.entry(id).or_insert(work);
-        }
+    pub fn remember(&mut self, going: Value) {
+        let known: HashMap<String, Going> = serde_json::from_value(going).unwrap_or_default();
+        self.going.extend(known.into_iter().map(|(id, work)| (id, Going { before: true, ..work })));
     }
 
     /// Remember who is at work, for its end may come before it is done.
-    fn watch_over(&mut self, row: &Row, agent: Option<&Agent>, procs: &Procs) {
-        let about = row.alone.as_ref().filter(|a| a.kind != Kind::OpenCode); // that goes on in its server
-        // A chat ends with its app.
-        let of_app = |a: &Alone| a.near.first().copied().filter(|_| !a.app.is_empty());
-        match (agent.filter(|a| a.is_going()), about.and_then(|a| Some((a.kind, a.pid.or_else(|| of_app(a))?, a.log.clone()?)))) {
-            (Some(a), Some((kind, pid, log))) => {
-                let (name, untitled, project) = (a.name.clone(), a.untitled, a.project.clone());
-                let began = procs.get(&pid).map_or(0.0, |p| (clock::now() - p.age).round());
-                // Seconds are not that exact, and what is told again and again should stay the same.
-                let began = self.going.get(&row.id).map(|work| work.began).filter(|known| (known - began).abs() < 60.0).unwrap_or(began);
-                self.going.insert(row.id.clone(), Going { name, untitled, project, kind, log, pid, began, gone: None });
-            }
-            _ => drop(self.going.remove(&row.id)),
+    fn watch_over(&mut self, row: &Row, meta: &Value, agent: Option<&Agent>, procs: &Procs) {
+        if procs.is_empty() {
+            return; // nobody knows who is there
+        }
+        match agent.filter(|a| a.is_going()).and_then(|a| self.at_work_as(row, meta, a, procs)) {
+            Some(work) => drop(self.going.insert(row.id.clone(), work)),
+            None => drop(self.going.remove(&row.id)),
         }
     }
 
-    /// Those whose program ended before their work did. One that only changed its process is back within seconds, and one that
-    /// was started for a single task has written that it is done.
+    fn at_work_as(&mut self, row: &Row, meta: &Value, a: &Agent, procs: &Procs) -> Option<Going> {
+        let (log, process) = match &row.alone {
+            Some(about) if about.kind == Kind::OpenCode => return None, // that goes on in its server
+            Some(about) => {
+                // A chat ends with its app.
+                let pid = about.pid.or(about.near.first().copied().filter(|_| !about.app.is_empty()))?;
+                let began = procs.get(&pid).map_or(0.0, |p| (clock::now() - p.age).round());
+                // Seconds are not that exact, and what is told again and again should stay the same.
+                let known = self.going.get(&row.id).and_then(|work| work.process).filter(|(_, known)| (known - began).abs() < 60.0);
+                (Some((about.kind, about.log.clone()?)), Some((pid, known.map_or(began, |(_, known)| known))))
+            }
+            None => (self.log_in_paseo(row, meta), None),
+        };
+        let ended = if process.is_none() { self.finished(log.as_ref(), meta) } else { None };
+        let (name, untitled, project) = (a.name.clone(), a.untitled, a.project.clone());
+        Some(Going { name, untitled, project, log, process, ended, before: false, gone: None })
+    }
+
+    fn log_in_paseo(&mut self, row: &Row, meta: &Value) -> Option<(Kind, PathBuf)> {
+        self.log_of(provider_of(row, meta), str_of(&meta["persistence"], "nativeHandle"))
+    }
+
+    /// When it has finished, by its log; nothing if it is at work, or was broken off. Without a log, what Paseo calls the last turn
+    /// that is over.
+    fn finished(&mut self, log: Option<&(Kind, PathBuf)>, meta: &Value) -> Option<String> {
+        let Some((kind, path)) = log else {
+            return Some(str_of(meta, "lastSettledTurnId")).filter(|turn| !turn.is_empty()).map(str::to_owned);
+        };
+        let log = self.session_at(*kind, path.clone())?;
+        let ended = log.1.ended.clone().filter(|_| log.1.error.is_empty() && !log.1.stopped);
+        self.keep(log);
+        ended
+    }
+
+    /// Those that ended before their work did.
     fn find_cut(&mut self, rows: &[Row], procs: &Procs) {
         if procs.is_empty() {
             return; // nobody knows who is there
         }
-        let now = clock::mono();
+        let (now, off) = (clock::mono(), self.paseo.off);
         let listed: HashSet<&str> = rows.iter().map(|row| row.id.as_str()).collect();
-        let is_gone = |id: &String, work: &mut Going| !listed.contains(id.as_str()) && now - *work.gone.get_or_insert(now) >= 5.0;
-        let gone: Vec<(String, Going)> = self.going.extract_if(is_gone).collect();
-        // A window that is still there goes on with another session; one that closes may let go of its log first.
-        for (id, Going { name, untitled, project, kind, log, .. }) in gone.into_iter().filter(|(_, work)| !work.is_there(procs)) {
-            let Some(log) = self.session_at(kind, log) else { continue };
-            if !log.1.turn_over || !log.1.error.is_empty() {
-                let at = clock::stamp_of(clock::now() as i64);
-                self.cut.push((Cut { id, name, untitled, project, machine: None, at }, now));
+        let is_gone = |id: &String, work: &mut Going| {
+            if listed.contains(id.as_str()) || work.process.is_none() && off == Off::Broken {
+                return false;
             }
-            self.keep(log);
+            let least = match work.process {
+                Some(_) => 5.0, // one that only changed its process is back within seconds
+                None if off == Off::Closed => 0.0,
+                None if work.before => 15.0, // a Paseo that begins anew may start them again
+                None => 30.0,                // it takes them from its list a moment before it is gone
+            };
+            now - *work.gone.get_or_insert(now) >= least
+        };
+        let gone: Vec<(String, Going)> = self.going.extract_if(is_gone).collect();
+        for (id, work) in gone {
+            let is_cut = match (work.process, &work.log) {
+                // A window that is still there goes on with another session; one that closes may let go of its log first.
+                (Some((pid, began)), Some((kind, path))) => {
+                    !procs.get(&pid).is_some_and(|p| (clock::now() - p.age - began).abs() < 60.0)
+                        && self.session_at(*kind, path.clone()).is_some_and(|log| {
+                            let s = &log.1;
+                            // One that was started for a single task has written that it is done.
+                            let is_cut = !s.closed && (!s.turn_over || !s.error.is_empty());
+                            self.keep(log);
+                            is_cut
+                        })
+                }
+                // Whom Paseo closes while it goes on, that one was idle, or its user wanted it.
+                (None, _) if off == Off::Closed || work.before => {
+                    let meta = self.meta_of(&id);
+                    let ended = self.finished(work.log.as_ref(), &meta);
+                    let is_done = ended.is_some() && ended != work.ended && (work.log.is_some() || work.before);
+                    !is_done && !is_some(&meta["archivedAt"])
+                }
+                _ => false,
+            };
+            if is_cut {
+                let paseo = work.process.is_none() && off == Off::Closed;
+                let Going { name, untitled, project, .. } = work;
+                let at = clock::stamp_of(clock::now() as i64);
+                self.cut.push((Cut { id, name, untitled, project, machine: None, paseo, at }, now));
+            }
         }
         self.cut.retain(|(_, at)| now - at < 300.0);
     }
@@ -1771,12 +1845,7 @@ impl Collector {
 
         let mut log = match &row.alone {
             Some(a) => a.log.clone().and_then(|path| self.session_at(a.kind, path)),
-            None => {
-                let provider = Some(str_of(meta, "provider"))
-                    .filter(|p| !p.is_empty())
-                    .unwrap_or_else(|| row.provider.split('/').next().unwrap_or(""));
-                self.session(provider, str_of(&meta["persistence"], "nativeHandle"))
-            }
+            None => self.session(provider_of(row, meta), str_of(&meta["persistence"], "nativeHandle")),
         };
         let children = log.as_ref().map_or(vec![], |(tail, s)| children_of(s.kind, &tail.path));
         let silent: Vec<(&PathBuf, f64)> = children.iter().filter_map(|path| Some((path, self.silent_child(path)?))).collect();
@@ -2070,7 +2139,7 @@ impl Collector {
             asked: of(|s| &s.asked),
             model: base_name(&row.provider).into(),
             thinking: row.thinking.clone(),
-            found: row.alone.as_ref().map_or(pid.is_some(), |a| a.all),
+            found: row.alone.as_ref().map_or(pid.is_some() || row.closed, |a| a.all), // a closed one has none
             cpu,
             history,
             mem: sum(own.iter().map(|pid| procs[pid].mem)),
@@ -2622,6 +2691,33 @@ fn keeps_on(args: &str) -> bool {
 fn is_question(tool: &str) -> bool {
     static ASK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\bask").unwrap());
     ASK.is_match(tool)
+}
+
+/// The program of an agent of Paseo, or the name that its settings have for one.
+fn provider_of<'a>(row: &'a Row, meta: &'a Value) -> &'a str {
+    Some(str_of(meta, "provider")).filter(|p| !p.is_empty()).unwrap_or_else(|| row.provider.split('/').next().unwrap_or(""))
+}
+
+/// How long the result of an agent that Paseo has closed is news, in seconds.
+const NEWS: f64 = 86400.0;
+
+/// The state of an agent that Paseo has closed, if nobody has looked at its result yet: Paseo closes whoever has done nothing for
+/// an hour, and everybody when it is closed itself. What another agent has started, that one reads.
+fn news(meta: &Value) -> Option<&'static str> {
+    if !is_some(&meta["requiresAttention"]) || is_some(&meta["labels"]["paseo.parent-agent-id"]) {
+        return None;
+    }
+    let at = |key: &str| json::stamp(meta, key).map_or(0, clock::moment);
+    let (told, last) = (at("attentionTimestamp"), at("lastActivityAt"));
+    // If it did more after that, it was closed in the middle of its work.
+    if last - told > 60 || clock::now() - told as f64 > NEWS {
+        return None;
+    }
+    match str_of(meta, "attentionReason") {
+        "finished" => Some("idle"),
+        "error" => Some("error"),
+        _ => None,
+    }
 }
 
 /// The logs of a session's subagents.

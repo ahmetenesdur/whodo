@@ -59,7 +59,7 @@ pub fn discreet(text: &str) -> Cow<'_, str> {
         // What kind of key it is may be read, if that is known or too short for one. Else either word may be the key.
         "(?i)(",
         named!("authorization"),
-        r#"["'`]?(?:bearer|basic|digest|bot|oauth|splunk|negotiate|[\w-]*(?:token|key)|[\w-]{1,5})\s+)"#,
+        r#"["'`]?(?:bearer|basic|digest|splunk|negotiate|oauth|(?:(?:access|api|app|auth|bot|genie|service|session)[_-]?)?(?:token|key)|[\w-]{1,5})\s+)"#,
         token!(),
         r#"|(authorization["'`]?(?:\*\*)?\s*:(?:\*\*)?\s*["'`]?)"#,
         token!(),
@@ -752,6 +752,9 @@ mod tests {
             ("curl -u 'me:pa 55' -u \"me:pa55\" https://x.dev", "curl -u 'me:•••' -u \"me:•••\" https://x.dev"),
             ("AUTHORIZATION=abcdef123456 python3 report.py", "AUTHORIZATION=••• python3 report.py"),
             ("HEADERS=\"Authorization=Api-Token abcdef123456\" x", "HEADERS=\"Authorization=Api-Token •••\" x"),
+            ("HEADERS=\"Authorization=GenieKey abcdef123456\" x", "HEADERS=\"Authorization=GenieKey •••\" x"),
+            ("AUTHORIZATION=my-secret-token python3 report.py", "AUTHORIZATION=••• python3 report.py"),
+            ("AUTHORIZATION=dev-api-key ./deploy.sh", "AUTHORIZATION=••• ./deploy.sh"),
             ("curl -H 'Authorization: abcdef123456' x", "curl -H 'Authorization: •••' x"),
             ("curl -H 'Authorization: SharedKeyLite abcdef123456' x", "curl -H 'Authorization: •••' x"),
             ("docker login -u me -p pa55 && docker run -p 80:80 x", "docker login -u me -p ••• && docker run -p 80:80 x"),

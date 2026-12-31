@@ -47,26 +47,21 @@ pub fn send(message: &Value) {
 pub fn serve() -> ! {
     let mut first = String::new();
     let _ = std::io::stdin().lock().read_line(&mut first);
-    config::set(serde_json::from_str::<Rules>(&first).unwrap_or_default());
+    let mut first = records::parse(first.as_bytes()).filter(Value::is_object).unwrap_or_default();
+    let known = first["going"].take();
+    config::set(serde_json::from_value::<Rules>(first).unwrap_or_default());
     find_programs();
     let mut collector = Collector::default();
+    collector.remember(known); // who was at work here before the connection was lost
     collector.frugal = config::rules().frugal;
     let heard = Arc::new(Mutex::new(clock::mono()));
-    // Who was at work here before the connection was lost.
-    let known = Arc::new(Mutex::new(Value::Null));
     let (wake, woken) = mpsc::channel();
-    let (heard_there, known_there, look_again) = (heard.clone(), known.clone(), collector.look_again.clone());
+    let (heard_there, look_again) = (heard.clone(), collector.look_again.clone());
     std::thread::spawn(move || {
         for line in std::io::stdin().lock().lines() {
             let Ok(line) = line else { break };
             *heard_there.lock().unwrap() = clock::mono();
-            let Some(mut order) = records::parse(line.as_bytes()).filter(Value::is_object) else { continue };
-            if order["going"].is_object() {
-                *known_there.lock().unwrap() = order["going"].take();
-            }
-            if !order["id"].is_u64() {
-                continue;
-            }
+            let Some(order) = records::parse(line.as_bytes()).filter(|o| o["id"].is_u64()) else { continue };
             let (wake, look_again) = (wake.clone(), look_again.clone());
             std::thread::spawn(move || {
                 let command: Vec<String> = records::list(&order["command"]).map(records::text).collect();
@@ -91,10 +86,6 @@ pub fn serve() -> ! {
     while clock::mono() - *heard.lock().unwrap() < SILENCE {
         while woken.try_recv().is_ok() {}
         let before = sys::children_time();
-        let was_there = known.lock().unwrap().take();
-        if !was_there.is_null() {
-            collector.remember(&was_there);
-        }
         match collector.snapshot().map(|s| serde_json::to_value(s).unwrap_or_default()) {
             Ok(mut look) => {
                 shorten(&mut look, &mut sent, &mut limits);

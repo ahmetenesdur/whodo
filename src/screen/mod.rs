@@ -4,10 +4,12 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
+use indexmap::IndexMap;
+
 use crate::act::Outcome;
 use crate::canvas::{Canvas, Color, Parts, part, wide};
 use crate::lang::{Lang, tx};
-use crate::model::{Agent, Container, Cut, Group, Job, MachineLook, Off, Other, Request, Snapshot, Trouble, View, sum};
+use crate::model::{Agent, Container, Cut, Group, Job, Off, Other, Request, Trouble, View, sum};
 use crate::state::State;
 use crate::text::{fold, shorten, wrap};
 use crate::{clock, tf, words};
@@ -238,10 +240,8 @@ enum Failure {
     Act(String),
     /// These were gone in the middle of their work, all at once.
     Cut(Vec<Cut>),
-    /// So many of Paseo's agents were at work when it was closed.
-    Paseo(usize),
-    /// A computer was out of reach and is back without these, which were at work on it.
-    Back(String, Vec<Cut>),
+    /// So many agents of Paseo, on this computer or another, were at work when it was closed.
+    Paseo(Option<String>, usize),
 }
 
 impl Failure {
@@ -252,13 +252,14 @@ impl Failure {
 
     /// Whether it names several of them.
     fn is_several(&self) -> bool {
-        matches!(self, Failure::Cut(ends) | Failure::Back(_, ends) if ends.len() > 1)
+        matches!(self, Failure::Cut(ends) if ends.len() > 1)
     }
 
     /// In `room` columns, as far as that can be done with shorter names. `aloud`: others may read it, as on a locked screen.
     fn text(&self, room: i32, aloud: bool) -> String {
+        let place = |machine: &Option<String>| machine.as_ref().map_or(String::new(), |name| format!(" · {name}"));
         let named = |cut: &Cut, room: i32| {
-            let place = cut.machine.as_ref().map_or(String::new(), |name| format!(" · {name}"));
+            let place = place(&cut.machine);
             let short = |text: &str, room: i32| shorten(text, (room - wide(&place)).max(8) as usize).into_owned();
             // What the user wrote may read like a sentence of its own, and is nobody else's business.
             let name = match cut.untitled {
@@ -290,21 +291,10 @@ impl Failure {
                 text(&named(&ends[0], room - wide(&text(""))))
             }
             Failure::Cut(ends) => with_names(tf!("%d agents ended in the middle of their work", ends.len()), ends),
-            Failure::Back(machine, ends) if ends.len() == 1 => {
-                let text = |name: &str| tf!("%s is back without %s, which was at work", machine, name);
-                text(&named(&ends[0], room - wide(&text(""))))
-            }
-            Failure::Back(machine, ends) => with_names(tf!("%s is back without %d agents that were at work", machine, ends.len()), ends),
-            Failure::Paseo(1) => tf!("Paseo was closed while %d of its agents was at work", 1),
-            Failure::Paseo(count) => tf!("Paseo was closed while %d of its agents were at work", *count),
+            Failure::Paseo(machine, 1) => tf!("Paseo%s was closed while %d of its agents was at work", place(machine), 1),
+            Failure::Paseo(machine, count) => tf!("Paseo%s was closed while %d of its agents were at work", place(machine), *count),
         }
     }
-}
-
-/// Whether a computer is out of reach, or does not tell what Paseo does there.
-fn is_away(m: &MachineLook) -> bool {
-    let is_mute = |s: &Snapshot| s.off == Off::Broken || s.mute.iter().any(|name| name == "Paseo");
-    !m.problem.is_empty() && !m.is_empty() || m.look.as_deref().is_some_and(is_mute)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -489,12 +479,8 @@ pub struct Screen {
     failures: VecDeque<Failure>,
     /// The ends that were told already.
     cut: HashSet<Cut>,
-    /// Agents of Paseo that were at work and are not listed any more, and since when.
-    left: Vec<(Who, f64)>,
-    /// Which agents of Paseo were at work on a computer when that went out of reach, and since when it is back.
-    parted: HashMap<String, (Vec<Cut>, Option<f64>)>,
-    /// Paseo on this computer is closed, as far as is known.
-    closed: bool,
+    /// The first line that the note at the bottom takes in this drawing.
+    note: i32,
     /// Since when the first of them is shown.
     seen: Option<f64>,
     /// When the key that is handled next was pressed.
@@ -570,9 +556,7 @@ impl Screen {
             answered: HashMap::new(),
             failures: VecDeque::new(),
             cut: HashSet::new(),
-            left: vec![],
-            parted: HashMap::new(),
-            closed: false,
+            note: 0,
             seen: None,
             pressed: None,
             drafts: HashMap::new(),
@@ -643,10 +627,6 @@ impl Screen {
         let view = match found {
             Ok(view) => view,
             Err(why) => {
-                if why == Trouble::Closed && !self.closed {
-                    let now = Snapshot { off: Off::Closed, ..Snapshot::default() };
-                    self.find_ends(&View { now, machines: vec![] });
-                }
                 return self.error = Some(why);
             }
         };
@@ -747,67 +727,24 @@ impl Screen {
 
     /// Whoever is gone in the middle of its work is in no list any more, so that is told by itself.
     fn find_ends(&mut self, view: &View) {
-        let new: Vec<Cut> = view.now.cut.iter().filter(|cut| !self.cut.contains(*cut)).cloned().collect();
-        let mut ends: Vec<Failure> = if new.is_empty() { vec![] } else { vec![Failure::Cut(new)] };
-        self.cut = view.now.cut.iter().cloned().collect();
-        if let Some(before) = self.view.clone() {
-            let count = self.closed_with_paseo(&before, view);
-            ends.extend((count > 0).then_some(Failure::Paseo(count)));
-            ends.extend(self.came_back(&before, view));
+        let (mut new, mut of_paseo): (Vec<Cut>, IndexMap<&Option<String>, usize>) = Default::default();
+        for cut in view.now.cut.iter().filter(|cut| !self.cut.contains(*cut)) {
+            match cut.paseo {
+                true => *of_paseo.entry(&cut.machine).or_default() += 1,
+                false => new.push(cut.clone()),
+            }
         }
-        self.closed = view.now.off == Off::Closed;
+        let mut ends: Vec<Failure> = of_paseo.into_iter().map(|(machine, count)| Failure::Paseo(machine.clone(), count)).collect();
+        ends.extend((!new.is_empty()).then_some(Failure::Cut(new)));
+        // What a computer told that is out of reach now, it may tell again.
+        let is_away = |cut: &Cut| view.machines.iter().any(|m| m.look.is_none() && Some(&m.name) == cut.machine.as_ref());
+        self.cut.retain(is_away);
+        self.cut.extend(view.now.cut.iter().cloned());
         if self.kept.alerts {
             self.tasks.extend(ends.iter().map(|end| Task::Notify(words::plainly(&end.text(80, true)))));
         }
         self.failures.extend(ends);
         self.failures.truncate(50); // nobody reads more
-    }
-
-    /// How many agents of a Paseo that is closed now were at work. It takes them from its list a moment before it is gone.
-    fn closed_with_paseo(&mut self, before: &View, view: &View) -> usize {
-        let closed = |view: &View, name: &str| match name {
-            "" => view.now.off == Off::Closed,
-            name => view.machines.iter().any(|m| m.name == name && m.is_closed()),
-        };
-        let now = clock::mono();
-        let there: HashSet<Who> = view.now.agents.iter().map(whose).collect();
-        let away = |a: &Agent| view.machines.iter().any(|m| Some(&m.name) == a.machine.as_ref() && is_away(m));
-        let going = before.now.agents.iter().filter(|a| !a.alone && a.is_going() && !a.lost && !away(a));
-        self.left.extend(going.map(|a| (whose(a), now)));
-        self.left.retain(|(who, at)| now - at < 30.0 && !there.contains(who));
-        let was_closed = |machine: &str| if machine.is_empty() { self.closed } else { closed(before, machine) };
-        self.left.extract_if(.., |((machine, _), _)| !was_closed(machine) && closed(view, machine)).count()
-    }
-
-    /// Computers that were out of reach and are back without agents of Paseo that were at work there. One that is done stays in
-    /// Paseo's list. What ended outside Paseo tells the far end itself.
-    fn came_back(&mut self, before: &View, view: &View) -> Vec<Failure> {
-        let (now, mut without) = (clock::mono(), vec![]);
-        for m in view.machines.iter().filter(|m| m.name != tx("here")) {
-            let on_it = |a: &&Agent| !a.alone && a.machine.as_ref() == Some(&m.name);
-            if is_away(m) {
-                let (known, back) = self.parted.entry(m.name.clone()).or_default();
-                let going = before.now.agents.iter().filter(on_it).filter(|a| a.is_going() && !a.lost);
-                known.extend(going.map(|a| Cut {
-                    id: a.id.clone(),
-                    name: a.name.clone(),
-                    untitled: a.untitled,
-                    project: a.project.clone(),
-                    machine: None,
-                    at: String::new(),
-                }));
-                known.truncate(1000); // nobody has more
-                *back = None;
-            } else if let Some((known, back)) = self.parted.get_mut(&m.name) {
-                known.retain(|cut| !view.now.agents.iter().filter(on_it).any(|a| a.id == cut.id));
-                // Its first looks may not have all of them.
-                if known.is_empty() || now - *back.get_or_insert(now) > 15.0 {
-                    let (known, _) = self.parted.remove(&m.name).unwrap_or_default();
-                    without.extend((!known.is_empty()).then(|| Failure::Back(m.name.clone(), known)));
-                }
-            }
-        }
-        without
     }
 
     /// An agent that finishes while the screen is open stays in sight for a minute, even if idle ones are hidden.
@@ -1062,7 +999,7 @@ impl Screen {
 
     /// Whether everybody's state is known. With a machine away nobody can say that all is well.
     fn is_sure(view: &View, agents: &[&Agent]) -> bool {
-        view.computers().iter().all(|(s, _)| s.mute.is_empty())
+        view.computers().iter().all(|(s, _)| s.mute.is_empty() && !s.missing)
             && view.now.off != Off::Broken
             && view.machines.iter().all(|m| m.is_empty() || m.problem.is_empty() && m.look.as_ref().is_some_and(|s| s.off != Off::Broken))
             && !agents.iter().any(|a| a.lost)
@@ -1264,8 +1201,8 @@ impl Screen {
         }
     }
 
-    /// The news of the moment in a window of `w` columns, unless a question is in front: what failed, else what was done.
-    fn told(&mut self, w: i32) -> Option<(String, Color)> {
+    /// The news of the moment in lines for a window of this size, unless a question is in front: what failed, else what was done.
+    fn told(&mut self, h: i32, w: i32) -> Option<(Vec<String>, Color)> {
         if self.ask.is_some() {
             return None;
         }
@@ -1275,25 +1212,30 @@ impl Screen {
             // On a phone it moves away with the page.
             let in_sight = is_list && self.folder.is_none() && (!self.phone || self.query.is_empty() && self.top == 0);
             // The first sentence there tells it, if nothing matters more; of several it may have no room for all names.
-            let first = if self.phone { 5 * (w - 20) } else { w - 14 } - wide(&tf!("All dark, but %s.", ""));
+            let first = if self.phone { 5 * (w - 20) } else { w.min(240) - 14 } - wide(&tf!("All dark, but %s.", ""));
             let is_whole = !failure.is_several() || failure.text(first, false) == failure.text(i32::MAX, false);
             let is_told = |view: &Arc<View>| self.verdict(view, 0).about == street::About::Ended;
             if !(in_sight && is_whole && failure.is_end() && self.view.as_ref().is_some_and(is_told)) {
-                let lines = if self.phone || failure.is_several() { 3 } else { 1 }; // there is one more, for words break early
-                return Some((format!("! {}", failure.text(lines * (w - 4) - 2, false)), Color::Bad));
+                // Of several all are named if they fit into half of the window. Words break early, so fewer columns may fill it.
+                let most = if failure.is_several() { (h / 2).max(4) } else { [1, 4][usize::from(self.phone)] };
+                let lines = |room: i32, limit: usize| wrapped(2, &format!("! {}", failure.text(room, false)), limit, w);
+                let mut rooms = std::iter::once(i32::MAX).chain((1..=most).rev().map(|n| n * (w.min(150) - 4) - 2));
+                let fits = rooms.find(|room| lines(*room, usize::MAX).len() as i32 <= most);
+                return Some((lines(fits.unwrap_or(w - 6), fits.map_or(4, |_| usize::MAX)), Color::Bad));
             }
         }
         let (sign, color) = if self.said_well { ("✓", Color::Ok) } else { ("!", Color::Bad) };
-        (clock::mono() < self.said_until).then(|| (format!("{sign} {}", self.said), color))
+        (clock::mono() < self.said_until).then(|| (wrapped(2, &format!("{sign} {}", self.said), 4, w), color))
     }
 
     /// Key hints as (key, what it does), on the last line. When room is short the later ones drop out, but neither the very last
     /// nor how to leave.
     fn footer(&mut self, c: &mut Canvas, mut keys: Vec<(&'static str, String)>) {
         let (h, w) = (c.grid.h, c.grid.w);
-        if let Some((text, color)) = self.told(w) {
-            let lines = wrapped(2, &text, 4, w);
+        self.note = h;
+        if let Some((lines, color)) = self.told(h, w) {
             let top = h - lines.len() as i32;
+            self.note = top;
             self.zones.retain(|(line, ..)| *line < top);
             for (y, line) in (top..).zip(lines) {
                 c.grid.clear_row(y);
@@ -1354,7 +1296,12 @@ impl Screen {
             keys.push(("?", tx("all keys").into()));
         }
         self.footer(c, keys);
-        self.scroll as usize..(self.scroll + room) as usize
+        self.in_sight(room)
+    }
+
+    /// Which lines of a page can be read, if it has so much room: a note may lie over the last ones.
+    fn in_sight(&self, room: i32) -> std::ops::Range<usize> {
+        self.scroll as usize..(self.scroll + room.min(self.note)) as usize
     }
 
     /// Whether there is something that `p` can bring to the front.
@@ -1538,9 +1485,9 @@ fn has_failed(a: &Agent) -> bool {
     a.question.is_empty() && a.doing == tx("Failed and stopped")
 }
 
-/// Whether there is something to stop. Paseo may still tell the last failure of one that works again.
+/// Whether there is something to stop. Paseo may still tell the last failure of one that works again, unless it has closed it.
 fn is_at_it(a: &Agent) -> bool {
-    a.group != Group::Idle && !(a.alone && has_failed(a))
+    a.group != Group::Idle && !(has_failed(a) && (a.alone || a.found && a.pid.is_none()))
 }
 
 /// The same in colors where it is an edit of files that came with its changes: what is new, and what goes.

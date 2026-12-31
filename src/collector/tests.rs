@@ -770,6 +770,11 @@ fn work_that_was_cut_off_is_told() {
     assert_eq!(ends(&at_work, Some(by("Request was aborted"))), [""; 0]);
     let failed = message("assistant", 60, json!({"stopReason": "error", "errorMessage": "No credit", "content": []}));
     assert_eq!(ends(&[task(), failed], None), [""; 0]);
+    // Its user has left it, or its window was closed. That it was left once before tells nothing.
+    let exit = |kind: &str| event("session_exit", 30, json!({"kind": kind, "pendingToolCalls": ["a"]}));
+    assert_eq!((ends(&at_work, Some(exit("normal"))).len(), ends(&at_work, Some(exit("signal"))).len()), (0, 1));
+    let again = [&[exit("normal"), event("session_activation", 25, json!(null))], &at_work[..]].concat();
+    assert_eq!(ends(&again, None), ["Fix the cart"]);
 }
 
 #[test]
@@ -811,19 +816,19 @@ fn a_session_that_lets_go_of_its_log_before_its_program_ends_is_told() {
 fn a_turn_that_omp_goes_on_with_has_not_failed() {
     let cut = json!({"stopReason": "aborted", "errorMessage": "Previous OMP process exited before completing the turn.", "content": []});
     let mut log = vec![task(), bash("a", 100, "make"), event("session_activation", 40, json!(null)), message("assistant", 40, cut)];
-    let since = |age: f64, args: &str, log: &[Value]| {
+    let state = |args: &str, log: &[Value]| {
         let mut home = home(log);
-        home.facts().procs = vec![(10, proc(args, age))];
+        home.facts().procs = vec![(10, proc(args, 42.0))];
         let a = home.agent();
         (a.group, a.doing)
     };
-    let state = |args: &str, log: &[Value]| since(42.0, args, log);
+    let this = &format!("omp --restore /w/2026_{ID}.jsonl --cwd /w/shop");
     assert_eq!(state("omp --continue", &log), (Group::Needs, "Failed and stopped".into()));
-    assert_eq!(state("omp --restore /w/s.jsonl", &log).0, Group::Working);
-    // Another session that is opened in it hours later.
-    assert_eq!(since(9000.0, "omp --restore /w/other.jsonl", &log), (Group::Needs, "Failed and stopped".into()));
+    assert_eq!(state(this, &log).0, Group::Working);
+    // Another session that was opened in it.
+    assert_eq!(state(&format!("omp --restore /w/2026_{OTHER}.jsonl"), &log), (Group::Needs, "Failed and stopped".into()));
     log.push(message("assistant", 35, json!({"stopReason": "error", "errorMessage": "No credit", "content": []})));
-    assert_eq!(state("omp --restore /w/s.jsonl", &log), (Group::Needs, "Failed and stopped".into()));
+    assert_eq!(state(this, &log), (Group::Needs, "Failed and stopped".into()));
 }
 
 #[test]
@@ -892,7 +897,7 @@ fn a_far_end_that_begins_anew_knows_who_was_at_work() {
         home.folder.write(&session_file(), &log);
         home.facts().procs = procs;
         home.collector = Collector::new(Box::new(home.facts.clone()), home.collector.folders.clone());
-        home.collector.remember(&told);
+        home.collector.remember(told);
         gone(&mut home).len()
     };
     let finished = || Some(said(0, "stop", "Done."));
@@ -901,8 +906,8 @@ fn a_far_end_that_begins_anew_knows_who_was_at_work() {
     let another = |age: f64| vec![(10, proc("/usr/sbin/cron", age))];
     assert_eq!((after(another(9.0), None), after(another(600.0), None)), (1, 0));
     let mut home = home(&at_work);
-    home.collector.remember(&json!({"x": 5}));
-    home.collector.remember(&json!([1]));
+    home.collector.remember(json!({"x": 5}));
+    home.collector.remember(json!([1]));
     assert!(home.collector.going.is_empty());
 }
 
@@ -920,6 +925,208 @@ fn a_listing_that_fails_ends_nobody() {
     home.facts().procs = before;
     let s = home.look();
     assert_eq!((s.agents.len(), s.cut.len(), s.off), (2, 0, Off::No));
+    // Whoever ended meanwhile is told, also if an answer from before still names it.
+    let mut home = only_claude(json!({"status": "busy"}), &[call("a", "Bash", json!({"command": "make"}))]);
+    home.folder.write(".claude/jobs/j1.json", &[json!({"state": "done"})]);
+    assert_eq!(home.look().agents.len(), 1);
+    home.facts().procs.clear();
+    assert_eq!(home.look().agents.len(), 1);
+    (home.facts().procs, home.facts().claude) = (alone_there(), Some(vec![]));
+    assert_eq!(gone(&mut home), [("Fix the cart".to_owned(), "Shop".to_owned())]);
+}
+
+/// Agents of a Paseo that runs as process 90 and below: what its list says of each, what it keeps, and the last of its log.
+struct WithPaseo(Home);
+
+impl WithPaseo {
+    fn new() -> WithPaseo {
+        let mut new = WithPaseo(home(&[]));
+        new.0.folder.write(".paseo/paseo.pid", &[json!({"pid": 90})]);
+        new.runs(91);
+        new
+    }
+
+    fn runs(&mut self, daemon: i32) {
+        let below = Proc { ppid: 90, ..proc("Paseo Daemon", 900.0) };
+        self.0.facts().procs = vec![(90, proc("Paseo Supervisor", 900.0)), (daemon, below)];
+    }
+
+    fn set(&mut self, id: &str, status: &str, more: Value, log: &[Value]) {
+        let log = self.0.folder.write(&format!("{id}.jsonl"), log);
+        let mut meta = json!({"provider": "omp", "lastStatus": status, "persistence": {"nativeHandle": log}});
+        meta.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        let mut facts = self.0.facts();
+        let rows = facts.listing.get_or_insert_with(|| Ok(json!([]))).as_mut().unwrap().as_array_mut().unwrap();
+        rows.retain(|row| row["id"] != id);
+        let labels = &more["labels"];
+        rows.push(json!({"id": id, "shortId": id, "status": status, "name": id, "cwd": "/w/shop", "provider": "omp/x", "updatedAt": at(5), "labels": labels}));
+        drop(facts);
+        self.0.folder.write(&format!(".paseo/agents/shop/{id}.json"), &[meta]);
+    }
+
+    /// Who is listed, and what each of them does.
+    fn listed(&mut self) -> Vec<(String, String)> {
+        self.0.collector.paseo.at = None;
+        let mut all: Vec<_> = self.0.look().agents.into_iter().map(|a| (a.id, a.doing)).collect();
+        all.sort();
+        all
+    }
+
+    /// Who ended in the middle of its work, and whether with Paseo, `seconds` later.
+    fn cut(&mut self, seconds: f64) -> Vec<(String, bool)> {
+        self.0.collector.paseo.at = None;
+        let _ = self.0.collector.snapshot();
+        self.0.collector.going.values_mut().for_each(|work| work.gone = work.gone.map(|at| at - seconds));
+        let cut = self.0.collector.snapshot().map_or(vec![], |s| s.cut);
+        let mut cut: Vec<_> = cut.into_iter().map(|cut| (cut.id, cut.paseo)).collect();
+        cut.sort();
+        cut
+    }
+
+    /// The connection was lost, and a new far end begins.
+    fn anew(&mut self) {
+        let told = serde_json::from_str(&self.0.collector.at_work().to_string()).unwrap();
+        self.0.collector = Collector::new(Box::new(self.0.facts.clone()), self.0.collector.folders.clone());
+        self.0.collector.remember(told);
+    }
+}
+
+fn at_work() -> Vec<Value> {
+    vec![task(), said(20, "toolUse", "x"), bash("a", 10, "make")]
+}
+
+fn and(last: Value) -> Vec<Value> {
+    [at_work(), vec![last]].concat()
+}
+
+/// How omp ends a turn that something else ends.
+fn broken_off() -> Value {
+    message("assistant", 0, json!({"stopReason": "aborted", "errorMessage": "Request was aborted", "content": []}))
+}
+
+#[test]
+fn a_paseo_that_ends_takes_its_agents_with_it() {
+    let begin = || {
+        let mut p = WithPaseo::new();
+        for id in ["cut", "waits", "done", "away", "idle"] {
+            p.set(id, "running", json!({}), &at_work());
+        }
+        p.set("waits", "idle", json!({}), &and(said(5, "stop", "I wait for the others.")));
+        if let Some(Ok(rows)) = &mut p.0.facts().listing {
+            rows[4]["waitingOn"] = json!(1);
+        }
+        p.set("idle", "idle", json!({}), &and(said(5, "stop", "Done.")));
+        assert_eq!(p.listed().len(), 5);
+        // Between two looks one is done, and one is put away by its user.
+        p.set("done", "idle", json!({}), &and(said(0, "stop", "Done.")));
+        p.set("away", "running", json!({"archivedAt": at(0)}), &at_work());
+        p
+    };
+    let told = [("cut".to_owned(), true), ("waits".to_owned(), true)];
+    // Its process is gone, and another one is there at once.
+    let mut p = begin();
+    p.runs(92);
+    assert_eq!(p.cut(0.0), told);
+    assert_eq!(p.cut(0.0), told); // the same, not once more
+    // It is quit in order: it closes them all, and only then it ends.
+    for (seconds, told) in [(4.0, &told[..]), (31.0, &[][..])] {
+        let mut p = begin();
+        let quits = and(broken_off());
+        for (id, log) in
+            [("cut", &quits), ("waits", &and(said(5, "stop", "I wait for the others."))), ("idle", &and(said(5, "stop", "Done.")))]
+        {
+            p.set(id, "closed", json!({}), log);
+        }
+        p.set("done", "closed", json!({}), &and(said(0, "stop", "Done.")));
+        assert_eq!(p.cut(seconds), []);
+        p.0.facts().listing = Some(Err("DAEMON_NOT_RUNNING"));
+        assert_eq!(p.cut(0.0), told, "{seconds}");
+    }
+    // One that does not answer has not ended.
+    let mut p = begin();
+    p.0.facts().listing = Some(Err("timeout"));
+    assert_eq!(p.cut(60.0), []);
+}
+
+#[test]
+fn what_paseo_did_while_the_connection_was_lost() {
+    // An agent at work, and what the next far end finds of it: whether it says that somebody is missing, and whom it tells.
+    let after = |status: &str, more: Value, log: &[Value], listing: bool| {
+        let mut p = WithPaseo::new();
+        p.set("a", "running", json!({}), &at_work());
+        assert_eq!(p.listed().len(), 1);
+        p.set("a", status, more, log);
+        if !listing {
+            p.0.facts().listing = Some(Err("DAEMON_NOT_RUNNING"));
+        }
+        p.anew();
+        let missing = p.0.collector.snapshot().is_ok_and(|s| s.missing);
+        (missing, p.cut(15.0))
+    };
+    let cut = |paseo: bool| vec![("a".to_owned(), paseo)];
+    let done = || and(said(0, "stop", "Done."));
+    // It was done, and after an hour Paseo has closed it. Somebody has looked at it since, or put it away.
+    assert_eq!(after("closed", json!({}), &done(), true).1, []);
+    assert_eq!(after("closed", json!({}), &done(), false).1, []);
+    assert_eq!(after("idle", json!({}), &done(), true), (false, vec![]));
+    assert_eq!(after("closed", json!({"archivedAt": at(0)}), &at_work(), true).1, []);
+    // Paseo was started anew, and it ended with that; or it goes on.
+    assert_eq!(after("closed", json!({}), &at_work(), true), (true, cut(false)));
+    assert_eq!(after("closed", json!({}), &and(broken_off()), true), (true, cut(false)));
+    assert_eq!(after("running", json!({}), &at_work(), true), (false, vec![]));
+    // The computer was started anew, and nobody has opened Paseo.
+    assert_eq!(after("closed", json!({}), &and(broken_off()), false), (false, cut(true)));
+    // As long as Paseo does not answer, nobody knows. Then it lists the agent again, or it does not.
+    for (back, told) in [(true, vec![]), (false, cut(false))] {
+        let mut p = WithPaseo::new();
+        p.set("a", "running", json!({}), &at_work());
+        assert_eq!(p.listed().len(), 1);
+        let rows = p.0.facts().listing.replace(Err("timeout"));
+        p.anew();
+        assert_eq!(p.cut(60.0), []);
+        p.0.facts().listing = if back { rows } else { Some(Ok(json!([]))) };
+        assert_eq!((p.cut(15.0), p.0.look().missing), (told, false));
+    }
+}
+
+#[test]
+fn a_result_that_nobody_has_seen_stays_for_a_day() {
+    let hour = 3600;
+    let news = |reason: &str, ago: i64| json!({"requiresAttention": true, "attentionReason": reason, "attentionTimestamp": at(ago), "lastActivityAt": at(ago)});
+    let with = |mut meta: Value, key: &str, value: Value| {
+        meta[key] = value;
+        meta
+    };
+    let done = |ago: i64| vec![task(), said(ago, "stop", "Shall I push it?")];
+    let mut p = WithPaseo::new();
+    p.set("new", "closed", news("finished", 7 * hour), &done(7 * hour));
+    p.set("failed", "closed", news("error", 7 * hour), &done(7 * hour));
+    p.set("seen", "closed", with(news("finished", 7 * hour), "requiresAttention", json!(false)), &done(7 * hour));
+    p.set("old", "closed", news("finished", 25 * hour), &done(25 * hour));
+    p.set("put away", "closed", with(news("finished", 7 * hour), "archivedAt", json!(at(hour))), &done(7 * hour));
+    // Another agent reads what this one has done, though that one is closed too.
+    p.set("child", "closed", with(news("finished", 7 * hour), "labels", json!({"paseo.parent-agent-id": "seen"})), &done(7 * hour));
+    // This one had gone on by itself, and was at work when Paseo was closed.
+    p.set("cut", "closed", with(news("finished", 7 * hour), "lastActivityAt", json!(at(6 * hour))), &at_work());
+    if let Some(Ok(rows)) = &mut p.0.facts().listing {
+        rows[0]["waitingOn"] = json!(1); // whoever that was, it is closed too
+    }
+    let listed = p.listed();
+    assert_eq!(listed, [("failed".into(), "Failed and stopped".into()), ("new".into(), "Done, not viewed (7 h ago)".into())]);
+    let new = p.0.look().agents.into_iter().find(|a| a.id == "new").unwrap();
+    assert!(new.new && new.asks == "Shall I push it?" && new.quiet >= 7 * hour && new.pid.is_none() && new.found);
+    // Somebody looks at it, or goes on with it in a terminal: then it is listed as that.
+    p.set("new", "closed", json!({"requiresAttention": false}), &done(7 * hour));
+    assert_eq!(p.0.look().agents.len(), 1);
+    p.set("new", "closed", news("finished", 7 * hour), &done(7 * hour));
+    assert_eq!(p.0.look().agents.len(), 2);
+    p.0.facts().procs.push((10, proc("omp", 60.0)));
+    let log = p.0.folder.write(&session_file(), &at_work());
+    let meta = with(with(news("finished", 7 * hour), "persistence", json!({"nativeHandle": log})), "lastStatus", json!("closed"));
+    let meta = with(meta, "runtimeInfo", json!({"sessionId": ID}));
+    p.0.folder.write(".paseo/agents/shop/new.json", &[meta]);
+    let agents = p.0.look().agents;
+    assert!(agents.iter().any(|a| a.alone && a.group == Group::Working) && !agents.iter().any(|a| a.id == "new"), "{agents:?}");
 }
 
 #[test]
@@ -945,7 +1152,7 @@ fn a_paseo_that_was_closed_for_a_moment_is_noticed() {
         home.facts().procs = runs(daemon);
         home.collector.snapshot().map(|s| s.agents.len())
     };
-    assert_eq!([look(91), look(91), look(92), look(92)], [Ok(1), Ok(1), Err(Trouble::Closed), Ok(1)]);
+    assert_eq!([look(91), look(91), look(92), look(92)], [Ok(1), Ok(1), Ok(0), Ok(1)]);
 }
 
 #[test]

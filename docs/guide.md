@@ -46,13 +46,15 @@ background of your terminal, dark or light, if the terminal tells it. `NO_COLOR=
   another one, as does `opencode run` while no window has started the usual one. OpenCode's own app should show up too, but whodo has not been tried with it
   yet, nor with OpenCode's experiment of working on other computers.
 - **Claude Code in the Claude app** is told by Claude Code itself, like one in a terminal. Without the `claude` command, whodo reads its notes.
+- **An agent in Paseo that has finished** is closed by Paseo once it has done nothing for an hour. If you have not looked at it in Paseo yet, it stays on
+  the list for a day, with its result, its question or its error, and a message starts it again. What another agent started is left to that one.
 - **A light also goes on** when an agent stopped because a usage limit is reached, credit is missing or a login failed, when a session of omp or Codex was
   opened again after its program had ended in the middle of the work, and for what a subagent asks. A plan that omp shows you, and a tool that a Codex without
   a server may have to ask for, appear with a `?`: their logs do not tell for sure.
 - **An agent that ends in the middle of its work,** because it was killed, crashed or its window was closed, is on no list any more. whodo tells you by its
-  name, in the first line if nobody needs you, until you press a key. It does the same when Paseo is closed while its agents are at work, and when another
-  computer was out of reach and is back without one that was at work there. An OpenCode goes on in its server, and so does a Codex that has one; a chat in
-  an app ends with the app.
+  name, in the first line if nobody needs you, until you press a key. It does the same when Paseo is closed while its agents are at work, and for whoever
+  ended on another computer while that was out of reach. An omp that you leave with `/exit` is no such end. An OpenCode goes on in its server, and so does a
+  Codex that has one; a chat in an app ends with the app.
 - **A question at the end,** as in *Shall I push it?*, puts a `?` in the agent's window, and the list shows the question under *May need you*. The
   light is only faint, because the agent has finished. whodo finds the question by its question mark: in the last lines of the reply, before the choices that
   it ends with, or anywhere in it if the words turn to you, in English or Turkish. The `?` goes when you answer, when you have opened the question in the
@@ -149,7 +151,7 @@ the system; only the gap is something it knows about Claude Code.
 
 Press `o` for what happened since you last looked, if you were away for more than ten minutes, or else in the last hour. Whoever needs you, or
 ended with a question, comes first. *Finished* names the agents that have finished in that time and still are: one that got new work is at work
-again, one with a question that you have not read stands above, and a closed session is gone. With omp you also see what its sessions cost today, and your
+again, one with a question that you have not read stands above, and one that you have closed is gone. With omp you also see what its sessions cost today, and your
 usage limits.
 
 ![The overview: who needs you, who may be stuck, the cost of each hour, the limits of each account, and what has finished](overview.png)

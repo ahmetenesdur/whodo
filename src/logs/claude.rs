@@ -28,6 +28,13 @@ fn words_or_text(content: &Value) -> &str {
     content.as_str().unwrap_or_else(|| list(content).next().map_or("", |c| str_of(c, "text")))
 }
 
+/// What Claude Code notes of its own commands, like /login, and of those that the user runs in its shell: no message to the model.
+/// A command that prompts it begins with `<command-message>`.
+fn is_note(content: &Value) -> bool {
+    let words = words_or_text(content).trim_start();
+    ["<command-name>", "<local-command-", "<bash-"].iter().any(|sign| words.starts_with(sign))
+}
+
 /// What it asks the user, or how its plan begins.
 fn question(args: &Value) -> Option<String> {
     let asked = list(&args["questions"]).map(|q| str_of(q, "question")).chain([str_of(args, "plan")]);
@@ -39,7 +46,8 @@ pub fn opening(s: &mut Session, line: &[u8]) -> Option<String> {
     find(line, br#""type":"user""#)?;
     let d = parse(line)?;
     keep(&mut s.cwd, str_of(&d, "cwd"));
-    (!is_some(&d["isMeta"]) && !is_some(&d["isSidechain"])).then(|| words_of(&d["message"]["content"]))
+    let content = &d["message"]["content"];
+    (!is_some(&d["isMeta"]) && !is_some(&d["isSidechain"]) && !is_note(content)).then(|| words_of(content))
 }
 
 /// Whether Claude Code may stop to ask for a permission in this mode. In some a model decides instead, or nobody does.
@@ -69,6 +77,9 @@ pub fn add(s: &mut Session, d: &Value) {
     let parts = |kind: &'static str| list(&msg["content"]).filter(move |c| c["type"] == kind);
     match str_of(d, "type") {
         "user" => {
+            if is_note(&msg["content"]) {
+                return;
+            }
             let mut results = false;
             for c in parts("tool_result") {
                 results = true;
@@ -91,6 +102,7 @@ pub fn add(s: &mut Session, d: &Value) {
             if words.starts_with("[Request interrupted") {
                 s.running.clear();
                 s.turn(true);
+                s.stopped = true;
             } else if results {
                 s.turn(false);
                 s.told(String::new());

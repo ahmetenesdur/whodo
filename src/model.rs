@@ -269,6 +269,9 @@ pub struct Cut {
     pub project: String,
     #[serde(default)]
     pub machine: Option<String>,
+    /// It ended with its Paseo.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub paseo: bool,
     /// When that was noticed.
     pub at: String,
 }
@@ -291,6 +294,9 @@ pub struct Snapshot {
     /// Those of the last minutes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cut: Vec<Cut>,
+    /// Whether somebody who was at work before the connection was lost has not been found again yet.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub missing: bool,
     pub shared: Vec<Shared>,
     pub today: Option<f64>,
     pub hourly: Vec<f64>,
@@ -328,10 +334,6 @@ pub struct MachineLook {
 }
 
 impl MachineLook {
-    pub fn is_closed(&self) -> bool {
-        self.problem == tx("Paseo is not running") || self.look.as_ref().is_some_and(|look| look.off == Off::Closed)
-    }
-
     /// Whether it answers, and there is nothing: no agent, and Paseo is closed or not there at all.
     pub fn is_empty(&self) -> bool {
         [tx("Paseo is not running"), tx("no Claude Code, Codex, OpenCode, omp or Paseo found")].contains(&self.problem.as_str())

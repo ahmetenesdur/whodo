@@ -73,6 +73,7 @@ pub fn add(s: &mut Session, d: &Value) {
             s.escalated.clear();
             s.gated.clear();
             s.turn(true);
+            s.stopped = str_of(p, "type") == "turn_aborted";
             s.error = plain(str_of(&p["error"], "message"));
             keep(&mut s.note, outline(str_of(p, "last_agent_message")));
             if s.error.is_empty() {

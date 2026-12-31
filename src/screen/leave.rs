@@ -410,7 +410,8 @@ impl Screen {
             risks: risks(view, &all, &at_work),
             at_work: at_work.len(),
             limits: shares(view, &all).iter().all(|share| share.own || share.agents.is_empty()),
-            sure: view.computers().iter().all(|(s, _)| s.mute.is_empty() && s.off != Off::Broken) && !odd.iter().any(|m| is_near(m)),
+            sure: view.computers().iter().all(|(s, _)| s.mute.is_empty() && s.off != Off::Broken && !s.missing)
+                && !odd.iter().any(|m| is_near(m)),
             away: odd.into_iter().filter(|m| !is_near(m)).collect(),
             all,
         }
