@@ -1139,7 +1139,7 @@ fn opencode_in_a_terminal() {
         (a.group, a.doing.as_str(), a.subagents, a.subs_total),
         (Group::Working, "Waiting for 1 subagent", vec!["helper".to_owned()], 1)
     );
-    let a = look(json!({"script": true}));
+    let a = look(json!({"job": true}));
     assert_eq!((a.group, a.doing.as_str()), (Group::Working, "Its background job is running"));
     // Its last turn failed, but what the subagent reports starts it again.
     let failed = json!({"type": "idle", "time": {"created": ms(60)}, "outcome": "failed", "error": {"message": "No credit"}});
@@ -1202,6 +1202,10 @@ fn whose_load_the_server_of_opencode_is() {
             home.facts().procs.retain(|(known, _)| *known != pid);
         }
     }
+    // It is known whose it is: of one that is closed since.
+    home.facts().procs.push((64, below(60, "npm run dev", 60.0)));
+    home.collector.commands.insert(64, "ses_closed".into());
+    assert!(!home.agent().found);
 }
 
 #[test]
@@ -1216,6 +1220,11 @@ fn a_question_in_a_window_that_does_not_tell_who_read_it() {
     home.collector.look_again.store(true, Ordering::Release);
     let a = home.agent();
     assert_eq!((a.asks.as_str(), a.new, a.is_watched()), ("Shall I push it?", false, false)); // as in the terminal of any other
+    // Unless it was read in another window before.
+    home.facts().opencode.as_mut().unwrap()[0]["info"]["time"]["viewed"] = ms(1).into();
+    home.collector.look_again.store(true, Ordering::Release);
+    let a = home.agent();
+    assert_eq!((a.new, a.is_watched()), (false, true));
 }
 
 #[test]

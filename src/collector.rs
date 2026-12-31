@@ -1101,7 +1101,8 @@ impl Collector {
         let is_other = |pid: &i32| {
             let p = &procs[pid];
             let is_shell = ["sh", "bash", "zsh", "fish", "dash"].contains(&program_name(&p.args));
-            (is_shell || p.ppid != service.pid) && p.age > 10.0 && part_of(&p.args).is_none() && !self.commands.contains_key(pid)
+            let is_its = || self.commands.get(pid).is_some_and(|of| *of == told[0].0.ids[0]);
+            (is_shell || p.ppid != service.pid) && p.age > 10.0 && part_of(&p.args).is_none() && !is_its()
         };
         let only = told.len() == 1 && !below.iter().any(is_other);
         let several: Vec<i32> = told.iter().flat_map(|(_, near)| near).copied().collect();
@@ -1117,8 +1118,8 @@ impl Collector {
             let log = told_by_opencode(&id);
             let mut commands: Vec<i32> = self.commands.iter().filter(|(_, of)| **of == id).map(|(pid, _)| *pid).collect();
             commands.sort();
-            // One that shows a single session does not say that somebody has looked at it.
-            let blind = near.iter().any(|pid| parts.contains(&(*pid, Part::Window { several: false })));
+            // One that shows a single session does not say that somebody has looked at it; another one may have.
+            let blind = one.new && near.iter().any(|pid| parts.contains(&(*pid, Part::Window { several: false })));
             let is_alone = near.len() == 1 && several.iter().filter(|pid| **pid == near[0]).count() == 1;
             let shown = near.is_empty().then_some(app).flatten();
             let about = Alone {
@@ -1913,7 +1914,7 @@ impl Collector {
             group,
             doing: text,
             stuck,
-            new: group == Group::Idle && attention == Some("finished"),
+            new: served.map_or(group == Group::Idle && attention == Some("finished"), |served| ends && served.new),
             blind: served.is_some_and(|served| served.blind),
             question,
             asks: if ends { of(|s| &s.asks) } else { String::new() },

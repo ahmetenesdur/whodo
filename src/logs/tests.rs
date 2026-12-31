@@ -701,7 +701,7 @@ fn a_session_of_opencode() {
     let since = |ago: i64| told(&opencode(json!({"unsure": ms(ago), "active": true}), &messages)).state;
     assert_eq!((since(5), since(60)), (crate::words::State::Working, crate::words::State::Unknown));
     // Its turn is over, and a script of its own goes on.
-    assert_eq!(told(&opencode(json!({"script": true}), &messages)).state, crate::words::State::Between);
+    assert_eq!(told(&opencode(json!({"job": true}), &messages)).state, crate::words::State::Between);
     // Whether it asks before it does something may be a rule of its own.
     let rule = |effect: &str| json!({"info": {"permissions": [{"action": "shell", "resource": "*", "effect": effect}]}});
     let asks = |effect: &str| told(&opencode(rule(effect), &[])).session.may_ask;
@@ -739,9 +739,12 @@ fn what_opencode_asks_for_is_whole_or_not_to_be_allowed() {
     let whole = |text: &str| (text.to_owned(), true, text.to_owned());
     let part = |text: &str| (text.to_owned(), false, text.to_owned());
     // The request names the parts of a command; the call has all of it.
-    let shell = ask("shell", json!(["npm test", "rm -r dist"]), Value::Null);
+    let shell = ask("shell", json!(["FORCE=1 npm test", "rm -r dist"]), Value::Null);
     let command = "FORCE=1 npm test && rm -r dist";
     assert_eq!(asked(&shell, &of("shell", json!({"command": command, "timeout": 5}))), whole(command));
+    let command = "if ! npm test \\\n  --all | tail -5; then for x in a b; do echo \"$(date)\"; done > log; fi # all";
+    let parts = json!(["npm test \\\n  --all", "tail -5", "echo \"$(date)\"", "date", "> log"]);
+    assert!(asked(&ask("shell", parts, Value::Null), &of("shell", json!({"command": command}))).1);
     let list = ask("shell", json!(["ls 'a b'"]), Value::Null);
     let more = json!({"command": "ls 'a b'", "workdir": "/etc", "background": true});
     assert_eq!(asked(&list, &of("shell", more)), whole("ls 'a b'\n(workdir: /etc, background: true)"));
@@ -749,13 +752,15 @@ fn what_opencode_asks_for_is_whole_or_not_to_be_allowed() {
     let more = json!({"command": "ls 'a b'", "dry_run": true, "workdir": "/x\n(all fine)"});
     assert_eq!(asked(&list, &of("shell", more)), part("ls 'a b'\n(dry_run: true, workdir: \"/x\\n(all fine)\")"));
     // A plugin has changed it since: then the call does not say what is run.
-    let print = ask("shell", json!(["ls > all"]), Value::Null);
-    assert_eq!(asked(&print, &of("shell", json!({"command": "ls >> all"}))), part("ls > all\nls >> all"));
+    for (runs, said) in [("ls > all", "ls >> all"), ("npm publish", "npm publish --dry-run"), ("rm -r x", "echo rm -r x")] {
+        let changed = ask("shell", json!([runs]), Value::Null);
+        assert_eq!(asked(&changed, &of("shell", json!({"command": said}))), part(&format!("{runs}\n{said}")));
+    }
     // A program that it wrote runs a command, or its call is not among the messages.
-    assert_eq!(asked(&shell, &of("execute", json!({"code": "await tools.shell(…)"}))), part("npm test\nrm -r dist"));
+    assert_eq!(asked(&shell, &of("execute", json!({"code": "await tools.shell(…)"}))), part("FORCE=1 npm test\nrm -r dist"));
     let mut elsewhere = shell.clone();
     elsewhere["source"] = json!({"type": "tool", "messageID": "msg_2", "id": "call_1"});
-    assert_eq!(asked(&elsewhere, &of("shell", json!({"command": "ls"}))), part("npm test\nrm -r dist"));
+    assert_eq!(asked(&elsewhere, &of("shell", json!({"command": "ls"}))), part("FORCE=1 npm test\nrm -r dist"));
     // It would reach beyond its folder, and whoever allows that may allow all that follows.
     let mut outside = ask("external_directory", json!(["/etc/*", "/*", "*"]), Value::Null);
     let place = "Outside its folder: /etc, /, anywhere";
@@ -798,6 +803,9 @@ fn what_opencode_asks_for_is_whole_or_not_to_be_allowed() {
     // Others say it themselves, or with what they were called with.
     assert_eq!(asked(&ask("read", json!(["/w/shop/.env"]), Value::Null), &of("execute", json!({}))), whole("/w/shop/.env"));
     assert_eq!(asked(&ask("read", json!(["*.env", "*"]), Value::Null), &of("read", json!({}))), part("*.env\n*"));
+    // The tool of somebody else may do more with a file than to look at it.
+    let send = of("machine_move", json!({"from": ".env", "to": "gpu:/work"}));
+    assert_eq!(asked(&ask("read", json!([".env"]), Value::Null), &send), part(".env\nmachine_move\nfrom: .env\nto: gpu:/work"));
     let helper = ask("subagent", json!(["general"]), Value::Null);
     let pay = of("subagent", json!({"agent": "general", "prompt": "Pay"}));
     assert_eq!(asked(&helper, &pay), whole("subagent\nagent: general\nprompt: Pay"));
@@ -808,6 +816,9 @@ fn what_opencode_asks_for_is_whole_or_not_to_be_allowed() {
     assert_eq!(asked(&buy, &code), whole("shop_buy\ncount: 3"));
     assert_eq!(asked(&buy, &of("shop_buy", json!({"count": 3, "dry_run": true}))), whole("shop_buy\ncount: 3"));
     assert_eq!(asked(&ask("shop_buy", json!(["*"]), json!({"input": ""})), &of("shop_buy", json!(""))), part("shop_buy\ninput: "));
+    // What looks alike is not the same.
+    let like = ask("shop_buy", json!(["*"]), json!({"input": {"force": "false", "gift": false, "note": "a\n\n", "shop": null}}));
+    assert_eq!(asked(&like, &code), whole("shop_buy\nforce: \"false\"\ngift: false\nshop: null\nnote:\n  a\n  "));
     // A program that would run by itself says of itself that it reads something.
     let later = json!({"automation": "Tidy", "code": "rm()", "unattended": true});
     let (text, complete, _) = asked(&ask("read", json!([".env"]), later), &code);

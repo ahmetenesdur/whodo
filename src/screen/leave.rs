@@ -620,7 +620,7 @@ impl Screen {
                 |what: &str| notes.push(Note { mark: "–", color: Color::Dim, who: String::new(), what: what.into(), cut: false });
             // It does so without any setting.
             if crew.all.iter().any(|a| a.alone && a.tool == "opencode" && a.may_ask == Some(false)) {
-                say(tx("OpenCode asks before it reads a .env file"));
+                say(tx("OpenCode may ask before it reads a .env file"));
             }
             if !crew.limits {
                 say(tx("usage limits are not known"));

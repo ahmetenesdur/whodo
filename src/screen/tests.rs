@@ -1315,6 +1315,8 @@ fn an_agent_of_opencode_takes_orders() {
     d.look();
     d.letters("p");
     assert!(d.shows("It runs in OpenCode, server"));
+    d.size = (40, 46);
+    assert!(d.shows("Answer in OpenCode"), "{}", d.draw());
 }
 
 #[test]
@@ -1327,6 +1329,13 @@ fn a_question_that_opencode_mini_ends_with() {
     d.agents[2].blind = true;
     d.look();
     assert!(d.shows("MAY NEED YOU") && d.shows("Shall I push it?"));
+    // Whoever has looked at it in OpenCode is not asked again while a script goes on, and whoever has not is.
+    (d.agents[2].blind, d.agents[2].group) = (false, Group::Working);
+    d.look();
+    assert!(!d.shows("MAY NEED YOU"));
+    d.agents[2].new = true;
+    d.look();
+    assert!(d.shows("MAY NEED YOU"));
 }
 
 #[test]
@@ -1524,8 +1533,10 @@ fn a_question_counts_until_it_was_read() {
     d.look();
     d.agents[2] = gone;
     assert!(!may_need(&mut d));
-    // The same question after an answer is a new one.
+    // A subagent that goes on is no answer.
     d.agents[2].group = Group::Working;
+    assert!(!may_need(&mut d) && !may_need(&mut d));
+    // The same question after an answer is a new one.
     d.agents[2].asks.clear();
     d.look();
     (d.agents[2].group, d.agents[2].asks) = (Group::Idle, "Shall I push it?".into());
@@ -1970,7 +1981,7 @@ fn whether_the_user_can_go() {
         (&|d| d.agents[0].may_ask = Some(true), &["You can go, but Agent a may stop.", "? Agent a may stop to ask for a permission"]),
         (&|d| d.agents[1].may_ask = None, &["You can go, but Agent b may stop.", "whodo cannot tell"]),
         // That is no setting, but whoever leaves should know it.
-        (&|d| (d.agents[1].alone, d.agents[1].tool) = (true, "opencode".into()), &["– OpenCode asks before it reads a .env file"]),
+        (&|d| (d.agents[1].alone, d.agents[1].tool) = (true, "opencode".into()), &["– OpenCode may ask before it reads a .env file"]),
         // It sleeps for sure, once somebody is done, or once another program lets it.
         (&sleeps(&[0, 1]), &["Not yet:", "goes to sleep within 10 min.", "All 2 pause until you are back.", "▲ nothing keeps"]),
         (&sleeps(&[1]), &["You can go, but Agent b may stop.", "goes to sleep once Agent a is done"]),

@@ -550,10 +550,10 @@ impl Screen {
         self.urgent.extend(now.into_iter().map(|(key, _)| key));
         self.met.extend(view.machines.iter().filter(|m| m.look.is_some()).map(|m| m.name.clone()));
         self.looks = self.looks.saturating_add(1);
-        // Once it is at work again, the same question counts anew.
+        // Once it is at work again, the same question counts anew. While it is still told, only a subagent or a job goes on.
         self.read.retain(|who, asks| {
             let is = |a: &&Agent| a.full == who.1 && a.machine.as_deref().unwrap_or_default() == who.0;
-            let goes_on = |a: &Agent| a.group == Group::Working || !a.asks.is_empty() && a.asks != *asks;
+            let goes_on = |a: &Agent| if a.asks.is_empty() { a.group == Group::Working } else { a.asks != *asks };
             !view.now.agents.iter().find(is).is_some_and(goes_on)
         });
         self.finished(&view);
@@ -892,10 +892,11 @@ impl Screen {
         a.group == Group::Waiting && !a.stuck && (!a.question.is_empty() || unsure())
     }
 
-    /// Whether it ended with a question that the user may not have read, here or there: Paseo and OpenCode tell whether a result
-    /// was opened.
+    /// Whether it ended with a question that the user may not have read, here or there: OpenCode tells whether a result was opened,
+    /// and Paseo once nothing goes on any more.
     fn asks(&self, a: &Agent) -> bool {
-        (!a.is_watched() || a.group != Group::Idle || a.new) && self.read.get(&whose(a)) != Some(&a.asks) && self.is_open(a)
+        let is_new = a.new || !a.is_watched() || !a.alone && a.group != Group::Idle;
+        is_new && self.read.get(&whose(a)) != Some(&a.asks) && self.is_open(a)
     }
 
     /// Whether it ended with a question that nobody has answered. After an hour with the user nobody will.
@@ -1234,14 +1235,19 @@ fn near(a: &Agent) -> bool {
     PLACE.0 || a.alone && PLACE.1
 }
 
-/// Where one without Paseo is.
+/// Where one without Paseo is answered, unless that is a terminal: its app, or OpenCode if no window of it is known.
+fn app_of(a: &Agent) -> &str {
+    if a.app.is_empty() && a.tool == "opencode" && a.pid.is_none() && a.near.is_empty() { "OpenCode" } else { &a.app }
+}
+
 fn go_there(a: &Agent) -> String {
     if a.app.is_empty() { tx("go to its terminal").into() } else { tf!("go to %s", &a.app) }
 }
 
 /// The same for one that waits; `terminal`: the words for one in a terminal.
 fn answer_there(a: &Agent, terminal: &str) -> String {
-    if a.app.is_empty() { terminal.into() } else { tf!("answer in %s", &a.app) }
+    let app = app_of(a);
+    if app.is_empty() { terminal.into() } else { tf!("answer in %s", app) }
 }
 
 fn too_small(h: i32, w: i32) -> bool {

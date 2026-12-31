@@ -1,15 +1,10 @@
 //! What the keys do. Nothing here sends anything: a confirmed action becomes a `Task`.
 
-use super::{Agent, Ask, Choice, Flow, Hit, Key, Kind, Row, Screen, Task, whose};
+use super::{Agent, Ask, Choice, Flow, Hit, Key, Kind, Row, Screen, Task, app_of, whose};
 use crate::canvas::{Canvas, Color};
 use crate::lang::{Lang, lang, tx};
 use crate::state::SORTS;
 use crate::{clock, tf};
-
-/// Where to answer an agent, if that is no terminal: its app, or OpenCode if no window of it is known.
-fn app_of(a: &Agent) -> &str {
-    if a.app.is_empty() && a.tool == "opencode" && a.pid.is_none() && a.near.is_empty() { "OpenCode" } else { &a.app }
-}
 
 /// How far a key moves the selection or scrolls: a line or, with `false`, ten and more.
 fn step_of(key: &Key) -> Option<(i32, bool)> {

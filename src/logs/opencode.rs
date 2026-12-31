@@ -158,7 +158,8 @@ fn call(s: &mut Session, part: &Value) {
     }
 }
 
-/// The tools of OpenCode itself with all that they take. It drops whatever else a model writes, so nobody may count on that.
+/// The tools of OpenCode itself with all that they take. It drops whatever else a model writes, so nobody may count on that; only
+/// the description that the shell once took changes nothing.
 const TAKES: [(&str, &[&str]); 9] = [
     ("shell", &["command", "workdir", "timeout", "background", "persistent", "description"]),
     ("write", &["path", "content"]),
@@ -171,22 +172,44 @@ const TAKES: [(&str, &[&str]); 9] = [
     ("execute", &["code", "timeout", "background"]),
 ];
 
-fn takes(tool: &str, input: &Value) -> bool {
-    let known = TAKES.iter().find(|(name, _)| *name == tool).map_or(&[][..], |(_, keys)| keys);
-    input.as_object().is_some_and(|input| !known.is_empty() && input.keys().all(|key| known.contains(&key.as_str())))
+/// Whether a call says all that OpenCode's own tool then does; None if it is the tool of somebody else.
+fn takes(tool: &str, input: &Value) -> Option<bool> {
+    let (_, known) = TAKES.iter().find(|(name, _)| *name == tool)?;
+    Some(input.as_object().is_some_and(|input| input.keys().all(|key| known.contains(&key.as_str()))))
+}
+
+/// Whether a command has this part, from one sign of the shell to the next. A plugin may have changed the command since: to one
+/// with other parts, or from `npm publish --dry-run` to `npm publish`.
+fn has_part(command: &str, part: &str) -> bool {
+    const SIGNS: [char; 13] = ['\r', '\n', ';', '&', '|', '(', ')', '{', '}', '`', '#', '"', '\''];
+    const WORDS: [&str; 11] = ["if", "then", "elif", "else", "fi", "while", "until", "do", "done", "esac", "!"];
+    let on_one_line = |text: &str| text.replace("\\\r\n", " ").replace("\\\n", " ");
+    let (command, part) = (on_one_line(command), on_one_line(part));
+    command.match_indices(&part).any(|(at, _)| {
+        let before = command[..at].trim_end_matches([' ', '\t']);
+        let after = command[at + part.len()..].trim_start_matches([' ', '\t']);
+        let word = before.rsplit(|c: char| c.is_whitespace() || SIGNS.contains(&c)).next().unwrap_or("");
+        let begins = before.is_empty() || before.ends_with(SIGNS) || WORDS.contains(&word);
+        begins && (after.is_empty() || after.starts_with(SIGNS))
+    })
 }
 
 /// What a tool was called with. What has several lines comes last and stands in from the edge, so that none of them passes for
 /// something else.
 fn called(input: &Value) -> String {
     let Some(input) = input.as_object() else { return json::text(input) };
+    // A tool may take "false" for something else than false.
+    let is_word = |text: &str| matches!(json::parse(text.as_bytes()), Some(Value::Null | Value::Bool(_) | Value::Number(_)));
     let (mut lines, mut texts) = (vec![], vec![]);
     for (key, value) in input {
         let is_plain = key.chars().all(|c| c.is_ascii_alphanumeric() || "_-.$".contains(c));
-        let (key, value) = (if is_plain { key.clone() } else { json!(key).to_string() }, json::text(value));
-        match value.contains(['\n', '\r']) {
-            true => texts.push(format!("{key}:\n  {}", value.trim_end().replace('\n', "\n  "))),
-            false => lines.push(format!("{key}: {value}")),
+        let key = if is_plain { key.clone() } else { json!(key).to_string() };
+        match value.as_str() {
+            Some(text) if text.contains(['\n', '\r']) => {
+                texts.push(format!("{key}:\n  {}", text.strip_suffix('\n').unwrap_or(text).replace('\n', "\n  ")));
+            }
+            Some(text) if !is_word(text) => lines.push(format!("{key}: {text}")),
+            _ => lines.push(format!("{key}: {value}")),
         }
     }
     lines.append(&mut texts);
@@ -211,14 +234,19 @@ fn asked_for(ask: &Value, messages: &Value, folder: &str) -> (String, bool, Stri
     let mut calls = list(messages).filter(|m| m["id"] == source["messageID"]).flat_map(|m| list(&m["content"]));
     let call = calls.rfind(|part| part["id"] == source["id"] && is_some(&source["id"])).unwrap_or(&Value::Null);
     let (tool, input, more) = (str_of(call, "name"), &call["state"]["input"], &ask["metadata"]);
+    let resources = || list(&ask["resources"]).filter_map(Value::as_str);
+    let about = resources().collect::<Vec<_>>().join("\n");
     // It would let a program run by itself later on, and often says only that it reads something.
     if more["unattended"] == true {
         return (format!("{action}\n{}", called(more)), false, action.into());
     }
+    let own = takes(tool, input);
+    // Somebody else's tool may do more with a file than to look at it: send it to another computer, or publish it.
+    if action == "read" && own.is_none() && !tool.is_empty() {
+        return (format!("{about}\n{tool}\n{}", called(input)), false, action.into());
+    }
     // What a program asks for that the agent has written, that program knows and nobody else.
-    let is_told = takes(tool, input) && (tool != "execute" || action == "execute");
-    let resources = || list(&ask["resources"]).filter_map(Value::as_str);
-    let about = resources().collect::<Vec<_>>().join("\n");
+    let is_told = own == Some(true) && (tool != "execute" || action == "execute");
     // A command with whatever else it was called with.
     let command = || {
         let more =
@@ -230,8 +258,8 @@ fn asked_for(ask: &Value, messages: &Value, folder: &str) -> (String, bool, Stri
     };
     let (text, known) = match action {
         "shell" => match command() {
-            // The request names the parts of what is run. If one is not in the call, a plugin has changed the command since.
-            Some(text) => match resources().all(|part| str_of(input, "command").contains(part)) {
+            // The request names the parts of what is run.
+            Some(text) => match resources().all(|part| has_part(str_of(input, "command"), part)) {
                 true => (text, is_told),
                 false => (format!("{about}\n{text}"), false),
             },
@@ -316,7 +344,7 @@ fn changes<'a>(files: impl Iterator<Item = &'a Value>, targets: &[&str], folder:
         named.push(full(folder, str_of(file, "file")));
         // The lines before the first change name the file once more.
         let body = patch.find("\n@@").map_or("", |at| &patch[at..]);
-        all.push(title.text + body.trim_end());
+        all.push(title.text + body.trim_end_matches('\n'));
     }
     if known && !targets.iter().all(|target| named.contains(&full(folder, target))) {
         all.insert(0, targets.join("\n"));
@@ -384,7 +412,7 @@ pub fn told(d: &Value) -> Told {
     s.may_ask = list(&info["permissions"]).any(|rule| rule["effect"] == "ask").then_some(true);
 
     let children = || list(&d["children"]);
-    let goes_on = |d: &&Value| d["active"] == true || d["script"] == true;
+    let goes_on = |d: &&Value| d["active"] == true || d["job"] == true;
     // A plan costs nothing for each answer; then it says how many it has given.
     let cost = |d: &Value| d["info"]["cost"].as_f64().unwrap_or(0.0);
     let usd: f64 = std::iter::once(d).chain(children()).map(cost).fold(0.0, |all, usd| all + usd);
@@ -410,9 +438,9 @@ pub fn told(d: &Value) -> Told {
         keep(&mut s.note, std::mem::take(&mut s.error));
     }
     let state = match requests.first().map(|ask| !ask.id.is_empty()) {
-        _ if d["unsure"].as_f64().is_some_and(|since| clock::now() - since / 1000.0 > OLD) => State::Unknown,
         Some(true) => State::Permission,
         Some(false) => State::Question,
+        None if d["unsure"].as_f64().is_some_and(|since| clock::now() - since / 1000.0 > OLD) => State::Unknown,
         None if d["active"] == true => State::Working,
         None if goes_on(&d) || !working.is_empty() => State::Between,
         None if !s.error.is_empty() => State::Failed,
