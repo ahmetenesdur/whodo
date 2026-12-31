@@ -2055,7 +2055,15 @@ impl Collector {
         // What came with it are servers for its tools, no jobs.
         let is_job = |p: &i32| !roots.contains(p) && !helper(&procs[p].args) && age - procs[p].age > 5.0;
         let over = s.filter(|_| status == "idle").and_then(|s| s.ended.clone());
-        let (quiet, ended) = if over.is_some() { (clock::seconds_since(over.as_deref()), over) } else { (quiet, ended) };
+        let (quiet, ended) = match over {
+            Some(over) => (clock::seconds_since(Some(&over)), Some(over)),
+            // A subagent that has just finished is about to start it again.
+            None if s.is_some_and(|s| s.turn_over) => {
+                let written = children.iter().filter_map(|path| self.children.get(path)?.1.elapsed().ok());
+                (written.min().map_or(quiet, |at| quiet.min(at.as_secs() as i64)), ended)
+            }
+            None => (quiet, ended),
+        };
         let recent = &history[history.len().saturating_sub(3)..];
         let (group, text, stuck) = doing(&words::Facts {
             told: state,

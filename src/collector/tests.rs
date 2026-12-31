@@ -1294,6 +1294,26 @@ fn claude_code_in_paseo_waits_for_its_subagents() {
     let child = format!("claude/projects/w/{OTHER}/subagents/agent-1.jsonl");
     p.0.folder.write(&child, &[claude("assistant", 5, reads, json!({"stop_reason": "tool_use"}))]);
     assert_eq!(p.listed(), [("a".into(), "Waiting for 1 subagent".into())]);
+    // In the moment between its subagent's end and its next turn it is not stuck, for however long that has worked.
+    let says = |ago: i64, text: &str| claude("assistant", ago, json!([{"type": "text", "text": text}]), json!({"stop_reason": "end_turn"}));
+    let log = [claude("user", 990, json!("Review it"), json!({})), says(900, "A subagent reads the code.")];
+    p.0.folder.write(&format!("claude/projects/w/{OTHER}.jsonl"), &log);
+    p.0.folder.write(&child, &[says(0, "All good.")]);
+    p.set("a", "running", of_a.clone(), &[]);
+    p.listed();
+    let a = p.0.agent();
+    assert!(a.doing.starts_with("Turn ended, no jobs running") && a.quiet < 60 && !a.stuck, "{}", a.doing);
+    p.0.folder.write(
+        &child,
+        &[claude(
+            "assistant",
+            5,
+            json!([{"type": "tool_use", "id": "x", "name": "Read", "input": {}}]),
+            json!({"stop_reason": "tool_use"}),
+        )],
+    );
+    p.set("a", "idle", of_a.clone(), &[]);
+    assert_eq!(p.listed(), [("a".into(), "Waiting for 1 subagent".into())]);
     // Paseo is quit, and that ends both.
     p.set("a", "closed", of_a, &[]);
     p.runs(92);
