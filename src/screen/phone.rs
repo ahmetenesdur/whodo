@@ -383,7 +383,9 @@ impl Screen {
         if let Some(text) = self.nobody(view, shown) {
             let mut lines: Vec<Line> = vec![];
             if tall && self.query.is_empty() {
-                lines.extend(street::watching(2, self.lids()).into_iter().map(|parts| line(Some(Hit::Cat), parts)));
+                let calm = self.verdict(view, 0).about == About::Nobody;
+                let window = if calm { street::watching(2, self.lids()) } else { street::painted(2, street::window(Light::Off)) };
+                lines.extend(window.into_iter().map(|parts| line(calm.then_some(Hit::Cat), parts)));
                 lines.push(Line::default());
             }
             lines.extend(text_lines(2, wrapped(2, &text, 6, w), Color::Plain).map(|parts| line(None, parts)));
@@ -391,16 +393,16 @@ impl Screen {
             return lines;
         }
         let x = if tall { 4 + street::WIDTH } else { 2 };
-        let room = (w - x - 2).max(8) as usize;
-        let says = self.verdict(view, if tall { 3 } else { 2 } * room as i32);
+        let (room, most) = ((w - x - 2).max(8) as usize, if tall { 3 } else { 2 });
+        let says = self.verdict(view, most * room as i32);
         let nobody = says.about == About::Nobody;
         let mut side: Vec<Parts> = if tall { vec![vec![]] } else { vec![] };
         let end = if nobody { ". " } else { "\n" };
         let in_lines =
             |text: &str| text.split_inclusive(end).flat_map(|text| crate::text::wrap(text, room, Some(4))).collect::<Vec<String>>();
         let mut texts = in_lines(&says.text);
-        if tall && nobody && texts.len() > 3 {
-            texts = in_lines(&self.all_dark(0)); // what the others do has to fit in below
+        if nobody && texts.len() > most as usize {
+            texts = in_lines(&self.all_dark(0)); // the others have to fit in below
         }
         side.extend(texts.into_iter().map(|text| vec![bold(x, text, says.color)]));
         if tall && nobody {
@@ -705,6 +707,7 @@ impl Screen {
     pub(super) fn choices(&self) -> Vec<(Key, &'static str, &str, &'static str)> {
         let on = |yes: bool| if yes { tx("on") } else { tx("off") };
         let sorted = [tx("name"), tx("load"), tx("cost")][self.kept.sort];
+        let cat = if self.cat().is_empty() { tx("none") } else { self.cat() };
         vec![
             (Key::Char('/'), tx("Search"), "", tx("By name, project or activity")),
             (Key::Char('w'), tx("Before you go"), "", tx("What could stop your agents meanwhile")),
@@ -712,7 +715,7 @@ impl Screen {
             (Key::Char('i'), tx("Show all idle agents"), on(self.kept.idle), tx("Older ones are hidden otherwise")),
             (Key::Char('n'), tx("Notifications"), on(self.kept.alerts), tx("On the computer whodo runs on")),
             (Key::Char('l'), tx("Language"), tx("English"), tx("Switch to Turkish / Türkçe")),
-            (Key::Char('c'), tx("The cat's name"), self.cat(), tx("The black cat in the windows")),
+            (Key::Char('c'), tx("The cat's name"), cat, tx("The black cat in the windows")),
             (Key::Char('?'), tx("Help"), "", tx("What everything means")),
             (Key::Char('q'), tx("Quit"), "", tx("Your agents keep working")),
         ]
@@ -734,8 +737,12 @@ impl Screen {
         let kept = std::mem::replace(&mut self.top, self.scroll);
         let left = self.scrolled(c, lines, 2, if self.naming.is_some() { h - 4 } else { h - 3 });
         self.scroll = std::mem::replace(&mut self.top, kept);
-        match self.naming.clone() {
-            Some(name) => self.typing_bar(c, &tf!("The cat's name: %s▏", &name), ""),
+        match &self.naming {
+            Some(name) => {
+                let (text, hint) = (tf!("The cat's name: %s▏", name), tx("empty: no name"));
+                let fits = wide(&text) + wide(hint) + 6 <= w;
+                self.typing_bar(c, &text, if fits { hint } else { "" });
+            }
             None => self.tabs(c, view, 2, left),
         }
     }

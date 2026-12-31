@@ -77,7 +77,7 @@ class Parts:
         return self.bare(name, mode, screen, theme, pieces, (2, 84), above=16, below=40 if keys == () else 14, gap=18)
 
     def nobody(self, mode):
-        return self.windows("nobody", mode, ANSWER, "All dark. Nochka sees nobody who needs you.")
+        return self.windows("nobody", mode, ANSWER, "All dark. Nobody needs you, says Nochka.")
 
     def needs_you(self, mode):
         return self.windows("needs-you", mode, (), " needs you.")

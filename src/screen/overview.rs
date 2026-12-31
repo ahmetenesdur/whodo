@@ -366,7 +366,7 @@ fn help() -> Vec<(&'static str, &'static str)> {
         (tx("PROGRAM"), ""),
         ("n", tx("Turn notifications on or off: agents that need you, and urgent warnings")),
         ("l", tx("Switch to Turkish / Türkçe")),
-        ("c", tx("Give the cat in the windows another name. It comes as Nochka.")),
+        ("c", tx("Rename the cat, or leave it without a name. At first it is Nochka.")),
         ("r", tx("Refresh now")),
         ("q", tx("Go back, or quit from the main screen. Agents keep working.")),
         ("Ctrl+C", tx("Quit from anywhere")),

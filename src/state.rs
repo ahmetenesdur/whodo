@@ -8,13 +8,13 @@ use std::sync::LazyLock;
 
 use serde::Serialize;
 
-use crate::text::first;
+use crate::text::{shows, width_of};
 use crate::{json, paths};
 
 pub static FILE: LazyLock<PathBuf> = LazyLock::new(|| paths::base("XDG_STATE_HOME", ".local/state").join("state.json"));
 pub const SORTS: usize = 3;
-/// How long a name for the cat can be, so that it has room in a sentence.
-pub const LONGEST: usize = 16;
+/// How many columns a name for the cat can have, so that it fits into a sentence.
+const LONGEST: usize = 16;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct State {
@@ -26,6 +26,20 @@ pub struct State {
     pub lang: String,
     /// The name that the user has given to the cat; empty: it is to have none.
     pub cat: Option<String>,
+}
+
+/// What of a text can be a name for the cat: the beginning, without anything that would not be seen.
+pub fn name_in(text: &str) -> String {
+    let (mut name, mut used) = (String::new(), 0);
+    // Marks on a letter take no column, but not everything can be marks.
+    for c in text.trim_start().chars().filter(|c| shows(*c)).take(2 * LONGEST) {
+        used += width_of(c);
+        if used > LONGEST {
+            break;
+        }
+        name.push(c);
+    }
+    name
 }
 
 pub fn load() -> State {
@@ -40,7 +54,7 @@ fn read(path: &std::path::Path) -> Option<State> {
         alerts: json::is_some(kept.get("alerts")?),
         last: kept["last"].as_f64().filter(|at| at.is_finite()).unwrap_or(0.0),
         lang: json::str_of(&kept, "lang").into(),
-        cat: kept["cat"].as_str().map(|name| first(name, LONGEST).into()),
+        cat: kept["cat"].as_str().map(name_in),
     })
 }
 
@@ -87,5 +101,14 @@ mod tests {
             assert_eq!(read(&path), None, "{broken}");
         }
         fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_name_for_the_cat_is_seen_and_fits() {
+        assert_eq!(name_in(" Miss Kitty\u{202e}\u{1b}[2J"), "Miss Kitty[2J");
+        assert_eq!(name_in("🇹🇷\u{200d}"), ""); // terminals disagree about flags, so they are never drawn
+        assert_eq!(name_in(&"名".repeat(20)).chars().count(), 8);
+        assert_eq!(name_in(&"e\u{301}".repeat(20)), "e\u{301}".repeat(16));
+        assert!(name_in(&("a".to_owned() + &"\u{301}".repeat(9999))).len() < 99);
     }
 }

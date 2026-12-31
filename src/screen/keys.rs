@@ -1,9 +1,9 @@
 //! What the keys do. Nothing here sends anything: a confirmed action becomes a `Task`.
 
 use super::{Agent, Ask, Choice, Flow, Hit, Key, Kind, Row, Screen, Task, app_of, whose};
-use crate::canvas::{Canvas, Color, wide};
+use crate::canvas::{Canvas, Color};
 use crate::lang::{Lang, lang, tx};
-use crate::state::{LONGEST, SORTS};
+use crate::state::{SORTS, name_in};
 use crate::{clock, tf};
 
 /// How far a key moves the selection or scrolls: a line or, with `false`, ten and more.
@@ -44,6 +44,7 @@ impl Screen {
             Key::Resize => {
                 self.finger = None;
                 self.show = true; // what is chosen has to stay in sight
+                self.show_naming();
                 return Flow::GoOn;
             }
             Key::Look => {
@@ -92,10 +93,10 @@ impl Screen {
         }
         if self.ask.is_some() {
             self.answer(key, at);
-        } else if key == Key::Touch {
-            self.touch();
         } else if self.naming.is_some() {
             self.type_name(key);
+        } else if key == Key::Touch {
+            self.touch();
         } else if let Key::Paste(text) = &key {
             if self.typing {
                 self.query += &pasted(text); // anywhere else a paste is no key
@@ -252,7 +253,10 @@ impl Screen {
                 self.typing = true;
                 self.query.clear();
             }
-            (Key::Char('c' | 'C'), _) => (self.naming, self.menu) = (Some(self.cat().to_owned()), self.phone),
+            (Key::Char('c' | 'C'), _) => {
+                self.naming = Some(self.cat().to_owned());
+                self.show_naming();
+            }
             (Key::Char('s' | 'S'), _) => {
                 self.kept.sort = (self.kept.sort + 1) % SORTS;
                 self.tasks.push(Task::Save(Choice::Sort(self.kept.sort)));
@@ -435,6 +439,14 @@ impl Screen {
         }
     }
 
+    /// On a phone a name is typed on the page More, at its place there.
+    fn show_naming(&mut self) {
+        if self.phone && self.naming.is_some() {
+            let at = self.choices().iter().position(|(key, ..)| *key == Key::Char('c'));
+            (self.menu, self.choice, self.show) = (true, at, true);
+        }
+    }
+
     /// The cat blinks, and the user hears who it is.
     fn touch(&mut self) {
         self.touched = Some(clock::mono());
@@ -450,14 +462,6 @@ impl Screen {
     /// A key while the cat gets a name.
     fn type_name(&mut self, key: Key) {
         let Some(mut name) = self.naming.take() else { return };
-        let mut add = |text: &str| {
-            for c in text.chars().filter(|c| crate::text::printable(*c)) {
-                name.push(c);
-                if name == " " || wide(&name) > LONGEST as i32 {
-                    name.pop();
-                }
-            }
-        };
         match key {
             Key::Esc => return,
             Key::Enter => {
@@ -470,11 +474,11 @@ impl Screen {
             }
             Key::Backspace => drop(name.pop()),
             Key::DeleteWord | Key::DeleteAll => name.clear(),
-            Key::Paste(text) => add(&pasted(&text)),
-            Key::Char(c) => add(c.encode_utf8(&mut [0; 4])),
+            Key::Paste(text) => name += &pasted(&text),
+            Key::Char(c) => name.push(c),
             _ => {}
         }
-        self.naming = Some(name);
+        self.naming = Some(name_in(&name));
     }
 
     fn move_by(&mut self, step: i32) {

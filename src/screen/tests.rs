@@ -1452,7 +1452,7 @@ fn a_light_is_on_where_somebody_needs_the_user() {
             assert!(screen.contains(text), "{size:?} {text}\n{}", d.draw());
             assert_eq!(seen(d), windows, "{size:?} {text}\n{}", d.draw());
         };
-        is(&mut d, "All dark. Nochka sees nobody who needs you.", ("only its eyes", 0));
+        is(&mut d, "All dark. Nobody needs you, says Nochka.", ("only its eyes", 0));
         d.agents[0].stuck = true;
         is(&mut d, &format!("All dark, but have a look at {first}."), ("only its eyes", 0));
         // They look out of the window of that one.
@@ -1481,7 +1481,7 @@ fn a_light_is_on_where_somebody_needs_the_user() {
         d.agents[1].group = Group::Working;
         is(&mut d, "Not everything is known right now.", ("", 0));
         d.agents.clear();
-        is(&mut d, "All dark. Nochka sees nobody who needs you.", ("only its eyes", 0));
+        is(&mut d, "All dark. Nobody needs you, says Nochka.", ("only its eyes", 0));
     }
     d.agents = vec![agent("a", "needs")];
     d.size = (12, 100); // no room for windows, but for the words
@@ -1506,7 +1506,7 @@ fn may_need(d: &mut Desk) -> bool {
     d.look();
     assert!(d.shows("Asks: Shall I push it?")); // the list tells it in any case
     let (says, apart) = (d.shows("Agent c has a question for you."), d.shows("? MAY NEED YOU 1"));
-    assert!(says == apart && says != d.shows("sees nobody who needs you"), "{}", d.draw());
+    assert!(says == apart && says != d.shows("Nobody needs you, says Nochka."), "{}", d.draw());
     says
 }
 
@@ -1697,9 +1697,13 @@ fn the_cat_blinks_when_it_is_touched() {
         d.letters("/");
         d.keys([Key::Tap(x, y)]);
         assert!(d.screen.detail.is_none() && !d.screen.typing && d.shows("This is Nochka."), "{size:?}\n{}", d.draw());
-        assert!(d.screen.next_change() < 0.2 && d.eyes().2 != open);
+        d.screen.unsaved(); // or the screen would be drawn again because of that
+        assert!((0.02..0.2).contains(&d.screen.next_change()) && d.eyes().2 != open);
+        // The terminal took its time with the last picture of it: another one has to follow.
         *d.screen.touched.as_mut().unwrap() -= 1.0;
+        assert!(d.screen.next_change() < 0.02);
         assert_eq!(d.eyes(), (x, y, open), "{size:?}");
+        assert!(d.screen.next_change() > 0.2);
         // Where they look out of the window of an agent that deserves a look, that is what a tap is for.
         d.agents[1].stuck = true;
         d.look();
@@ -1722,13 +1726,14 @@ fn the_cat_gets_another_name() {
         d.keys([Key::DeleteAll]);
         d.letters("qLuna"); // no letter does anything else meanwhile
         assert!(d.shows("The cat's name: qLuna▏"), "{size:?}\n{}", d.draw());
-        d.keys([Key::Esc]);
-        assert!(d.screen.tasks.is_empty() && says(&mut d).contains("Nochka sees nobody who needs you."));
+        d.keys([Key::Touch, Key::Esc]);
+        assert!(d.screen.tasks.is_empty() && says(&mut d).contains("All dark. Nobody needs you, says Nochka."));
+        assert!(!d.shows("qLuna"));
         d.letters("c");
         d.keys([Key::DeleteAll, Key::Paste("  Lu\u{1b}[2J\nna\u{202e} and more than has room".into()), Key::Enter]);
         assert!(matches!(&d.screen.tasks[..], [Task::Save(Choice::Cat(name))] if name == "Lu[2J na and mor"), "{:?}", d.screen.tasks);
         assert!(d.shows("The cat is called Lu[2J na and mor now"), "{size:?}\n{}", d.draw());
-        assert!(says(&mut d).contains("Lu[2J na and mor sees nobody who needs you."), "{size:?}\n{}", d.draw());
+        assert!(says(&mut d).contains("All dark. Nobody needs you, says Lu[2J na and mor."), "{size:?}\n{}", d.draw());
         // Without one the sentence is as short as it was.
         d.letters("c");
         d.keys([Key::DeleteAll, Key::Enter]);
@@ -1739,12 +1744,30 @@ fn the_cat_gets_another_name() {
 }
 
 #[test]
+fn a_name_is_never_typed_unseen() {
+    let mut d = Desk::new();
+    d.letters("cx");
+    d.size = (36, 44); // the window becomes a narrow one
+    d.keys([Key::Resize]);
+    assert!(d.shows("The cat's name: Nochkax▏"), "{}", d.draw());
+    d.keys([Key::Esc]);
+    // Where a phone leaves More, that is not what the next Enter does.
+    d.letters(",");
+    d.keys(std::iter::repeat_n(Key::Down, 9));
+    d.keys([Key::Esc]);
+    d.letters("c");
+    d.keys([Key::Esc]);
+    assert_eq!(d.screen.press(Key::Enter, 36, 44), Flow::GoOn);
+    assert!(d.shows("The cat's name: Nochka▏"), "{}", d.draw());
+}
+
+#[test]
 fn a_corner_of_the_screen_tells_what_is_known() {
     let mut d = Desk::new();
     let flat = |d: &mut Desk| d.draw().split_whitespace().collect::<Vec<_>>().join(" ");
     for size in [(4, 20), (9, 60), (9, 200)] {
         d.size = size;
-        let text = "All dark. Nochka sees nobody who needs you.";
+        let text = "All dark. Nobody needs you, says Nochka.";
         assert!(flat(&mut d).contains(text), "{size:?} {}", d.draw()); // whole, before there are windows
     }
     // However long the name is, what is said about it is there.

@@ -460,7 +460,7 @@ impl Screen {
 
     /// All is well. The cat says so where its name has room in so many columns.
     pub(super) fn all_dark(&self, room: i32) -> String {
-        let text = tf!("All dark. %s sees nobody who needs you.", self.cat());
+        let text = tf!("All dark. Nobody needs you, says %s.", self.cat());
         if self.cat().is_empty() || wide(&text) > room { tx("All dark. Nobody needs you.").into() } else { text }
     }
 

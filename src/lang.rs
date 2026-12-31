@@ -30,6 +30,10 @@ static LANG: OnceLock<Lang> = OnceLock::new();
 
 /// WHODO_LANG, else the choice made with the l key, else the system's language.
 pub fn lang() -> Lang {
+    #[cfg(test)]
+    if let Some(lang) = tests::SPOKEN.get() {
+        return lang;
+    }
     *LANG.get_or_init(|| {
         let set = |name: &str| env::var(name).ok().filter(|v| !v.is_empty());
         let chosen = set("WHODO_LANG").or_else(|| Some(crate::state::load().lang).filter(|l| !l.is_empty()));
@@ -39,6 +43,8 @@ pub fn lang() -> Lang {
 
 /// Fix the language before the first text: scripts need words that do not change with the user.
 pub fn set(lang: Lang) {
+    #[cfg(test)]
+    tests::SPOKEN.set(Some(lang));
     let _ = LANG.set(lang);
 }
 
@@ -169,6 +175,11 @@ pub fn span(seconds: i64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    thread_local! {
+        /// Each test has a thread of its own, and may speak one language after the other in it.
+        pub static SPOKEN: std::cell::Cell<Option<Lang>> = const { std::cell::Cell::new(None) };
+    }
 
     #[test]
     fn values_are_filled_in() {

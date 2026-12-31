@@ -46,7 +46,7 @@ In the demo the page before leaving says at first that nothing keeps the Mac awa
 
 | Picture | Screen | Keys | Lines |
 |---|---|---|---|
-| `nobody` | 86 × 9 | the answers | "All dark. Nochka sees nobody who needs you." and the row of windows |
+| `nobody` | 86 × 9 | the answers | "All dark. Nobody needs you, says Nochka." and the row of windows |
 | `needs-you` | 86 × 9 | | "… needs you." and the row of windows |
 | `away` | 84 × 26 | the answers, `w` | from "Not yet: …" to the last way to leave |
 | `finished` | 84 × 50 | `o` | FINISHED, up to what today cost |

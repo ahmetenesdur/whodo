@@ -40,6 +40,12 @@ pub fn printable(c: char) -> bool {
     }
 }
 
+/// Whether every terminal draws a character, and draws just that. The empty sign of Braille belongs in graphs; elsewhere it
+/// looks like a space.
+pub fn shows(c: char) -> bool {
+    c != '\u{2800}' && printable(c) && steady(c.encode_utf8(&mut [0; 4])).chars().eq([c])
+}
+
 pub fn width_of(c: char) -> usize {
     c.width().unwrap_or(1)
 }
@@ -83,12 +89,7 @@ pub fn visible(text: &str) -> String {
                 column += gap;
                 continue;
             }
-            // The empty sign of Braille is drawn in graphs, but in a command it looks like a space.
-            c if c != '\u{2800}'
-                && printable(c)
-                && steady(c.encode_utf8(&mut [0; 4])).chars().eq([c])
-                && (width_of(c) > 0 || piled < 2) =>
-            {
+            c if shows(c) && (width_of(c) > 0 || piled < 2) => {
                 piled = if width_of(c) > 0 { 0 } else { piled + 1 };
                 out.push(c);
             }

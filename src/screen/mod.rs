@@ -767,7 +767,7 @@ impl Screen {
         let now = clock::mono();
         let said = Some(self.said_until - now).filter(|left| *left > 0.0);
         let stale = Some(self.at + 20.0 - now).filter(|left| *left > 0.0);
-        let blink = self.blink().map(|(_, left)| left);
+        let blink = self.touched.map(|_| self.blink().map_or(0.0, |(_, left)| left));
         said.into_iter().chain(stale).chain(self.until_noted()).chain(blink).fold(f64::INFINITY, f64::min).max(0.01)
     }
 
@@ -966,6 +966,9 @@ impl Screen {
     // ---- drawing
 
     pub fn draw(&mut self, c: &mut Canvas) {
+        if self.blink().is_none() {
+            self.touched = None; // its eyes are open again in what is drawn now
+        }
         let before = std::mem::take(&mut self.zones);
         self.paint(c);
         self.point_out(c);

@@ -4,7 +4,7 @@ use std::collections::{HashMap, VecDeque};
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::act::Outcome;
 use crate::canvas::Canvas;
@@ -259,11 +259,16 @@ pub fn run(term: &mut Term, screen: &mut Screen, world: &mut impl World, (to, fr
                     term.forget();
                 } else if matches!(key, Key::Enter | Key::Next) && screen.is_typing() {
                     // More right behind it: a line break or a tab inside a text that a terminal pastes letter by letter.
-                    if let Ok(next) = from.recv_timeout(Duration::from_millis(20)) {
+                    let end = Instant::now() + Duration::from_millis(20);
+                    while let Ok(next) = from.recv_timeout(end.saturating_duration_since(Instant::now())) {
+                        let is_input = matches!(next, Event::Input(..)); // and not a look at the agents that came in between
                         if matches!(next, Event::Input(Input::Key(Key::Char(_) | Key::Enter | Key::Next), _)) {
                             key = Key::Paste(" ".into());
                         }
                         waiting.push_back(next);
+                        if is_input {
+                            break;
+                        }
                     }
                 }
                 screen.pressed = Some(at);

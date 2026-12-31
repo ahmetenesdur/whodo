@@ -37,7 +37,7 @@ looks out of its window.
 <p>
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/readme/nobody-light.webp">
-  <img src="docs/readme/nobody-dark.webp" width="838" alt="All dark. Nochka sees nobody who needs you. Below: a row of dark windows, with two eyes in one of them.">
+  <img src="docs/readme/nobody-dark.webp" width="838" alt="All dark. Nobody needs you, says Nochka. Below: a row of dark windows, with two eyes in one of them.">
 </picture>
 </p>
 
@@ -286,7 +286,7 @@ your servers.
 | <kbd>s</kbd> | sort by project and name, by load or by cost |
 | <kbd>n</kbd> | turn notifications on or off; they are off by default |
 | <kbd>l</kbd> | switch to Turkish, and back to English |
-| <kbd>c</kbd> | give the cat another name |
+| <kbd>c</kbd> | give the cat another name, or none |
 | <kbd>?</kbd> | the other keys, and what the words and marks mean |
 
 <kbd>p</kbd> tries to go to the agent's tab in tmux, Terminal, iTerm2, [Rex](https://superlogical.com/rex) and [Tern](https://stencil.so/tern). In Rex, turn on

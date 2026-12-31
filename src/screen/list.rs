@@ -234,7 +234,7 @@ impl Screen {
         if let Some(name) = &self.naming {
             let text = tf!("The cat's name: %s▏", name);
             c.put_bold(h - 1, 2, &text, Color::Head);
-            return c.put(h - 1, 4 + wide(&text), tx("Enter save   Esc cancel"), Color::Dim);
+            return c.put(h - 1, 4 + wide(&text), tx("Enter save (empty: no name)   Esc cancel"), Color::Dim);
         }
         if self.typing {
             let search = tf!("Search: %s▏", &self.query);
@@ -277,9 +277,9 @@ impl Screen {
             y += 1;
         }
         if self.welcome && !view.now.agents.is_empty() {
-            let text =
-                tx("Welcome. The cat in the windows is Nochka. Select an agent with ↑ ↓ and press Enter for details. Press ? for help.");
-            for line in wrapped(2, text, 2, w) {
+            let cat = if h >= 20 { tx("The cat below is Nochka. ") } else { "" };
+            let text = tf!("Welcome. %sSelect an agent with ↑ ↓ and press Enter for details. Press ? for help.", cat);
+            for line in wrapped(2, &text, 2, w) {
                 c.put(y, 2, &line, Color::Head);
                 y += 1;
             }
