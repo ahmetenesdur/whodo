@@ -11,7 +11,7 @@
 <picture>
   <source media="(prefers-reduced-motion: reduce)" srcset="docs/readme/whodo-still.webp">
   <source media="(prefers-color-scheme: light)" srcset="docs/readme/whodo-light.webp">
-  <img src="docs/readme/whodo-dark.webp" width="838" alt="whodo in use, with a black cat on its window. Release notes for 2.4 needs you: it asks for git push origin release/2.4, and its window is lit. Six agents are working, two are waiting, and three have finished since you last looked.">
+  <img src="docs/readme/whodo-dark.webp" width="838" alt="whodo in use, with a black cat on its window. Release notes for 2.4 needs you: it asks for git push origin release/2.4, and its window is lit. Another agent has a question. Six are working, two are waiting, and two have finished since you last looked.">
 </picture>
 </p>
 
