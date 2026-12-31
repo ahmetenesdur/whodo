@@ -50,8 +50,9 @@ background of your terminal, dark or light, if the terminal tells it. `NO_COLOR=
   opened again after its program had ended in the middle of the work, and for what a subagent asks. A plan that omp shows you, and a tool that a Codex without
   a server may have to ask for, appear with a `?`: their logs do not tell for sure.
 - **An agent that ends in the middle of its work,** because it was killed, crashed or its window was closed, is on no list any more. whodo tells you by its
-  name, in the first line if nobody needs you, until you press a key. It does the same when Paseo is closed while its agents are at work. An OpenCode
-  goes on in its server, and so does a Codex that has one.
+  name, in the first line if nobody needs you, until you press a key. It does the same when Paseo is closed while its agents are at work, and when another
+  computer was out of reach and is back without one that was at work there. An OpenCode goes on in its server, and so does a Codex that has one; a chat in
+  an app ends with the app.
 - **A question at the end,** as in *Shall I push it?*, puts a `?` in the agent's window, and the list shows the question under *May need you*. The
   light is only faint, because the agent has finished. whodo finds the question by its question mark: in the last lines of the reply, before the choices that
   it ends with, or anywhere in it if the words turn to you, in English or Turkish. The `?` goes when you answer, when you have opened the question in the
@@ -76,7 +77,8 @@ background of your terminal, dark or light, if the terminal tells it. `NO_COLOR=
   set where you start whodo.
 - **A second account** of Claude Code or Codex with a folder of its own (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`) is found where it runs, and in Paseo if its
   settings name that folder.
-- **Usage limits** come from omp, for the accounts you set up in it. Without omp, whodo shows what Codex wrote down last.
+- **Usage limits** come from omp, for the accounts you set up in it. Without omp, whodo shows what Codex wrote down last. `Claude ×2` below the agents is
+  the average of two accounts; the overview (`o`) has each of them.
 
 ![An agent in Paseo asks to run git push origin release/2.4, and its window is lit. After y its light is out, and the cat sits in another window, wondering: that agent has a question](permission.png)
 

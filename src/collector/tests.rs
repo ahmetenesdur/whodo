@@ -755,7 +755,7 @@ fn work_that_was_cut_off_is_told() {
         home.agent();
         let all = [&[json!({"type": "session", "cwd": "/w/shop"})], log, last.as_slice()].concat();
         home.folder.write(&session_file(), &all);
-        home.facts().procs.clear();
+        home.facts().procs = alone_there();
         assert!(home.look().cut.is_empty()); // it may only move to another process
         home.collector.going.values_mut().for_each(|work| work.gone = work.gone.map(|at| at - 5.0));
         home.look().cut.into_iter().map(|cut| cut.name).collect::<Vec<_>>()
@@ -796,14 +796,14 @@ fn a_session_that_lets_go_of_its_log_before_its_program_ends_is_told() {
     fs::rename(&log, &away).unwrap();
     assert!(home.look().agents.is_empty());
     fs::rename(&away, &log).unwrap();
-    home.facts().procs.clear();
+    home.facts().procs = alone_there();
     assert_eq!(gone(&mut home).len(), 1);
     // A window that goes on with another session is there after these seconds.
     let mut home = self::home(&[task(), said(20, "toolUse", "x"), bash("a", 10, "make")]);
     home.look();
     fs::remove_file(home.folder.0.join(session_file())).unwrap();
     assert!(gone(&mut home).is_empty());
-    home.facts().procs.clear();
+    home.facts().procs = alone_there();
     assert!(gone(&mut home).is_empty());
 }
 
@@ -811,14 +811,17 @@ fn a_session_that_lets_go_of_its_log_before_its_program_ends_is_told() {
 fn a_turn_that_omp_goes_on_with_has_not_failed() {
     let cut = json!({"stopReason": "aborted", "errorMessage": "Previous OMP process exited before completing the turn.", "content": []});
     let mut log = vec![task(), bash("a", 100, "make"), event("session_activation", 40, json!(null)), message("assistant", 40, cut)];
-    let state = |args: &str, log: &[Value]| {
+    let since = |age: f64, args: &str, log: &[Value]| {
         let mut home = home(log);
-        home.facts().procs = vec![(10, proc(args, 42.0))];
+        home.facts().procs = vec![(10, proc(args, age))];
         let a = home.agent();
         (a.group, a.doing)
     };
+    let state = |args: &str, log: &[Value]| since(42.0, args, log);
     assert_eq!(state("omp --continue", &log), (Group::Needs, "Failed and stopped".into()));
     assert_eq!(state("omp --restore /w/s.jsonl", &log).0, Group::Working);
+    // Another session that is opened in it hours later.
+    assert_eq!(since(9000.0, "omp --restore /w/other.jsonl", &log), (Group::Needs, "Failed and stopped".into()));
     log.push(message("assistant", 35, json!({"stopReason": "error", "errorMessage": "No credit", "content": []})));
     assert_eq!(state("omp --restore /w/s.jsonl", &log), (Group::Needs, "Failed and stopped".into()));
 }
@@ -852,6 +855,11 @@ fn another_account_has_its_own_rules() {
     }
 }
 
+/// A computer where no agent runs any more. Without any process nobody knows that.
+fn alone_there() -> Vec<(i32, Proc)> {
+    vec![(1, proc("/sbin/launchd", 90_000.0))]
+}
+
 /// Who is told to be gone in the middle of its work, once five seconds are over.
 fn gone(home: &mut Home) -> Vec<(String, String)> {
     home.look();
@@ -873,11 +881,53 @@ fn a_claude_that_is_killed_beside_another_is_told() {
 }
 
 #[test]
+fn a_far_end_that_begins_anew_knows_who_was_at_work() {
+    let at_work = [task(), said(20, "toolUse", "x"), bash("a", 10, "make")];
+    // What the connection carried before it was lost, and what the next one finds: who has that number now, and what the log says.
+    let after = |procs: Vec<(i32, Proc)>, last: Option<Value>| {
+        let mut home = home(&at_work);
+        home.agent();
+        let told = serde_json::from_str(&home.collector.at_work().to_string()).unwrap();
+        let log = [&[json!({"type": "session", "cwd": "/w/shop"})], &at_work[..], last.as_slice()].concat();
+        home.folder.write(&session_file(), &log);
+        home.facts().procs = procs;
+        home.collector = Collector::new(Box::new(home.facts.clone()), home.collector.folders.clone());
+        home.collector.remember(&told);
+        gone(&mut home).len()
+    };
+    let finished = || Some(said(0, "stop", "Done."));
+    assert_eq!((after(alone_there(), None), after(alone_there(), finished())), (1, 0));
+    // The computer was started again, and another program has that number.
+    let another = |age: f64| vec![(10, proc("/usr/sbin/cron", age))];
+    assert_eq!((after(another(9.0), None), after(another(600.0), None)), (1, 0));
+    let mut home = home(&at_work);
+    home.collector.remember(&json!({"x": 5}));
+    home.collector.remember(&json!([1]));
+    assert!(home.collector.going.is_empty());
+}
+
+#[test]
+fn a_listing_that_fails_ends_nobody() {
+    let mut home = home(&[task(), said(20, "toolUse", "x"), bash("a", 10, "make")]);
+    home.paseo("p1", "omp", json!({}));
+    home.folder.write(".paseo/paseo.pid", &[json!({"pid": 90})]);
+    home.facts().procs.push((90, proc("Paseo Daemon", 900.0)));
+    assert_eq!(home.look().agents.len(), 2);
+    let before = std::mem::take(&mut home.facts().procs);
+    assert!(gone(&mut home).is_empty());
+    let s = home.look();
+    assert!(s.off == Off::No && s.agents.iter().any(|a| a.id == "p1") && s.mute == [if sys::MAC { "macOS" } else { "Linux" }]);
+    home.facts().procs = before;
+    let s = home.look();
+    assert_eq!((s.agents.len(), s.cut.len(), s.off), (2, 0, Off::No));
+}
+
+#[test]
 fn a_chat_ends_with_its_app() {
     const APP: &str = "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex app-server";
     let mut home = codex(APP, true, &[exec(9)]);
     assert_eq!((home.agent().app.as_str(), home.agent().pid), ("ChatGPT", None));
-    home.facts().procs.clear();
+    home.facts().procs = alone_there();
     home.facts().files.clear();
     assert_eq!(gone(&mut home), [("Fix the cart".to_owned(), "Shop".to_owned())]);
 }

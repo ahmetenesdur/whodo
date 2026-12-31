@@ -315,7 +315,7 @@ fn line(view: &View, now: i64, waits: &mut HashMap<String, Wait>, variable: impl
     if ends.len() > FINISHED {
         ends.sort_unstable_by(|a, b| b.cmp(a));
         let all = line.rest.len();
-        line.rest.retain(|one| one.state != "done" || one.since >= ends[FINISHED - 1]);
+        line.rest.retain(|one| one.state != "done" || one.asks || one.since >= ends[FINISHED - 1]);
         line.older = all - line.rest.len();
     }
     line.computers = computers(view, &config::rules().load);
@@ -488,6 +488,12 @@ mod tests {
             all.maybe.into_iter().map(|one| one.doing).collect::<Vec<_>>()
         };
         assert_eq!((after(3), after(30)), (vec!["Has a question".to_owned()], vec![]));
+        // However many others have finished since.
+        let done = view.now.agents.iter().find(|a| a.name == "Dark mode contrast").unwrap().clone();
+        view.now.agents.extend((0..2 * FINISHED).map(|i| Agent { full: i.to_string(), ..done.clone() }));
+        let a = view.now.agents.iter_mut().find(|a| !a.asks.is_empty()).unwrap();
+        (a.quiet, a.ended) = (10_800, Some(clock::stamp_of(clock::now() as i64 - 10_800)));
+        assert_eq!(said(&view).since(1).maybe.len(), 1);
     }
 
     #[test]
@@ -509,8 +515,8 @@ mod tests {
         assert_eq!(all.needs.len() + all.maybe.len() + all.rest.len(), view.now.agents.len());
         // The last ones that finished, however long ago; how many more there are is told.
         let first = view.now.agents.iter().find(|a| a.name == "Tax rules for 2027").unwrap().clone();
-        view.now.agents =
-            (0..50).map(|n| Agent { full: n.to_string(), ended: Some(format!("2026-01-01T00:{n:02}:00Z")), ..first.clone() }).collect();
+        let ended = |n: i32| Some(format!("2026-01-01T00:{n:02}:00Z"));
+        view.now.agents = (0..50).map(|n| Agent { full: n.to_string(), asks: String::new(), ended: ended(n), ..first.clone() }).collect();
         let many = said(&view);
         assert_eq!((many.rest.len(), many.older), (FINISHED, 10));
         assert!(many.rest.iter().all(|one| one.name == first.name && one.id != "/9"), "{many:?}");

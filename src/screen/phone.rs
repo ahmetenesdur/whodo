@@ -420,13 +420,16 @@ impl Screen {
         let nobody = about == About::Nobody;
         let end = if nobody { ". " } else { "\n" };
         let in_lines = |text: &str| text.split_inclusive(end).flat_map(|text| crate::text::wrap(text, room, None)).collect::<Vec<String>>();
-        // Who is gone stands nowhere else, so that gets as many lines as the window beside it has.
-        let limit = if about == About::Ended && tall { 6 } else { most };
+        // Who is gone stands nowhere else, so that gets as many lines as a window beside it has.
+        let limit = if about == About::Ended { 6 } else { most };
         let says = |lines: i32| self.verdict(view, lines * room as i32);
         let says = (most..=limit).rev().map(says).find(|says| in_lines(&says.text).len() <= 6).unwrap_or_else(|| says(most));
         let mut texts = in_lines(&says.text);
         if nobody && texts.len() > most as usize {
             texts = in_lines(&self.all_dark(view, 0)); // the others have to fit in below
+        }
+        if tall && texts.len() > 6 {
+            return self.quiet(view, shown, w, false); // beside the window its end would be lost
         }
         let mut side: Vec<Parts> = if tall && texts.len() < 6 { vec![vec![]] } else { vec![] };
         side.extend(texts.into_iter().map(|text| vec![bold(x, text, says.color)]));
@@ -550,7 +553,7 @@ impl Screen {
 
     /// News of what was just done, above the bar.
     fn news(&mut self, c: &mut Canvas, bottom: i32) {
-        let Some((text, color)) = self.told(3 * (c.grid.w - 4)) else { return }; // four lines, as words break
+        let Some((text, color)) = self.told(c.grid.w) else { return };
         let lines = wrapped(2, &text, 4, c.grid.w);
         let top = bottom - lines.len() as i32;
         self.zones.retain(|(line, ..)| !(top..bottom).contains(line));

@@ -57,8 +57,10 @@ impl Screen {
             let counts: i32 = self.states(view, says.about).iter().map(|(text, ..)| wide(text) + 3).sum();
             says.text = self.all_dark(view, end - 2 - counts);
         }
+        if 4 + wide(&says.text) + wide(text) <= w - 2 {
+            c.put_right(0, w - 2, text, color);
+        }
         c.put_bold(0, 2, &says.text, says.color);
-        c.put_right(0, w - 2, text, color);
         self.counts(c, view, says.about, 0, 5 + wide(&says.text), end);
     }
 

@@ -11,6 +11,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use indexmap::{IndexMap, IndexSet};
 use regex::Regex;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::costs::Costs;
@@ -325,6 +326,7 @@ struct Row {
 }
 
 /// A session without Paseo that was at work when it was seen last.
+#[derive(Serialize, Deserialize)]
 struct Going {
     name: String,
     untitled: bool,
@@ -332,8 +334,17 @@ struct Going {
     kind: Kind,
     log: PathBuf,
     pid: i32,
+    /// When that process began, by the clock: after a restart its number may be that of another one.
+    began: f64,
     /// Since when it is not listed any more.
+    #[serde(skip)]
     gone: Option<f64>,
+}
+
+impl Going {
+    fn is_there(&self, procs: &Procs) -> bool {
+        procs.get(&self.pid).is_some_and(|p| (clock::now() - p.age - self.began).abs() < 60.0)
+    }
 }
 
 /// The agents that Paseo knows. The paseo command costs a third of a second of processor time, so in between, its records
@@ -632,11 +643,13 @@ impl Collector {
     /// Paseo's agents; `self.paseo.off` tells why there are none.
     fn listing(&mut self, procs: &Procs, kids: &HashMap<i32, Vec<i32>>) -> Vec<Row> {
         self.paseo.records = records(&self.folders.paseo);
-        // All its agents ended with it, even if it is back before its list is asked for again.
-        let daemon = self.daemon(procs, kids);
-        if std::mem::replace(&mut self.paseo.daemon, daemon).is_some_and(|before| !procs.contains_key(&before)) {
-            (self.paseo.rows, self.paseo.off, self.paseo.at) = (vec![], Off::Closed, None);
-            return vec![];
+        // All its agents ended with it, even if it is back before its list is asked for again. Without any process nobody knows.
+        if !procs.is_empty() {
+            let daemon = self.daemon(procs, kids);
+            if std::mem::replace(&mut self.paseo.daemon, daemon).is_some_and(|before| !procs.contains_key(&before)) {
+                (self.paseo.rows, self.paseo.off, self.paseo.at) = (vec![], Off::Closed, None);
+                return vec![];
+            }
         }
         let ids = self.paseo_ids();
         let now = clock::mono();
@@ -838,8 +851,10 @@ impl Collector {
                 continue;
             }
             let Some(mut log) = self.session_at(Kind::Omp, path.clone()) else { continue };
-            if procs[&pid].args.contains(" --restore") {
-                log.1.goes_on(); // with what was cut off
+            // It goes on with what was cut off, but only as it starts: not with a session that is opened in it later.
+            let began = clock::now() - procs[&pid].age;
+            if procs[&pid].args.contains(" --restore") && log.1.when.as_deref().is_some_and(|at| clock::moment(at) as f64 - began < 60.0) {
+                log.1.goes_on();
             }
             let s = &log.1;
             if !s.task.is_empty() {
@@ -927,7 +942,7 @@ impl Collector {
             for mut session in source.sessions() {
                 // Claude Code also names those that others started, and until it is asked again, those that have ended.
                 let apart = session.pid.and_then(|pid| self.started.get(&pid)).is_some_and(|s| s.apart);
-                let over = session.pid.is_some_and(|pid| !procs.contains_key(&pid));
+                let over = !procs.is_empty() && session.pid.is_some_and(|pid| !procs.contains_key(&pid));
                 if apart || over || sessions.contains(&session.id) || told.iter().any(|(known, _)| known.id == session.id) {
                     continue;
                 }
@@ -971,7 +986,7 @@ impl Collector {
             .into_iter()
             .map(|(session, set)| {
                 if session.kind != Kind::Codex {
-                    let pid = session.pid;
+                    let pid = session.pid.filter(|pid| procs.contains_key(pid));
                     return (session, pid, vec![]);
                 }
                 let near = near(&session, &set);
@@ -1593,7 +1608,7 @@ impl Collector {
         for row in &rows {
             let meta = metas.get(&row.id).unwrap_or(&Value::Null);
             let agent = self.agent(row, meta, &procs, &kids, &mut round);
-            self.watch_over(row, agent.as_ref());
+            self.watch_over(row, agent.as_ref(), &procs);
             agents.extend(agent);
         }
         self.find_cut(&rows, &procs);
@@ -1667,15 +1682,31 @@ impl Collector {
         })
     }
 
+    /// Who is at work now, for the one on the other side to keep: this may end with the connection.
+    pub fn at_work(&self) -> Value {
+        serde_json::to_value(&self.going).unwrap_or_default()
+    }
+
+    /// What `at_work` told last, before the connection was lost.
+    pub fn remember(&mut self, going: &Value) {
+        let known: HashMap<String, Going> = serde_json::from_value(going.clone()).unwrap_or_default();
+        for (id, work) in known {
+            self.going.entry(id).or_insert(work);
+        }
+    }
+
     /// Remember who is at work, for its end may come before it is done.
-    fn watch_over(&mut self, row: &Row, agent: Option<&Agent>) {
+    fn watch_over(&mut self, row: &Row, agent: Option<&Agent>, procs: &Procs) {
         let about = row.alone.as_ref().filter(|a| a.kind != Kind::OpenCode); // that goes on in its server
         // A chat ends with its app.
         let of_app = |a: &Alone| a.near.first().copied().filter(|_| !a.app.is_empty());
         match (agent.filter(|a| a.is_going()), about.and_then(|a| Some((a.kind, a.pid.or_else(|| of_app(a))?, a.log.clone()?)))) {
             (Some(a), Some((kind, pid, log))) => {
                 let (name, untitled, project) = (a.name.clone(), a.untitled, a.project.clone());
-                self.going.insert(row.id.clone(), Going { name, untitled, project, kind, log, pid, gone: None });
+                let began = procs.get(&pid).map_or(0.0, |p| (clock::now() - p.age).round());
+                // Seconds are not that exact, and what is told again and again should stay the same.
+                let began = self.going.get(&row.id).map(|work| work.began).filter(|known| (known - began).abs() < 60.0).unwrap_or(began);
+                self.going.insert(row.id.clone(), Going { name, untitled, project, kind, log, pid, began, gone: None });
             }
             _ => drop(self.going.remove(&row.id)),
         }
@@ -1684,12 +1715,15 @@ impl Collector {
     /// Those whose program ended before their work did. One that only changed its process is back within seconds, and one that
     /// was started for a single task has written that it is done.
     fn find_cut(&mut self, rows: &[Row], procs: &Procs) {
+        if procs.is_empty() {
+            return; // nobody knows who is there
+        }
         let now = clock::mono();
         let listed: HashSet<&str> = rows.iter().map(|row| row.id.as_str()).collect();
         let is_gone = |id: &String, work: &mut Going| !listed.contains(id.as_str()) && now - *work.gone.get_or_insert(now) >= 5.0;
         let gone: Vec<(String, Going)> = self.going.extract_if(is_gone).collect();
         // A window that is still there goes on with another session; one that closes may let go of its log first.
-        for (id, Going { name, untitled, project, kind, log, .. }) in gone.into_iter().filter(|(_, work)| !procs.contains_key(&work.pid)) {
+        for (id, Going { name, untitled, project, kind, log, .. }) in gone.into_iter().filter(|(_, work)| !work.is_there(procs)) {
             let Some(log) = self.session_at(kind, log) else { continue };
             if !log.1.turn_over || !log.1.error.is_empty() {
                 let at = clock::stamp_of(clock::now() as i64);

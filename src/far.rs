@@ -52,13 +52,21 @@ pub fn serve() -> ! {
     let mut collector = Collector::default();
     collector.frugal = config::rules().frugal;
     let heard = Arc::new(Mutex::new(clock::mono()));
+    // Who was at work here before the connection was lost.
+    let known = Arc::new(Mutex::new(Value::Null));
     let (wake, woken) = mpsc::channel();
-    let (heard_there, look_again) = (heard.clone(), collector.look_again.clone());
+    let (heard_there, known_there, look_again) = (heard.clone(), known.clone(), collector.look_again.clone());
     std::thread::spawn(move || {
         for line in std::io::stdin().lock().lines() {
             let Ok(line) = line else { break };
             *heard_there.lock().unwrap() = clock::mono();
-            let Some(order) = records::parse(line.as_bytes()).filter(|o| o["id"].is_u64()) else { continue };
+            let Some(mut order) = records::parse(line.as_bytes()).filter(Value::is_object) else { continue };
+            if order["going"].is_object() {
+                *known_there.lock().unwrap() = order["going"].take();
+            }
+            if !order["id"].is_u64() {
+                continue;
+            }
             let (wake, look_again) = (wake.clone(), look_again.clone());
             std::thread::spawn(move || {
                 let command: Vec<String> = records::list(&order["command"]).map(records::text).collect();
@@ -79,14 +87,24 @@ pub fn serve() -> ! {
     // What the first look tells counts as known to the user.
     let _ = collector.snapshot();
     collector.wait_for_programs();
-    let (mut sent, mut limits) = (HashMap::new(), Value::Null);
+    let (mut sent, mut limits, mut going) = (HashMap::new(), Value::Null, Value::Null);
     while clock::mono() - *heard.lock().unwrap() < SILENCE {
         while woken.try_recv().is_ok() {}
         let before = sys::children_time();
+        let was_there = known.lock().unwrap().take();
+        if !was_there.is_null() {
+            collector.remember(&was_there);
+        }
         match collector.snapshot().map(|s| serde_json::to_value(s).unwrap_or_default()) {
             Ok(mut look) => {
                 shorten(&mut look, &mut sent, &mut limits);
-                send(&json!({"look": look, "now": clock::now() as i64}));
+                let mut message = json!({"look": look, "now": clock::now() as i64});
+                let at_work = collector.at_work();
+                if at_work != going {
+                    message["going"] = at_work.clone();
+                    going = at_work;
+                }
+                send(&message);
                 if collector.costed < 2 && !collector.frugal {
                     collector.costed += 1;
                     continue;

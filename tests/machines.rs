@@ -78,6 +78,7 @@ fn machine(name: &str) -> Machine {
     Machine::new(&MachineRule { name: name.into(), ssh: name.into() }).start()
 }
 
+#[track_caller]
 fn until(mut done: impl FnMut() -> bool) {
     let end = Instant::now() + Duration::from_secs(40);
     while !done() {

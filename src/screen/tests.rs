@@ -1135,7 +1135,7 @@ fn no_answer_looks_more_usual_than_another() {
             d.later();
             let grid = d.grid();
             let look = |word: &str| {
-                let (y, text) = (0..grid.h).map(|y| (y, grid.text(y))).filter(|(_, text)| text.contains(word)).last()?;
+                let (y, text) = (0..grid.h).map(|y| (y, grid.text(y))).rfind(|(_, text)| text.contains(word))?;
                 let x = text[..text.find(word)?].chars().count();
                 Some(grid.row(y)[x].style)
             };
@@ -2238,7 +2238,10 @@ fn many_that_end_at_once_are_one_message() {
 fn a_computer_that_comes_back_without_its_agents_says_so() {
     use crate::model::MachineLook;
     let studio = |problem: &str, agents: &[&str]| {
-        let work = |name: &&str| Agent { machine: Some("studio".into()), lost: !problem.is_empty(), ..agent(name, "working") };
+        let work = |name: &&str| {
+            let (machine, lost) = (Some("studio".into()), !problem.is_empty());
+            Agent { machine, lost, alone: *name == "o", ..agent(name, "working") } // what ends outside Paseo tells the far end
+        };
         let look = Snapshot { agents: agents.iter().map(work).collect(), ..Snapshot::default() };
         let here = MachineLook { name: "here".into(), problem: String::new(), look: Some(Snapshot::default().into()) };
         let there = MachineLook { name: "studio".into(), problem: problem.into(), look: (!agents.is_empty()).then(|| look.clone().into()) };
@@ -2252,8 +2255,8 @@ fn a_computer_that_comes_back_without_its_agents_says_so() {
         ("", &["b", "c"], "studio is back without Agent a, which was at work."),
     ] {
         let mut d = Desk::new();
-        d.screen.looked(studio("", &["a", "b"]));
-        d.screen.looked(studio("not reachable, trying again", &["a", "b"]));
+        d.screen.looked(studio("", &["a", "b", "o"]));
+        d.screen.looked(studio("not reachable, trying again", &["a", "b", "o"]));
         d.screen.looked(studio("not reachable, trying again", &[]));
         d.screen.looked(studio(problem, agents));
         assert!(!first(&mut d).contains("is back"), "{}", d.draw()); // the first look may not have all of them
@@ -2263,6 +2266,28 @@ fn a_computer_that_comes_back_without_its_agents_says_so() {
         }
         assert!(first(&mut d).contains(says) && d.screen.failures.len() < 2, "{says}\n{}", d.draw());
     }
+    // It was away for so long that its agents were in no view, and Paseo is closed when it answers: that is told once.
+    let mut d = Desk::new();
+    d.screen.looked(studio("", &["a", "b"]));
+    for _ in 0..3 {
+        d.screen.looked(studio("not reachable, trying again", &[]));
+    }
+    for _ in 0..3 {
+        d.screen.looked(studio("Paseo is not running", &[]));
+        d.screen.parted.values_mut().for_each(|(_, back)| *back = back.map(|at| at - 16.0));
+    }
+    assert_eq!(d.screen.failures.len(), 1);
+    // As long as Paseo does not answer there, nobody knows.
+    let mut d = Desk::new();
+    d.screen.looked(studio("", &["a"]));
+    d.screen.looked(studio("not reachable, trying again", &["a"]));
+    for _ in 0..3 {
+        let mut mute = studio("", &["b"]).unwrap();
+        mute.machines[1].look = Some(Snapshot { off: Off::Broken, ..Snapshot::default() }.into());
+        d.screen.looked(Ok(mute));
+        d.screen.parted.values_mut().for_each(|(_, back)| *back = back.map(|at| at - 16.0));
+    }
+    assert!(d.screen.failures.is_empty());
 }
 
 #[test]
@@ -2354,6 +2379,45 @@ fn paseo_that_is_closed_takes_its_agents_with_it() {
     }
     assert_eq!(d.screen.failures.len(), 1);
     assert!(d.shows("Paseo is not running.") && d.shows("! Paseo was closed while 1 of its agents was at work"), "{}", d.draw());
+    // Nor again when there is something to see beside a closed Paseo.
+    d.screen.looked(Err(Trouble::Broken));
+    d.screen.looked(Err(Trouble::Closed));
+    d.now.off = Off::Closed;
+    d.agents.clear();
+    d.look();
+    assert_eq!(d.screen.failures.len(), 1);
+}
+
+#[test]
+fn what_happened_is_told_to_its_end_on_every_width() {
+    for (lang, end) in [(Lang::En, "at work."), (Lang::Tr, "artık yok.")] {
+        for (h, w) in [12, 18, 36].into_iter().flat_map(|h| (32..110).map(move |w| (h, w))) {
+            let mut d = Desk::new();
+            crate::lang::set(lang);
+            (d.size, d.now.time) = ((h, w), "18:15:07".into());
+            d.look();
+            d.screen.failures.push_back(Failure::Back("mac-mini".into(), vec![cut("Agent d"), cut("Agent e")]));
+            let words = d.draw().replace(['█', '▀', '▄'], " ").split_whitespace().collect::<Vec<_>>().join(" ");
+            let names = words.contains("Agent d, Agent e.") || words.contains("Agent d, Agent e");
+            assert!(words.contains(end) || names, "{lang:?} {h}x{w}\n{}", d.draw());
+        }
+    }
+    crate::lang::set(Lang::En);
+}
+
+#[test]
+fn everybody_who_is_gone_is_named() {
+    let mut d = Desk::new();
+    d.now.cut = (1..=6).map(|i| cut(&format!("Job number {i}"))).collect();
+    for size in [(24, 80), (38, 110), (36, 60)] {
+        d.size = size;
+        d.look();
+        let words = d.draw().split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!((1..=6).all(|i| words.contains(&format!("number {i}"))), "{size:?}\n{}", d.draw());
+    }
+    d.read();
+    d.letters("j");
+    assert!(!d.shows("Job number 1"));
 }
 
 #[test]

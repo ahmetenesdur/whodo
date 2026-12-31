@@ -9,6 +9,7 @@ use std::sync::LazyLock;
 
 use indexmap::{IndexMap, IndexSet};
 use regex::Regex;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::{LINE_LIMIT, Reader, TAIL, claude, codex, omp, tail_start};
@@ -20,7 +21,7 @@ use crate::model::{Provider, Step};
 use crate::text::{first, joined};
 use crate::words::discreet;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Kind {
     #[default]
     Omp,
