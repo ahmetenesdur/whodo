@@ -74,6 +74,22 @@ fn another_format_is_told_and_does_no_harm() {
 }
 
 #[test]
+fn what_is_kept_of_a_machine_has_an_end() {
+    let one = machine();
+    let long = |id: usize| {
+        let mut a = agent();
+        (a["id"], a["note"]) = (json!(id.to_string()), json!("a".repeat(MOST as usize / 5)));
+        a
+    };
+    // Each line is short enough, but it tells of one more every time.
+    let mut hear = |count: usize| {
+        let known = (0..count - 1).map(|id| json!({"id": id.to_string()}));
+        one.link.hear(&look(known.chain([long(count - 1)]).collect())).is_ok()
+    };
+    assert_eq!([1, 2, 3, 4, 5].map(&mut hear), [true, true, true, true, false]);
+}
+
+#[test]
 fn a_clock_that_is_wrong_over_there_is_no_news() {
     let now = clock::now() as i64;
     let mut one = machine();

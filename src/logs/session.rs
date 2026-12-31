@@ -41,9 +41,11 @@ impl Kind {
 }
 
 /// A whole shell command, and when it was called.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Command {
     pub text: String,
+    /// What else omp was told, in lines below it: its question leaves that out.
+    pub more: String,
     /// All of the call, as JSON, where that can be sent back with an answer.
     pub input: String,
     pub at: Option<String>,
@@ -546,6 +548,14 @@ pub(super) fn files_of(args: &Value) -> Vec<String> {
     found.extend(["path", "file_path", "notebook_path"].iter().map(|key| str_of(args, key)).filter(|p| !p.is_empty()).map(str::to_owned));
     found.retain(|path| !path.contains("://"));
     found
+}
+
+/// What a command was called with besides these, in brackets on a line below it; nothing if that is all.
+pub(super) fn besides(args: &Value, known: &[&str]) -> String {
+    let more = args.as_object().into_iter().flatten().filter(|(key, value)| !known.contains(&key.as_str()) && **value != "");
+    let text = |value: &Value| Some(json::text(value)).filter(|text| !text.contains('\n')).unwrap_or_else(|| value.to_string());
+    let more: Vec<String> = more.map(|(key, value)| format!("{key}: {}", text(value))).collect();
+    if more.is_empty() { String::new() } else { format!("\n({})", more.join(", ")) }
 }
 
 /// The files named in a patch.

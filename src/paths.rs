@@ -1,6 +1,9 @@
 //! Where things are.
 
 use std::env;
+use std::fs::File;
+use std::io::Read;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
@@ -77,6 +80,14 @@ pub fn entries(folder: impl AsRef<std::path::Path>) -> Vec<PathBuf> {
     let mut found: Vec<PathBuf> = std::fs::read_dir(folder).into_iter().flatten().flatten().map(|e| e.path()).collect();
     found.sort();
     found
+}
+
+/// The text of a settings file. Others may write to its folder, and what has that name there may be a pipe or a device, which
+/// never ends.
+pub fn settings(path: impl AsRef<Path>) -> Option<String> {
+    let file = File::options().read(true).custom_flags(libc::O_NONBLOCK).open(path).ok()?;
+    let mut text = String::new();
+    (file.metadata().ok()?.is_file() && file.take(1_000_000).read_to_string(&mut text).is_ok()).then_some(text)
 }
 
 /// The last part of a path, as text.

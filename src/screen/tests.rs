@@ -1006,6 +1006,23 @@ fn the_tab_tells_who_waits() {
 }
 
 #[test]
+fn no_flood_of_notifications_hides_one() {
+    let mut d = Desk::new();
+    d.screen.kept.alerts = true;
+    let one = d.agents[1].clone();
+    d.agents.extend((0..7).map(|i| Agent { full: format!("f{i}"), name: format!("Flood {i}"), ..one.clone() }));
+    d.look();
+    d.look();
+    d.agents.iter_mut().filter(|a| a.name.starts_with("Flood")).for_each(|a| a.group = Group::Needs);
+    d.look();
+    let texts: Vec<String> = std::mem::take(&mut d.screen.tasks)
+        .into_iter()
+        .filter_map(|task| if let Task::Notify(text) = task { Some(text) } else { None })
+        .collect();
+    assert_eq!((texts.len(), texts.last().unwrap().as_str()), (5, "3 more need you"));
+}
+
+#[test]
 fn a_notification_is_sent_once_and_names_no_command() {
     let mut d = Desk::new();
     let mut told = |alerts: bool, change: fn(&mut Agent)| {

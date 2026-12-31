@@ -5,6 +5,8 @@ use std::sync::LazyLock;
 use regex::Regex;
 use serde_json::Value;
 
+use crate::text::shows;
+
 /// A record, or None if it is not JSON. JavaScript cuts texts between the halves of an emoji and writes the half that is
 /// left as `\ud83d`, which is no character; such a half becomes U+FFFD instead of costing the whole record.
 pub fn parse(bytes: &[u8]) -> Option<Value> {
@@ -56,10 +58,10 @@ pub fn printed(value: &impl serde::Serialize, pretty: bool) -> String {
     }
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
-        match c as u32 {
-            // Controls, and signs that turn the direction of a text.
-            n @ (0x7f..0xa0 | 0x200b..0x2010 | 0x2028..0x202f | 0x2060..0x2070 | 0x61c | 0xfeff) => out.push_str(&format!("\\u{n:04x}")),
-            _ => out.push(c),
+        if c == '\n' || shows(c) {
+            out.push(c);
+        } else {
+            c.encode_utf16(&mut [0; 2]).iter().for_each(|half| out.push_str(&format!("\\u{half:04x}")));
         }
     }
     out
@@ -106,10 +108,12 @@ mod tests {
 
     #[test]
     fn what_is_printed_steers_no_terminal() {
-        let odd = serde_json::json!({"a": "x\u{9b}31m\u{202e}\u{7f} – ş"});
+        // Letters that no screen shows may be meant for a model that is given the text.
+        let odd = serde_json::json!({"a": "x\u{9b}31m\u{202e}\u{7f} – ş\u{e0041}\u{3164}😀"});
         let text = printed(&odd, false);
-        assert_eq!(text, r#"{"a":"x\u009b31m\u202e\u007f – ş"}"#);
+        assert_eq!(text, r#"{"a":"x\u009b31m\u202e\u007f – ş\udb40\udc41\u3164😀"}"#);
         assert_eq!(parse(text.as_bytes()).unwrap(), odd);
+        assert_eq!(parse(printed(&odd, true).as_bytes()).unwrap(), odd);
     }
 
     #[test]

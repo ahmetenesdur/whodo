@@ -146,6 +146,7 @@ pub const TURKISH: &[(&str, &str)] = &[
     ("Cannot open the screen (TERM=%s): %s. For a plain list: whodo | cat", "Ekran açılamıyor (TERM=%s): %s. Düz liste için: whodo | cat"),
     ("%d needs you", "%d seni bekliyor"),
     ("%d need you", "%d seni bekliyor"),
+    ("%d more need you", "%d agent daha seni bekliyor"),
     ("%d working", "%d çalışıyor"),
     ("%d waiting", "%d beklemede"),
     ("%d idle", "%d boşta"),

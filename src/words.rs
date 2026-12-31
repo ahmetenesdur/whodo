@@ -13,7 +13,7 @@ use crate::logs::{Kind, Session};
 use crate::model::{Agent, Group, Job, Off, View};
 use crate::paths::base_name;
 use crate::sys::{MAC, Proc, Procs, cores, tree};
-use crate::text::{first, fold, titled, visible};
+use crate::text::{clip, first, fold, titled, visible};
 use crate::{clock, paths, tf};
 
 macro_rules! pattern {
@@ -31,21 +31,43 @@ pub fn discreet(text: &str) -> Cow<'_, str> {
             concat!("(?:", $what, r#")["'`]?(?:\*\*)?\s*[=:](?:\*\*)?\s*"#)
         };
     }
+    // What a secret is called; variables of the environment go by their ends.
+    macro_rules! secret {
+        () => {
+            named!(
+                "token|secret|passw(?:or)?d|passphrase|(?:api|access|private|secret)[_-]?key|(?-i:[A-Z0-9]_(?:KEY|PASS|PWD))|authorization"
+            )
+        };
+    }
+    macro_rules! option {
+        () => {
+            r"--(?:[\w-]+-)?(?:token|password|passphrase|secret|(?:api|access|auth|private|secret)-key)\s+"
+        };
+    }
     let words = pattern!(concat!(
         r"(?i)(",
-        named!("token|secret|passw(?:or)?d|api[_-]?key|access[_-]?key|authorization"),
-        r#"["'`]?(?:bearer\s+|basic\s+)?|--(?:token|password|secret|api-key)\s+|\bbearer\s+)[^\s"'`$][^\s"']{5,}"#,
+        named!("authorization"),
+        r#"["'`]?(?:[\w-]+\s+)?|"#,
+        secret!(),
+        r#"["'`]?(?:bearer\s+|basic\s+)?|"#,
+        option!(),
+        r#"|\bbearer\s+)[^\s"'`$][^\s"']{5,}"#,
         r"|(\b\w+://[^\s/:@]*:)[^\s/@]+(@)|(\s(?:-u|--user)[ =]?[^\s:'\x22\d-][^\s:]*:)[^\s'\x22]+",
+        // A token in the place of a user's name, and the option for a password that these programs have.
+        r"|(\b\w+://)[^\s/:@]{16,}(@)|(\b(?:mysql\w*|mariadb[\w-]*)\s(?:[^\n|;&]*\s)?-p)[^\s'\x22]+",
+        r"|(\b(?:sshpass|(?:docker|podman|helm)\s(?:[^\n|;&]*\s)?login)\s(?:[^\n|;&]*\s)?-p\s*)[^\s'\x22]+",
         r"|\b(?:sk-|[sr]k_(?:live|test)_|gh[pousr]_|github_pat_|glpat-|xox[abprs]-|npm_|hf_|AKIA|AIza|eyJ)[\w.-]{12,}"
     ))
-    .replace_all(text, "${1}${2}${4}•••${3}");
+    .replace_all(text, "${1}${2}${4}${5}${7}${8}•••${3}${6}");
     // Then all that is left between quotes there. This can only hide more. A quote after `token=` may also be the end of one.
     let quoted = pattern!(concat!(
         r"(?i)(",
-        named!("token|secret|passw(?:or)?d|api[_-]?key|access[_-]?key|authorization"),
+        secret!(),
         "|",
         named!("authorization"),
-        r"(?:•••|basic)\s+|--(?:token|password|secret|api-key)\s+|\bbearer\s+)",
+        r"(?:•••|[\w-]+)\s+|",
+        option!(),
+        r"|\bbearer\s+)",
         r#"(?:(")[^"$\s,.;:)][^"\n]{5,}|(')[^'$\s,.;:)][^'\n]{5,}|(`)[^`$\s,.;:)•][^`\n]{5,})"#
     ));
     match words {
@@ -524,11 +546,16 @@ fn notices(view: &View) -> Vec<Notice> {
 /// What a notification is about: the machine, who or what there, and what about it.
 pub type Matter = (String, String, String);
 
+/// A name for where no screen of whodo's shows it, such as a notification: nothing hidden in it, and no longer than a name.
+pub fn plainly(name: &str) -> String {
+    clip(&visible(name).replace('\n', " "), 80).into_owned()
+}
+
 /// What it is, and the text, of all that deserves a notification. The text says who and why, but not the command an agent
 /// asks for: a locked screen may show it. The first part stays the same while the matter does, so it is told once.
 pub fn news(view: &View) -> Vec<(Matter, String)> {
     let agents = || view.now.agents.iter();
-    let name = |a: &crate::model::Agent| a.title().to_owned() + &a.at_machine();
+    let name = |a: &crate::model::Agent| plainly(a.title()) + &a.at_machine();
     let matter = |a: &crate::model::Agent, what: &str| (a.machine.clone().unwrap_or_default(), a.full.clone(), what.to_owned());
     let needs = agents().filter(|a| a.group == Group::Needs);
     let mut out: Vec<_> = needs.map(|a| (matter(a, &a.doing), format!("{}: {}", name(a), a.doing))).collect();
@@ -662,6 +689,20 @@ mod tests {
             ("docker run -u 1000:1000 x", "docker run -u 1000:1000 x"),
             ("TOKEN=$TOKEN run", "TOKEN=$TOKEN run"),
             ("npm test tokenizer", "npm test tokenizer"),
+            // However it is called.
+            (
+                "curl -H 'Authorization: ApiKey abcdef123' -H 'authorization: token abcdef123' x",
+                "curl -H 'Authorization: ApiKey •••' -H 'authorization: token •••' x",
+            ),
+            ("AWS_SECRET_KEY=abcdef123 DB_PASS=abcdef123 MYSQL_PWD=abcdef123 run", "AWS_SECRET_KEY=••• DB_PASS=••• MYSQL_PWD=••• run"),
+            ("cast send --private-key 0xabcdef123 --db-password abcdef123 x", "cast send --private-key ••• --db-password ••• x"),
+            ("mysql -u root -ppa55 shop; sshpass -p pa55 ssh me@db", "mysql -u root -p••• shop; sshpass -p ••• ssh me@db"),
+            ("docker login -u me -p pa55 && docker run -p 80:80 x", "docker login -u me -p ••• && docker run -p 80:80 x"),
+            ("git clone https://abcdef1234567890abcd@git.dev/x", "git clone https://•••@git.dev/x"),
+            (
+                "PWD=/w/shop SORT_KEYS=created make --key-file a.pem; mkdir -p src/pages",
+                "PWD=/w/shop SORT_KEYS=created make --key-file a.pem; mkdir -p src/pages",
+            ),
             // As it stands in what agents write.
             ("UPDATE users SET `password` = 'example123'", "UPDATE users SET `password` = '•••'"),
             ("**API_KEY**: abcdef123 and **token:** `abcdef123`", "**API_KEY**: ••• and **token:** `•••"),
@@ -685,7 +726,9 @@ mod tests {
         ] {
             assert_eq!(discreet(command), shown);
         }
-        for secret in ["--password hunter22", "--token=hunter22", "--password 'hunter22'", "--token 'Bearer hunter22'"] {
+        for secret in
+            ["--password hunter22", "--token=hunter22", "--password 'hunter22'", "--token 'Bearer hunter22'", "--private-key hunter22"]
+        {
             assert_eq!(job_name(&format!("deploy {secret} web")), "deploy web");
         }
     }

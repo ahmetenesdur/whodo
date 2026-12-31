@@ -567,7 +567,11 @@ impl Screen {
         let mut fresh: Vec<&String> = now.iter().filter(|(key, _)| is_new(key)).map(|(_, text)| text).collect();
         fresh.sort();
         if self.kept.alerts && self.looks >= 2 {
-            self.tasks.extend(fresh.into_iter().take(5).map(|text| Task::Notify(text.clone()))); // more nobody reads
+            // More nobody reads, but that there are more is told.
+            let told = if fresh.len() > 5 { 4 } else { 5 };
+            let more = fresh.len().saturating_sub(told);
+            self.tasks.extend(fresh.into_iter().take(told).map(|text| Task::Notify(text.clone())));
+            self.tasks.extend((more > 0).then(|| Task::Notify(tf!("%d more need you", more))));
         }
         let away: Vec<_> = view.machines.iter().filter(|m| m.look.is_none()).collect();
         // Nobody knows whether those still wait.

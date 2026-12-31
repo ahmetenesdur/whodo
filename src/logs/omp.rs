@@ -6,7 +6,7 @@ use memchr::memmem::find;
 use regex::Regex;
 use serde_json::Value;
 
-use super::session::{Command, Session, asked_in, files_of, keep, plan_of, reply_in, words_of};
+use super::session::{Command, Session, asked_in, besides, files_of, keep, plan_of, reply_in, words_of};
 use crate::json::{is_some, list, parse, stamp, str_of, text};
 use crate::text::{first, joined};
 
@@ -126,10 +126,14 @@ pub fn add(s: &mut Session, d: &Value) {
             s.running.clear();
             s.approvals.clear();
             let calls = || list(&msg["content"]).filter(|c| c["type"] == "toolCall" && c["arguments"].is_object());
-            s.commands = calls()
-                .filter(|c| is_some(&c["arguments"]["command"]))
-                .map(|c| (text(&c["id"]), Command { text: text(&c["arguments"]["command"]), input: String::new(), at: s.when.clone() }))
-                .collect();
+            let command = |args: &Value| Command {
+                text: text(&args["command"]),
+                more: besides(args, &["command", "i", "title", "timeout"]),
+                at: s.when.clone(),
+                ..Command::default()
+            };
+            s.commands =
+                calls().filter(|c| is_some(&c["arguments"]["command"])).map(|c| (text(&c["id"]), command(&c["arguments"]))).collect();
             calls().for_each(|c| s.begins(&text(&c["id"]), str_of(&c["arguments"], "command")));
             // What it asks is only here, not where the call begins.
             let asks = calls().filter(|c| c["name"] == "ask");

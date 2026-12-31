@@ -123,7 +123,12 @@ pub fn add(s: &mut Session, d: &Value) {
                         const KNOWN: [&str; 3] = ["command", "description", "timeout"];
                         let known = args.as_object().is_some_and(|args| args.keys().all(|key| KNOWN.contains(&key.as_str())));
                         let command = Some(str_of(args, "command")).filter(|command| known && !command.is_empty());
-                        let command = command.map(|text| Command { text: text.into(), input: args.to_string(), at: s.when.clone() });
+                        let command = command.map(|text| Command {
+                            text: text.into(),
+                            input: args.to_string(),
+                            at: s.when.clone(),
+                            ..Command::default()
+                        });
                         s.commands.extend(command.map(|command| (call, command)));
                     }
                     "edit" | "write" => {

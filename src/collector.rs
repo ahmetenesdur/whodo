@@ -21,7 +21,7 @@ use crate::lang::tx;
 use crate::logs::{self, BACKGROUND, Kind, Namings, Session, Tail, child_logs, claude_asks, claude_tool, is_open};
 use crate::model::{Agent, Awake, Container, Group, Health, Nap, Off, Other, Provider, Request, Rest, Snapshot, Trouble, sum};
 use crate::opencode::{self, Part, Window, Wish, part_of};
-use crate::paths::{Folders, base_name, is_repository};
+use crate::paths::{Folders, base_name, is_repository, settings};
 use crate::sys::{self, Procs, cores, kids, tree};
 use crate::text::{clip, joined};
 use crate::words::{self, State, discreet, doing, helper, jobs, other_name, program_name, queued, tool_name};
@@ -1235,7 +1235,7 @@ impl Collector {
             let mut files = files.chain(managed);
             !self.frugal
                 && files.any(|file| {
-                    fs::read(file).ok().and_then(|text| json::parse(&text)).is_some_and(|set| is_some(&set["permissions"]["ask"]))
+                    settings(file).and_then(|text| json::parse(text.as_bytes())).is_some_and(|set| is_some(&set["permissions"]["ask"]))
                 })
         };
         let claude = |asks: Option<bool>| asks.map(|asks| asks || has_rule());
@@ -1258,7 +1258,7 @@ impl Collector {
             return s.and_then(|s| s.may_ask);
         }
         let names = ["config.yml", "config.yaml", "settings.json"];
-        let read = |folder: &Path| names.iter().find_map(|name| fs::read_to_string(folder.join(name)).ok());
+        let read = |folder: &Path| names.iter().find_map(|name| settings(folder.join(name)));
         let own = log.into_iter().flat_map(Path::ancestors).take(4).find_map(read);
         let own = own.or_else(|| self.folders.omp().iter().find_map(|folder| read(folder)));
         omp_asks(args, &read(&Path::new(&row.cwd).join(".omp")).into_iter().chain(own).collect::<Vec<_>>())
@@ -1320,11 +1320,11 @@ impl Collector {
 
     /// Fill in the texts of an agent's requests. Only omp's requests for a shell command come with that command. What Paseo
     /// tells about any other may be the agent's own words for it, or only a file's name, so that must never pass for the
-    /// request itself. A command that omp cut short is looked up in its log, which even notes which call waits; it has to
-    /// point to the same single command for a while. Claude Code's requests Paseo names only by the tool, so the command is
-    /// taken from its log, if it surely is the one asked for: not from before the request, while nothing was asked, and not
-    /// with a subagent at work, whose request this log does not have. A hook may still have changed it on the way, so the
-    /// answer says what to run: the command that is shown.
+    /// request itself. omp's question leaves out what else the command was called with, and the end of a long one. Its log has
+    /// both, and notes which call waits; without such a note it has to point to the same single call for a while. Claude Code's
+    /// requests Paseo names only by the tool, so the command is taken from its log, if it surely is the one asked for: not from
+    /// before the request, while nothing was asked, and not with a subagent at work, whose request this log does not have. A
+    /// hook may still have changed it on the way, so the answer says what to run: the command that is shown.
     fn told(&mut self, asks: &mut [Request], provider: &str, log: Option<&mut Log>, subagents: bool) {
         let kind = log.as_ref().map(|(_, s)| s.kind);
         let (omp, claude) = (provider == "omp" || kind == Some(Kind::Omp), provider == "claude" || kind == Some(Kind::Claude));
@@ -1337,17 +1337,14 @@ impl Collector {
         }
         let (mut read, mut session) = (false, None);
         if let Some((tail, s)) = log {
-            read = asks.iter().all(|ask| is_whole(&ask.text)) || tail.update(s).is_ok();
+            read = tail.update(s).is_ok();
             session = Some(&*s);
         }
         let only = asks.len() == 1;
-        // Two that were cut alike cannot be told apart.
+        // Two that ask alike cannot be told apart.
         let twins: Vec<bool> = asks.iter().map(|ask| asks.iter().filter(|other| other.text == ask.text).count() > 1).collect();
         for ((ask, twin), told) in asks.iter_mut().zip(twins).zip(told) {
-            if is_whole(&ask.text) {
-                (ask.complete, ask.checking) = (true, false);
-                continue;
-            }
+            let mut noted = false;
             let mut unknown = Listed { seen: clock::now(), ..Listed::default() };
             let listed = self.absent.since.get_mut(&ask.id).unwrap_or(&mut unknown);
             listed.shared |= subagents;
@@ -1367,10 +1364,13 @@ impl Collector {
                     _ => (crate::tf!("In the agent's words: %s", told), false),
                 }
             } else {
-                let waits = |s: &Session, call: &String, at| if s.approvals.is_empty() { later(at) } else { s.approvals.contains(call) };
+                noted = session.is_some_and(|s| !s.approvals.is_empty());
+                let waits = |s: &Session, call: &String, at| if noted { s.approvals.contains(call) } else { later(at) };
                 let commands = session.into_iter().flat_map(|s| s.commands.iter().filter(|(call, c)| waits(s, call, &c.at)));
-                let (text, sure) = uncut(&ask.text, commands.map(|(_, command)| &command.text));
-                if twin { (ask.text.clone(), false) } else { (text, sure) }
+                match meant(&ask.text, commands.map(|(_, command)| command)).filter(|_| !twin) {
+                    Some(text) => (text, true),
+                    None => (ask.text.clone(), false),
+                }
             };
             ask.text = text;
             let guess = self.guessed.entry(ask.id.clone()).or_default();
@@ -1379,7 +1379,7 @@ impl Collector {
             }
             // A request that was there before whodo looked may be older than the call, so that has to hold for longer.
             let patience = if absent > 0.0 { 1.5 } else { 5.0 };
-            ask.complete = read && sure && clock::mono() - guess.1 >= patience;
+            ask.complete = read && sure && (noted || clock::mono() - guess.1 >= patience);
             ask.checking = read && sure && !ask.complete;
         }
     }
@@ -2396,10 +2396,9 @@ fn omp_asks(args: &str, settings: &[String]) -> Option<bool> {
 
 /// Whether a rule of OpenCode's settings asks for a permission, those of the project included. Without one it asks only before it
 /// reads a file with passwords.
-fn opencode_asks(settings: &Path, cwd: &str) -> bool {
+fn opencode_asks(own_settings: &Path, cwd: &str) -> bool {
     static ASKS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?m):\s*["']?ask["']?\s*(?:$|[,}])"#).unwrap());
-    // Not a pipe, which would never end.
-    let asks = |file: PathBuf| file.is_file() && fs::read_to_string(file).is_ok_and(|text| ASKS.is_match(&text));
+    let asks = |file: PathBuf| settings(file).is_some_and(|text| ASKS.is_match(&text));
     let set = |folder: &Path| ["opencode.json", "opencode.jsonc"].into_iter().any(|name| asks(folder.join(name)));
     let agents = |folder: &Path| {
         let all = ["agent", "agents"].into_iter().flat_map(|name| crate::paths::entries(folder.join(name)));
@@ -2407,7 +2406,7 @@ fn opencode_asks(settings: &Path, cwd: &str) -> bool {
     };
     let own = |folder: &Path| set(folder) || agents(folder);
     let managed = Path::new(if sys::MAC { "/Library/Application Support/opencode" } else { "/etc/opencode" });
-    own(managed) || own(settings) || Path::new(cwd).ancestors().any(|folder| set(folder) || own(&folder.join(".opencode")))
+    own(managed) || own(own_settings) || Path::new(cwd).ancestors().any(|folder| set(folder) || own(&folder.join(".opencode")))
 }
 
 /// A program that keeps the computer awake, for the one that it runs or that has started it.
@@ -2593,24 +2592,18 @@ fn paseo_cost(meta: &Value) -> Option<f64> {
 
 static CUT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\[…(\d+)ch elided…\]").unwrap());
 
-/// Whether a request came with all of its text.
-fn is_whole(text: &str) -> bool {
-    !text.is_empty() && !CUT.is_match(text)
-}
-
-/// (text, is it complete) of a permission request. omp cuts what it asks after 2000 characters, but its log has the whole
-/// command: the one that begins the same and is longer by what the mark says.
-fn uncut<'a>(text: &str, commands: impl Iterator<Item = &'a String>) -> (String, bool) {
-    let Some(mark) = CUT.captures(text) else { return (text.into(), true) };
-    let whole_mark = mark.get(0).unwrap();
-    let (head, rest) = (&text[..whole_mark.start()], &text[whole_mark.end()..]);
-    let size = |t: &str| t.encode_utf16().count(); // as JavaScript counts
-    let missing: usize = mark[1].parse().unwrap_or(usize::MAX);
-    let whole: HashSet<&String> = commands.filter(|c| c.starts_with(head) && size(c) - size(head) == missing).collect();
-    match whole.iter().next() {
-        Some(whole_text) if whole.len() == 1 && !head.is_empty() && !CUT.is_match(rest) => (format!("{whole_text}{rest}"), true),
-        _ => (text.into(), false),
-    }
+/// All of the call that omp `asked` for, if only one of these can be meant: with what else the command was called with, and
+/// uncut. After 2000 characters a mark says how many are missing.
+fn meant<'a>(asked: &str, commands: impl Iterator<Item = &'a logs::Command>) -> Option<String> {
+    let mark = CUT.captures(asked);
+    let place = mark.as_ref().map_or(asked.len()..asked.len(), |mark| mark.get(0).unwrap().range());
+    let (head, rest) = (&asked[..place.start], &asked[place.end..]);
+    let size = |text: &str| text.encode_utf16().count(); // as JavaScript counts
+    let missing = mark.map_or(0, |mark| mark[1].parse().unwrap_or(usize::MAX));
+    let mut calls = commands.filter(|c| c.text.starts_with(head) && size(&c.text) - size(head) == missing).map(|c| (&c.text, &c.more));
+    let (text, more) = calls.next()?;
+    let is_clear = !head.is_empty() && !CUT.is_match(rest) && calls.all(|other| other == (text, more));
+    is_clear.then(|| format!("{text}{rest}{more}"))
 }
 
 /// The text of a permission request that Paseo names only by its tool, if the log has a single call that may be meant; since

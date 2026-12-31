@@ -355,6 +355,16 @@ fn writer(mut to: ChildStdin) -> mpsc::SyncSender<Letter> {
     send
 }
 
+/// About how many bytes of memory it takes.
+fn weight(value: &Value) -> u64 {
+    8 + match value {
+        Value::String(text) => text.len() as u64,
+        Value::Array(all) => all.iter().map(weight).sum(),
+        Value::Object(all) => all.iter().map(|(key, value)| key.len() as u64 + weight(value)).sum(),
+        _ => 0,
+    }
+}
+
 impl State {
     /// Whether it is on its way; not if there is no connection, or one that takes nothing any more.
     fn write(&self, bytes: Vec<u8>, until: Option<f64>) -> bool {
@@ -373,13 +383,14 @@ impl State {
     /// A snapshot out of a look that carries only what changed, or None if it lacks what the screen counts on: a machine
     /// with another idea of this format must not take the others down with it.
     fn whole(&mut self, mut look: Map<String, Value>) -> Option<Snapshot> {
-        let mut rows = IndexMap::new();
+        let (mut rows, mut size) = (IndexMap::new(), 0);
         for agent in look.remove("agents")?.as_array()? {
             let agent = agent.as_object()?;
             let id = agent.get("id")?.as_str()?.to_owned();
             let mut row = self.rows.swap_remove(&id).unwrap_or_default();
             row.extend(agent.clone());
-            if row.len() > 100 || rows.len() > 1000 {
+            size += row.values().map(weight).sum::<u64>();
+            if row.len() > 100 || rows.len() > 1000 || size > MOST {
                 return None; // nobody has that many, and all of it is kept
             }
             rows.insert(id, row);

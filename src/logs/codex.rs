@@ -150,7 +150,7 @@ fn call(s: &mut Session, p: &Value) {
                     None => text(command),
                 };
                 s.begins(&id, &detail);
-                s.commands.insert(id.clone(), Command { text: detail.clone(), input: String::new(), at: s.when.clone() });
+                s.commands.insert(id.clone(), Command { text: detail.clone(), at: s.when.clone(), ..Command::default() });
             }
         }
         static FOLDER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"\bworkdir"?\s*:\s*"((?:[^"\\]|\\.)*)""#).unwrap());

@@ -4,7 +4,7 @@ use std::path::{Component, Path, PathBuf};
 
 use serde_json::{Value, json};
 
-use super::session::{Command, Kind, Session, asked_in, files_of, keep, plan_of, reply_in, words_of};
+use super::session::{Command, Kind, Session, asked_in, besides, files_of, keep, plan_of, reply_in, words_of};
 use crate::clock;
 use crate::direct::OLD;
 use crate::json::{self, is_some, list, str_of};
@@ -143,7 +143,7 @@ fn call(s: &mut Session, part: &Value) {
     let status = str_of(state, "status");
     if !matches!(status, "completed" | "error") {
         if name == "bash" && !str_of(input, "command").is_empty() {
-            let command = Command { text: str_of(input, "command").into(), input: input.to_string(), at: ran };
+            let command = Command { text: str_of(input, "command").into(), input: input.to_string(), at: ran, ..Command::default() };
             s.commands.insert(id.clone(), command);
         }
         s.running.insert(id, step);
@@ -251,12 +251,8 @@ fn asked_for(ask: &Value, messages: &Value, folder: &str) -> (String, bool, Stri
     let is_told = own == Some(true);
     // A command with whatever else it was called with.
     let command = || {
-        let more =
-            input.as_object().into_iter().flatten().filter(|(key, _)| !["command", "description", "timeout"].contains(&key.as_str()));
-        let text = |value: &Value| Some(json::text(value)).filter(|text| !text.contains('\n')).unwrap_or_else(|| value.to_string());
-        let more: Vec<String> = more.map(|(key, value)| format!("{key}: {}", text(value))).collect();
-        let more = if more.is_empty() { String::new() } else { format!("\n({})", more.join(", ")) };
-        (tool == "shell" && is_some(&input["command"])).then(|| str_of(input, "command").to_owned() + &more)
+        let more = || besides(input, &["command", "description", "timeout"]);
+        (tool == "shell" && is_some(&input["command"])).then(|| str_of(input, "command").to_owned() + &more())
     };
     let (text, known) = match action {
         "shell" => match command() {

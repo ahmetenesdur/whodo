@@ -17,7 +17,6 @@ use crate::far::{find_programs, pause, send};
 use crate::lang::tx;
 use crate::model::{Agent, Group, Off, Snapshot, View};
 use crate::screen::Screen;
-use crate::text::clip;
 use crate::{clock, config, run, state, sys, words};
 
 #[derive(Debug, Default, PartialEq, Serialize)]
@@ -156,7 +155,7 @@ fn place(a: &Agent, variable: &impl Fn(i32, &str) -> Option<String>) -> String {
         return "Paseo".into();
     }
     if !a.app.is_empty() {
-        return a.app.clone();
+        return program(&a.app).unwrap_or("an app").into();
     }
     if a.tool == "opencode" && a.pid.is_none() && a.near.is_empty() && machine(a).is_empty() {
         return "OpenCode".into(); // it has no window now, and any can open it
@@ -180,11 +179,14 @@ fn terminal(of: &dyn Fn(&str) -> Option<String>) -> String {
         Some("iTerm.app") => "iTerm2".into(),
         Some("vscode") => "VS Code".into(),
         Some("ghostty") => "Ghostty".into(),
-        Some(name) if name.chars().all(|c| c.is_alphanumeric() || " .-_".contains(c)) && words::discreet(name) == name => {
-            clip(name, 20).into()
-        }
-        _ => "a terminal".into(), // none, or no name of a program
+        name => program(name.unwrap_or_default()).unwrap_or("a terminal").into(),
     }
+}
+
+/// The name of a program, if it is one: what comes from elsewhere may be a message to whoever reads the notification.
+fn program(name: &str) -> Option<&str> {
+    let is_name = (1..=30).contains(&name.len()) && name.chars().all(|c| c.is_ascii_alphanumeric() || " .-_".contains(c));
+    (is_name && words::discreet(name) == name).then_some(name)
 }
 
 fn machine(a: &Agent) -> &str {
@@ -209,9 +211,9 @@ fn one(a: &Agent, state: &'static str, since: i64, variable: &impl Fn(i32, &str)
     let (steps_done, steps) = a.plan.as_ref().map_or((0, 0), |(done, all, _)| (*done, *all));
     One {
         id: id(a),
-        name: a.title().into(),
-        project: a.project.clone(),
-        tool: a.tool.clone(),
+        name: words::plainly(a.title()),
+        project: words::plainly(&a.project),
+        tool: program(&a.tool).unwrap_or("agent").into(),
         place: place(a, variable),
         machine: machine(a).into(),
         kind: "",

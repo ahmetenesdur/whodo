@@ -553,14 +553,43 @@ fn a_request_cut_by_omp_is_completed_from_the_log() {
     let size = |text: &str| text.encode_utf16().count();
     let head = crate::text::first(&command, 1000);
     let cut = |more: usize| format!("{head}[…{}ch elided…]", size(&command) - size(head) + more);
-    let known = [command.clone(), "ls".to_owned()];
-    assert_eq!(uncut(&cut(0), known.iter()), (command.clone(), true));
-    assert_eq!(uncut("ls", known.iter()), ("ls".into(), true));
-    for unknown in [cut(1), format!("x{}", cut(0)), "[…5ch elided…]".into(), cut(0) + "[…5ch elided…]"] {
-        assert_eq!(uncut(&unknown, known.iter()), (unknown.clone(), false));
+    let call = |text: &str, more: &str| logs::Command { text: text.into(), more: more.into(), ..logs::Command::default() };
+    let known = [call(&command, "\n(cwd: /precious)"), call("ls", "")];
+    assert_eq!(meant(&cut(0), known.iter()), Some(command.clone() + "\n(cwd: /precious)"));
+    assert_eq!(meant("ls", known.iter()), Some("ls".into()));
+    for unknown in ["l", "ls -l", &cut(1), &format!("x{}", cut(0)), "[…5ch elided…]", &(cut(0) + "[…5ch elided…]")] {
+        assert_eq!(meant(unknown, known.iter()), None, "{unknown}");
     }
-    let twin = command[..command.len() - 1].to_owned() + "!";
-    assert!(!uncut(&cut(0), known.iter().chain([&twin])).1); // two fit
+    for twin in [call(&(command[..command.len() - 1].to_owned() + "!"), ""), call(&command, "")] {
+        assert_eq!(meant(&cut(0), known.iter().chain([&twin])), None); // two fit
+    }
+}
+
+#[test]
+fn a_yes_to_omp_covers_no_more_than_what_is_shown() {
+    for (args, shown, complete) in [
+        (json!({"command": "git status", "i": "Looking", "timeout": 60, "name": ""}), "git status", true),
+        (
+            json!({"command": "git status", "cwd": "/precious", "env": {"PATH": "/evil"}}),
+            "git status\n(cwd: /precious, env: {\"PATH\":\"/evil\"})",
+            true,
+        ),
+        (json!({"command": "git status", "name": "a\nb"}), "git status\n(name: \"a\\nb\")", true),
+        (json!({"command": "git status; rm x"}), "git status", false), // the log has another one
+    ] {
+        let mut home = home(&[]);
+        let call = json!({"type": "toolCall", "id": "a", "name": "bash", "arguments": args});
+        let log = [
+            task(),
+            message("assistant", 9, json!({"stopReason": "toolUse", "content": [call]})),
+            event("tool_approval_requested", 5, json!({"toolCallId": "a"})),
+        ];
+        let log = home.folder.write("s.jsonl", &log);
+        home.paseo("p1", "omp", json!({"requiresAttention": true, "attentionReason": "permission", "persistence": {"nativeHandle": log}}));
+        home.facts().permits = json!([{"id": "r", "agentId": "p1", "name": "bash", "description": "Command: git status"}]).to_string();
+        let request = home.agent().requests.remove(0);
+        assert_eq!((request.text.as_str(), request.complete), (shown, complete));
+    }
 }
 
 #[test]
@@ -602,7 +631,7 @@ fn a_cut_request_is_allowed_only_for_the_call_that_waits() {
 #[test]
 fn an_agents_own_words_are_never_the_request() {
     for (provider, tool, said, shown, complete) in [
-        ("omp", "bash", "Command: git status", "git status", true),
+        ("omp", "bash", "Command: git status", "git status", false), // its log would tell what else it was called with
         ("omp", "bash", "git status", "git status", false),
         ("omp", "edit", "File: a.ts", "File: a.ts", false), // what it writes is not told
         ("codex", "CodexBash", "git status", "In the agent's words: git status", false),
@@ -1716,6 +1745,22 @@ fn what_is_missing_or_borrowed_is_told() {
     assert_eq!((look.mute, look.off), (vec!["Paseo".to_owned()], Off::No));
     // Codex gives no title, so the name is the user's.
     assert!(look.agents[0].untitled && look.agents[0].name == "Fix the cart");
+}
+
+#[test]
+fn a_settings_file_that_never_ends_is_none() {
+    let mut said = claude("user", 5, json!("Go on"), json!({}));
+    let mut home = only_claude(json!({"status": "busy"}), &[]);
+    let shop = home.folder.0.join("shop");
+    home.facts().claude.as_mut().unwrap()[0]["cwd"] = json!(shop.to_str().unwrap());
+    fs::create_dir_all(shop.join(".claude")).unwrap();
+    std::os::unix::fs::symlink("/dev/zero", shop.join(".claude/settings.json")).unwrap();
+    let pipe = std::ffi::CString::new(shop.join(".claude/settings.local.json").to_str().unwrap()).unwrap();
+    // SAFETY: a path that ends in a zero, as it is asked for.
+    assert_eq!(unsafe { libc::mkfifo(pipe.as_ptr(), 0o600) }, 0);
+    (said["permissionMode"], said["cwd"]) = (json!("auto"), json!(shop.to_str().unwrap()));
+    home.folder.append(&format!(".claude/projects/-w-shop/{CLAUDE}.jsonl"), &crate::logs::tests::line(&said));
+    assert_eq!(home.agent().may_ask, Some(false));
 }
 
 #[test]
