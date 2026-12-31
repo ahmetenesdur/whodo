@@ -8,18 +8,26 @@ The [README](../README.md) tells what whodo is for and how to install it. This i
 
 The first line says who needs you. At the bottom are the windows of your agents, as many as fit. The one that needs you is lit, with a cat in it.
 Where one may need you the light is faint: the cat sits there and wonders, or a `?` stands there if there are several. When all is dark, you see only the
-cat's eyes: in the window of an agent that may be stuck or keeps failing, or in any if all is well. They are gone while whodo does not know everything.
-Each agent keeps its place in the row. The cat is called Nochka. `c` changes that; leave the line empty and it has no name.
+cat's eyes: in the window of an agent that may be stuck, keeps failing or still waits for your answer, or in any if all is well. They are gone while whodo
+does not know everything. Each agent keeps its place in the row, and a thin line lies over the window of the one that you have selected.
+
+The cat is called Nochka. When you come back after a while and all is well, she blinks. `c` changes her name, in up to 16 columns: `Ctrl+U` empties the
+line, `Enter` keeps what is there, and an empty line leaves her without a name.
 
 With at least 140 columns and 20 lines, the details of the selected agent are beside the list. The list itself needs 76 columns by 10 lines, or 32 by 12.
-A smaller pane, down to 20 columns by 4 lines, shows who needs you, and the windows where they fit, for a corner of your screen. No key works there
-but `q`.
+A smaller pane, down to 20 columns by 4 lines, shows who needs you and what for, and the windows where they fit, for a corner of your screen. No key works
+there but `q`. In a window below 76 columns or 18 lines you can also tap or click; in a larger one the mouse is left to your terminal, so that you can select
+text with it.
 
 `p` tries to go to the tab in tmux, Terminal, iTerm2, [Rex](https://superlogical.com/rex) and [Tern](https://stencil.so/tern). On a Mac it brings other
 terminal apps to the front. If you run whodo itself over SSH, `p` works inside tmux, and in Rex with Remote Control on.
 
 In Rex and Tern, whodo's own tab is marked when any agent on its list needs you, also one in Paseo or on a server. whodo reports it with
-the [Program Status Protocol](https://www.superlogical.com/rex/docs/build/program-status), which any terminal may support.
+the [Program Status Protocol](https://www.superlogical.com/rex/docs/build/program-status), which any terminal may support. The title of the tab says how
+many need you, in every terminal, and has a `?` while whodo does not know everything.
+
+whodo is in English or Turkish. It follows your system until you press `l`, and `WHODO_LANG=en` or `tr` counts more than both. Its colors follow the
+background of your terminal, dark or light, if the terminal tells it. `NO_COLOR=1` turns them off.
 
 ## What whodo knows
 
@@ -38,14 +46,22 @@ the [Program Status Protocol](https://www.superlogical.com/rex/docs/build/progra
   another one, as does `opencode run` while no window has started the usual one. OpenCode's own app should show up too, but whodo has not been tried with it
   yet, nor with OpenCode's experiment of working on other computers.
 - **Claude Code in the Claude app** is told by Claude Code itself, like one in a terminal. Without the `claude` command, whodo reads its notes.
-- **A light also goes on** when an agent stopped because a usage limit is reached, credit is missing or a login failed, and for what a subagent asks.
-  A plan that omp shows you, and a tool that a Codex without a server may have to ask for, appear with a `?`: their logs do not tell for sure.
+- **A light also goes on** when an agent stopped because a usage limit is reached, credit is missing or a login failed, when a session of omp or Codex was
+  opened again after its program had ended in the middle of the work, and for what a subagent asks. A plan that omp shows you, and a tool that a Codex without
+  a server may have to ask for, appear with a `?`: their logs do not tell for sure.
+- **An agent that ends in the middle of its work,** because it was killed, crashed or its window was closed, is on no list any more. whodo tells you by its
+  name, in the first line if nobody needs you, until you press a key. It does the same when Paseo is closed while its agents are at work. An OpenCode
+  goes on in its server, and so does a Codex that has one.
 - **A question at the end,** as in *Shall I push it?*, puts a `?` in the agent's window, and the list shows the question under *May need you*. The
-  light is only faint, because the agent has finished. whodo finds the question by its question mark: in the last lines of the reply, or anywhere in it if
-  the words turn to you, in English or Turkish. The `?` goes when you answer, when you have opened the question in the overview (`o`), in the agent's
-  details (`Enter`) or in Paseo, when `p` has brought you to its terminal, or after an hour, not counting the time you were away. It also goes when you come
-  back to it in OpenCode, if the terminal tells OpenCode that it is in front; tmux does so with `focus-events on`. Until then `w` still tells you about a
-  question that you have read but not answered. What an agent in Paseo tells the agent that started it is not counted.
+  light is only faint, because the agent has finished. whodo finds the question by its question mark: in the last lines of the reply, before the choices that
+  it ends with, or anywhere in it if the words turn to you, in English or Turkish. The `?` goes when you answer, when you have opened the question in the
+  overview (`o`), in the agent's details (`Enter`) or in Paseo, when `p` has brought you to its terminal, or after an hour, not counting the time you were
+  away. It also goes when you come back to it in OpenCode, if the terminal tells OpenCode that it is in front; tmux does so with `focus-events on`. If you
+  have read it but not answered, the first line and `w` still say so for that hour. What an agent in Paseo tells the agent that started it is not counted.
+- **"Turn ended, no jobs running"** means that Paseo still lists the agent as running, while its log says that its turn is over and nothing that it has started
+  is at work. After five minutes it counts as one that may be stuck, as does one whose model has said nothing for ten minutes.
+- **Which program an agent is** stands in its details (`Enter`) below the name. Agents that are marked as background in Paseo, or whose
+  workspace is, are left out of its own list and of this one; `paseo ls --background` names them.
 - **Allowing and denying** in Paseo need only the `paseo` command, not the plugin. When you allow a command of Claude Code, whodo tells Paseo to run exactly
   what you saw: a hook may have changed it on the way, and that change is then left out. [What can be allowed](../README.md#what-works-with-what)
 - **In OpenCode** a yes counts once; to allow something for good, set a rule in OpenCode. A no also denies whatever else the same reply of the agent asks
@@ -58,6 +74,8 @@ the [Program Status Protocol](https://www.superlogical.com/rex/docs/build/progra
   estimates at API prices; subscriptions are billed differently.
 - **omp** keeps its sessions in `~/.omp`, or where `omp config init-xdg` or `PI_CODING_AGENT_DIR` puts them; whodo looks there too, if that variable is also
   set where you start whodo.
+- **A second account** of Claude Code or Codex with a folder of its own (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`) is found where it runs, and in Paseo if its
+  settings name that folder.
 - **Usage limits** come from omp, for the accounts you set up in it. Without omp, whodo shows what Codex wrote down last.
 
 ![An agent in Paseo asks to run git push origin release/2.4, and its window is lit. After y its light is out, and the cat sits in another window, wondering: that agent has a question](permission.png)
@@ -66,19 +84,19 @@ the [Program Status Protocol](https://www.superlogical.com/rex/docs/build/progra
 
 Containers can go on when the agent that started them is done, or when its command was cut off. Select Docker's row below the agents and press `Enter` to
 see all that run, under the names of the agents that use them; among those of one agent, whatever is unhealthy, keeps restarting or needs much of your
-computer comes first. An agent's own details show what runs for it. whodo knows whose a container is
+computer comes first. An agent's own details show what runs for it. whodo works out which agents may be using a container
 
 - from the commands: who started it with `docker run`, or talks to it now, as with `docker exec` or `docker logs`; what the subagents of omp and Claude Code
   start counts for their agent;
 - from the folder: whoever works in the project that Compose or a dev container was started in uses it;
-- from the files: a container that uses files of a project belongs to whoever works there, if nothing else tells more.
+- from the files: a container that uses files of a project counts for whoever works there, if nothing else tells more.
 
 If it may be one of several agents, all of them are named. Those with *no known agent* may be yours, or left by an agent that is gone. What a script or a
 test starts in the background may be listed there too, as may one without a name of its own that was started before whodo.
 
-whodo only looks: it starts and stops no container, and never Docker itself. It asks the engine that your `docker` command uses, if that runs on the same
-computer; on a server, its helper does so there. On Linux your user has to be allowed to use Docker without `sudo`. Docker Desktop stops its virtual machine
-while no container runs, and whodo lets it sleep.
+whodo only looks: it starts and stops no container, and never Docker itself. It asks an engine on the same computer, over its socket: the one in `DOCKER_HOST`
+if that is set where you start whodo, or else the one that your `docker` command uses. On a server, its helper does so there. On Linux your user has to be
+allowed to use Docker without `sudo`. Docker Desktop stops its virtual machine while no container runs, and whodo lets it sleep.
 
 It was tried with Docker Desktop on a Mac and with Docker Engine on Linux. OrbStack, Colima and Rancher Desktop answer the same questions, but whodo has not
 been tried with them yet.
@@ -129,7 +147,8 @@ the system; only the gap is something it knows about Claude Code.
 
 Press `o` for what happened since you last looked, if you were away for more than ten minutes, or else in the last hour. Whoever needs you, or
 ended with a question, comes first. *Finished* names the agents that have finished in that time and still are: one that got new work is at work
-again, and a closed session is gone. With omp you also see what today cost and your usage limits.
+again, one with a question that you have not read stands above, and a closed session is gone. With omp you also see what its sessions cost today, and your
+usage limits.
 
 ![The overview: who needs you, who may be stuck, the cost of each hour, the limits of each account, and what has finished](overview.png)
 
@@ -144,9 +163,9 @@ whodo --add-machine me@server.example.com
 - **Use the name or address you type after `ssh`.** Ports and other options belong in `~/.ssh/config`. It has to work without a
   password; if it does not yet, `ssh-copy-id` copies your public key there. If your key has a passphrase, add it to your ssh-agent
   with `ssh-add`.
-- **The server needs your agents, but not whodo.** whodo copies a small helper (2 MB to send, 3 to 4 MB there) to `~/.cache/whodo`
-  on the server and runs it only while you are connected. The helper sends what your agents there do over SSH, with their tasks,
-  replies and requests. The names and descriptions you gave to jobs in your configuration, and how they are recognized, go to the server.
+- **The server needs your agents, but not whodo.** whodo copies a small helper (2 MB to send, 3 to 4 MB there) to the cache folder of the server,
+  `~/.cache/whodo` or `whodo` in its `XDG_CACHE_HOME`, and runs it only while you are connected. The helper sends what your agents there do over SSH, with
+  their tasks, replies and requests. The names and descriptions you gave to jobs in your configuration, and how they are recognized, go to the server.
 - **Your answer** goes only to the machine that the confirmation names.
 - **To remove a machine,** delete its section from `~/.config/whodo/config.ini`.
 
@@ -162,6 +181,8 @@ whodo cannot find agents inside containers yet.
 - **Any window of 32 to 75 columns** and at least 12 lines gets this view, also a narrow pane on your computer.
 - **A long request** has to be scrolled to its end before you can allow it, and the place you tap to read on is never the button that
   allows.
+- **An agent in a terminal** can be answered from the phone too if it runs in tmux and whodo runs in the same tmux: `p` goes to its tab, and there you type
+  as at your desk. Start them with `tmux`, and connect with `tmux attach`.
 - **Notifications** are off until you press `n`. They come while whodo is open, on the computer it runs on. A Linux computer without a desktop
   rings the terminal's bell instead. For your phone there is [the plugin for Paseo](../plugins/paseo/README.md).
 
@@ -172,9 +193,13 @@ whodo --json | jq -r '.agents[] | select(.group == "needs") | .name'
 ```
 
 For a plugin or a status bar of your own, `whodo --watch` prints a line of JSON when something changes on your machines: who needs
-you, what the others are doing in a few fixed words, who has finished and which of them since you last looked at whodo (`fresh`), and how busy each computer is. While somebody needs you it prints one every
-few seconds, otherwise at least one a minute. The lines have titles, projects, and the names of busy programs, but no commands, questions or
-replies. It ends when whoever started it closes the pipe to its input.
+you (`needs`), who may (`maybe`, also one that ended with a question since you last looked at whodo), what the others are doing in a few fixed words, who has
+finished and which of them since then (`fresh`), and how busy each computer is. Of those that have finished it names the last 40 and counts the others
+(`older`). While somebody needs you it prints a line every few seconds, otherwise about one a minute. The lines have titles, projects, and the names of busy
+programs, but no commands, questions or replies. It ends when whoever started it closes the pipe to its input.
 
 `whodo --init-config` writes a commented example, or only shows it if you have a configuration file already. Use it to name the jobs of your own
 projects. A whodo that is open notices when the file changes, and begins anew. Run `whodo --help` for all other options.
+
+whodo looks every few seconds, less often if a look takes long. On the author's Mac, with an M-series processor and dozens of agents, that takes about 1 % of
+one processor core and 40 MB of memory.

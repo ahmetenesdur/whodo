@@ -77,7 +77,7 @@ class Parts:
         return self.bare(name, mode, screen, theme, pieces, (2, 84), above=16, below=40 if keys == () else 14, gap=18)
 
     def nobody(self, mode):
-        return self.windows("nobody", mode, ANSWER, "All dark. Nobody needs you, says Nochka.")
+        return self.windows("nobody", mode, ANSWER, "All dark. Nochka checked: nobody needs you.")
 
     def needs_you(self, mode):
         return self.windows("needs-you", mode, (), " needs you.")
@@ -140,7 +140,7 @@ class Parts:
         rows = plain(screen)
         first = line(rows, "Agent ▴")
         here = next(number for number, row in enumerate(rows) if row.startswith("  here "))  # further left than the rows of the list
-        last = next(number for number in range(here, len(rows)) if rows[number].startswith("  Today"))
+        last = next(number for number in range(here, len(rows)) if rows[number].startswith("  omp today"))
         pieces = [(first, sum(until_blank(rows, line(rows, "● WORKING"))) - first), (here, last - here + 1)]
         return self.bare("servers", mode, screen, theme, pieces, (1, CLOSE - 2), gap=16)
 

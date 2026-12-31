@@ -16,7 +16,7 @@ PLAN = {
              (6.6, "m"), (9.0, "Enter"), (10.4, "y"),      # the question of another one is answered
              (12.4, "w"), (16.1, "Escape"), (17.3, "w")],  # before leaving; the user does what the page says, and looks again
     "types": (7.4, "Once."),
-    "words": [(0, "Who is waiting for me?"), (5.2, "One has a question."), (10.4, "Nobody is waiting."), (12.4, "Can I go?"),
+    "words": [(0, "Who is waiting for me?"), (5.2, "One has a question."), (10.4, "Nobody needs me."), (12.4, "Can I go?"),
               (16.1, "$ caffeinate -i"), (17.3, "Now I can.")],
     "width": 838, "strip": 88, "scale": 2,  # as shown on GitHub; the strip is the space above the window; twice as sharp
     "letters": 27, "left": 1, "under": 23,  # size of the words, their distance from the left and from the window

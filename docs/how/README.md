@@ -30,7 +30,7 @@ The plan stands at the top of `moving.py`. Change it there: keys, seconds, words
 | 5.2 | | another agent has ended with a question: a faint light | One has a question. |
 | 6.6 | `m` | a message to it; from 7.4 on, "Once." is typed | |
 | 9.0 | `Enter` | whodo asks whether to send it | |
-| 10.4 | `y` | sent: all dark | Nobody is waiting. |
+| 10.4 | `y` | sent: all dark | Nobody needs me. |
 | 12.4 | `w` | before you go: nothing keeps this Mac awake | Can I go? |
 | 16.1 | `Esc` | the user does what the page says | $ caffeinate -i |
 | 17.3 | `w` | the same page again: you can go; the cat dozes off | Now I can. |
@@ -46,7 +46,7 @@ In the demo the page before leaving says at first that nothing keeps the Mac awa
 
 | Picture | Screen | Keys | Lines |
 |---|---|---|---|
-| `nobody` | 86 × 9 | the answers | "All dark. Nobody needs you, says Nochka." and the row of windows |
+| `nobody` | 86 × 9 | the answers | "All dark. Nochka checked: nobody needs you." and the row of windows |
 | `needs-you` | 86 × 9 | | "… needs you." and the row of windows |
 | `away` | 84 × 26 | the answers, `w` | from "Not yet: …" to the last way to leave |
 | `finished` | 84 × 50 | `o` | FINISHED, up to what today cost |
@@ -61,8 +61,8 @@ In the demo the page before leaving says at first that nothing keeps the Mac awa
 - **The answers:** `a` `y` allows what the first agent asks for, and `m` `Once.` `Enter` `y` answers the question of the other one. A small window takes no keys:
   for `nobody` and `needs-you` they are pressed in a large one, which then becomes small.
 - **dark, light:** behind the words is the color of the page, so that a picture can be read by itself too.
-- **One set for every device:** a phone shows the same pictures, smaller, and they are sharp enough to be enlarged there. 84 columns are as few as still give the
-  view of a computer: so the letters stay as large as possible. `busy` needs 100 for its small graphs.
+- **One set for every device:** a phone shows the same pictures, smaller, and they are sharp enough to be enlarged there. 84 columns are a little more than
+  the 76 from which on whodo shows the view of a computer: so the letters stay as large as possible. `busy` needs 100 for its small graphs.
 - **The time** is the same everywhere: every recording begins at 17:20:12. `CLOCK` in `program.py` sets it; it only changes the time zone of the demo.
 
 ## What does not depend on the program

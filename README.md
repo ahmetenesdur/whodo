@@ -5,7 +5,7 @@
 </picture>
 </p>
 
-### Your AI coding agents on one screen.
+### See which of your AI coding agents needs you.
 
 <p>
 <picture>
@@ -15,11 +15,11 @@
 </picture>
 </p>
 
-See what each agent is doing, what has finished, which one needs you, and whether you can walk away.
+All of them on one screen: what each one is doing, what has finished, and whether you can walk away.
 
-whodo finds [Claude Code](https://code.claude.com), [Codex](https://github.com/openai/codex), [OpenCode](https://opencode.ai) and
-[omp](https://omp.sh) in the terminals you already use, in the Claude and ChatGPT apps, and your agents in the [Paseo](https://paseo.sh) app. For
-macOS and Linux, also on your servers. No hooks, no special launcher, no telemetry. Free and open source.
+whodo finds [Claude Code](https://code.claude.com), [Codex](https://github.com/openai/codex), [OpenCode](https://opencode.ai) 2 and
+[omp](https://omp.sh) in the terminals you already use, Claude Code in the Claude app, Codex in the ChatGPT app, and your agents in
+[Paseo](https://paseo.sh). For macOS and Linux, also on your servers. No hooks, no special launcher, no telemetry. Free and open source.
 
 ```sh
 brew install ahmetenesdur/tap/whodo
@@ -30,20 +30,22 @@ The demo shows made-up agents and touches none of yours; <kbd>q</kbd> quits. The
 
 ### Who needs you?
 
-The first line tells you. At the bottom are the windows of your agents. A dark one is good news: its agent runs by itself. When nobody needs you, only two
-eyes look out. They belong to Nochka, the cat who keeps watch here. Her name is Russian for "little night". If an agent may be stuck or keeps failing, she
-looks out of its window.
+The first line tells you. At the bottom are the windows of your agents. A dark one means that whodo knows of nothing its agent needs from you. When nobody
+needs you, only two eyes look out. They belong to Nochka, the cat who keeps watch here. Her name is Russian for "little night". If an agent may be stuck,
+keeps failing or still waits for your answer, she looks out of its window.
 
 <p>
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/readme/nobody-light.webp">
-  <img src="docs/readme/nobody-dark.webp" width="838" alt="All dark. Nobody needs you, says Nochka. Below: a row of dark windows, with two eyes in one of them.">
+  <img src="docs/readme/nobody-dark.webp" width="838" alt="All dark. Nochka checked: nobody needs you. Below: a row of dark windows, with two eyes in one of them.">
 </picture>
 </p>
 
 A light means that you are needed. When you no longer are, the window is dark again. A `?` means that an agent may need you: it ended with a question, or
-whodo cannot be sure. You can answer OpenCode and your agents in Paseo from whodo. It only watches the others; answer them in their terminal or app:
-[what you can allow](#what-works-with-what).
+whodo cannot be sure. An agent that ends in the middle of its work has no window any more; whodo tells you by its name.
+
+You can answer OpenCode and your agents in Paseo from whodo. Claude Code, Codex and omp in a terminal or an app it only watches; you answer them there:
+[what works with what](#what-works-with-what).
 
 <p>
 <picture>
@@ -54,8 +56,8 @@ whodo cannot be sure. You can answer OpenCode and your agents in Paseo from whod
 
 ### Can you walk away?
 
-Press <kbd>w</kbd> before you go. whodo names the agents that need you or may stop to ask for a permission, and warns you if the computer will go to
-sleep, runs on battery or a usage limit is near. It also tells who stops if you close the lid, quit an app or restart.
+Press <kbd>w</kbd> before you go. whodo names the agents that need you or may stop to ask for a permission, and warns you if nothing keeps the computer
+awake, it runs on battery, or a usage limit is near. It also tells who stops if you close the lid, quit an app or restart.
 
 <p>
 <picture>
@@ -76,7 +78,7 @@ Press <kbd>o</kbd> after a break. You see which agents have finished since you l
 <p>
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/readme/finished-light.webp">
-  <img src="docs/readme/finished-dark.webp" width="838" alt="Finished 3. 17:16 Tax rules for 2027, Ledger: All 31 rules are in, each with its source. One is left for you. Should a split invoice be rounded once, or each of its parts? 17:02 Dark mode contrast, Shop: All text now meets the 4.5:1 contrast target. I changed seven colors and left the layout alone. 16:45 Faster start of the app, Atlas: It starts in 1.7 seconds now. Most of the time went into fonts that no screen used.">
+  <img src="docs/readme/finished-dark.webp" width="838" alt="Finished 2. 17:02 Dark mode contrast, Shop: All text now meets the 4.5:1 contrast target. I changed seven colors and left the layout alone. 16:45 Faster start of the app, Atlas: It starts in 1.7 seconds now. Most of the time went into fonts that no screen used.">
 </picture>
 </p>
 
@@ -134,8 +136,8 @@ The agents on your servers join the same list.
 whodo --add-machine me@server.example.com
 ```
 
-Use the name or address you type after `ssh`; it has to work without a password. whodo copies a small helper to `~/.cache/whodo` there and
-runs it only while you are connected. It cannot find agents inside containers yet. [Keys, ports, removing a machine](docs/guide.md#servers)
+Use the name or address you type after `ssh`; it has to work without a password. whodo copies a small helper to the cache folder there, usually
+`~/.cache/whodo`, and runs it only while you are connected. It cannot find agents inside containers yet. [Keys, ports, removing a machine](docs/guide.md#servers)
 
 <p>
 <picture>
@@ -154,7 +156,7 @@ if the app passes taps on; if not, the arrows turn the pages, <kbd>Tab</kbd> goe
 <p>
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/readme/phones-light.webp">
-  <img src="docs/readme/phones-dark.webp" width="838" alt="whodo on two phones. On the left Release notes for 2.4 needs you: a cat in a lit window, git push origin release/2.4, and a button, Allow or deny. On the right nobody needs you: a dark window with two eyes, nine agents working, one waiting, and a black cat asleep on top of the phone.">
+  <img src="docs/readme/phones-dark.webp" width="838" alt="whodo on two phones. On the left Release notes for 2.4 needs you: a cat in a lit window, git push origin release/2.4, and a button, Allow or deny. On the right all is dark, nobody needs you: a window with two eyes, nine agents working, one waiting, and a black cat asleep on top of the phone.">
 </picture>
 </p>
 
@@ -215,7 +217,7 @@ https://github.com/user-attachments/assets/f733bddc-6116-426e-9be8-606dec5f70a8
 |---|:---:|---|
 | Claude Code, Codex or omp in a terminal | ✓ | in that terminal; <kbd>p</kbd> tries to go there, on this computer |
 | OpenCode 2, outside Paseo | ✓ | in whodo: message, stop, allow or deny; you answer its questions in its window |
-| Claude Code in the Claude app, Codex in the ChatGPT app | ✓ | in that app; <kbd>p</kbd> brings it to the front |
+| Claude Code in the Claude app, Codex in the ChatGPT app | ✓ | in that app; on a Mac <kbd>p</kbd> brings it to the front |
 | Your agents in Paseo | ✓ | in whodo: message, stop, deny; allow shell commands of Claude Code and omp |
 
 <details>
@@ -225,8 +227,9 @@ https://github.com/user-attachments/assets/f733bddc-6116-426e-9be8-606dec5f70a8
 - **Allowing in Paseo** works once whodo knows the whole command, and then exactly the command you see is run. If a hook of Claude Code
   changed it, that change is left out; decide in Paseo if you rely on such a hook. Other requests, including all of Codex, do not reach whodo in full. You can
   deny those, or decide in Paseo. This needs only the `paseo` command, not the plugin. Questions with several options are answered in Paseo or in the terminal.
-- **Allowing in OpenCode** counts once. You see the command, or every line that an edit changes. If whodo cannot be sure that this is all, as when a file is
-  moved or when a script runs a command, you can deny it, or decide in OpenCode.
+- **In OpenCode** a yes counts once, and a no also denies whatever else the same reply asks for. You see the command, or every line that an edit changes. If
+  whodo cannot be sure that this is all, as when a file is moved or when a script runs a command, you can deny it, or decide in OpenCode. If a plugin of
+  yours changes commands or where they run, decide there too.
 - **If whodo is not sure, it says so.** A Codex that runs by itself, as with `codex --no-daemon`, does not always tell whether it waits for you.
   Then it is listed under *May need you*, with a `?` in its window.
 - **Costs and usage limits** come mainly from omp. Costs are estimates at API prices; subscriptions are billed differently.
@@ -267,8 +270,8 @@ source supports only servers with the same system and processor type as yours; t
 | `curl` | run the commands again | `rm ~/.local/bin/whodo` |
 | `cargo` | run the command again | `cargo uninstall whodo` |
 
-Removing it leaves your settings in `~/.config/whodo` and `~/.local/state/whodo`, and the helper in `~/.cache/whodo` on
-your servers.
+Removing it leaves your settings in `~/.config/whodo` and `~/.local/state/whodo`, and the helper in the cache folder of your servers, usually
+`~/.cache/whodo`.
 
 </details>
 
@@ -280,11 +283,11 @@ your servers.
 | <kbd>↑</kbd> <kbd>↓</kbd> <kbd>Enter</kbd> | select an agent, open its details: its task, its latest reply and its last steps |
 | <kbd>a</kbd> | allow or deny what it asks for (OpenCode, and in Paseo) |
 | <kbd>m</kbd> <kbd>x</kbd> | message it, stop it (OpenCode, and in Paseo) |
-| <kbd>p</kbd> | go to its terminal, or open it in the Paseo app |
+| <kbd>p</kbd> | go to its terminal, or open it in the Paseo app; if it cannot, it tells you where to look |
 | <kbd>o</kbd> | overview: what happened, today's cost and your usage limits |
 | <kbd>w</kbd> | before you go: who would stop while you are away, and why |
 | <kbd>s</kbd> | sort by project and name, by load or by cost |
-| <kbd>n</kbd> | turn notifications on or off; they are off by default |
+| <kbd>n</kbd> | turn notifications on this computer on or off; they are off at first |
 | <kbd>l</kbd> | switch to Turkish, and back to English |
 | <kbd>c</kbd> | give the cat another name, or none |
 | <kbd>?</kbd> | the other keys, and what the words and marks mean |
@@ -297,16 +300,15 @@ whether the app you run whodo in may control Terminal or iTerm2. [Window sizes a
 
 ### Privacy and safety
 
-- **No telemetry, no server of mine.** whodo connects only to machines you add. To check your usage limits it runs `omp usage`, which
-  contacts your providers with the accounts you set up in omp.
+- **No telemetry, no server of mine.** Over the network whodo connects only to machines you add. To check your usage limits it runs `omp usage`, which
+  contacts your providers with the accounts you set up in omp. The plugin for Paseo sends its notifications the way Paseo does, to your phone too.
 - **It acts only when you confirm.** To allow a long permission request, you have to scroll to its end first. If whodo cannot verify the
   full request, you can only deny it, or decide in the agent's own window: its description of a command is never taken for the command.
 - **It keeps** only its settings and when you last looked at it, nothing of what your agents do. The plugin for Tern also keeps which finished agents
   you have seen, by ID and time. From your servers, it gets what your agents do there over SSH.
-
 - **It shows private information:** tasks, replies and commands. What looks like a password is masked in lists, but no such filter is
-  perfect, and a permission request that you open is shown as it is. Notifications name the session, not what it asks for. Check screenshots and the output of
-  `--json` and `--watch` before you share them.
+  perfect. A permission request that you open is shown as it is, and `--json` and what comes over SSH have it in full too. Notifications and the title of
+  the tab name the session, not what it asks for. Check screenshots and the output of `--json` and `--watch` before you share them.
 
 <details>
 <summary>What it asks and what it reads</summary>
