@@ -1463,7 +1463,7 @@ impl Screen {
         let Some(a) = a.filter(|a| !a.lost) else { return vec![] };
         let more = Self::asks_more(a);
         let mut keys = vec![];
-        if !self.requests(a).is_empty() {
+        if a.takes_orders() && !self.requests(a).is_empty() {
             keys.push(("a", tx("allow or deny").into()));
         } else if more && near(a) && Self::has_place(a) {
             let text = match () {

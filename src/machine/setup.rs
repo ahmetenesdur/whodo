@@ -3,7 +3,7 @@
 use std::fs;
 use std::io::{self, BufRead, IsTerminal, Write};
 use std::path::Path;
-use std::process::Stdio;
+use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use super::{Machine, helper, ssh};
@@ -130,7 +130,7 @@ fn is_number(text: &str) -> bool {
 
 /// Whether ssh makes sure that a computer is the one it was the last time.
 fn checks_keys(address: &str) -> bool {
-    let said = run_for(10, ssh::command(address, false).arg("-G")).map(|done| done.out).unwrap_or_default();
+    let said = run_for(10, Command::new("ssh").args(["-G", "--", address])).map(|done| done.out).unwrap_or_default();
     !String::from_utf8_lossy(&said).lines().any(|line| ["stricthostkeychecking false", "stricthostkeychecking no"].contains(&line.trim()))
 }
 

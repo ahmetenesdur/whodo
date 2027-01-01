@@ -128,7 +128,7 @@ impl Screen {
             None => (roomy(&names, 3)?, 1),
         };
         let chosen = view.now.agents.iter().find(|a| Some(&a.id) == self.selected.as_ref()).and_then(|a| a.machine.as_ref());
-        let signs = header::signs(view, &street.quarters, most, chosen);
+        let signs = header::signs(view, &street.quarters, end, most, chosen);
         Some((street, signs))
     }
 

@@ -538,6 +538,10 @@ impl Screen {
         let Some(agent) = self.with_selected(|row| row.agent().cloned()).flatten() else {
             return self.say(tx("Select an agent first"), false, 1.5);
         };
+        if agent.watch_only {
+            let machine = agent.machine.as_deref().unwrap_or_default();
+            return self.say(tf!("whodo only watches %s: watch-only in config.ini", machine), false, 4.0);
+        }
         // OpenCode's server takes a yes or no, but what a question is answered with is chosen in its window.
         let asks = |a: &Agent| kind == Kind::Permit && self.requests(a).is_empty() && Self::asks_more(a);
         if agent.alone && (!agent.takes_orders() || asks(&agent)) {

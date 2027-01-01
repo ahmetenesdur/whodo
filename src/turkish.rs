@@ -489,6 +489,7 @@ pub const TURKISH: &[(&str, &str)] = &[
     ("Which one? Its number, or another address:", "Hangisi? Numarası ya da başka bir adres:"),
     ("No other computer yet. Add one with: whodo --add-machine me@server", "Henüz başka bilgisayar yok. Eklemek için: whodo --add-machine ben@sunucu"),
     ("as it may be", "kapalı olabilir demiştin"),
+    ("whodo only watches %s: watch-only in config.ini", "whodo %s makinesini yalnızca izliyor: config.ini içinde watch-only"),
     ("watch only", "yalnızca izleniyor"),
     ("No machine is called '%s'. There are: %s", "'%s' adında bir makine yok. Olanlar: %s"),
     ("Removed '%s' from %s", "'%s' çıkarıldı: %s"),

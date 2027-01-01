@@ -485,14 +485,19 @@ impl Agent {
         self.group != Group::Idle && self.doing != tx("Failed and stopped")
     }
 
-    /// Whether whodo can answer it, write to it and stop it: Paseo and the server of OpenCode take orders.
+    /// Whether whodo can answer it, write to it and stop it: Paseo and the server of OpenCode take orders, unless the user has
+    /// said that nothing is to be done on its machine.
     pub fn takes_orders(&self) -> bool {
+        self.is_served() && !self.watch_only
+    }
+
+    fn is_served(&self) -> bool {
         !self.alone || self.tool == "opencode"
     }
 
     /// Whether its program tells when somebody has looked at its result.
     pub fn is_watched(&self) -> bool {
-        self.takes_orders() && !self.blind
+        self.is_served() && !self.blind
     }
 
     /// Whether the user may not have seen how it ended, there where it runs: OpenCode tells whether a result was opened, and Paseo

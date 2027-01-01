@@ -288,9 +288,9 @@ fn unseen_lines(m: &MachineLook) -> Vec<(String, Color)> {
 }
 
 /// What stands below the houses of the computers, `most` lines at most: their names and how busy they are, and then what else there
-/// is to say about each, in the same order everywhere. `places`: the first column of each computer, and how many it has. `chosen`:
-/// the one of the selected row.
-pub(super) fn signs(view: &View, places: &[(i32, i32)], most: usize, chosen: Option<&String>) -> Vec<Parts> {
+/// is to say about each, in the same order everywhere. `places`: the first column of each computer, and how many it has; the last
+/// one has all up to `end`. `chosen`: the one of the selected row.
+pub(super) fn signs(view: &View, places: &[(i32, i32)], end: i32, most: usize, chosen: Option<&String>) -> Vec<Parts> {
     let machines = || view.machines.iter().zip(places);
     let seen = |m: &MachineLook| !m.is_unseen() && m.look.as_ref().is_some_and(|s| s.off != Off::Broken);
     // As few lines as all of them have room for.
@@ -303,7 +303,8 @@ pub(super) fn signs(view: &View, places: &[(i32, i32)], most: usize, chosen: Opt
     };
     let count = (1..=3).rev().find(|count| fits(*count)).unwrap_or(1);
     let mut lines: Vec<Parts> = vec![vec![]];
-    for (m, (x, w)) in machines() {
+    for (i, (m, (x, w))) in machines().enumerate() {
+        let free = places.get(i + 1).map_or(end, |(next, _)| next - 2);
         let (x, end) = (*x, x + w);
         let bad = ill(m);
         let (at, name) = (if bad { x + 2 } else { x }, shorten(&m.name, 14));
@@ -323,6 +324,12 @@ pub(super) fn signs(view: &View, places: &[(i32, i32)], most: usize, chosen: Opt
                     lines[0].push(part(behind, trail(&s.history, 100.0).trim_start().to_owned(), color));
                 }
                 more_of(s).chunks(count).filter_map(|line| flow(line.to_vec(), x, end, 2).into_iter().next()).collect()
+            }
+            None if most == 1 => {
+                let (text, color) = unseen_lines(m).swap_remove(0);
+                let behind = at + wide(&name) + 2;
+                lines[0].extend((behind + wide(&text) <= free).then(|| part(behind, text, color)));
+                vec![]
             }
             None => {
                 let lines = unseen_lines(m)

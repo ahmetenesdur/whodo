@@ -1064,6 +1064,31 @@ fn a_computer_that_never_stops_hides_nobody() {
 }
 
 #[test]
+fn nothing_is_done_where_whodo_only_watches() {
+    let mut d = Desk::new();
+    (d.agents[1].group, d.agents[1].question) = (Group::Needs, "git push".into());
+    d.asks(&["git push"]);
+    assert!(d.shows("a allow or deny") && d.shows("m message") && d.shows("x stop"), "{}", d.draw());
+    (d.agents[1].watch_only, d.agents[1].machine) = (true, Some("studio".into()));
+    for size in [FULL, (40, 50)] {
+        d.size = size;
+        d.look();
+        // What it asks for is shown all the same.
+        let page = d.draw();
+        assert!(
+            page.contains("git push")
+                && ["allow or deny", "Allow or deny", "message", "Message", "stop", "Stop"].iter().all(|word| !page.contains(word)),
+            "{page}"
+        );
+        for key in ["a", "m", "x"] {
+            d.letters(key);
+            assert!(d.screen.ask.is_none() && d.shows("whodo only watches studio"), "{}", d.draw());
+        }
+    }
+    assert!(d.sent().is_empty());
+}
+
+#[test]
 fn a_notification_is_sent_once_and_names_no_command() {
     let mut d = Desk::new();
     let mut told = |alerts: bool, change: fn(&mut Agent)| {
