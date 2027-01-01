@@ -240,7 +240,9 @@ pub(super) fn below_signs(view: &View, mut signs: Vec<Parts>, w: i32, h: i32) ->
     let (x, end) = (2, w - 1);
     if h >= TALL {
         if signs.len() == 1 {
-            signs.extend(machine_lines(view, x, end, h / 4 - 1)); // below the houses there was only room for the names
+            // Below the houses there was only room for the names.
+            signs.extend((h >= 40).then(Vec::new));
+            signs.extend(machine_lines(view, x, end, h / 4 - 1));
         }
         signs.extend(flow(sum_of(view).into_iter().chain(limits(view, end - x)).collect(), x, end, 3).into_iter().next());
         return signs;
@@ -266,15 +268,31 @@ fn more_of(s: &Snapshot) -> Vec<Parts> {
     all
 }
 
-/// The columns that a computer needs for what stands below its houses: for all of it, and for its name alone.
-pub(super) fn sign_width(m: &MachineLook) -> (i32, i32) {
+/// How much stands below the houses of the computers.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Signs {
+    Names,
+    /// With how busy each of them is.
+    Loads,
+    /// And in lines below it all else there is to say, so many lines at most.
+    All(usize),
+}
+
+/// The columns that a computer needs for that.
+pub(super) fn sign_width(m: &MachineLook, signs: Signs) -> i32 {
     let name = wide(&shorten(&m.name, 14)) + if ill(m) { 2 } else { 0 };
-    if m.is_unseen() {
-        let long = unseen_lines(m).iter().map(|(text, _)| wide(text)).max().unwrap_or(0);
-        return (long.min(18).max(name), name);
+    match signs {
+        Signs::All(_) if m.is_unseen() => {
+            let long = unseen_lines(m).iter().map(|(text, _)| wide(text)).max().unwrap_or(0);
+            long.min(18).max(name)
+        }
+        Signs::All(_) => {
+            let more = m.look.iter().flat_map(|s| more_of(s)).map(|piece| width_of(&piece)).max().unwrap_or(13);
+            more.max(name + 5 + wide(tx("calm")))
+        }
+        Signs::Loads if !m.is_unseen() => name + 5,
+        _ => name,
     }
-    let more = m.look.iter().flat_map(|s| more_of(s)).map(|piece| width_of(&piece)).max().unwrap_or(13);
-    (more.max(name + 5 + wide(tx("calm"))), name + 5)
 }
 
 /// What there is to say about a computer that cannot be seen: why, until when it was, and who was there.
@@ -287,10 +305,11 @@ fn unseen_lines(m: &MachineLook) -> Vec<(String, Color)> {
     [Some((brief.to_owned(), color)), help, seen, there].into_iter().flatten().collect()
 }
 
-/// What stands below the houses of the computers, `most` lines at most: their names and how busy they are, and then what else there
-/// is to say about each, in the same order everywhere. `places`: the first column of each computer, and how many it has; the last
-/// one has all up to `end`. `chosen`: the one of the selected row.
-pub(super) fn signs(view: &View, places: &[(i32, i32)], end: i32, most: usize, chosen: Option<&String>) -> Vec<Parts> {
+/// What stands below the houses of the computers: their names and how busy they are, and then what else there is to say about each,
+/// in the same order everywhere. `places`: the first column of each computer, and how many it has; the last one has all up to
+/// `end`. `chosen`: the one of the selected row.
+pub(super) fn signs(view: &View, signs: Signs, places: &[(i32, i32)], end: i32, chosen: Option<&String>) -> Vec<Parts> {
+    let most = if let Signs::All(most) = signs { most } else { 1 };
     let machines = || view.machines.iter().zip(places);
     let seen = |m: &MachineLook| !m.is_unseen() && m.look.as_ref().is_some_and(|s| s.off != Off::Broken);
     // As few lines as all of them have room for.
@@ -311,6 +330,7 @@ pub(super) fn signs(view: &View, places: &[(i32, i32)], end: i32, most: usize, c
         lines[0].extend(bad.then(|| bold(x, "!", Color::Wait)));
         lines[0].push(bold(at, name.as_ref(), if chosen == Some(&m.name) { Color::Head } else { Color::Plain }));
         let more: Vec<Parts> = match m.look.as_ref().filter(|_| seen(m)) {
+            Some(_) if signs == Signs::Names => vec![],
             Some(s) => {
                 let ((word, color), number) = (busy(s.cpu), percent(s.cpu));
                 let after = at + wide(&name) + if at + wide(&name) + 2 + wide(&number) > end { 1 } else { 2 };

@@ -9,9 +9,13 @@ only watches.
 
 whodo                 open the screen (q quits, ? shows help); when piped,
                       print a plain list of the agents on this computer
-whodo --add-machine me@server [NAME]
+whodo --add-machine [me@server [NAME]]
                       check a computer you reach over SSH, and add its agents
-                      to the screen
+                      to the screen; without an address, choose from the names
+                      in your ~/.ssh/config
+whodo --machines      check all the computers you have added
+whodo --remove-machine NAME
+                      take one out again, and delete whodo's helper there
 whodo --demo [--machines | --json]
                       the same with made-up agents; no real agent is read or
                       messaged
@@ -39,9 +43,8 @@ Files, both optional:
 XDG_CONFIG_HOME and XDG_STATE_HOME change their location.
 
 Other machines need your agents, but not whodo: it copies a small helper to
-~/.cache/whodo there, or to XDG_CACHE_HOME if that is set. Ports and other SSH
-options belong in ~/.ssh/config. To remove a machine, delete its section from
-config.ini.
+~/.local/share/whodo there, or to XDG_DATA_HOME if that is set. Ports and other
+SSH options belong in ~/.ssh/config.
 
 Language: English or Turkish. It follows the system's language until you press
 l to switch; WHODO_LANG=en|tr overrides both. NO_COLOR=1 turns colors off.

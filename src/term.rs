@@ -266,6 +266,8 @@ impl Term {
     }
 
     pub fn take_back(&mut self) -> io::Result<()> {
+        // Whatever that left behind, such as other letters or a screen of fewer lines: a soft reset.
+        write("\x1b[!p\x1b(B\x0f")?;
         self.renew()?;
         loan().lent = false;
         LOAN.1.notify_all();

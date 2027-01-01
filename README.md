@@ -131,14 +131,17 @@ prices; a subscription is billed differently.
 
 ### What about your servers?
 
-The agents on your servers join the same list.
+The agents on your servers join the same list, and each computer has its own houses in the street.
 
 ```sh
 whodo --add-machine me@server.example.com
 ```
 
-Use the name or address you type after `ssh`; it has to work without a password. whodo copies a small helper to the cache folder there, usually
-`~/.cache/whodo`, and runs it only while you are connected. It cannot find agents inside containers yet. [Keys, ports, removing a machine](docs/guide.md#servers)
+Use the name or address you type after `ssh`; it has to work without a password. <kbd>p</kbd> takes you to an agent over there, and back. When a
+server cannot be seen, its blinds go down, and whodo tells you until when it was and who was at work.
+
+Nothing to install there and no port to open: whodo sends a small helper over your own SSH and runs it only while you are connected. It cannot find agents
+inside containers yet. [Servers that may be off, or are only watched, and what a server gets to see](docs/guide.md#servers)
 
 <p>
 <picture>
@@ -294,8 +297,8 @@ source supports only servers with the same system and processor type as yours; t
 
 Then quit whodo with <kbd>q</kbd> and open it again to see the new version.
 
-Removing it leaves your settings in `~/.config/whodo` and `~/.local/state/whodo`, and the helper in the cache folder of your servers, usually
-`~/.cache/whodo`.
+Removing it leaves your settings in `~/.config/whodo` and `~/.local/state/whodo`. Before that, `whodo --remove-machine NAME` takes its helper off a server; it is
+in `~/.local/share/whodo` there, and until whodo 1.14 it was in `~/.cache/whodo`.
 
 </details>
 
@@ -307,10 +310,10 @@ Removing it leaves your settings in `~/.config/whodo` and `~/.local/state/whodo`
 | <kbd>↑</kbd> <kbd>↓</kbd> <kbd>Enter</kbd> | select an agent, open its details: its task, its latest reply and its last steps |
 | <kbd>a</kbd> | allow or deny what it asks for (OpenCode, and in Paseo) |
 | <kbd>m</kbd> <kbd>x</kbd> | message it, stop it (OpenCode, and in Paseo) |
-| <kbd>p</kbd> | go to its terminal, or open it in the Paseo app; if it cannot, it tells you where to look |
+| <kbd>p</kbd> | go to its terminal, also on a server, or open it in the Paseo app; if it cannot, it tells you where to look |
 | <kbd>o</kbd> | overview: what happened, today's cost and your usage limits |
 | <kbd>w</kbd> | before you go: who would stop while you are away, and why |
-| <kbd>s</kbd> | sort by project and name, by load or by cost |
+| <kbd>s</kbd> | sort by project and name, by load or by cost, or by machine if there are several |
 | <kbd>n</kbd> | turn notifications on this computer on or off; they are off at first |
 | <kbd>l</kbd> | switch to Turkish, and back to English |
 | <kbd>c</kbd> | give the cat another name, or none |

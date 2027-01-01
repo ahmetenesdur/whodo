@@ -324,23 +324,21 @@ pub(super) struct Window<'a> {
 /// Who lives in the street: its id, its own name for good, its light, and the place of its computer among all of them.
 pub(super) type Dweller<'a> = (&'a str, &'a str, Light, usize);
 
-/// Columns between the houses of two computers.
-const BETWEEN: i32 = 4;
-
 /// Where the windows are in columns 2 to `end`, `high` lines at most, and for each computer the first column of its houses and how
 /// many it has. `agents`: whoever needs the user first. `signs`: the columns that each computer needs for what stands below its
-/// houses. `looks_out`: no light is on, and nobody deserves a look, so the eyes of the cat are seen in any of them. They are as
+/// houses. `between`: how many there are between two computers. `looks_out`: no light is on, and nobody deserves a look, so the eyes of the cat are seen in any of them. They are as
 /// different as the houses of a street, and the same every day. With many agents they get narrower, down to two columns; whoever
 /// still finds no room has none.
 pub(super) fn places<'a>(
     agents: &[Dweller<'a>],
     signs: &[i32],
+    between: i32,
     end: i32,
     high: i32,
     looks_out: bool,
 ) -> (Vec<Window<'a>>, Vec<(i32, i32)>) {
     const FACE: i32 = 8; // columns for two eyes, as far apart as in the large drawings, with some dark around them
-    let (tall, room) = (high == TALLEST, end - 2 - BETWEEN * (signs.len() as i32 - 1));
+    let (tall, room) = (high == TALLEST, end - 2 - between * (signs.len() as i32 - 1));
     let large = if tall { WIDTH } else { HEAD[0].len() as i32 };
     // How many columns all of it takes, by those that the houses of each computer have with a gap behind every one.
     let across = |houses: &[i32], gap: i32| houses.iter().zip(signs).map(|(w, sign)| (w - gap).max(*sign)).sum::<i32>();
@@ -424,7 +422,7 @@ pub(super) fn places<'a>(
     let mut x = 2;
     let quarters = houses.iter().zip(signs).map(|(w, sign)| {
         let quarter = (x, (w - gap).max(*sign));
-        x += quarter.1 + BETWEEN;
+        x += quarter.1 + between;
         quarter
     });
     let quarters: Vec<(i32, i32)> = quarters.collect();
@@ -565,8 +563,8 @@ impl Screen {
     }
 
     /// The street for columns 2 to `end`, `high` lines at most. `signs`: the columns that each computer needs below its houses; one
-    /// for all of them if they stand in one row. Without a view nobody has looked yet.
-    pub(super) fn street<'a>(&self, view: Option<&'a View>, signs: &[i32], end: i32, high: i32) -> Street<'a> {
+    /// for all of them if they stand in one row. `between`: the columns between two computers. Without a view nobody has looked yet.
+    pub(super) fn street<'a>(&self, view: Option<&'a View>, signs: &[i32], between: i32, end: i32, high: i32) -> Street<'a> {
         let agents = view.map_or(vec![], |view| self.everybody(view));
         let about = view.map(|view| self.verdict(view, 0).about);
         let odd = self.odd(&agents).filter(|_| about == Some(About::Stuck)).map(|a| &a.id);
@@ -598,7 +596,7 @@ impl Screen {
         }
         // The cat is always there: in the light, with whoever deserves a look, or it just looks out.
         let looks_out = !matches!(about, Some(About::Needs | About::Maybe | About::Stuck));
-        let (windows, quarters) = places(&lights, signs, end, high, looks_out);
+        let (windows, quarters) = places(&lights, signs, between, end, high, looks_out);
         Street { is_whole: windows.len() == lights.len(), windows, quarters, high, looks_out, lids: self.lids(about) }
     }
 
@@ -730,7 +728,7 @@ impl Screen {
                 self.counts(c, view, self.verdict(view, w).about, y, 2, w - 2);
                 y += spare.min(2);
             }
-            self.build(c, &self.street(view.as_deref(), &[0], w - 2, high), y + high);
+            self.build(c, &self.street(view.as_deref(), &[0], 0, w - 2, high), y + high);
         }
         self.zones.clear(); // a tap would open what has no room here
     }

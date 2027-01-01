@@ -139,9 +139,10 @@ class Parts:
         screen, theme = self.screen(mode, (CLOSE, 46), (), ("--machines",))
         rows = plain(screen)
         first = line(rows, "Agent ▴")
-        here = next(number for number, row in enumerate(rows) if row.startswith("  here "))  # further left than the rows of the list
-        last = next(number for number in range(here, len(rows)) if rows[number].startswith("  omp today"))
-        pieces = [(first, sum(until_blank(rows, line(rows, "● WORKING"))) - first), (here, last - here + 1)]
+        working = until_blank(rows, line(rows, "● WORKING"))
+        street = next(number for number in range(sum(working), len(rows)) if re.search("[▀▄█]", rows[number]))
+        last = next(number for number in range(street, len(rows)) if rows[number].startswith("  omp today"))
+        pieces = [(first, sum(working) - first), (street, last - street + 1)]
         return self.bare("servers", mode, screen, theme, pieces, (1, CLOSE - 2), gap=16)
 
     # On the phone

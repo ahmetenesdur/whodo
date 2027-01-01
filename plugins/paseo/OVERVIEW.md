@@ -26,7 +26,7 @@ The plugin needs the whodo command, version 1.6.0 or later, on the computer that
 
 If whodo is missing or too old, a press on the row opens a terminal that shows the command for it: `brew install ahmetenesdur/tap/whodo` or, without Homebrew, a download from the [releases of whodo](https://github.com/ahmetenesdur/whodo/releases). It runs only if you press Enter there or answer y or yes. After any other answer, or if you close the tab before, nothing is installed. An older whodo is updated in the same way.
 
-To see agents on your servers, add them once with `whodo --add-machine me@server`. From then on whodo connects to them over SSH while the plugin runs. It copies a small helper to the cache folder of the server, usually `~/.cache/whodo`, and runs it there; the helper comes with whodo and is not downloaded.
+To see agents on your servers, add them once with `whodo --add-machine me@server`. From then on whodo connects to them over SSH while the plugin runs. It copies a small helper to the server, to `~/.local/share/whodo`, and runs it there; the helper comes with whodo and is not downloaded.
 
 ## What it reads and sends
 

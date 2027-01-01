@@ -1328,7 +1328,7 @@ impl Screen {
         if high > 0 {
             // The windows are where they will be, still dark.
             let end = if w >= SPLIT { list::width(w) } else { w } - 2;
-            self.build(c, &self.street(None, &[0], end, high), c.grid.h - 2);
+            self.build(c, &self.street(None, &[0], 0, end, high), c.grid.h - 2);
         }
         if self.error.is_none() && !self.phone {
             c.put_bold(0, 2, &self.first_words(true).0, Color::Plain);

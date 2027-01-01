@@ -8,6 +8,8 @@ What matters most here:
 - anything that makes whodo act on an agent without your confirmation, or on an agent other than the one shown;
 - a permission request that shows something other than what is actually allowed;
 - a name, log or machine that makes whodo run a command or control your terminal;
+- a server that makes whodo open or write anything on your computer, or that shows itself as another one;
+- anything on a server that makes whodo start another program there than the helper it has brought;
 - anything that reaches a session of Claude Code, Codex or omp in a terminal: whodo only looks at these;
 - whodo telling the password of OpenCode's server to anybody but that server;
 - a password or key that shows up where it should be masked.

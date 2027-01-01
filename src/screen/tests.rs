@@ -2680,7 +2680,7 @@ fn only_the_light_moves() {
     // All on one computer.
     fn places<'a>(agents: &[(&'a str, &'a str, Light)], end: i32, high: i32, calm: bool) -> Vec<Window<'a>> {
         let agents: Vec<_> = agents.iter().map(|(id, full, light)| (*id, *full, *light, 0)).collect();
-        super::street::places(&agents, &[0], end, high, calm).0
+        super::street::places(&agents, &[0], 0, end, high, calm).0
     }
     for high in [TALLEST, LOW] {
         for count in [1, 2, 3, 5, 8, 13, 21, 40, 90] {

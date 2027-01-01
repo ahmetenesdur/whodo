@@ -201,18 +201,64 @@ read stands above, and one that you have closed is gone. With omp you also see w
 whodo --add-machine me@server.example.com
 ```
 
-![Agents from three computers in one list, with a line for each computer; a fourth cannot be reached](machines.png)
+![Agents from three computers in one list. In the street below, each computer has its own houses, with its name, how busy it is, and its memory and disk. A fourth cannot be seen: its blinds are down, and it says when it was seen last and that two were at work then](machines.png)
 
-- **Use the name or address you type after `ssh`.** Ports and other options belong in `~/.ssh/config`. It has to work without a
-  password; if it does not yet, `ssh-copy-id` copies your public key there. If your key has a passphrase, add it to your ssh-agent
-  with `ssh-add`.
-- **The server needs your agents, but not whodo.** whodo copies a small helper (2 MB to send, 3 to 4 MB there) to the cache folder of the server,
-  `~/.cache/whodo` or `whodo` in its `XDG_CACHE_HOME`, and runs it only while you are connected. The helper sends what your agents there do over SSH, with
-  their tasks, replies and requests. The names and descriptions you gave to jobs in your configuration, and how they are recognized, go to the server.
+- **Use the name or address you type after `ssh`.** It has to work without a password; if it does not yet, `ssh-copy-id` copies your public key there. If your key has a
+  passphrase, add it to your ssh-agent with `ssh-add`. Ports and other options belong in `~/.ssh/config`. Without an address, `whodo --add-machine` offers the names
+  that you have there.
+- **The server needs your agents, but not whodo.** whodo copies a small helper (2 MB to send, 4 MB there) to `~/.local/share/whodo`, or `whodo` in its
+  `XDG_DATA_HOME`, and runs it only while you are connected. The helper sends what your agents there do over SSH, with their tasks, replies and requests.
+- **`p` takes you to an agent over there.** If a window on your computer shows its terminal already, that one comes to the front. Else, if the agent runs in tmux on
+  the server, whodo steps aside and shows it to you. Detach, usually with `Ctrl+b` and then `d`, and you are back. In a tmux of your own it opens in a new window.
 - **Your answer** goes only to the machine that the confirmation names.
-- **To remove a machine,** delete its section from `~/.config/whodo/config.ini`.
+- **To remove one,** `whodo --remove-machine NAME` takes it out of `config.ini` and deletes the helper over there.
 
 whodo cannot find agents inside containers yet.
+
+### When one cannot be seen
+
+Its houses stay, with their blinds down, and below them stands why, until when whodo saw it, and who was at work then. whodo goes on trying, soon at first and then once
+a minute. Where only you can help, as with a login that is refused, it waits a quarter of an hour before it tries again: a server locks out whoever it has to
+refuse too often, and that would be you. `o` says what to do, and `r` tries at once. `whodo --machines` checks all of them.
+
+Two more settings for a machine in `~/.config/whodo/config.ini`:
+
+```ini
+[machine.laptop]
+ssh = laptop
+may-be-off = yes
+watch-only = yes
+```
+
+- **`may-be-off`:** nobody has to worry when it does not answer. The cat stays calm, and no status line or plugin tells you.
+- **`watch-only`:** whodo only looks. Agents there get no answer and no message from here, and you cannot stop them. `p` still takes you there.
+
+### What a server can do, and what it cannot
+
+- **whodo uses your own ssh, with your settings.** It opens no port, here or there, and needs no root.
+- **Your keys stay here.** whodo forwards neither your ssh-agent nor your screen, and sets up none of your tunnels, even if `~/.ssh/config` asks for that. It never
+  confirms who a server is: ssh asks you about that the first time, and if it changes, whodo does not connect.
+- **What a server sends is only text to whodo.** It can start or open nothing on your computer, cannot steer your terminal, and cannot pass as another of your
+  machines. Only what you see in full can be allowed.
+- **What it gets:** your messages and answers to the agents there, the names and descriptions you gave to jobs in your configuration and how they are recognized, your
+  language and your time zone. If somebody else has taken it over, he reads that, and can show you agents that do not exist, but only as agents of that server.
+- **whodo may do there what your login may do.** `watch-only` is for your own slips; it does not stop somebody who has your key.
+- **The helper** comes out of the whodo that you have installed. The server loads nothing from the internet, and starts only what has the right SHA-256.
+
+### Other ways to log in
+
+- **With more than a key,** such as a code from your phone: share a connection of your own, and whodo uses it too. Put this into `~/.ssh/config` and log in once with `ssh`:
+
+  ```
+  Host server
+    ControlMaster auto
+    ControlPath ~/.ssh/%C
+    ControlPersist 8h
+    ServerAliveInterval 15
+  ```
+- **Through another server** (`ProxyJump`): connect once by hand, so that ssh knows both, and have the keys for both in your ssh-agent.
+- **Tailscale SSH** in check mode wants to be confirmed in the browser now and then. whodo then says that the server does not answer. Connect once by hand, or set
+  `"action": "accept"` for it in the policy of your tailnet.
 
 ## Phone
 
@@ -225,7 +271,7 @@ whodo cannot find agents inside containers yet.
 - **A long request** has to be scrolled to its end before you can allow it, and the place you tap to read on is never the button that
   allows.
 - **An agent in a terminal** can be answered from the phone too if it runs in tmux and whodo runs in the same tmux: `p` goes to its tab, and there you type
-  as at your desk. Start them with `tmux`, and connect with `tmux attach`.
+  as at your desk. Start them with `tmux`, and connect with `tmux attach`. For one on a server it is enough that it runs in tmux there.
 - **Notifications** are off until you press `n`. They come while whodo is open, on the computer it runs on. A Linux computer without a desktop
   rings the terminal's bell instead. For your phone there is [the plugin for Paseo](../plugins/paseo/README.md).
 
