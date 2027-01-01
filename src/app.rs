@@ -23,10 +23,10 @@ pub enum Event {
     /// There is a new view in the box.
     Look(Latest),
     Acted(Box<Ask>, Outcome),
-    Went(i32, bool, String),
+    /// Whether the user is there now, where that is, and its pane if it is in tmux.
+    Went(i32, bool, String, Option<String>),
+    Opened,
     NotOpened(String),
-    /// The user is where whodo was to lead, and whodo is in his way there.
-    InTheWay,
     /// The demo opens nothing.
     OnlyDemo,
     /// The configuration was changed.
@@ -139,20 +139,11 @@ impl World for Computers {
             Task::GoTo(pid) => {
                 std::thread::spawn(move || {
                     let (there, place, pane) = act::go_to(pid);
-                    let _ = to.send(Event::Went(pid, there, place));
-                    if there && act::make_way(pane.as_deref()) {
-                        let _ = to.send(Event::InTheWay);
-                    }
+                    to.send(Event::Went(pid, there, place, pane))
                 });
             }
             Task::Open(link, text) => {
-                std::thread::spawn(move || {
-                    if !act::open(&link) {
-                        let _ = to.send(Event::NotOpened(text));
-                    } else if act::make_way(None) {
-                        let _ = to.send(Event::InTheWay);
-                    }
-                });
+                std::thread::spawn(move || to.send(if act::open(&link) { Event::Opened } else { Event::NotOpened(text) }));
             }
             Task::Notify(text) => sys::notify(&text),
             Task::Refresh | Task::Leave => {
@@ -218,15 +209,19 @@ fn listen(to: mpsc::Sender<Event>) {
 pub enum End {
     Flow(Flow),
     Signal(i32),
+    /// whodo was opened to lead somewhere, and has; to this pane, if that is in tmux.
+    Led(Option<String>),
 }
 
-/// Show the screen until the user leaves it.
-pub fn run(term: &mut Term, screen: &mut Screen, world: &mut impl World, (to, from): Events) -> io::Result<End> {
+/// Show the screen until the user leaves it. `is_popup`: it lies over his work, so it also ends once it has led him somewhere.
+pub fn run(term: &mut Term, screen: &mut Screen, world: &mut impl World, (to, from): Events, is_popup: bool) -> io::Result<End> {
     listen(to.clone());
     world.start(to);
     let mut waiting: VecDeque<Event> = VecDeque::new();
     // The configuration is another one; and how many orders are on their way.
     let (mut anew, mut acting) = (false, 0);
+    // When a key was pressed last, and when the last one that leads somewhere was.
+    let (mut pressed, mut leads) = (0.0, 0.0);
     loop {
         if anew && acting == 0 && waiting.is_empty() && screen.is_idle() {
             if config::is_changed() && config::read().is_ok() {
@@ -259,13 +254,16 @@ pub fn run(term: &mut Term, screen: &mut Screen, world: &mut impl World, (to, fr
                 Err(mpsc::RecvTimeoutError::Disconnected) => return Ok(End::Signal(libc::SIGHUP)),
             },
         };
+        let mut led = None;
         match event {
-            Event::Input(Input::Quit, _) | Event::InTheWay => return Ok(End::Flow(Flow::Quit)),
+            Event::Input(Input::Quit, _) => return Ok(End::Flow(Flow::Quit)),
             Event::Input(Input::Suspend, _) => term.suspend()?,
             Event::Input(Input::Light(light), _) => term.set_light(light),
             Event::Input(Input::Key(mut key), at) => {
                 if matches!(key, Key::Look | Key::Resize) {
                     term.doubt();
+                } else {
+                    pressed = at;
                 }
                 if key == Key::Resize {
                     term.forget();
@@ -307,7 +305,11 @@ pub fn run(term: &mut Term, screen: &mut Screen, world: &mut impl World, (to, fr
                 screen.acted(*ask, outcome);
             }
             Event::Configured => anew = true,
-            Event::Went(pid, there, place) => screen.went(pid, there, &place),
+            Event::Went(pid, there, place, pane) => {
+                screen.went(pid, there, &place);
+                led = there.then_some(pane);
+            }
+            Event::Opened => led = Some(None),
             Event::NotOpened(text) => screen.not_opened(&text),
             Event::OnlyDemo => screen.say(tx("This is only the demo, so nothing was opened"), false, 4.0),
             Event::Signal(signal) => return Ok(End::Signal(signal)),
@@ -315,7 +317,14 @@ pub fn run(term: &mut Term, screen: &mut Screen, world: &mut impl World, (to, fr
         }
         for task in std::mem::take(&mut screen.tasks) {
             acting += i32::from(matches!(task, Task::Act(..)));
+            if matches!(task, Task::GoTo(_) | Task::Open(..)) {
+                leads = pressed;
+            }
             world.carry_out(task, screen.last());
+        }
+        // Not if he has gone on here meanwhile, or waits for what comes of an order.
+        if let Some(pane) = led.filter(|_| is_popup && leads == pressed && acting == 0) {
+            return Ok(End::Led(pane));
         }
     }
 }

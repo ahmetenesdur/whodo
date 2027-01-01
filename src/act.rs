@@ -6,7 +6,7 @@ use std::io::{self, ErrorKind, Seek, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
-use std::sync::LazyLock;
+use std::sync::{LazyLock, OnceLock};
 
 use regex::Regex;
 use serde_json::Value;
@@ -157,17 +157,28 @@ pub fn go_to(pid: i32) -> (bool, String, Option<String>) {
     (there, place, pane)
 }
 
-/// Make way, if whodo is in a window that tmux has laid over the user's work: it was opened to lead somewhere, and now it has.
-/// True if it is to end. `pane`: where the user wants to be.
-pub fn make_way(pane: Option<&str>) -> bool {
-    let set = |name: &str| std::env::var(name).ok().filter(|value| !value.is_empty());
-    let Some(own) = set("TMUX_PANE") else { return set("TMUX").is_some() };
-    // From tmux 3.9 on it is a pane, and until it is gone no other one of that window can be selected.
-    let is_over = output("tmux", &["display-message", "-p", "-t", &own, "#{pane_modal_flag}"]).trim() == "1";
-    if let Some(pane) = pane.filter(|_| is_over) {
-        output("tmux", &["kill-pane", "-t", &own, ";", "select-pane", "-t", pane]);
+/// The terminal in which tmux has laid whodo over the user's work.
+static CLIENT: OnceLock<String> = OnceLock::new();
+
+/// Remember that terminal. tmux takes the one that was used last for it, which is right only now: it does not count the keys
+/// that whodo gets there.
+pub fn note_client() {
+    if is_set("TMUX") {
+        let _ = CLIENT.set(output("tmux", &["display-message", "-p", "#{client_name}"]).trim().into());
     }
-    is_over
+}
+
+/// The last thing that whodo does over the user's work, once it has led him to a pane. From tmux 3.9 on it is in a pane itself,
+/// and no other one of that window can be selected until it is gone.
+pub fn step_aside(pane: &str) {
+    if let Some(own) = std::env::var("TMUX_PANE").ok().filter(|own| !own.is_empty()) {
+        let then = format!("kill-pane -t {own} ; select-pane -t {pane}");
+        output("tmux", &["if-shell", "-F", "-t", &own, "#{pane_modal_flag}", &then]);
+    }
+}
+
+fn is_set(name: &str) -> bool {
+    std::env::var_os(name).is_some_and(|value| !value.is_empty())
 }
 
 fn find(pid: i32, pane_there: &mut Option<String>) -> Option<(bool, String)> {
@@ -202,9 +213,13 @@ fn find(pid: i32, pane_there: &mut Option<String>) -> Option<(bool, String)> {
             if device != format!("/dev/{tty}") {
                 continue;
             }
-            let in_tmux = std::env::var_os("TMUX").is_some_and(|v| !v.is_empty());
+            let in_tmux = is_set("TMUX");
             if in_tmux {
-                output("tmux", &["switch-client", "-t", pane]);
+                let switch = |client: &[&str]| {
+                    let done = run_for(10, Command::new("tmux").args(["switch-client", "-t", pane]).args(client));
+                    done.is_ok_and(|done| done.well)
+                };
+                let _ = CLIENT.get().is_some_and(|name| switch(&["-c", name])) || switch(&[]);
             }
             output("tmux", &["select-window", "-t", pane]);
             output("tmux", &["select-pane", "-t", pane]);

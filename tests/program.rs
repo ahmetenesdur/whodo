@@ -149,7 +149,7 @@ fn the_line_for_tmux_lasts_and_follows_the_user() {
     let mut child = whodo.stdin(OwnedFd::from(theirs.try_clone().unwrap())).stdout(OwnedFd::from(theirs)).spawn().unwrap();
     let mut lines = BufReader::new(ours).lines().map(Result::unwrap);
     assert_eq!(lines.next().unwrap(), "");
-    assert!(lines.next().unwrap().starts_with("#[range=user|whodo]=^.^="));
+    assert!(lines.next().unwrap().starts_with("=^.^="));
     // Another language, by a key in another window: it begins anew, and nothing blank is seen meanwhile.
     fs::create_dir_all(home.0.join(".local/state/whodo")).unwrap();
     fs::write(home.0.join(".local/state/whodo/state.json"), r#"{"sort":0,"idle":false,"alerts":false,"lang":"tr"}"#).unwrap();
@@ -167,5 +167,5 @@ fn nothing_but_settings_goes_into_the_settings_of_tmux() {
     let lines = text(&done.stdout);
     assert!(done.status.success() && done.stderr.is_empty() && lines.starts_with("\n# ") && lines.contains("\nbind a "), "{lines}");
     let demo = text(&Home::new("line").run(&["--demo", "--line"]).stdout);
-    assert!(demo.contains(" =o.o=") && demo.contains("  Release notes for 2.4 needs you") && demo.ends_with("#[norange]\n"), "{demo}");
+    assert!(demo.contains(" =o.o=") && demo.contains("  Release notes for 2.4 needs you") && demo.ends_with("#[pop-default]\n"), "{demo}");
 }

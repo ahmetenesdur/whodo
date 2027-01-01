@@ -231,39 +231,48 @@ whodo cannot find agents inside containers yet.
 
 ## In tmux
 
-`whodo --tmux` prints what belongs into `~/.tmux.conf`. This adds it there, and the second line makes a tmux that runs read it:
+`whodo --tmux` prints what belongs in `~/.tmux.conf`. This adds it there, and the second line makes a running tmux read it:
 
 ```sh
 whodo --tmux >> ~/.tmux.conf
 tmux source ~/.tmux.conf
 ```
 
+If your settings are in `~/.config/tmux/tmux.conf`, write that name in both lines. The new lines have to come after everything else that sets `status-right`, such as
+a theme. They need tmux 3.2 or later.
+
 | In the status line | |
 |---|---|
 | `=^.^=` | Nobody needs you. |
-| `=o.o=  Release notes for 2.4 needs you` | On an amber ground, and the only thing there that is ever lit. Several are counted: `2 agents need you`. |
-| `=^.^=  Tax rules for 2027 has a question for you` | It ended with a question, or whodo cannot tell for sure: no light, it can wait. |
+| `=o.o=  Release notes for 2.4 needs you` | On an amber ground; nothing else there is ever lit. Several are counted: `2 agents need you`. |
+| `=^.^=  Tax rules for 2027 has a question for you` | It ended with a question, or whodo cannot tell for sure. No light: it can wait. |
 | `=-.-=  cannot see dev-01` | whodo cannot see everyone now, as when a server is not reachable. |
 | `=^.^=  3 agents have finished` | Since you last looked at whodo. In the same way it tells who left work unfinished or may be stuck. |
-| nothing | whodo does not run. Is it on the `PATH` of your tmux? |
+| `=-.-=  Problem in config.ini` | There is a mistake in whodo's own settings. Open whodo, and it says where. |
+| nothing | whodo does not run: is it on the `PATH` of your tmux? Or something further down sets `status-right` again. |
 
-- **What is before your eyes is not told.** An agent that asks for something in a pane on your screen gets 30 seconds of silence first, and one that ends there is no
-  news. Any agent you go to counts as seen.
-- **The prefix, then `a`,** opens whodo over your work. `p` goes to the agent and closes whodo, `q` only closes it. If your prefix is `Ctrl+A`, or you use `a` for
-  something else, put another letter into that line.
-- **In a narrow terminal** it says less. From 120 columns on there is room for a name, from 80 for `1 agent needs you`. Below that it shows the cat and a number;
-  `1?` means that one may need you.
-- **Somewhere else** in the line, write `#(whodo --line)` there yourself, and leave the first part of the added lines out. tmux cuts off what is longer than
-  `status-right-length` or `status-left-length`; whodo takes up to 53 columns.
+- **You are not told what you can already see.** An agent that asks for something in a pane on your screen gets 30 seconds of silence first, and if it finishes
+  there, you are not told. Once you have been to an agent, it counts as seen.
+- **The prefix, then `a`,** opens whodo on top of your work. `p` goes to the agent and closes whodo, `q` only closes it. If you use `a` for something else, change
+  the letter in the two `bind` lines.
+- **In a narrow terminal** it says less. From 120 columns on there is room for a name, from 80 for a short one or `1 agent needs you`. Below that, as on a phone, the
+  cat is at the very end of the line, where tmux cuts nothing off, and has a number beside it: `=o.o=  1` means that one needs you, `=^.^=  1?` that one may.
+- **Somewhere else** in the line, write `#(whodo --line)` there yourself, and leave the `if` part out. tmux cuts off what is longer than `status-left-length` or
+  `status-right-length`: whodo takes up to 53 columns.
 - **For a click on the cat,** with `mouse on` and tmux 3.4 or later:
 
   ```tmux
   bind -n MouseDown1Status if -F '#{==:#{mouse_status_range},whodo}' {
-    display-popup -E -w 90% -h 90% -b rounded -s bg=terminal,fg=terminal -S fg=#ffc45a whodo
+    display-popup -E -w 90% -h 90% -b rounded -s bg=terminal,fg=terminal -S fg=#ffc45a 'whodo --popup || sleep 5'
   } { switch-client -t = }
   ```
-- **Each terminal** that is attached to tmux has a whodo of its own behind this line, for as long as it is attached.
-- **To remove it,** delete the lines and start tmux anew.
+- **Each terminal** that is attached to tmux has a whodo of its own behind this line. On the author's Mac each takes about 3 % of one processor core, with the
+  programs that it asks.
+- **To remove it,** delete the lines. This makes tmux forget them, and your sessions go on:
+
+  ```sh
+  tmux set -gu status-right \; set -gu status-right-length \; unbind a \; source ~/.tmux.conf
+  ```
 
 ## Scripts and settings
 
@@ -284,5 +293,5 @@ and the first twelve steps of what it has left unfinished (`unfinished`).
 `whodo --init-config` writes a commented example, or only shows it if you have a configuration file already. Use it to name the jobs of your own
 projects. A whodo that is open notices when the file changes, and begins anew. Run `whodo --help` for all other options.
 
-whodo looks every few seconds, less often if a look takes long. On the author's Mac, with an M-series processor and dozens of agents, that takes about 1 % of
-one processor core and 40 MB of memory.
+whodo looks every few seconds, less often if a look takes long. On the author's Mac, with an M-series processor and dozens of agents, whodo itself takes about 1 % of
+one processor core and 50 MB of memory. The programs that it asks, mostly `claude agents`, take about 4 % more.

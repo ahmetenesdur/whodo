@@ -17,6 +17,8 @@ whodo --demo [--machines | --json]
                       messaged
 whodo --tmux          print what to add to ~/.tmux.conf: then the status line of
                       tmux says who needs you, and its prefix and a open whodo
+whodo --popup         open the screen on top of your work, as in a tmux popup;
+                      it also closes once p has taken you to an agent
 whodo --json          print a machine-readable snapshot of this computer,
                       always in English
 whodo --watch         for plugins: print what your agents do, who has finished,

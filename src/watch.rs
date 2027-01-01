@@ -39,9 +39,6 @@ struct Line {
     working: BTreeMap<String, usize>,
     /// What should be watched, but cannot be seen now: its agents may be missing here.
     unseen: Vec<String>,
-    /// Some of it only because whodo has not reached it yet since it began.
-    #[serde(skip)]
-    connecting: bool,
 }
 
 #[derive(Debug, PartialEq, Serialize)]
@@ -80,12 +77,6 @@ struct One {
     /// The user knows what it has left undone.
     #[serde(skip)]
     known: bool,
-    /// It has ended, and the user has opened it since then where it runs, as far as Paseo or OpenCode tells that.
-    #[serde(skip)]
-    viewed: bool,
-    /// The processes here that stand for it in a terminal.
-    #[serde(skip)]
-    pids: Vec<i32>,
     /// How many steps its own plan has, and how many of them it calls done: 0 without a plan.
     steps: i64,
     steps_done: i64,
@@ -195,14 +186,10 @@ fn place(a: &Agent, variable: &impl Fn(i32, &str) -> Option<String>) -> String {
     if a.tool == "opencode" && a.pid.is_none() && a.near.is_empty() && machine(a).is_empty() {
         return "OpenCode".into(); // it has no window now, and any can open it
     }
-    let mut places = pids(a).iter().map(|pid| terminal(&|name| variable(*pid, name)));
+    let pids = a.pid.as_ref().map_or(&a.near[..], std::slice::from_ref);
+    let mut places = pids.iter().filter(|_| machine(a).is_empty()).map(|pid| terminal(&|name| variable(*pid, name)));
     // Whichever it is of several, where all of them are is where it is.
     places.next().filter(|first| places.all(|other| other == *first)).unwrap_or_else(|| "a terminal".into())
-}
-
-/// The processes on this computer that are it, or that may be.
-fn pids(a: &Agent) -> &[i32] {
-    if machine(a).is_empty() { a.pid.as_ref().map_or(&a.near, std::slice::from_ref) } else { &[] }
 }
 
 /// The terminal that a process was started in, by its variables.
@@ -265,8 +252,6 @@ fn one(a: &Agent, state: &'static str, since: i64, variable: &impl Fn(i32, &str)
         fresh: false,
         asked: 0,
         known: false,
-        viewed: state == "done" && !a.is_unseen(),
-        pids: pids(a).into(),
         steps,
         steps_done,
         cpu: a.cpu.round() as i64,
@@ -371,7 +356,6 @@ fn line(
             _ => {}
         }
     }
-    line.connecting = view.machines.iter().any(|m| m.problem == tx("connecting…"));
     line
 }
 
@@ -458,7 +442,7 @@ pub fn serve() -> ! {
         });
     }
     let mut last = Last::default();
-    follow("--watch", |line| {
+    follow("--watch", |_, line| {
         if let Some(line) = last.tell(line, clock::mono()) {
             send(&serde_json::to_value(line).unwrap_or_default());
         }
@@ -475,7 +459,7 @@ fn begin_anew(option: &str) -> ! {
 
 /// Look again and again until nobody reads this any more. `option`: what this was started with. `tell` gets how things are, and
 /// returns the seconds until the next look.
-fn follow(option: &str, mut tell: impl FnMut(Line) -> f64) -> ! {
+fn follow(option: &str, mut tell: impl FnMut(&View, Line) -> f64) -> ! {
     let mut machines = machines();
     let mut collector = Collector::default();
     collector.frugal = true;
@@ -508,7 +492,7 @@ fn follow(option: &str, mut tell: impl FnMut(Line) -> f64) -> ! {
         let line = line(&view, clock::now() as i64, &mut waits, &read, sys::variable).since(looked as i64);
         // The first look may come before the programs have answered.
         looks += 1;
-        let least = if looks > 1 { tell(line) } else { 1.0 };
+        let least = if looks > 1 { tell(&view, line) } else { 1.0 };
         std::thread::sleep(Duration::from_secs_f64(if looks < 3 { 1.0 } else { pause(sys::children_time() - used, least) }));
     }
 }

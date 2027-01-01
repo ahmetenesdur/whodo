@@ -5,8 +5,9 @@
 use std::collections::{HashMap, HashSet};
 use std::io::IsTerminal;
 
-use super::{Line, One, line};
+use super::{Line, One, id, line, machine};
 use crate::far::{CALMLY, find_programs, say};
+use crate::model::{Agent, View};
 use crate::screen::EVERY;
 use crate::text::{cells, shorten};
 use crate::{clock, config, demo, lang::tx, run, sys, tf};
@@ -33,35 +34,40 @@ impl Sight {
     /// Seconds to answer what is asked before the user's eyes; then he may be away, and the light goes on there too.
     const PATIENCE: i64 = 30;
 
-    /// Whether an agent is in a pane that is shown somewhere now, and not hidden behind a zoomed one.
-    fn is_shown() -> impl Fn(&One) -> bool {
-        const PANE: &str = "#{&&:#{session_attached},#{&&:#{window_active},#{||:#{pane_active},#{!=:#{window_zoomed_flag},1}}}}#{pane_tty}";
+    /// Whether the terminal of a process is on somebody's screen now: in a pane that is neither behind a zoomed one nor
+    /// scrolled back.
+    fn of_tmux() -> impl Fn(i32) -> bool {
+        const PANE: &str = "#{&&:#{session_attached},#{&&:#{window_active},#{&&:#{==:#{pane_in_mode},0},\
+            #{||:#{pane_active},#{!=:#{window_zoomed_flag},1}}}}}#{pane_tty}";
         let panes = run::output("tmux", &["list-panes", "-a", "-F", PANE]);
         let shown: HashSet<String> = panes.lines().filter_map(|pane| pane.strip_prefix("1/dev/")).map(Into::into).collect();
-        move |one| one.pids.iter().any(|pid| sys::terminal(*pid).is_some_and(|name| shown.contains(&name)))
+        move |pid| sys::terminal(pid).is_some_and(|name| shown.contains(&name))
     }
 
     /// Without what he sees.
-    fn leave(&mut self, mut line: Line, now: i64, is_shown: impl Fn(&One) -> bool) -> Line {
+    fn leave(&mut self, mut line: Line, view: &View, now: i64, is_shown: impl Fn(i32) -> bool) -> Line {
+        let agents: HashMap<String, &Agent> = view.now.agents.iter().map(|a| (id(a), a)).collect();
+        // Which of its sessions a window of OpenCode shows, only that knows. Like Paseo it tells what has been opened.
+        let is_before_him = |a: &&Agent| machine(a).is_empty() && !a.is_watched() && a.process().is_some_and(&is_shown);
         for one in line.all() {
-            let (is_shown, how) = (is_shown(one), (one.state, one.since));
-            if is_shown {
+            let how = (one.state, one.since);
+            if agents.get(&one.id).is_some_and(is_before_him) {
                 self.came.entry(one.id.clone()).or_insert(now);
+                self.seen.insert(one.id.clone(), how);
             } else {
                 self.came.remove(&one.id);
-            }
-            if is_shown || one.viewed {
-                self.seen.insert(one.id.clone(), how);
-            } else if self.seen.get(&one.id).is_some_and(|seen| *seen != how) {
-                self.seen.remove(&one.id); // something has happened since then
+                if self.seen.get(&one.id).is_some_and(|seen| *seen != how) {
+                    self.seen.remove(&one.id); // something has happened since then
+                }
             }
         }
         let has_time = |one: &One| self.came.get(&one.id).is_some_and(|came| now - one.since.max(*came) < Self::PATIENCE);
-        // Who still waits for an answer goes on with that. All else has happened, and he knows it.
-        let is_open = |one: &One| one.asked == 0 && !has_time(one);
-        line.needs.retain(is_open);
-        line.maybe.retain(|one| is_open(one) || !self.seen.contains_key(&one.id));
-        line.rest.retain(|one| !self.seen.contains_key(&one.id));
+        let is_opened = |one: &One| one.state == "done" && agents.get(&one.id).is_some_and(|a| !a.is_unseen());
+        // Who waits for an answer goes on with that. All else has happened, and he knows it.
+        let waits = |one: &One| one.asked == 0;
+        line.needs.retain(|one| !has_time(one));
+        line.maybe.retain(|one| if waits(one) { !has_time(one) } else { !self.seen.contains_key(&one.id) });
+        line.rest.retain(|one| !self.seen.contains_key(&one.id) && !is_opened(one));
         line
     }
 }
@@ -167,8 +173,7 @@ fn for_tmux(says: &Says, in_color: bool) -> String {
         AWAKE => ("#[push-default]#[reverse,bold] ", " #[default]#[pop-default]"),
         _ => ("", ""),
     };
-    // The range is for a click.
-    format!("#[range=user|whodo]{on}{}{text}{off}#[norange]", says.face)
+    format!("{on}{}{text}{off}", says.face)
 }
 
 fn print(says: &Says) {
@@ -195,10 +200,10 @@ pub fn serve() -> i32 {
     }
     find_programs();
     let (mut sight, mut told, mut at) = (Sight::default(), Says::default(), 0.0);
-    super::follow("--line", |line| {
-        let line = sight.leave(line, clock::now() as i64, Sight::is_shown());
-        let (now, says) = (clock::mono(), says(&line));
-        if says.face == BLIND && line.connecting && told == Says::default() && now < 10.0 {
+    super::follow("--line", |view, line| {
+        let (now, says) = (clock::mono(), says(&sight.leave(line, view, clock::now() as i64, Sight::of_tmux())));
+        let is_connecting = || view.machines.iter().any(|m| m.problem == tx("connecting…"));
+        if says.face == BLIND && told == Says::default() && now < 10.0 && is_connecting() {
             return EVERY; // nothing is wrong yet
         }
         // The light is to go out soon after the user's answer.
@@ -224,6 +229,7 @@ pub fn demo() -> i32 {
 mod tests {
     use super::*;
     use crate::lang::{self, Lang};
+    use crate::model::Group;
 
     fn some(names: &[&str], state: &'static str, left: usize) -> Vec<One> {
         let one = |name: &&str| {
@@ -264,13 +270,23 @@ mod tests {
         assert_eq!(said(&line), "=^.^=  |  | ");
     }
 
+    /// The agent that `some` tells about, in a terminal of its own: process 7.
+    fn in_terminal(change: impl Fn(&mut Agent)) -> View {
+        let mut view = demo::view(false, &Default::default());
+        let a = view.now.agents.iter_mut().find(|a| a.group == Group::Needs).unwrap();
+        (a.alone, a.pid) = (true, Some(7));
+        change(a);
+        view
+    }
+
     #[test]
     fn what_happens_before_the_users_eyes_is_no_news() {
+        let view = in_terminal(|_| ());
         let asks = |since| Line { needs: vec![One { since, ..some(&["Login"], "needs", 0).remove(0) }], ..Line::default() };
         let (mut sight, mut told) = (Sight::default(), vec![]);
         // He goes there ten seconds after it has asked, looks away for a moment, and answers after a while.
         for (now, is_shown) in [(100, false), (110, true), (139, true), (140, true), (145, false), (150, true), (179, true), (180, true)] {
-            told.push(sight.leave(asks(100), now, |_| is_shown).needs.len());
+            told.push(sight.leave(asks(100), &view, now, |pid| is_shown && pid == 7).needs.len());
         }
         assert_eq!(told, [1, 0, 0, 1, 1, 0, 0, 1]);
 
@@ -283,24 +299,36 @@ mod tests {
         for asked in [0, 7] {
             let mut sight = Sight::default();
             let mut told = |since, is_shown| {
-                let line = sight.leave(ends(since, asked), 900, |_| is_shown);
-                line.maybe.len() + line.rest.iter().filter(|one| one.fresh).count()
+                let line = sight.leave(ends(since, asked), &view, 900, |_| is_shown);
+                line.maybe.len() + line.rest.len()
             };
             assert_eq!([told(200, false), told(200, true), told(200, false), told(300, false)], [1, 0, 0, 1]);
         }
 
         // One that seems stuck is known too, until it has gone on.
         let mut told = |state, is_shown| {
-            let line = sight.leave(Line { rest: some(&["Maps"], state, 0), ..Line::default() }, 900, |_| is_shown);
+            let line = sight.leave(Line { rest: some(&["Maps"], state, 0), ..Line::default() }, &view, 900, |_| is_shown);
             line.rest.iter().filter(|one| one.state == "stuck").count()
         };
         let looks = [("stuck", false), ("stuck", true), ("stuck", false), ("working", false), ("stuck", false)];
         assert_eq!(looks.map(|(state, is_shown)| told(state, is_shown)), [1, 0, 0, 0, 1]);
+    }
 
-        // And whoever he has opened in Paseo since it ended.
-        let mut line = ends(200, 0);
-        line.rest[0].viewed = true;
-        assert!(Sight::default().leave(line, 900, |_| false).rest.is_empty());
+    #[test]
+    fn only_what_he_surely_sees_counts() {
+        let told = |view: &View| {
+            let line = Line { needs: some(&["Login"], "needs", 0), rest: some(&["Login"], "done", 0), ..Line::default() };
+            let line = Sight::default().leave(line, view, 100, |_| true);
+            (line.needs.len(), line.rest.len())
+        };
+        assert_eq!(told(&in_terminal(|_| ())), (0, 0));
+        // One of several windows is open, and it may be in another; or its window shows another session of it.
+        assert_eq!(told(&in_terminal(|a| (a.pid, a.near) = (None, vec![7, 8]))), (1, 1));
+        assert_eq!(told(&in_terminal(|a| (a.tool, a.new) = ("opencode".into(), true))), (1, 1));
+        assert_eq!(told(&in_terminal(|a| a.machine = Some("dev-01".into()))), (1, 1));
+        // Paseo tells whether he has opened it there, at times a moment late.
+        let in_paseo = |new| in_terminal(|a| (a.alone, a.group, a.new) = (false, Group::Idle, new));
+        assert_eq!((told(&in_paseo(false)).1, told(&in_paseo(true)).1), (0, 1));
     }
 
     #[test]
@@ -331,9 +359,9 @@ mod tests {
         let name = "a#,b#}c ##(rm) ##{pane_id#} ##[fg=red]";
         let choice = format!("#{{?#{{e|>=|:#{{client_width}},120}},  {name},#{{?#{{e|>=|:#{{client_width}},80}},  1 agent,  1}}}}");
         let (on, off) = ("#[push-default]#[bg=#ffc45a,fg=#0d1330,bold]", "#[default]#[pop-default]");
-        assert_eq!(for_tmux(&says, true), format!("#[range=user|whodo]{on} =o.o={choice} {off}#[norange]"));
+        assert_eq!(for_tmux(&says, true), format!("{on} =o.o={choice} {off}"));
         assert!(for_tmux(&says, false).contains("#[reverse,bold]"));
         // Who does not need the user is as quiet as the rest of the line.
-        assert_eq!(for_tmux(&Says { face: CALM, ..says }, true), format!("#[range=user|whodo]=^.^={choice}#[norange]"));
+        assert_eq!(for_tmux(&Says { face: CALM, ..says }, true), format!("=^.^={choice}"));
     }
 }

@@ -8,13 +8,14 @@ use whodo::lang::{self, Lang, tx};
 use whodo::model::{Trouble, View};
 use whodo::screen::{Flow, Screen};
 use whodo::term::{self, Colors, Term};
-use whodo::{config, demo, far, machine, run, state, tf, watch, words};
+use whodo::{act, config, demo, far, machine, run, state, tf, watch, words};
 
 fn main() {
     let args: Vec<String> = std::env::args_os().skip(1).map(|arg| arg.to_string_lossy().into_owned()).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     exit(match args[..] {
-        [] => configured(|| if on_terminal() { show(Computers::default(), state::load()) } else { print(false) }),
+        [] => configured(|| if on_terminal() { show(Computers::default(), state::load(), false) } else { print(false) }),
+        ["--popup"] => configured(|| show(Computers::default(), state::load(), true)),
         ["--json"] => {
             lang::set(Lang::En); // scripts need words that do not change with the user
             configured(|| print(true))
@@ -28,8 +29,9 @@ fn main() {
         ["--add-machine", ssh] => configured(|| machine::add(ssh, "")),
         ["--add-machine", ssh, name] => configured(|| machine::add(ssh, name)),
         ["--init-config"] => config::write_example(),
-        ["--demo"] => show(demo::Demo::new(false), demo::state()),
-        ["--demo", "--machines"] => show(demo::Demo::new(true), demo::state()),
+        ["--demo"] => show(demo::Demo::new(false), demo::state(), false),
+        ["--demo", "--popup"] => show(demo::Demo::new(false), demo::state(), true),
+        ["--demo", "--machines"] => show(demo::Demo::new(true), demo::state(), false),
         ["--demo", "--json"] | ["--json", "--demo"] => {
             lang::set(Lang::En);
             end_with_reader();
@@ -115,8 +117,8 @@ fn print(json: bool) -> i32 {
 /// Set where whodo began anew because the user pressed the key for another language, maybe by mistake.
 const SPOKE: &str = "WHODO_SPOKE";
 
-/// The screen.
-fn show(mut world: impl World, kept: state::State) -> i32 {
+/// The screen. `is_popup`: in a window that lies over the user's work until he knows enough, or is where he wants to be.
+fn show(mut world: impl World, kept: state::State, is_popup: bool) -> i32 {
     let failed = |why: &str| {
         let term = std::env::var("TERM").unwrap_or_default();
         eprintln!("whodo: {}", tf!("Cannot open the screen (TERM=%s): %s. For a plain list: whodo | cat", term, why));
@@ -146,7 +148,10 @@ fn show(mut world: impl World, kept: state::State) -> i32 {
     if std::env::var_os(SPOKE).is_some() {
         screen.spoke();
     }
-    let end = app::run(&mut term, &mut screen, &mut world, events);
+    if is_popup {
+        act::note_client();
+    }
+    let end = app::run(&mut term, &mut screen, &mut world, events, is_popup);
     drop(term);
     world.leave(screen.last(), screen.closed());
     match end {
@@ -162,6 +167,10 @@ fn show(mut world: impl World, kept: state::State) -> i32 {
             1
         }
         Ok(End::Flow(_)) => 0,
+        Ok(End::Led(pane)) => {
+            pane.iter().for_each(|pane| act::step_aside(pane));
+            0
+        }
         Ok(End::Signal(signal)) => 128 + signal,
         Err(e) => {
             eprintln!("whodo: {}", config::reason(&e));

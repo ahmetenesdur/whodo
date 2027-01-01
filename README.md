@@ -163,8 +163,8 @@ if the app passes taps on; if not, the arrows turn the pages, <kbd>Tab</kbd> goe
 
 ### In tmux
 
-While nobody needs you, a small cat sits in the status line of [tmux](https://github.com/tmux/tmux): `=^.^=`. When an agent does, she opens her eyes, and a light
-goes on with its name. <kbd>Ctrl</kbd> <kbd>b</kbd>, then <kbd>a</kbd> opens whodo over your work, and there <kbd>p</kbd> takes you to the agent.
+When nobody needs you, a small cat sits in the status line of [tmux](https://github.com/tmux/tmux): `=^.^=`. When an agent does, she opens her eyes, and a light
+goes on with its name. <kbd>Ctrl</kbd> <kbd>b</kbd>, then <kbd>a</kbd> opens whodo on top of your work, and <kbd>p</kbd> there takes you to the agent.
 
 <p>
 <picture>
@@ -178,8 +178,9 @@ whodo --tmux >> ~/.tmux.conf
 tmux source ~/.tmux.conf
 ```
 
-This adds [a few lines](src/watch/tmux.conf) to your settings. What you have in your status line stays. It is for all your agents, also those outside tmux and on your
-servers, and needs tmux 3.2 or later. [What the cat says, and how to change it](docs/guide.md#in-tmux)
+This adds [a few lines](src/watch/tmux.conf) to your settings; what you have in your status line stays. If you keep them in `~/.config/tmux/tmux.conf`, write that name
+instead. The light is for all your agents, also those outside tmux and on your servers. It needs tmux 3.2 or later.
+[What the cat says, and how to change it](docs/guide.md#in-tmux)
 
 ### In Paseo and in Tern
 
