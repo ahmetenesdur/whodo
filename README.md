@@ -32,8 +32,8 @@ The demo shows made-up agents and touches none of yours; <kbd>q</kbd> quits. The
 
 The first line tells you. At the bottom are the windows of your agents. A dark one means that whodo knows of nothing its agent needs from you. When nobody
 needs you, only two eyes look out. They belong to Nochka, the cat who keeps watch here. Her name is Russian for "little night". If an agent may be stuck,
-keeps failing or still waits for your answer, she looks out of its window. A ball of yarn is a loose end: an agent that has stopped with something left on
-its own to-do list. [Who keeps such a list](docs/guide.md#loose-ends)
+keeps failing or still waits for your answer, she looks out of its window. A ball of yarn in a window means that the agent has stopped before its own
+to-do list was done. [More about the yarn](docs/guide.md#left-unfinished)
 
 <p>
 <picture>
@@ -73,8 +73,8 @@ computer awake right now. [How it knows, and what it cannot know](docs/guide.md#
 
 ### What is finished?
 
-Press <kbd>o</kbd> after a break. You see which agents have finished since you last looked, and what they said at the end.
-[More about the overview](docs/guide.md#the-overview)
+Press <kbd>o</kbd> after a break. You see which agents have finished since you last looked and what they said at the end, and which have left something
+unfinished. [More about the overview](docs/guide.md#the-overview)
 
 <p>
 <picture>
@@ -271,6 +271,8 @@ source supports only servers with the same system and processor type as yours; t
 | `curl` | run the commands again | `rm ~/.local/bin/whodo` |
 | `cargo` | run the command again | `cargo uninstall whodo` |
 
+A whodo that is open stays the old one until you open it again.
+
 Removing it leaves your settings in `~/.config/whodo` and `~/.local/state/whodo`, and the helper in the cache folder of your servers, usually
 `~/.cache/whodo`.
 
@@ -321,8 +323,8 @@ whether the app you run whodo in may control Terminal or iTerm2. [Window sizes a
   `systemd-detect-virt` and `gsettings` on Linux. It changes none of that.
 - **It asks Docker,** if that runs, for its running containers and how busy they are. It starts, stops and changes none. On Linux it first asks `systemctl`
   whether Docker is just being stopped, for then a question would start it again.
-- **It reads** the session logs of omp, Claude Code and Codex, the notes that these programs, OpenCode and Paseo keep about their sessions, and omp's
-  history of your prompts for a session that has no log yet. It reads the settings of omp, Claude Code and OpenCode for whether an agent may ask for
+- **It reads** the session logs of omp, Claude Code and Codex, the notes that these programs, OpenCode and Paseo keep about their sessions, the to-do lists
+  of Claude Code, and omp's history of your prompts for a session that has no log yet. It reads the settings of omp, Claude Code and OpenCode for whether an agent may ask for
   permission, OpenCode's also for whether its windows have tabs, and those of Docker for where its engine is.
 - **It reads the system's list of processes,** with their commands, folders, open files and environment, where it looks for a few variables that tell which
   agent each one belongs to and which Docker it uses.
