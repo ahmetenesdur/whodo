@@ -201,7 +201,7 @@ read stands above, and one that you have closed is gone. With omp you also see w
 whodo --add-machine me@server.example.com
 ```
 
-![Agents from three computers in one list. In the street below, each computer has its own houses, with its name, how busy it is, and its memory and disk. A fourth cannot be seen: its blinds are down, and it says when it was seen last and that two were at work then](machines.png)
+![Agents from three computers in one list, each with the name of its machine. In the street below, each computer has its own houses with its name: in the first a light is on, with a cat in it, and the blinds of a fourth, which cannot be reached, are down. On the right is how busy each of them is, its memory and its disk, and when the fourth was seen last](machines.png)
 
 - **Use the name or address you type after `ssh`.** Try `ssh me@server.example.com` first: it has to work without a password. If it asks for one, make a key with
   `ssh-keygen` unless you have one, then run `ssh-copy-id me@server.example.com` and type the password once more. A server that takes no passwords at all needs your

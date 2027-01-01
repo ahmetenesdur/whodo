@@ -147,7 +147,7 @@ inside containers yet. [Servers that may be off, or are only watched, and what a
 <p>
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/readme/servers-light.webp">
-  <img src="docs/readme/servers-dark.webp" width="838" alt="Houses of four computers, with the name of each below them and how busy it is. In one a light is on, with a cat in it: somebody there needs you. The last one is old-laptop, with its blinds down: not reachable, last seen at 14:20, two at work then.">
+  <img src="docs/readme/servers-dark.webp" width="838" alt="Agents from three computers in one list, each with the name of its machine. Below it a street with the houses of each computer: in the first a light is on, with a cat in it, in another is a question mark, and the blinds of old-laptop are down. Below that a line for each: here 34%, studio 58%, frankfurt 9%, each with its memory and disk; old-laptop is not reachable, with the time when it was seen last and two at work then.">
 </picture>
 </p>
 
