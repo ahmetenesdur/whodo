@@ -245,7 +245,7 @@ impl Screen {
             let words = [tx("Needs you"), tx("May need you"), tx("Working"), tx("Waiting"), tx("Left unfinished"), tx("Idle")];
             let section = Section::ALL.into_iter().zip(words).find(|(_, word)| *word == key).map(|(section, _)| section);
             let word = section.map_or(key.to_owned(), |section| format!("{} {key}", section.mark()));
-            let color = if key == "▁" { Color::Head } else { section.map_or(Color::Plain, Section::color) };
+            let color = if key == "▀" { Color::Head } else { section.map_or(Color::Plain, Section::color) };
             if w < PHONE {
                 // The explanation goes below its word.
                 lines.push(vec![bold(2, word, color)]);
@@ -358,9 +358,14 @@ fn help() -> Vec<(&'static str, &'static str)> {
         (tx("Lit"), tx("This agent needs you. The cat sits in its window.")),
         ("?", tx("A faint light: this agent may need you")),
         (tx("Dark"), tx("whodo knows of nothing that this agent needs from you")),
-        (tx("Eyes"), tx("The cat looks out where a look is worth it. If nobody needs you, it watches the yarn or just looks out.")),
+        (
+            tx("Eyes"),
+            tx(
+                "The cat looks out where a look is worth it. If nobody needs you, it watches the yarn or just looks out. Its eyes are narrow while it cannot see everyone.",
+            ),
+        ),
         (tx("Ball of yarn"), tx("This agent has stopped with something left on its own to-do list")),
-        ("▁", tx("A line above a window: it is that of the selected agent. There are as many windows as fit.")),
+        ("▀", tx("The window with this roof is that of the selected agent. There are as many windows as fit.")),
         ("", ""),
         (tx("NAVIGATION"), ""),
         ("↑ ↓", tx("Select a row (PgUp / PgDn to go faster)")),

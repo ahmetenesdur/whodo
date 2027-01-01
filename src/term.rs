@@ -58,19 +58,20 @@ impl Colors {
         // Neither red, which means more, nor gray, for whoever does not see all colors.
         const YARN: (&str, &str) = ("2;205;140;235", "5;177");
         const STRAND: (&str, &str) = ("2;132;78;172", "5;97");
+        const ROOF: (&str, &str) = ("5;80", "5;80"); // that of the bar beside the selected row
         let light = match self {
             // On white, those of the light and of the yarn would not be read.
             Colors::Many(None) if color == Color::Lamp => return ";33".into(),
             Colors::Many(None) if color == Color::Thread => return ";35".into(),
             Colors::Many(light) => light == Some(true),
             Colors::Few => {
-                const CODES: [&str; 13] =
-                    ["34", "34;44", "33", "30;43", "33;44", "36", "30;46", "30;44", "33;44", "33;40", "95;44", "30;105", "35"];
+                const CODES: [&str; 14] =
+                    ["34", "34;44", "33", "30;43", "33;44", "36", "30;46", "30;44", "33;44", "33;40", "95;44", "30;105", "35", "36;44"];
                 return format!(";{}", CODES[color as usize - Color::Window as usize]);
             }
             Colors::None => {
                 return match color {
-                    Color::Cat | Color::Button | Color::Strand => ";7",
+                    Color::Cat | Color::Button | Color::Strand | Color::Roof => ";7",
                     Color::Window | Color::Edge => ";2",
                     _ => "",
                 }
@@ -96,6 +97,7 @@ impl Colors {
             Color::Yarn => (YARN, Some(window)),
             Color::Strand => (STRAND, Some(YARN)),
             Color::Thread => (if light { STRAND } else { YARN }, None),
+            Color::Roof => (ROOF, Some(window)),
             _ => (window, None),
         };
         let code = |(exact, near): (&'static str, &'static str)| if *EXACT { exact } else { near };

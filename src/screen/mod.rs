@@ -10,7 +10,7 @@ use indexmap::IndexMap;
 use crate::act::Outcome;
 use crate::canvas::{Canvas, Color, Parts, part, wide};
 use crate::lang::{Lang, ago, tx};
-use crate::model::{Agent, Container, Cut, Group, Job, Off, Other, Request, Trouble, View, sum};
+use crate::model::{Agent, Container, Cut, Group, Job, MachineLook, Off, Other, Request, Trouble, View, sum};
 use crate::state::State;
 use crate::text::{fold, shorten, wrap};
 use crate::{clock, tf, words};
@@ -635,8 +635,15 @@ impl Screen {
         street::BLINK.iter().find(|(until, _)| since < *until).map(|(until, lids)| (*lids, until - since))
     }
 
-    fn lids(&self) -> street::Lids {
-        self.blink().map_or(street::Lids::Open, |(lids, _)| lids)
+    /// How far its eyes are open, by what the first line says: narrow while it cannot see everyone, closed before the first look.
+    fn lids(&self, about: Option<street::About>) -> street::Lids {
+        match about {
+            None => street::Lids::Closed,
+            Some(street::About::Nothing) => street::Lids::Half,
+            // If all is well it blinks at whoever comes back.
+            Some(street::About::Nobody) => self.blink().map_or(street::Lids::Open, |(lids, _)| lids),
+            Some(_) => street::Lids::Open,
+        }
     }
 
     // ---- news from outside
@@ -1038,10 +1045,17 @@ impl Screen {
 
     /// Whether everybody's state is known. With a machine away nobody can say that all is well.
     fn is_sure(view: &View, agents: &[&Agent]) -> bool {
-        view.computers().iter().all(|(s, _)| s.mute.is_empty() && !s.missing)
-            && view.now.off != Off::Broken
-            && view.machines.iter().all(|m| m.is_empty() || m.problem.is_empty() && m.look.as_ref().is_some_and(|s| s.off != Off::Broken))
-            && !agents.iter().any(|a| a.lost)
+        Self::away(view).next().is_none() && Self::tells_all(view) && !agents.iter().any(|a| a.lost)
+    }
+
+    /// The machines that cannot be seen now. One without anything open lacks nothing.
+    fn away(view: &View) -> impl Iterator<Item = &MachineLook> {
+        view.machines.iter().filter(|m| !m.is_empty() && (m.look.is_none() || !m.problem.is_empty()))
+    }
+
+    /// Whether those that can be seen tell how all of their agents are.
+    fn tells_all(view: &View) -> bool {
+        view.now.off != Off::Broken && view.computers().iter().all(|(s, _)| s.mute.is_empty() && !s.missing && s.off != Off::Broken)
     }
 
     /// Whether an agent asks what cannot be answered here: a question wants more than yes or no.

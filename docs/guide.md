@@ -8,8 +8,8 @@ The [README](../README.md) tells what whodo is for and how to install it. This i
 
 The first line says who needs you. At the bottom are the windows of your agents, as many as fit. The one that needs you is lit, with a cat in it.
 Where one may need you the light is faint: the cat sits there and wonders, or a `?` stands there if there are several. When all is dark, you see only the
-cat's eyes: in the window of an agent that may be stuck, keeps failing or still waits for your answer, or in any if all is well. They are gone while whodo
-does not know everything. Each agent keeps its place in the row, and a thin line lies over the window of the one that you have selected.
+cat's eyes: in the window of an agent that may be stuck, keeps failing or still waits for your answer, or in any other. They are narrow while whodo cannot
+see everyone, as when a server is not reachable. Each agent keeps its place in the row. The window of the one that you have selected has a turquoise roof.
 
 A ball of yarn lies in the window of an agent that has [left something unfinished](#left-unfinished). When nobody needs you, the cat's eyes are beside the yarn
 of whoever stopped last.

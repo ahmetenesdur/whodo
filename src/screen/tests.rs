@@ -4,7 +4,7 @@ use serde_json::json;
 
 use super::*;
 use crate::canvas::Canvas;
-use crate::model::{Account, Awake, Lid, Nap, Provider, Rest, Snapshot, Window};
+use crate::model::{Account, Awake, Lid, MachineLook, Nap, Provider, Rest, Snapshot, Window};
 use crate::text::cells;
 
 const FULL: (i32, i32) = (40, 120);
@@ -882,6 +882,7 @@ fn dark_windows_are_there_at_once() {
     (d.screen.view, d.size) = (None, (50, 160));
     let screen = d.draw();
     assert!(screen.contains("Loading your agents") && screen.contains("█████") && !screen.contains("All dark"), "{screen}");
+    assert_eq!(d.eyes().2, '▁'); // the cat still sleeps
 }
 
 #[test]
@@ -1106,19 +1107,29 @@ fn a_tab_tells_whether_whodo_is_sure() {
 }
 
 #[test]
-fn a_line_is_above_the_window_of_the_selected_agent() {
-    let mut d = Desk::new();
-    for size in [(40, 120), (24, 80)] {
-        d.size = size;
-        for _ in 0..3 {
-            d.keys([Key::Down]);
-            let selected = d.screen.selected.clone().unwrap();
+fn the_window_of_the_selected_agent_has_a_roof_of_its_own() {
+    for size in [(40, 120), (24, 80), (14, 80)] {
+        let mut d = Desk::new();
+        (d.size, d.screen.moved) = (size, true);
+        d.agents[1].group = Group::Needs;
+        for selected in ["a", "b", "c"] {
+            d.screen.selected = Some(selected.into());
+            d.look();
             let grid = d.grid();
-            let is_line = |(_, cell): &(usize, &crate::canvas::Cell)| cell.style.color == Color::Head && cell.sign[0] == '▁';
-            let line = (0..grid.h).find_map(|y| Some((y, grid.row(y).iter().enumerate().find(is_line)?.0 as i32)));
-            let (y, x) = line.unwrap_or_else(|| panic!("{size:?} {selected}\n{}", d.draw()));
-            let below = d.screen.zones.iter().find(|(line, from, to, _)| *line == y + 1 && (*from..*to).contains(&x));
-            assert_eq!(below.map(|(.., hit)| hit.clone()), Some(Hit::Row(selected)), "{size:?}");
+            // A dark window has one that gets another color, a light gets one above it: in the lowest window there is no room for that.
+            let (color, sign, below) = if selected == "b" { (Color::Head, '▄', 1) } else { (Color::Roof, '▀', 0) };
+            let is_roof = |cell: &crate::canvas::Cell| cell.sign[0] != ' ' && matches!(cell.style.color, Color::Roof | Color::Head);
+            let first =
+                (0..grid.h).find_map(|y| Some((y, grid.row(y).iter().position(|cell| is_roof(cell) && cell.sign[0] == sign)? as i32)));
+            if (selected, size.0) == ("b", 14) {
+                assert!(first.is_none(), "{}", d.draw());
+                continue;
+            }
+            let (y, x) = first.unwrap_or_else(|| panic!("{size:?} {selected}\n{}", d.draw()));
+            assert_eq!(grid.row(y)[x as usize].style.color, color, "{size:?} {selected}");
+            let window = d.screen.zones.iter().find(|(line, from, to, _)| *line == y + below && (*from..*to).contains(&x)).unwrap();
+            assert_eq!(window.3, Hit::Row(selected.into()), "{size:?}");
+            assert!(grid.row(y)[x as usize..window.2 as usize].iter().all(is_roof), "{size:?} {selected}\n{}", d.draw());
         }
     }
 }
@@ -1578,6 +1589,7 @@ fn a_light_is_on_where_somebody_needs_the_user() {
             () if has(Color::Cat, ' ') > 0 => "in the light",
             () if grid.cells.iter().any(|cell| cell.style.color == Color::Glint) => "wonders",
             () if has(Color::Eyes, '▄') + has(Color::Eyes, '▀') == 2 => "only its eyes",
+            () if has(Color::Eyes, '▂') + has(Color::Eyes, '▔') == 2 => "narrow eyes",
             () => "",
         };
         // A narrow window has a letter, a wider one a drawing: its point stands alone, above the floor.
@@ -1621,12 +1633,17 @@ fn a_light_is_on_where_somebody_needs_the_user() {
         is(&mut d, "2 agents may need you.", ("wonders", 1));
         d.agents[0].group = Group::Working;
         d.agents[1].group = Group::Working;
-        is(&mut d, "Not everything is known right now.", ("", 0));
+        is(&mut d, "Nochka cannot see everyone right now.", ("narrow eyes", 0));
         // What was read and not answered is no alarm, but not nothing either.
         d.agents[2].asks = "Shall I push it?".into();
         (d.agents[0].lost, d.agents[1].lost, d.agents[0].stuck, d.agents[2].new) = (false, false, false, false);
         (d.agents[2].alone, d.agents[1].asks) = (false, String::new());
         is(&mut d, "All dark, but Agent c still waits for your answer.", ("only its eyes", 0));
+        // One that is gone has no window, but the cat is still there.
+        d.agents[2].asks.clear();
+        d.screen.failures.push_back(Failure::Cut(vec![cut("Fix the cart")]));
+        is(&mut d, "ended in the middle of its work.", ("only its eyes", 0));
+        d.screen.failures.clear();
         d.agents.clear();
         is(&mut d, "All dark. Nobody is here.", ("only its eyes", 0));
     }
@@ -2083,7 +2100,7 @@ fn a_corner_of_the_screen_tells_what_is_known() {
         }
     }
     d.screen.at -= 30.0;
-    assert!(flat(&mut d).contains("Not everything is known right now."));
+    assert!(flat(&mut d).contains("Nochka cannot see everyone right now."));
     d.screen.view = None;
     assert!(flat(&mut d).contains("Loading your agents"));
     d.screen.error = Some(Trouble::Closed);
@@ -2481,6 +2498,101 @@ fn the_cat_is_with_the_latest_ball() {
 }
 
 #[test]
+fn the_eyes_of_the_cat_touch_no_wall() {
+    let mut d = Desk::new();
+    for count in (1..40).chain([60, 90]) {
+        d.agents = (0..count).map(|i| agent(&format!("agent-{i}"), "working")).collect();
+        for (h, w) in
+            [53, 40, 24, 14].into_iter().flat_map(|h| (76..240).step_by(11).map(move |w| (h, w))).chain([(36, 44), (9, 60), (7, 32)])
+        {
+            d.size = (h, w);
+            d.look();
+            let grid = d.grid();
+            let eyes: Vec<usize> = (0..grid.cells.len()).filter(|i| grid.cells[*i].style.color == Color::Eyes).collect();
+            let beside = eyes.iter().flat_map(|at| [at - 1, at + 1]).all(|at| grid.cells[at].style.color == Color::Window);
+            assert!(eyes.len() == 2 && beside, "{count} {h}x{w}\n{}", d.draw());
+        }
+    }
+}
+
+#[test]
+fn it_is_told_who_cannot_be_seen() {
+    let machine = |name: &str, problem: &str, mute: bool| MachineLook {
+        name: name.into(),
+        problem: problem.into(),
+        look: problem.is_empty().then(|| Snapshot { mute: if mute { vec!["Codex".into()] } else { vec![] }, ..Snapshot::default() }.into()),
+    };
+    let (away, closed) = ("not reachable, trying again", "Paseo is not running");
+    for (machines, name, text) in [
+        (vec![machine("here", "", false), machine("dev-01", away, false)], None, "Nochka cannot see dev-01 right now."),
+        (vec![machine("here", "", false), machine("dev-01", away, false)], Some(""), "dev-01 cannot be seen right now."),
+        // Several, one of them not because of its connection, or this computer itself.
+        (vec![machine("one", away, false), machine("two", away, false)], None, "Nochka cannot see everyone right now."),
+        (vec![machine("here", "", true), machine("dev-01", away, false)], None, "Nochka cannot see everyone right now."),
+        (
+            vec![machine("here", "Paseo is not responding.", false), machine("dev-01", "", false)],
+            None,
+            "Nochka cannot see everyone right now.",
+        ),
+        (vec![machine("one", away, false), machine("two", away, false)], Some(""), "Not everything is known right now."),
+        // Where nothing is open there is nobody to see.
+        (vec![machine("here", "", false), machine("dev-01", closed, false)], None, "All dark. Nobody is here."),
+    ] {
+        for size in [(40, 120), (24, 80), (36, 44)] {
+            let mut d = Desk::new();
+            (d.size, d.screen.kept.cat) = (size, name.map(str::to_owned));
+            d.screen.looked(Ok(crate::machine::merged(machines.clone())));
+            assert_eq!(d.eyes().2, if text.contains("All dark") { '▄' } else { '▂' }, "{size:?} {text}");
+            let words = d.draw().replace(['█', '▀', '▄', '▂'], " ");
+            assert!(words.split_whitespace().collect::<Vec<_>>().join(" ").contains(text), "{size:?} {text}\n{}", d.draw());
+        }
+    }
+}
+
+#[test]
+fn every_computer_tells_how_much_room_its_disk_has() {
+    let look = |cpu: f64, disk_free: f64| Snapshot {
+        cpu,
+        disk_free,
+        disk_total: 2000.0,
+        history: vec![cpu; 20],
+        mem_free: Some(70),
+        omp: true,
+        today: Some(614.0),
+        ..Snapshot::default()
+    };
+    for (lang, free) in [(Lang::En, "free"), (Lang::Tr, "boş")] {
+        for name in ["dev-01", "a-long-name-it"] {
+            let mut d = Desk::new();
+            crate::lang::set(lang);
+            let machine =
+                |name: &str, look| MachineLook { name: name.into(), problem: String::new(), look: Some(std::sync::Arc::new(look)) };
+            let machines = vec![machine(tx("here"), look(49.0, 161.0)), machine(name, look(97.0, 1612.0))];
+            for w in (80..260).step_by(3).chain([162]) {
+                d.size = (53, w);
+                d.screen.looked(Ok(crate::machine::merged(machines.clone())));
+                let screen = d.draw();
+                let line =
+                    |what: String| screen.lines().find(|line| line.contains(&what)).unwrap_or_else(|| panic!("{w} {what}\n{screen}"));
+                let lines = [line(format!("Disk 161 GB {free}")), line(format!("Disk 1612 GB {free}"))];
+                // Below each other, and nothing of it is cut.
+                let at = lines.map(|line| cells(line.split_once("Disk").unwrap().0));
+                assert!(at[0] == at[1] && lines.iter().all(|line| cells(line) < w as usize), "{w}\n{screen}");
+                if w == 162 && name == "dev-01" {
+                    assert!(
+                        lines[0].contains(&format!("{}  ▄▄▄▄▄▄▄▄▄  ", tx("calm"))) && lines[1].contains(&format!("{}  ", tx("very busy"))),
+                        "{screen}"
+                    );
+                }
+                // What omp has cost there comes last, for the sum stands below.
+                assert!(!lines[0].contains(tx("omp today")) || lines[0].contains("▄▄▄▄▄▄▄▄▄▄"), "{w}\n{screen}");
+            }
+        }
+    }
+    crate::lang::set(Lang::En);
+}
+
+#[test]
 fn only_the_light_moves() {
     use super::street::{LOW, Light, TALLEST, places};
     for high in [TALLEST, LOW] {
@@ -2536,12 +2648,13 @@ fn only_the_light_moves() {
                         assert_eq!(windows, lit, "{high} {count} {end} {first}");
                     }
                 }
-                street(0, 0, 0, true);
+                // Nobody who would have a window beside a light loses it to the eyes of the cat.
+                assert!(street(0, 0, 0, true).len() >= street(0, 1, 0, false).len(), "{high} {count} {end}");
                 // Whoever deserves a look comes first and so has a window, with room for two eyes.
                 let odd = (0..count).map(|i| (format!("agent-{i}"), if i == 0 { Light::Eyes } else { Light::Off })).collect::<Vec<_>>();
                 let odd = odd.iter().map(|(id, light)| (id.as_str(), id.as_str(), *light)).collect::<Vec<_>>();
                 let windows = places(&odd, end, high, false);
-                let eyes = windows.iter().filter(|a| a.light == Light::Eyes).map(|a| (a.id, a.w >= 3)).collect::<Vec<_>>();
+                let eyes = windows.iter().filter(|a| a.light == Light::Eyes).map(|a| (a.id, a.w >= 8)).collect::<Vec<_>>();
                 assert_eq!(eyes, [("agent-0", true)], "{high} {count} {end}");
                 assert!(windows.iter().all(|a| a.x + a.w <= end), "{high} {count} {end}");
                 // Copies of a computer share the ids of their agents.
@@ -2700,11 +2813,11 @@ fn what_ends_on_another_computer_is_told_once() {
         let count = d.screen.failures.len();
         (first, count)
     };
-    let (dark, unsure) = ("All dark. Nochka checked: nobody needs you.", "Not everything is known right now.");
+    let dark = "All dark. Nochka checked: nobody needs you.";
     let gone = [on(cut("Fix the cart"), false)];
     assert_eq!(look(&[], "", false), (dark.into(), 0));
-    assert_eq!(look(&[], "not reachable, trying again", false).0, unsure);
-    assert_eq!(look(&[], "", true).0, unsure); // it still looks for somebody
+    assert_eq!(look(&[], "not reachable, trying again", false).0, "Nochka cannot see studio right now.");
+    assert_eq!(look(&[], "", true).0, "Nochka cannot see everyone right now."); // it still looks for somebody
     let told = "All dark, but Fix the cart · studio ended in the middle of its work.";
     assert_eq!(look(&gone, "", false), (told.into(), 1));
     // It is away again before that is forgotten there.

@@ -33,6 +33,8 @@ pub enum Color {
     Yarn,
     Strand,
     Thread,
+    /// The upper edge of the window of the selected agent.
+    Roof,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

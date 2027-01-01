@@ -408,10 +408,8 @@ impl Screen {
         if let Some(text) = self.nobody(view, shown).filter(|_| about != About::Ended || !self.query.is_empty()) {
             let mut lines: Vec<Line> = vec![];
             if tall && self.query.is_empty() {
-                let calm = about == About::Nobody;
-                let dark = || street::painted(2, street::window(Light::Off));
-                let window = if calm { street::watching(2, self.lids(), false) } else { dark() };
-                lines.extend(window.into_iter().map(|parts| line(calm.then_some(Hit::Cat), parts)));
+                let window = street::watching(2, self.lids(Some(about)), false);
+                lines.extend(window.into_iter().map(|parts| line(Some(Hit::Cat), parts)));
                 lines.push(Line::default());
             }
             lines.extend(text_lines(2, wrapped(2, &text, 6, w), Color::Plain).map(|parts| line(None, parts)));
@@ -455,12 +453,9 @@ impl Screen {
             let hit = |i: usize| yarn.filter(|_| i == last).map(|a| Hit::Row(a.id.clone())).or(hit.clone());
             return side.into_iter().enumerate().map(|(i, parts)| line(hit(i), parts)).chain([Line::default()]).collect();
         }
-        let hit = hit.or(nobody.then_some(Hit::Cat));
+        let hit = hit.or(Some(Hit::Cat));
         let beside = side.into_iter().chain(std::iter::repeat(vec![]));
-        let window = match says.about {
-            About::Nothing | About::Ended => street::painted(2, street::window(Light::Off)),
-            _ => street::watching(2, if nobody { self.lids() } else { street::Lids::Open }, yarn.is_some()),
-        };
+        let window = street::watching(2, self.lids(Some(says.about)), yarn.is_some());
         let lines = window.into_iter().zip(beside).enumerate().map(|(y, (window, beside))| {
             let below = yarn.filter(|_| y >= 2).map(|a| Hit::Row(a.id.clone())); // above it are the eyes
             line(below.or(hit.clone()), window.into_iter().chain(beside).collect())

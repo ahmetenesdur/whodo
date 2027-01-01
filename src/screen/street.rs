@@ -207,7 +207,7 @@ pub enum Light {
     Yarn,
 }
 
-/// How far the cat has its eyes open.
+/// How far the cat has its eyes open: half while it cannot see everyone.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Lids {
     Open,
@@ -319,10 +319,11 @@ pub(super) struct Window<'a> {
 }
 
 /// Where the windows are in columns 2 to `end`, `high` lines at most. `agents`: whoever needs the user first, as (id, its own
-/// name for good, light). `calm`: all is well, that is sure. They are as different as the houses of a street, and the
-/// same every day. With many agents they get narrower, down to two columns; whoever still finds no room has none.
-pub(super) fn places<'a>(agents: &[(&'a str, &str, Light)], end: i32, high: i32, calm: bool) -> Vec<Window<'a>> {
-    const SHY: i32 = 3; // columns that two eyes need
+/// name for good, light). `looks_out`: no light is on, and nobody deserves a look, so the eyes of the cat are seen in any of
+/// them. They are as different as the houses of a street, and the same every day. With many agents they get narrower, down to
+/// two columns; whoever still finds no room has none.
+pub(super) fn places<'a>(agents: &[(&'a str, &str, Light)], end: i32, high: i32, looks_out: bool) -> Vec<Window<'a>> {
+    const FACE: i32 = 8; // columns for two eyes, as far apart as in the large drawings, with some dark around them
     let (tall, room) = (high == TALLEST, end - 2);
     let large = if tall { WIDTH } else { HEAD[0].len() as i32 };
     // The cat has its room also while it is in no window, so that the houses stay as they are when a light goes on.
@@ -368,7 +369,7 @@ pub(super) fn places<'a>(agents: &[(&'a str, &str, Light)], end: i32, high: i32,
         windows.push((place, Window { id, light: *light, large: is_large, yarn: *light == Light::Yarn, x: 0, w, h }));
     }
     windows.sort_by_key(|(place, window)| (*place, window.id));
-    if calm {
+    if looks_out {
         // It looks out of a high house near the middle, unless there is yarn.
         let middle = windows.len() / 2;
         let far = |i: usize| (!windows[i].1.large, windows[i].1.yarn, i.abs_diff(middle) as i32 - 2 * windows[i].1.h);
@@ -377,7 +378,7 @@ pub(super) fn places<'a>(agents: &[(&'a str, &str, Light)], end: i32, high: i32,
         }
     }
     if let Some((_, window)) = windows.iter_mut().find(|(_, window)| window.light == Light::Eyes) {
-        window.w = window.w.max(SHY.min(room));
+        window.w = window.w.max(FACE.min(room));
         while windows.iter().map(|(_, window)| window.w + gap).sum::<i32>() > room + gap {
             let Some(last) = windows.iter().rposition(|(_, window)| window.light != Light::Eyes) else { break };
             windows.remove(last);
@@ -497,8 +498,8 @@ impl Screen {
         stuck.or_else(|| agents.iter().find(|a| self.is_open(a))).copied()
     }
 
-    /// The windows of all agents in columns 2 to `end`, `high` lines at most, on the line `ground`; above that of the selected one
-    /// is a line. Without a view nobody has looked yet.
+    /// The windows of all agents in columns 2 to `end`, `high` lines at most, on the line `ground`; that of the selected one has a
+    /// roof in the color of its row. Without a view nobody has looked yet.
     pub(super) fn street(&mut self, c: &mut Canvas, view: Option<&View>, ground: i32, end: i32, high: i32) {
         let agents = view.map_or(vec![], |view| self.everybody(view));
         let about = view.map(|view| self.verdict(view, 0).about);
@@ -514,17 +515,22 @@ impl Screen {
         if lights.is_empty() {
             lights = ["one", "two", "three", "four", "five", "six"].map(|name| ("", name, Light::Off)).into();
         }
-        let calm = about == Some(About::Nobody);
-        let lids = if calm { self.lids() } else { Lids::Open };
-        for window in places(&lights, end, high, calm) {
+        // The cat is always there: in the light, with whoever deserves a look, or it just looks out.
+        let looks_out = !matches!(about, Some(About::Needs | About::Maybe | About::Stuck));
+        let lids = self.lids(about);
+        for window in places(&lights, end, high, looks_out) {
             window.draw(c, ground, high, lids);
-            // In a low window the notes stand right above the highest ones.
-            let has_line = c.grid.h >= 20 || window.h < high;
-            if self.selected.as_deref() == Some(window.id) && has_line && !super::too_small(c.grid.h, c.grid.w) {
-                c.put(ground - window.h - 1, window.x, &"▁".repeat(window.w as usize), Color::Head);
+            if self.selected.as_deref() == Some(window.id) && !super::too_small(c.grid.h, c.grid.w) {
+                let (top, roof) = (ground - window.h, |half: &str| half.repeat(window.w as usize));
+                if c.grid.row(top)[window.x as usize].style.color == Color::Edge {
+                    c.put(top, window.x, &roof("▀"), Color::Roof);
+                } else if c.grid.h >= 20 || window.h < high {
+                    // A light has none, and the cat needs all of it. In a low screen the notes stand right above the highest ones.
+                    c.put(top - 1, window.x, &roof("▄"), Color::Head);
+                }
             }
             let hit = match window.light {
-                Light::Eyes if calm && !window.yarn => Hit::Cat, // it only looks out there, that agent is like any other
+                Light::Eyes if looks_out && !window.yarn => Hit::Cat, // that agent is like any other
                 _ if window.id.is_empty() => continue,
                 _ => Hit::Row(window.id.into()),
             };
@@ -553,7 +559,17 @@ impl Screen {
             text(&if a.untitled { format!("“{}”", name(room - 2)) } else { name(room) })
         };
         let is = |text, color, about| Verdict { text, color, about };
-        let unknown = || is(tx("Not everything is known right now.").into(), Color::Wait, About::Nothing);
+        let unknown = || {
+            let mut away = Self::away(view);
+            let known = Self::tells_all(view) && !self.stale();
+            let only = away.next().filter(|m| away.next().is_none() && m.name != tx("here") && known).map(|m| shorten(&m.name, 14));
+            let (cat, only) = (self.cat(), only.as_deref());
+            let named =
+                only.map_or_else(|| tf!("%s cannot see everyone right now.", cat), |one| tf!("%s cannot see %s right now.", cat, one));
+            let all = [(!cat.is_empty()).then_some(named), only.map(|one| tf!("%s cannot be seen right now.", one))];
+            let text = all.into_iter().flatten().find(|text| wide(text) <= room);
+            is(text.unwrap_or_else(|| tx("Not everything is known right now.").into()), Color::Wait, About::Nothing)
+        };
         if self.stale() {
             return unknown();
         }
