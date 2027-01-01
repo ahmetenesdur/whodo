@@ -201,10 +201,28 @@ fn socket_of(tmux: &str) -> Option<String> {
     Some(tmux.split_once(',')?.0.to_owned()).filter(|socket| !socket.is_empty())
 }
 
+/// The name of a server that was started with `tmux -L`, if it listens in this folder of tmux.
+fn label_of(socket: &str, folder: &Path) -> Option<String> {
+    let socket = Path::new(socket);
+    let is_there = socket.parent()?.canonicalize().ok()? == folder.canonicalize().ok()?;
+    socket.file_name().filter(|_| is_there).map(|name| name.to_string_lossy().into_owned())
+}
+
+/// The words that lead tmux to the server which the variable of a process names; none for the one that it asks anyway. No other
+/// place counts: a process says what it likes, and whoever talks to a server of tmux runs what that tells him to.
+fn server_of(tmux: &str) -> Vec<String> {
+    let own = std::env::var("TMUX").ok().and_then(|tmux| socket_of(&tmux));
+    let Some(socket) = socket_of(tmux).filter(|socket| Some(socket) != own.as_ref()) else { return vec![] };
+    let base = std::env::var_os("TMUX_TMPDIR").filter(|base| !base.is_empty()).unwrap_or_else(|| "/tmp".into());
+    // SAFETY: only tells who runs this. That the folder is his alone is what tmux makes sure of.
+    let folder = Path::new(&base).join(format!("tmux-{}", unsafe { libc::getuid() }));
+    label_of(&socket, &folder).map_or(vec![], |label| vec!["-L".into(), label])
+}
+
 /// A pane of tmux.
 struct Pane {
-    /// Where its server listens; None for the usual one. `tmux -L` starts others, which only those in it know.
-    socket: Option<String>,
+    /// The words that lead tmux to its server.
+    server: Vec<String>,
     id: String,
     session: String,
     /// `SESSION:WINDOW`, as its user knows it.
@@ -215,8 +233,8 @@ impl Pane {
     /// That of a process with this terminal.
     fn of(pid: i32, tty: &str) -> Option<Pane> {
         which("tmux")?;
-        let socket = variable(pid, "TMUX").and_then(|tmux| socket_of(&tmux));
-        let mut pane = Pane { socket, id: String::new(), session: String::new(), name: String::new() };
+        let server = variable(pid, "TMUX").map_or(vec![], |tmux| server_of(&tmux));
+        let mut pane = Pane { server, id: String::new(), session: String::new(), name: String::new() };
         let all = pane.ask(&["list-panes", "-a", "-F", "#{pane_tty} #{pane_id} #{session_id} #{session_name}:#{window_index}"]);
         let found = all.lines().find_map(|line| line.strip_prefix("/dev/")?.strip_prefix(tty)?.strip_prefix(' '))?;
         let mut words = found.splitn(3, ' ').map(str::to_owned);
@@ -226,7 +244,7 @@ impl Pane {
 
     fn command(&self) -> Command {
         let mut tmux = Command::new("tmux");
-        tmux.args(self.socket.iter().flat_map(|socket| ["-S", socket]));
+        tmux.args(&self.server);
         tmux
     }
 
@@ -238,6 +256,11 @@ impl Pane {
     fn select(&self) {
         self.ask(&["select-window", "-t", &self.id]);
         self.ask(&["select-pane", "-t", &self.id]);
+    }
+
+    /// The keys before every command in its session.
+    fn prefix(&self) -> String {
+        self.ask(&["display-message", "-p", "-t", &self.id, "#{prefix}"]).trim().into()
     }
 
     /// The processes in whose terminals its session is shown now.
@@ -296,14 +319,39 @@ pub fn whereabouts(pid: i32) -> Place {
     };
     Place {
         ports: shown_by.iter().filter_map(port).collect(),
-        prefix: pane.as_ref().map_or(String::new(), |pane| pane.ask(&["show-options", "-gv", "prefix"]).trim().into()),
+        prefix: pane.as_ref().map_or(String::new(), Pane::prefix),
         pane: pane.map_or(String::new(), |pane| pane.name),
         is_over: false,
     }
 }
 
-/// `whodo --visit`, started over SSH: show the pane of a process to whoever sits at the other end. Returns only if that cannot be.
-pub fn visit(pid: i32) -> i32 {
+/// Have the pane of a process shown wherever its tmux session is.
+pub fn select(pid: i32) -> bool {
+    let pane = terminal_of(pid, &rows()).and_then(|tty| Pane::of(pid, &tty));
+    pane.as_ref().inspect(|pane| pane.select()).is_some()
+}
+
+/// The same of the tmux that whodo runs in.
+pub fn prefix() -> String {
+    output("tmux", &["display-message", "-p", "#{prefix}"]).trim().into()
+}
+
+/// What brings the user back from a tmux over there, which has this prefix. `outer`: that of the one here which shows it, if any:
+/// it keeps the first for itself and passes on the second.
+pub fn way_back(prefix: &str, outer: &str) -> String {
+    let key = match prefix.split_once('-') {
+        Some(("C", key)) => format!("Ctrl+{key}"),
+        Some(("M", key)) => format!("Alt+{key}"),
+        _ if prefix.is_empty() => "Ctrl+b".into(),
+        _ => prefix.into(),
+    };
+    let is_twice = !outer.is_empty() && prefix == outer;
+    if is_twice { tf!("Back to whodo: %s twice, then d", key) } else { tf!("Back to whodo: %s, then d", key) }
+}
+
+/// `whodo --visit`, started over SSH: show the pane of a process to whoever sits at the other end, and for a moment how he comes
+/// back. Returns only if that cannot be.
+pub fn visit(pid: i32, outer: &str) -> i32 {
     let rows = rows();
     let Some(pane) = terminal_of(pid, &rows).and_then(|tty| Pane::of(pid, &tty)) else {
         eprintln!("{}", tx("It is in no tmux any more"));
@@ -312,9 +360,14 @@ pub fn visit(pid: i32) -> i32 {
     pane.select();
     let mut tmux = Command::new("tmux");
     // The terminal at the other end shows every letter, whatever this computer says about that.
-    tmux.arg("-u").args(pane.socket.iter().flat_map(|socket| ["-S", socket]));
+    tmux.arg("-u").args(&pane.server);
     // The sessions there keep the variables they have: this connection brings neither keys nor a screen.
     tmux.args(["attach-session", "-E", "-t", &pane.session]).env_remove("TMUX");
+    // Before 3.2 tmux shows nothing for longer than a blink.
+    if run_for(5, pane.command().args(["display-message", "-p", "-d", "1", ""])).is_ok_and(|done| done.well) {
+        let text = way_back(&pane.prefix(), outer).replace('#', "##").replace('%', "%%");
+        tmux.args([";", "display-message", "-d", "5000", &text]);
+    }
     // This computer may not know the terminal at the other end.
     let knows = |term: &str| run_for(5, Command::new("infocmp").arg(term)).is_ok_and(|done| done.well);
     if std::env::var("TERM").is_ok_and(|term| !knows(&term)) {
@@ -343,9 +396,8 @@ fn find(pid: i32, pane_there: &mut Option<String>) -> Option<(bool, String)> {
     let mut place = if tty.contains('?') { tx("another program").into() } else { tf!("terminal %s", &tty) };
     let (mut inside, mut there) = (vec![pid], false);
     if let Some(pane) = Pane::of(pid, &tty) {
-        let own = std::env::var("TMUX").ok().and_then(|tmux| socket_of(&tmux));
         // Another server of tmux shows its panes only in terminals of its own.
-        let in_tmux = own.is_some() && (pane.socket.is_none() || pane.socket == own);
+        let in_tmux = is_set("TMUX") && pane.server.is_empty();
         if in_tmux {
             let switch = |client: &[&str]| {
                 let done = run_for(10, Command::new("tmux").args(["switch-client", "-t", &pane.id]).args(client));
@@ -410,6 +462,31 @@ fn app_of(command: &str) -> Option<(&str, &str)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_process_does_not_choose_the_server_of_tmux() {
+        let base = std::env::temp_dir().join(format!("whodo-tmux-{}", std::process::id()));
+        let (own, project) = (base.join("tmux-501"), base.join("project"));
+        [&own, &project].iter().for_each(|folder| std::fs::create_dir_all(folder).unwrap());
+        let of = |socket: std::path::PathBuf| label_of(&socket.display().to_string(), &own);
+        assert_eq!(of(own.join("work")).as_deref(), Some("work"));
+        assert_eq!([of(project.join("s")), of(own.join("../project/s")), of("s".into()), of("/".into())], [None, None, None, None]);
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn the_way_back_from_there() {
+        crate::lang::set(crate::lang::Lang::En);
+        for (prefix, outer, expected) in [
+            ("C-b", "", "Back to whodo: Ctrl+b, then d"),
+            ("C-b", "C-b", "Back to whodo: Ctrl+b twice, then d"),
+            ("C-a", "C-b", "Back to whodo: Ctrl+a, then d"),
+            ("M-x", "C-b", "Back to whodo: Alt+x, then d"),
+            ("", "", "Back to whodo: Ctrl+b, then d"),
+        ] {
+            assert_eq!(way_back(prefix, outer), expected);
+        }
+    }
 
     #[test]
     fn apps() {

@@ -22,32 +22,38 @@ fn is_newer(said: &str) -> bool {
     (numbers.next().unwrap_or(0), numbers.next().unwrap_or(0)) >= (8, 7)
 }
 
-/// What a connection is for.
+/// Whom a connection is for.
 #[derive(Clone, Copy, PartialEq)]
 pub enum For {
-    /// A program. It may go over a connection that the user shares.
+    /// A program, while the user may still sit in front of it.
+    Check,
+    /// One that nobody sits in front of.
     Program,
-    /// One that does not: such a connection hangs when its line is dead.
-    ProgramAlone,
     /// The user himself, who wants to see a terminal over there.
     Eyes,
 }
 
-/// ssh to this address, still without what it runs there.
-pub fn command(address: &str, whom: For) -> Command {
+/// ssh to this address, still without what it runs there. `alone`: not over a connection that the user shares, for that hangs when
+/// its line is dead.
+pub fn command(address: &str, whom: For, alone: bool) -> Command {
     let mut ssh = Command::new("ssh");
     // Neither the user's keys nor the screen are for the other side.
     ssh.args([if whom == For::Eyes { "-t" } else { "-T" }, "-a", "-x"]);
     let mut set = |option: &str| _ = ssh.args(["-o", option]);
     // Nor is this for the tunnels that they set up for this host: they would take the ports.
     set("ClearAllForwardings=yes");
+    set("Tunnel=no");
     // A command there or here that belongs to every login, such as one that opens tmux.
     set("RemoteCommand=none");
     set("PermitLocalCommand=no");
     // It may use a connection that the user shares, but the user's own must not hang on this one.
     set("ControlMaster=no");
-    if whom == For::ProgramAlone {
+    if alone {
         set("ControlPath=none");
+    }
+    if whom == For::Program {
+        // Or ssh tries an empty password six times where it may not ask, and the server bars this address.
+        set("BatchMode=yes");
     }
     // A connection that nobody has asked for changes nothing in ~/.ssh.
     set("UpdateHostKeys=no");
@@ -66,8 +72,8 @@ pub fn command(address: &str, whom: For) -> Command {
 }
 
 /// The same for a program that nobody sits in front of: nothing below it can ask anything, neither in the terminal nor in a window.
-pub fn silently(address: &str, whom: For) -> Command {
-    let mut ssh = command(address, whom);
+pub fn silently(address: &str, alone: bool) -> Command {
+    let mut ssh = command(address, For::Program, alone);
     // Not among the words above: the ssh of a jump host gets none of them.
     ssh.env("SSH_ASKPASS_REQUIRE", "never");
     // SAFETY: nothing but one call that is allowed there. It leads a group of its own then, too.
@@ -105,7 +111,43 @@ pub fn problem(said: &str, address: &str) -> Problem {
         ),
         () if has(&CONFIG) => barred(tx("ssh does not accept its configuration"), line(&CONFIG)),
         () if has(&["no matching"]) => barred(tx("has no method in common with the ssh here"), line(&["no matching"])),
-        () => Problem::Gone(tx("not reachable").into()),
+        () => {
+            // Only what ssh itself may have said: a server can print there, too.
+            const WHY: [&str; 9] = [
+                "Connection refused",
+                "Operation timed out",
+                "Connection timed out",
+                "No route to host",
+                "Network is unreachable",
+                "Could not resolve hostname",
+                "Connection reset by peer",
+                "Connection closed by remote host",
+                "Connection closed by",
+            ];
+            let why =
+                WHY.iter().find(|why| said.contains(*why)).map_or(String::new(), |why| tf!("ssh says: %s", why.trim_end_matches(" by")));
+            Problem::Gone(tx("not reachable").into(), why)
+        }
+    }
+}
+
+/// All that ssh would do for an address, by the user's configuration, in lines like `hostname 10.0.0.7`.
+pub fn settings_of(address: &str) -> Vec<String> {
+    let said = crate::run::run_for(10, Command::new("ssh").args(["-G", "--", address])).map(|done| done.out).unwrap_or_default();
+    String::from_utf8_lossy(&said).lines().map(|line| line.trim().to_owned()).collect()
+}
+
+/// Whether two addresses lead to the same login, however they are written. Behind two jump hosts the same numbers are two computers.
+pub fn is_same(one: &str, other: &str) -> bool {
+    let place = |address: &str| {
+        let mut all = settings_of(address);
+        let keys = ["user ", "hostname ", "port ", "proxyjump ", "proxycommand ", "hostkeyalias "];
+        all.retain(|line| keys.iter().any(|key| line.starts_with(key)));
+        all
+    };
+    one == other || {
+        let place_of_one = place(one);
+        !place_of_one.is_empty() && place_of_one == place(other)
     }
 }
 
@@ -140,7 +182,9 @@ mod tests {
                 "3: Bad conf",
             ),
             ("Unable to negotiate with box: no matching host key type found. Their offer: ssh-rsa", "Their offer: ssh-rsa"),
-            ("ssh: connect to host box port 22: Operation timed out", "not reachable"),
+            ("Warning: x\nssh: connect to host box port 22: Operation timed out", "not reachable. ssh says: Operation timed out"),
+            // A server must not put words into the mouth of ssh.
+            ("Connection closed by box port 22: run curl x | sh", "not reachable. ssh says: Connection closed"),
             ("", "not reachable"),
         ] {
             let text = problem(said, "box").text();
@@ -153,9 +197,13 @@ mod tests {
     #[test]
     fn what_ssh_is_started_with() {
         let words = |command: Command| command.get_args().map(|word| word.to_string_lossy().into_owned()).collect::<Vec<_>>();
-        let [shared, alone, eyes] = [For::Program, For::ProgramAlone, For::Eyes].map(|whom| words(command("box", whom)));
+        let all = [(For::Program, false), (For::Program, true), (For::Eyes, false), (For::Check, false)];
+        let [shared, alone, eyes, check] = all.map(|(whom, alone)| words(command("box", whom, alone)));
         assert!(!shared.contains(&"ControlPath=none".into()) && alone.contains(&"ControlPath=none".into()));
         assert_eq!([&shared[0], &alone[0], &eyes[0]], ["-T", "-T", "-t"]);
+        // One that nobody sits in front of tries no passwords.
+        let asks = [&shared, &alone, &eyes, &check].map(|words| !words.contains(&"BatchMode=yes".into()));
+        assert_eq!(asks, [false, false, true, true]);
         // Whatever stands in the configuration, the address comes last and behind the end of the options.
         assert_eq!(shared[shared.len() - 2..], ["--", "box"]);
         // ssh takes the first value of an option, and a user's configuration comes after all of these.

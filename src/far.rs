@@ -51,12 +51,12 @@ pub fn say(line: String) {
     }
 }
 
-/// `--visit`: show the terminal of a process here to whoever sits at the other end.
-pub fn visit(pid: &str) -> i32 {
+/// `--visit`: show the terminal of a process here to whoever sits at the other end, maybe in a window of a tmux with this prefix.
+pub fn visit(pid: &str, outer: &str) -> i32 {
     if run::which("tmux").is_none() {
         find_programs();
     }
-    act::visit(pid.parse().unwrap_or(0))
+    act::visit(pid.parse().unwrap_or(0), outer)
 }
 
 /// Run until the connection ends.
@@ -84,10 +84,13 @@ pub fn serve() -> ! {
                 if let Some(pid) = order["where"].as_i64() {
                     return send(&json!({"done": order["id"], "place": act::whereabouts(pid as i32)}));
                 }
-                let command: Vec<String> = records::list(&order["command"]).map(records::text).collect();
-                // Whoever is on the other side: only what whodo does to agents, and only while the user waits for it. What a line
-                // has held up is not done behind his back.
+                // Only while the user waits for it: what a line has held up is not done behind his back.
                 let is_late = order["until"].as_i64().is_none_or(|until| clock::now() as i64 > until);
+                if let Some(pid) = order["select"].as_i64() {
+                    return send(&json!({"done": order["id"], "well": !is_late && act::select(pid as i32)}));
+                }
+                let command: Vec<String> = records::list(&order["command"]).map(records::text).collect();
+                // Whoever is on the other side: only what whodo does to agents.
                 let well = match if !is_late && act::is_order(&command) { act::act(&command) } else { Outcome::Failed } {
                     Outcome::Done => Some(true),
                     Outcome::Failed => Some(false),

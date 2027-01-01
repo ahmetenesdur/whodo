@@ -4,6 +4,7 @@
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicI32};
 
 use indexmap::IndexMap;
 
@@ -230,6 +231,30 @@ pub struct Visit {
     pub pid: i32,
     /// He sits somewhere else than at this computer.
     pub is_held: bool,
+    pub trip: Arc<Trip>,
+}
+
+/// How far he is on his way there.
+#[derive(Debug, Default)]
+pub struct Trip {
+    /// He has turned to something else meanwhile, and nothing may open before his eyes any more.
+    pub is_over: AtomicBool,
+    /// The ssh that shows that terminal; 0 without one.
+    pub ssh: AtomicI32,
+}
+
+/// How a visit has ended.
+#[derive(Debug)]
+pub enum Arrival {
+    /// He sees it now in a window here: where that is, and its pane if it is in tmux.
+    There(String, Option<String>),
+    /// tmux has opened a window for it, in which it may still fail.
+    Opened,
+    /// He was there and is back.
+    Back,
+    Failed(String),
+    /// He did not want it any more.
+    GivenUp,
 }
 
 /// What reaches the world outside.
@@ -260,17 +285,16 @@ pub enum Task {
 enum Failure {
     /// What the user confirmed could not be done.
     Act(String),
-    /// These were gone in the middle of their work, all at once.
+    /// These were gone in the middle of their work, all at once, and on the same computer.
     Cut(Vec<Cut>),
     /// So many agents of Paseo, on this computer or another, were at work when it was closed.
     Paseo(Option<String>, usize),
 }
 
 /// Whether a computer has told so much within a minute that it would only hide what the others tell. All of it is on the screen.
+/// `machine`: empty for what is about all of them together.
 fn is_noisy(rung: &VecDeque<(f64, String)>, machine: &str) -> bool {
-    machine != tx("here")
-        && !machine.is_empty()
-        && rung.iter().filter(|(at, who)| who == machine && clock::mono() - at < 60.0).count() >= 10
+    machine != tx("here") && rung.iter().filter(|(at, who)| who == machine && clock::mono() - at < 60.0).count() >= 10
 }
 
 impl Failure {
@@ -284,7 +308,7 @@ impl Failure {
         match self {
             Failure::Act(_) => None,
             Failure::Paseo(machine, _) => machine.clone(),
-            Failure::Cut(ends) => ends[0].machine.clone().filter(|name| ends.iter().all(|end| end.machine.as_ref() == Some(name))),
+            Failure::Cut(ends) => ends[0].machine.clone(),
         }
     }
 
@@ -558,7 +582,7 @@ pub struct Screen {
     /// What the user was told already, see `words::news`, and after how many looks: the first ones only find out how things
     /// are.
     urgent: HashSet<words::Matter>,
-    /// The notifications of the last minute: when, and about which computer.
+    /// What was told in the last minute: when, and about which computer.
     rung: VecDeque<(f64, String)>,
     /// Agent -> the permission requests that it had last.
     asked: HashMap<Who, HashSet<String>>,
@@ -651,10 +675,12 @@ impl Screen {
         (self.kept.last > self.noted).then(|| self.written.map_or(0.0, |at| at + NOTE - clock::mono()))
     }
 
-    /// Whether nothing would be lost if whodo began anew. Who ended in the meantime it finds again.
+    /// Whether nothing would be lost if whodo began anew. A computer that tells of an end again and again must not hold that up:
+    /// the user may have just taken it out of the configuration.
     pub fn is_idle(&self) -> bool {
         let typing = self.typing || self.naming.is_some() || self.ask.is_some();
-        !typing && self.drafts.is_empty() && self.failures.iter().all(Failure::is_end) && self.tasks.is_empty()
+        let is_noise = |failure: &Failure| failure.is_end() && failure.machine().is_some_and(|name| is_noisy(&self.rung, &name));
+        !typing && self.drafts.is_empty() && self.failures.iter().all(is_noise) && self.tasks.is_empty()
     }
 
     /// What the cat is called; empty if the user wants no name for it. While one is typed, that is it.
@@ -711,8 +737,12 @@ impl Screen {
         let is_new = |key: &words::Matter| !self.urgent.contains(key) && !new.iter().any(|m| m.name == key.0);
         let mut fresh: Vec<(&String, &String)> = now.iter().filter(|(key, _)| is_new(key)).map(|(key, text)| (&key.0, text)).collect();
         fresh.sort();
+        let mut held: HashSet<words::Matter> = HashSet::new();
         if self.kept.alerts && self.looks >= 2 {
-            fresh.retain(|(machine, _)| !is_noisy(&self.rung, machine));
+            // What one computer is too loud for now is told later, if it still holds then.
+            let is_loud = |machine: &String| !view.machines.is_empty() && is_noisy(&self.rung, machine);
+            held.extend(now.iter().filter(|(key, _)| is_new(key) && is_loud(&key.0)).map(|(key, _)| key.clone()));
+            fresh.retain(|(machine, _)| !is_loud(machine));
             // One of each computer first: none of them hides what another one tells.
             let mut turns: HashMap<&String, usize> = HashMap::new();
             let mut turn = |machine| {
@@ -731,7 +761,7 @@ impl Screen {
             }
             self.tasks.extend((more > 0).then(|| Task::Notify(tf!("%d more need you", more))));
         }
-        let away: Vec<_> = view.machines.iter().filter(|m| m.look.is_none()).collect();
+        let away: Vec<_> = view.machines.iter().filter(|m| m.is_unseen()).collect();
         // Nobody knows whether those still wait.
         let unsure: HashSet<Who> = view.now.agents.iter().filter(|a| Self::may_need(a)).map(whose).collect();
         self.urgent.retain(|key| away.iter().any(|m| m.name == key.0) || unsure.contains(&(key.0.clone(), key.1.clone())));
@@ -739,7 +769,7 @@ impl Screen {
         let asking = |a: &&Agent| a.group == Group::Needs || Self::may_need(a);
         let here: HashSet<Who> = view.now.agents.iter().filter(asking).map(whose).collect();
         self.asked.retain(|who, _| here.contains(who) || away.iter().any(|m| m.name == who.0));
-        self.urgent.extend(now.into_iter().map(|(key, _)| key));
+        self.urgent.extend(now.into_iter().map(|(key, _)| key).filter(|key| !held.contains(key)));
         self.met.extend(view.machines.iter().filter(|m| m.look.is_some()).map(|m| m.name.clone()));
         self.looks = self.looks.saturating_add(1);
         // What he has opened in Paseo or OpenCode he knows, also once it has gone on by itself and ends with the same. Not at the
@@ -804,25 +834,25 @@ impl Screen {
 
     /// Whoever is gone in the middle of its work is in no list any more, so that is told by itself.
     fn find_ends(&mut self, view: &View) {
-        let (mut new, mut of_paseo): (Vec<Cut>, IndexMap<&Option<String>, usize>) = Default::default();
+        let (mut new, mut of_paseo): (IndexMap<&Option<String>, Vec<Cut>>, IndexMap<&Option<String>, usize>) = Default::default();
         for cut in view.now.cut.iter().filter(|cut| !self.cut.contains(*cut)) {
             match cut.paseo {
                 true => *of_paseo.entry(&cut.machine).or_default() += 1,
-                false => new.push(cut.clone()),
+                false => new.entry(&cut.machine).or_default().push(cut.clone()),
             }
         }
         let mut ends: Vec<Failure> = of_paseo.into_iter().map(|(machine, count)| Failure::Paseo(machine.clone(), count)).collect();
-        ends.extend((!new.is_empty()).then_some(Failure::Cut(new)));
+        ends.extend(new.into_values().map(Failure::Cut));
         // What a computer told that is out of reach now, it may tell again.
-        let is_away = |cut: &Cut| view.machines.iter().any(|m| m.look.is_none() && Some(&m.name) == cut.machine.as_ref());
+        let is_away = |cut: &Cut| view.machines.iter().any(|m| m.is_unseen() && Some(&m.name) == cut.machine.as_ref());
         self.cut.retain(is_away);
         self.cut.extend(view.now.cut.iter().cloned());
         for end in ends {
             let machine = end.machine().unwrap_or_default();
-            if self.kept.alerts && !is_noisy(&self.rung, &machine) {
+            if self.kept.alerts && (view.machines.is_empty() || !is_noisy(&self.rung, &machine)) {
                 self.tasks.push(Task::Notify(words::plainly(&end.text(80, true))));
-                self.rung.push_back((clock::mono(), machine));
             }
+            self.rung.push_back((clock::mono(), machine));
             self.fail(end);
         }
     }
@@ -831,7 +861,7 @@ impl Screen {
     fn fail(&mut self, failure: Failure) {
         for waiting in self.failures.iter_mut().skip(1) {
             match (waiting, &failure) {
-                (Failure::Cut(all), Failure::Cut(more)) => {
+                (Failure::Cut(all), Failure::Cut(more)) if all[0].machine == more[0].machine => {
                     all.extend(more.iter().take(100_usize.saturating_sub(all.len())).cloned());
                     return;
                 }
@@ -954,17 +984,19 @@ impl Screen {
         if there && !self.is_held() {
             // Now the user reads there what it asks. Of their own agents Paseo and OpenCode tell that themselves.
             let agents = self.view.iter().flat_map(|view| &view.now.agents);
-            let agent = agents.filter(|a| !a.is_watched() && a.process() == Some(pid)).find(|a| Self::has_place(a));
+            let agent = agents.filter(|a| is_here(a) && !a.is_watched() && a.process() == Some(pid)).find(|a| Self::has_place(a));
             self.learned(agent.into_iter().flat_map(Agent::endings).collect());
         }
     }
 
-    /// The user was at the terminal of an agent on another computer, or sees it in a window here; or why he does not.
-    pub fn visited(&mut self, visit: &Visit, done: Result<String, String>) {
-        match done {
-            Ok(place) if place.is_empty() => self.said_until = 0.0,
-            Ok(place) => self.say(tf!("Switched to: %s", place), true, 5.0),
-            Err(why) => return self.say(why, false, 12.0),
+    /// What came of a visit to an agent on another computer. Where it is surely before the user's eyes he knows what it asks.
+    pub fn visited(&mut self, visit: &Visit, arrival: &Arrival) {
+        match arrival {
+            Arrival::There(place, _) => self.say(tf!("Switched to: %s", place), true, 5.0),
+            Arrival::Opened => return self.say(tx("It opens in a new window of tmux"), true, 5.0),
+            Arrival::Back => self.said_until = 0.0,
+            Arrival::Failed(why) => return self.say(why.as_str(), false, 12.0),
+            Arrival::GivenUp => return self.say(tx("Another key was pressed, so whodo did not go there"), false, 4.0),
         }
         let agent = self.view.iter().flat_map(|view| &view.now.agents).find(|a| a.id == visit.id);
         self.learned(agent.into_iter().flat_map(Agent::endings).collect());
@@ -1143,7 +1175,9 @@ impl Screen {
 
     /// Whether everybody's state is known. With a machine away nobody can say that all is well.
     fn is_sure(view: &View, agents: &[&Agent]) -> bool {
-        Self::away(view).next().is_none() && Self::tells_all(view) && !agents.iter().any(|a| a.lost)
+        // One that may be switched off is no loss, nor are its agents.
+        let is_expected = |a: &Agent| view.machines.iter().any(|m| Some(&m.name) == a.machine.as_ref() && !m.is_missed());
+        Self::away(view).next().is_none() && Self::tells_all(view) && !agents.iter().any(|a| a.lost && !is_expected(a))
     }
 
     /// The machines that cannot be seen now. One without anything open lacks nothing.
@@ -1226,9 +1260,15 @@ impl Screen {
         a.group == Group::Idle && self.is_recent(a, a.quiet) && !self.is_open(a) && self.is_news(a, a.rest_id())
     }
 
-    /// What an agent does, and since when. One that has a question is not just done.
+    /// What an agent does, and since when. One that has a question is not just done. Where nobody can look now, that is what it did
+    /// last, and when that was.
     fn doing<'a>(&self, a: &'a Agent) -> (&'a str, Cow<'a, str>) {
         let (text, since) = words::split_time(&a.doing);
+        if a.lost {
+            let mut machines = self.view.iter().flat_map(|view| &view.machines);
+            let seen = machines.find(|m| Some(&m.name) == a.machine.as_ref()).and_then(words::last_seen);
+            return (text, seen.map_or(since.into(), Cow::from));
+        }
         match a.question.is_empty() && self.is_open(a) {
             true if a.went_on > 0 => (tx("Has a question"), ago(a.asked_ago()).into()),
             true => (tx("Has a question"), since.into()),
@@ -1244,10 +1284,11 @@ impl Screen {
         now - then - away.sum::<f64>()
     }
 
-    /// Whether it may need the user: nobody can tell for sure, it ended with a question, or it needed the user when its
-    /// machine was seen last.
+    /// Whether it may need the user: nobody can tell for sure, it ended with a question, or its machine was seen last when it needed
+    /// the user or had asked something.
     fn maybe(&self, a: &Agent) -> bool {
-        a.lost && a.group == Group::Needs || Self::may_need(a) || self.asks(a)
+        let asked = || self.is_news(a, a.question_id()) && self.here_since(clock::now() - a.asked_ago() as f64) < 3600.0;
+        a.lost && (a.group == Group::Needs || asked()) || Self::may_need(a) || self.asks(a)
     }
 
     fn section(&self, a: &Agent) -> Section {
@@ -1328,7 +1369,7 @@ impl Screen {
         if high > 0 {
             // The windows are where they will be, still dark.
             let end = if w >= SPLIT { list::width(w) } else { w } - 2;
-            self.build(c, &self.street(None, &[0], 0, end, high), c.grid.h - 2);
+            self.build(c, &self.street(None, &[], 0, end, high), c.grid.h - 2);
         }
         if self.error.is_none() && !self.phone {
             c.put_bold(0, 2, &self.first_words(true).0, Color::Plain);

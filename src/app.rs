@@ -14,7 +14,7 @@ use crate::config::{self, rules};
 use crate::lang::tx;
 use crate::machine::{Link, Machine, merged};
 use crate::model::{MachineLook, Problem, Trouble, View};
-use crate::screen::{Ask, Choice, EVERY, Flow, Key, PHONE, Screen, Task, Visit};
+use crate::screen::{Arrival, Ask, Choice, EVERY, Flow, Key, PHONE, Screen, Task, Visit};
 use crate::term::{self, Input, Term};
 use crate::{act, clock, run, state, sys, tf};
 
@@ -31,8 +31,8 @@ pub enum Event {
     NotOpened(String),
     /// The terminal of this agent on another computer is to be shown here, by that command; the text says where that is.
     Visit(Box<Visit>, Box<Command>, String),
-    /// The user has been there; or is, and where: the pane if that is in a tmux here.
-    Visited(Box<Visit>, Result<String, String>),
+    /// What came of it.
+    Visited(Box<Visit>, Arrival),
     /// The demo opens nothing.
     OnlyDemo,
     /// The configuration was changed.
@@ -85,7 +85,7 @@ pub fn look(collector: &mut Collector, machines: &mut [Machine]) -> Result<View,
         Ok(s) => vec![line(Some(Arc::new(s)), None)],
         Err(Trouble::Missing) => vec![], // no agents here: only the others count
         Err(Trouble::Closed) => vec![line(None, Some(Problem::Empty(tx("Paseo is not running").into())))],
-        Err(Trouble::Broken) => vec![line(None, Some(Problem::Gone(tx("Paseo is not responding").into())))], // the others go on
+        Err(Trouble::Broken) => vec![line(None, Some(Problem::Gone(tx("Paseo is not responding").into(), String::new())))], // the others go on
     };
     looks.extend(machines.iter_mut().map(Machine::look));
     Ok(merged(looks))
@@ -183,66 +183,121 @@ impl World for Computers {
 
 /// Lead the user to the terminal of an agent on another computer: to the window here that shows it already, or there.
 fn go_over(visit: Box<Visit>, link: Option<Link>) -> Event {
-    let failed = |visit, why: String| Event::Visited(visit, Err(why));
+    let failed = |visit, why: String| Event::Visited(visit, Arrival::Failed(why));
+    let is_over = |visit: &Visit| visit.trip.is_over.load(Ordering::Acquire);
     let Some((link, place)) = link.and_then(|link| Some((link.clone(), link.whereabouts(visit.pid)?))) else {
         let text = tf!("No answer from %s", &visit.machine);
         return failed(visit, text);
     };
+    if place.is_over {
+        return failed(visit, tx("It has just ended").into());
+    }
     // Whoever holds a phone does not see the windows of this computer.
     if !visit.is_held
         && let Some(ssh) = link.process().and_then(|own| act::ssh_with(&place.ports, own))
-        && let (true, there, _) = act::go_to(ssh)
+        // That window may show another pane of the same tmux now.
+        && (place.pane.is_empty() || link.select(visit.pid))
+        && !is_over(&visit)
+        && let (true, there, pane) = act::go_to(ssh)
     {
-        return Event::Visited(visit, Ok(there));
+        return Event::Visited(visit, Arrival::There(there, pane));
     }
-    if place.is_over {
-        return failed(visit, tx("It has just ended").into());
+    if is_over(&visit) {
+        return Event::Visited(visit, Arrival::GivenUp);
     }
     if place.pane.is_empty() {
         let text = tf!("It runs in a terminal on %s. whodo can show it here if it runs in tmux there", &visit.machine);
         return failed(visit, text);
     }
-    let mut command = link.visit(visit.pid);
-    if act::is_set("TMUX") {
+    let inside = act::is_set("TMUX");
+    let mut command = link.visit(visit.pid, &if inside { act::prefix() } else { String::new() });
+    if inside {
         // In a window of its own, next to the others. tmux runs what stands between `#(` and `)` in a name.
         let words = std::iter::once(command.get_program()).chain(command.get_args()).map(|word| run::quoted(&word.to_string_lossy()));
         let line = words.collect::<Vec<_>>().join(" ");
         let stays = format!("{line} || {{ echo; echo {}; read -r _; }}", run::quoted(tx("Enter closes this window.")));
         let done = run::run_for(10, Command::new("tmux").args(["new-window", "-n", &visit.machine.replace('#', ""), "sh", "-c", &stays]));
         return match done.is_ok_and(|done| done.well) {
-            true => Event::Visited(visit, Ok(tx("a new window of tmux").into())),
+            true => Event::Visited(visit, Arrival::Opened),
             false => failed(visit, tx("tmux opens no window").into()),
         };
     }
-    let text = tf!("%s, tmux %s. To come back to whodo: %s, then d.", &visit.machine, &place.pane, key_of(&place.prefix));
+    // tmux covers this once it is there, and tells the same for a moment.
+    let text = format!("{}, tmux {}. {}", visit.machine, place.pane, act::way_back(&place.prefix, ""));
     command.stderr(Stdio::piped());
     Event::Visit(visit, Box::new(command), text)
 }
 
-/// `C-b` as it stands on a keyboard.
-fn key_of(prefix: &str) -> String {
-    match prefix.split_once('-') {
-        Some(("C", key)) => format!("Ctrl+{key}"),
-        Some(("M", key)) => format!("Alt+{key}"),
-        _ if prefix.is_empty() => "Ctrl+b".into(),
-        _ => prefix.into(),
+/// Run what shows that terminal, until the user comes back. What ssh complains about is shown, and tells why it failed.
+fn show_over_there(command: &mut Command, visit: &Visit) -> Arrival {
+    let mut child = match command.spawn() {
+        Ok(child) => child,
+        Err(e) => return Arrival::Failed(config::reason(&e)),
+    };
+    visit.trip.ssh.store(child.id() as i32, Ordering::Release);
+    let (said, last) = mpsc::channel();
+    let complaints = BufReader::new(child.stderr.take().expect("piped"));
+    std::thread::spawn(move || {
+        for line in complaints.lines().map_while(Result::ok).filter(|line| !line.trim().is_empty()) {
+            if term::is_lent() {
+                eprintln!("{line}\r");
+            }
+            let _ = said.send(line);
+        }
+    });
+    let done = child.wait();
+    visit.trip.ssh.store(0, Ordering::Release);
+    if done.is_ok_and(|done| done.success()) {
+        return Arrival::Back;
+    }
+    // Whatever it has started may hold on to where it complains, so that has no end to wait for.
+    let last = std::iter::from_fn(|| last.recv_timeout(Duration::from_millis(200)).ok()).last();
+    Arrival::Failed(match last {
+        Some(last) => format!("{}: {}", visit.machine, crate::text::visible(crate::text::first(last.trim(), 200))),
+        None => tf!("The connection to %s was ended", &visit.machine),
+    })
+}
+
+/// The visit that is on its way. Whatever ends whodo ends it, too.
+#[derive(Default)]
+struct OnTheWay(Option<Box<Visit>>);
+
+impl OnTheWay {
+    /// Whether that is a new one. Only the latest may still open anything.
+    fn begin(&mut self, visit: &Visit) -> bool {
+        if let Some(known) = &self.0 {
+            let is_same = known.id == visit.id;
+            known.trip.is_over.store(!is_same, Ordering::Release);
+            if is_same {
+                return false; // the key was pressed again, for it takes a while
+            }
+        }
+        self.0 = Some(Box::new(visit.clone()));
+        true
+    }
+
+    fn give_up(&self) {
+        self.0.iter().for_each(|visit| visit.trip.is_over.store(true, Ordering::Release));
+    }
+
+    fn is(&self, visit: &Visit) -> bool {
+        self.0.as_ref().is_some_and(|known| Arc::ptr_eq(&known.trip, &visit.trip))
     }
 }
 
-/// Run what shows that terminal, until the user comes back. What ssh complains about is shown, and tells why it failed.
-fn show_over_there(command: &mut Command, machine: &str) -> Result<(), String> {
-    let mut child = command.spawn().map_err(|e| config::reason(&e))?;
-    let mut last = String::new();
-    for line in BufReader::new(child.stderr.take().expect("piped")).lines().map_while(Result::ok) {
-        eprintln!("{line}\r");
-        if !line.trim().is_empty() {
-            last = line;
+impl Drop for OnTheWay {
+    fn drop(&mut self) {
+        let Some(visit) = &self.0 else { return };
+        let ssh = visit.trip.ssh.load(Ordering::Acquire);
+        if ssh > 0 {
+            // SAFETY: only sends a signal, to a child that still runs.
+            unsafe { libc::kill(ssh, libc::SIGHUP) };
+            // It puts the terminal in order before it ends.
+            let end = clock::mono() + 0.5;
+            while visit.trip.ssh.load(Ordering::Acquire) > 0 && clock::mono() < end {
+                std::thread::sleep(Duration::from_millis(5));
+            }
         }
-    }
-    match child.wait().map_err(|e| config::reason(&e))?.success() {
-        true => Ok(()),
-        false if last.is_empty() => Err(tf!("The connection to %s was ended", machine)),
-        false => Err(format!("{machine}: {}", crate::text::visible(crate::text::first(last.trim(), 200)))),
     }
 }
 
@@ -284,6 +339,9 @@ fn listen(to: mpsc::Sender<Event>) {
     });
 }
 
+/// Seconds without a letter after which they count again.
+const HUSH: f64 = 1.0;
+
 /// How the program goes on after the screen.
 pub enum End {
     Flow(Flow),
@@ -301,6 +359,9 @@ pub fn run(term: &mut Term, screen: &mut Screen, world: &mut impl World, (to, fr
     let (mut anew, mut acting) = (false, 0);
     // Where the last key is to lead the user; and once he is there, the pane if that is in tmux.
     let (mut wish, mut led) = (None, None);
+    let mut on_the_way = OnTheWay::default();
+    // Until when no letter counts. The terminal over there may have ended while the user was typing into it.
+    let mut hush = 0.0;
     loop {
         // While the user is at a terminal on another computer, whodo draws nothing, but goes on looking and telling.
         let is_lent = term::is_lent();
@@ -342,11 +403,13 @@ pub fn run(term: &mut Term, screen: &mut Screen, world: &mut impl World, (to, fr
             Event::Input(Input::Quit, _) => return Ok(End::Flow(Flow::Quit)),
             Event::Input(Input::Suspend, _) => term.suspend()?,
             Event::Input(Input::Light(light), _) => term.set_light(light),
+            Event::Input(Input::Key(Key::Char(_) | Key::Paste(_) | Key::Enter), at) if at < hush => hush = at + HUSH,
             Event::Input(Input::Key(mut key), at) => {
                 if matches!(key, Key::Look | Key::Resize) {
                     term.doubt();
                 } else {
                     (wish, led) = (None, None);
+                    on_the_way.give_up(); // unless that key wants it again
                 }
                 if key == Key::Resize {
                     term.forget();
@@ -395,20 +458,40 @@ pub fn run(term: &mut Term, screen: &mut Screen, world: &mut impl World, (to, fr
             Event::Opened(text) => led = (wish == Some(text)).then_some(None),
             Event::NotOpened(text) => screen.not_opened(&text),
             Event::Visit(visit, mut command, text) => {
-                term.lend();
-                println!("\n  {text}\n");
+                let refused = if !on_the_way.is(&visit) || visit.trip.is_over.load(Ordering::Acquire) {
+                    Some(Arrival::GivenUp)
+                } else if term.lend() {
+                    println!("\n  {text}\n");
+                    None
+                } else {
+                    Some(Arrival::Failed(tx("The terminal is busy. Press p again").into()))
+                };
                 let to = to.clone();
                 std::thread::spawn(move || {
-                    let done = show_over_there(&mut command, &visit.machine);
-                    to.send(Event::Visited(visit, done.map(|()| String::new())))
+                    let arrival = refused.unwrap_or_else(|| show_over_there(&mut command, &visit));
+                    to.send(Event::Visited(visit, arrival))
                 });
             }
-            Event::Visited(visit, done) => {
+            // One that was given up for another has nothing to say any more.
+            Event::Visited(visit, _) if !on_the_way.is(&visit) => {}
+            Event::Visited(visit, arrival) => {
+                on_the_way.0 = None;
                 if is_lent {
                     term.take_back()?;
+                    hush = clock::mono() + HUSH;
                 }
-                led = (done.is_ok() && wish.as_ref() == Some(&visit.id)).then_some(None);
-                screen.visited(&visit, done);
+                if matches!(arrival, Arrival::GivenUp) && !visit.trip.is_over.load(Ordering::Acquire) {
+                    screen.tasks.push(Task::Visit(visit)); // the key was pressed again just after that
+                } else {
+                    if wish.as_ref() == Some(&visit.id) {
+                        led = match &arrival {
+                            Arrival::There(_, pane) => Some(pane.clone()),
+                            Arrival::Opened | Arrival::Back => Some(None),
+                            _ => None,
+                        };
+                    }
+                    screen.visited(&visit, &arrival);
+                }
             }
             Event::OnlyDemo => screen.say(tx("This is only the demo, so nothing was opened"), false, 4.0),
             Event::Signal(signal) => return Ok(End::Signal(signal)),
@@ -420,7 +503,12 @@ pub fn run(term: &mut Term, screen: &mut Screen, world: &mut impl World, (to, fr
             match &task {
                 Task::GoTo(pid) => wish = Some(pid.to_string()),
                 Task::Open(_, text) => wish = Some(text.clone()),
-                Task::Visit(visit) => wish = Some(visit.id.clone()),
+                Task::Visit(visit) => {
+                    wish = Some(visit.id.clone());
+                    if !on_the_way.begin(visit) {
+                        continue;
+                    }
+                }
                 _ => {}
             }
             world.carry_out(task, screen.last());
@@ -433,5 +521,23 @@ pub fn run(term: &mut Term, screen: &mut Screen, world: &mut impl World, (to, fr
         {
             return Ok(End::Led(pane));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_latest_visit_opens_anything() {
+        let visit = |id: &str| Visit { id: id.into(), machine: "studio".into(), pid: 1, is_held: false, trip: Arc::default() };
+        let (first, other) = (visit("a"), visit("b"));
+        let mut way = OnTheWay::default();
+        let is_over = |visit: &Visit| visit.trip.is_over.load(Ordering::Acquire);
+        assert!(way.begin(&first) && way.is(&first));
+        // Any key gives it up, and the same one wants it again. That is no second visit.
+        way.give_up();
+        assert!(is_over(&first) && !way.begin(&visit("a")) && !is_over(&first) && way.is(&first));
+        assert!(way.begin(&other) && way.is(&other) && !way.is(&first) && is_over(&first) && !is_over(&other));
     }
 }

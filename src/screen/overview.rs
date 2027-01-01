@@ -76,17 +76,17 @@ impl Screen {
         let title = tx("OVERVIEW");
         let mut news =
             News { lines: vec![vec![bold(2, title, Color::Head), part(4 + wide(title), time, Color::Dim)]], links: vec![], asked: vec![] };
-        let warn = |lines: &mut Vec<Parts>, text: String, color| {
+        let tell = |lines: &mut Vec<Parts>, mark: &str, text: String, color| {
             lines.push(vec![]);
-            let text = wrapped(4, &text, 3, left).into_iter().enumerate();
-            lines.extend(text.map(|(i, line)| vec![bold(2, if i == 0 { "!" } else { "" }, color), part(4, line, color)]));
+            let text = wrapped(4, &text, 4, left).into_iter().enumerate();
+            lines.extend(text.map(|(i, line)| vec![bold(2, if i == 0 { mark } else { "" }, color), part(4, line, color)]));
         };
         for note in alarms(view) {
-            warn(&mut news.lines, format!("{}: {}", note.what, note.text), if note.urgent { Color::Bad } else { Color::Wait });
+            tell(&mut news.lines, "!", format!("{}: {}", note.what, note.text), if note.urgent { Color::Bad } else { Color::Wait });
         }
         for m in view.machines.iter().filter(|m| m.problem.is_some() && !m.is_connecting()) {
-            let color = if m.is_ill() { Color::Wait } else { Color::Dim };
-            warn(&mut news.lines, format!("{}: {}", m.name, whole_story(m)), color);
+            let (mark, color) = if m.is_ill() { ("!", Color::Wait) } else { ("○", Color::Dim) };
+            tell(&mut news.lines, mark, format!("{}: {}", m.name, whole_story(m)), color);
         }
         let nothing = [&maybe, &needs, &stuck, &unfinished, &ended].iter().all(|some| some.is_empty());
         let wants = |a: &Agent| if a.question.is_empty() { a.doing.clone() } else { a.question.clone() };
@@ -99,7 +99,9 @@ impl Screen {
         news.agents(&Section::Unfinished.title(), Section::Unfinished.color(), &unfinished, &last_words, 1, left);
         news.agents(tx("○ FINISHED"), Color::Ok, &ended, &last_words, said, left);
         if nothing {
-            news.lines.extend([vec![], vec![part(2, tx("No agent has finished, and none seems stuck."), Color::Plain)]]);
+            let is_all = Self::away(view).next().is_none();
+            let text = if is_all { tx("No agent has finished, and none seems stuck.") } else { tx("Nothing new where whodo can look.") };
+            news.lines.extend([vec![], vec![part(2, text, Color::Plain)]]);
         }
         if w < PHONE && view.machines.is_empty() {
             news.lines.extend([vec![], header::figures_line(&view.now, 2, w)]);

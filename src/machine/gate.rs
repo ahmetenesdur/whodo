@@ -61,7 +61,8 @@ pub fn look(look: &mut Map<String, Value>) {
     look.values_mut().for_each(|value| tame(value, TEXT));
 }
 
-/// What is told about an agent: only what an agent has, for it is kept until the connection ends.
+/// What is told about an agent: only what an agent has, for it is kept until the connection ends. Its numbers are of plain letters,
+/// and another program gets them from here.
 pub fn agent(agent: &mut Map<String, Value>) {
     static FIELDS: LazyLock<HashSet<String>> = LazyLock::new(|| {
         let one = crate::demo::view(false, &Default::default()).now.agents.swap_remove(0);
@@ -69,6 +70,9 @@ pub fn agent(agent: &mut Map<String, Value>) {
     });
     agent.retain(|key, _| FIELDS.contains(key));
     for (key, value) in agent.iter_mut() {
+        if let ("id" | "full" | "server", Value::String(text)) = (key.as_str(), &mut *value) {
+            text.retain(|c| c.is_ascii_graphic() && !matches!(c, '"' | '\\'));
+        }
         if key != "requests" {
             tame(value, if NAMES.contains(&key.as_str()) { NAME } else { TEXT });
             continue;
@@ -100,6 +104,11 @@ pub fn sober(s: &mut Snapshot, there: i64) {
     s.hourly.iter_mut().for_each(|usd| within(usd, 1e7));
     known(&mut s.today);
     s.mute.iter_mut().for_each(|name| *name = plainly(name));
+    let containers = s.agents.iter_mut().flat_map(|a| &mut a.containers).chain(s.others.iter_mut().flat_map(|o| &mut o.containers));
+    for c in containers {
+        within(&mut c.age, 1e10);
+        [&mut c.cpu, &mut c.mem].into_iter().for_each(known);
+    }
     let jobs = s.agents.iter_mut().flat_map(|a| &mut a.jobs).chain(s.others.iter_mut().flat_map(|o| &mut o.jobs));
     for (_, cpu, mem, age) in jobs {
         within(cpu, 100.0);
@@ -116,6 +125,7 @@ pub fn sober(s: &mut Snapshot, there: i64) {
         within(&mut a.mem, 1e7);
         [&mut a.usd, &mut a.today, &mut a.subs_usd].into_iter().for_each(known);
         [&mut a.quiet, &mut a.went_on, &mut a.context].into_iter().for_each(calm);
+        a.plan.iter_mut().flat_map(|(done, all, _)| [done, all]).for_each(calm);
         a.ended.take_if(|at| clock::moment(at) > there + 60);
     }
     s.limits.iter_mut().for_each(|p| p.name = plainly(&p.name));

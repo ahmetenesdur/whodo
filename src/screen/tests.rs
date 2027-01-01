@@ -540,9 +540,9 @@ fn an_agent_without_paseo_gets_no_orders() {
         d.letters("p");
         let Some(Task::Visit(visit)) = d.screen.tasks.pop() else { panic!() };
         assert_eq!((visit.id.as_str(), visit.machine.as_str(), visit.pid, visit.is_held), ("b", "studio", 5, size != FULL));
-        d.screen.visited(&visit, Err("No answer from studio".into()));
+        d.screen.visited(&visit, &Arrival::Failed("No answer from studio".into()));
         assert!(d.shows("No answer from studio"));
-        d.screen.visited(&visit, Ok(String::new()));
+        d.screen.visited(&visit, &Arrival::Back);
         assert!(!d.shows("No answer from studio"));
     }
 }
@@ -1073,6 +1073,10 @@ fn a_computer_that_never_stops_hides_nobody() {
     assert!(rest.len() < 20, "{rest:?}");
     let last = look(&mut d, 60, &["Fix the cart", "Draw the map"]);
     assert!(last == ["Draw the map · calm: Needs you"], "{last:?}");
+    // What was held back because of that is told once it is calm again.
+    d.screen.rung.clear();
+    let held = look(&mut d, 60, &["Fix the cart", "Draw the map"]);
+    assert!(held[0] == "!0 · loud: Needs you 60" && held.last().unwrap() == "2 more need you", "{held:?}");
     // What could not be done is still there, and what ended is no endless row of messages.
     assert!(d.screen.failures.len() <= 3, "{}", d.screen.failures.len());
     assert!(d.screen.failures.iter().any(|failure| matches!(failure, Failure::Act(text) if text == "Could not stop X")));
@@ -2864,13 +2868,12 @@ fn many_that_end_at_once_are_one_message() {
     let mut d = Desk::new();
     d.screen.kept.alerts = true;
     d.now.cut = ["Fix the cart", "Draw the map", "Pay the bills"].map(cut).into();
-    d.now.cut[1].machine = Some("studio".into());
     d.look();
     let all = "3 agents ended in the middle of their work: Fix the cart";
-    assert!(matches!(&d.screen.tasks[..], [Task::Notify(text)] if *text == format!("{all} +2")), "{:?}", d.screen.tasks);
-    assert!(d.shows(&format!("All dark, but {all}, Draw the map · studio, Pay the bills.")), "{}", d.draw());
+    assert!(matches!(&d.screen.tasks[..], [Task::Notify(text)] if *text == format!("{all}, Draw the map +1")), "{:?}", d.screen.tasks);
+    assert!(d.shows(&format!("All dark, but {all}, Draw the map, Pay the bills.")), "{}", d.draw());
     d.size = (40, 100);
-    assert!(d.shows(&format!("All dark, but {all} +2.")), "{}", d.draw());
+    assert!(d.shows(&format!("All dark, but {all}, Draw the map +1.")), "{}", d.draw());
     d.read();
     d.letters("j");
     d.look();
@@ -2880,6 +2883,145 @@ fn many_that_end_at_once_are_one_message() {
     d.now.cut = vec![cut("Write the docs")];
     d.look();
     assert!(d.shows("! It failed") && d.shows("All dark, but Write the docs ended in the middle of its work."), "{}", d.draw());
+    // Each computer has a message of its own, or a loud one would hide what another one tells.
+    let mut d = Desk::new();
+    d.screen.kept.alerts = true;
+    d.now.cut = ["Fix the cart", "Draw the map", "Pay the bills"].map(cut).into();
+    d.now.cut[1].machine = Some("studio".into());
+    d.look();
+    let told = [
+        "2 agents ended in the middle of their work: Fix the cart, Pay the bills",
+        "Draw the map · studio ended in the middle of its work",
+    ];
+    let texts: Vec<_> =
+        d.screen.tasks.iter().filter_map(|task| if let Task::Notify(text) = task { Some(text.as_str()) } else { None }).collect();
+    assert_eq!(texts, told);
+}
+
+/// A computer that cannot be seen now, and who was there when it was seen last.
+fn away(name: &str, ago: f64, agents: Vec<Agent>) -> MachineLook {
+    let then = Snapshot { agents, ..Snapshot::default() };
+    MachineLook { seen: Some(clock::now() - ago), then: Some(Arc::new(then)), ..MachineLook::of(name, "not reachable", None) }
+}
+
+fn present(name: &str, agents: Vec<Agent>) -> MachineLook {
+    let look = Snapshot { agents, disk_free: 100.0, disk_total: 500.0, mem_free: Some(50), ..Snapshot::default() };
+    MachineLook { seen: Some(clock::now()), ..MachineLook::of(name, "", Some(look.into())) }
+}
+
+/// The columns of all houses, and whether their blinds are down.
+fn houses(d: &mut Desk) -> Vec<(usize, usize, bool)> {
+    let grid = d.grid();
+    let is_house = |cell: &crate::canvas::Cell| matches!(cell.style.color, Color::Window | Color::Edge | Color::Eyes);
+    // The ground is right below the last line with one.
+    let row = (0..grid.h).rev().map(|y| grid.row(y)).find(|row| row.iter().any(is_house)).unwrap_or_default();
+    let mut all: Vec<(usize, usize, bool)> = vec![];
+    for (x, cell) in row.iter().enumerate().filter(|(_, cell)| is_house(cell)) {
+        match all.last_mut().filter(|(_, end, _)| *end == x) {
+            Some((_, end, _)) => *end = x + 1,
+            None => all.push((x, x + 1, cell.sign[0] == '▀')),
+        }
+    }
+    all
+}
+
+#[test]
+fn a_computer_that_cannot_be_seen_keeps_its_houses() {
+    let work = || vec![agent("a", "working"), agent("b", "working"), agent("c", "idle")];
+    for (size, others) in [((40, 100), 0), ((40, 100), 1), ((50, 180), 2), ((24, 90), 1)] {
+        let mut d = Desk::new();
+        (d.size, d.screen.kept.idle) = (size, false);
+        let mut machines: Vec<MachineLook> = (0..others).map(|i| present(&format!("here-{i}"), vec![])).collect();
+        machines.push(away("studio", 7200.0, work()));
+        d.screen.looked(Ok(crate::machine::merged(machines)));
+        // The cat looks out of one of them. Nobody lives where there are no agents, and who cannot be seen is in no list.
+        let blinds: Vec<bool> = houses(&mut d).iter().map(|house| house.2).collect();
+        assert!(blinds.len() == 2 && blinds.contains(&true), "{size:?} {others} {blinds:?}\n{}", d.draw());
+        assert!(!d.shows("Agent a"), "{size:?} {others}\n{}", d.draw());
+        assert!(d.shows("cannot see studio") && d.shows("! studio"), "{}", d.draw());
+    }
+    // Without anybody anywhere there is a house for the cat.
+    let mut d = Desk::new();
+    d.size = (40, 100);
+    d.screen.looked(Ok(crate::machine::merged(vec![present("here-1", vec![]), present("here-2", vec![])])));
+    assert_eq!(houses(&mut d).len(), 2, "{}", d.draw());
+}
+
+#[test]
+fn whoever_needed_the_user_is_not_lost_with_his_computer() {
+    let needs = || Agent { question: "git push".into(), doing: "Needs your permission".into(), ..agent("a", "needs") };
+    for size in [(40, 124), (40, 50), (24, 90), (46, 150)] {
+        let mut d = Desk::new();
+        d.size = size;
+        let mut lost = away("studio", 300.0, vec![needs(), agent("b", "working")]);
+        lost.look = Some(Snapshot { agents: vec![needs()], ..Snapshot::default() }.into()); // as `Machine::look` leaves it
+        d.screen.looked(Ok(crate::machine::merged(vec![present("here-1", vec![agent("c", "working")]), lost])));
+        let page = d.draw();
+        assert!(d.shows("Agent a may need you.") || size.1 < 60 && d.shows("Agent a"), "{size:?}\n{page}");
+        assert!(d.shows("MAY NEED YOU") && (d.shows("last seen") || size.0 < 30) && !d.shows("Agent b"), "{size:?}\n{page}");
+        if size.1 > 60 {
+            // Its window is there once, and that of the one who was at work.
+            assert_eq!(houses(&mut d).iter().filter(|house| house.2).count(), 1, "{size:?}\n{page}");
+        }
+    }
+}
+
+#[test]
+fn one_that_may_be_off_worries_nobody() {
+    let mut d = Desk::new();
+    d.size = (40, 124);
+    let mut off = away("laptop", 30.0, vec![]);
+    (off.may_be_off, off.then) = (true, None);
+    off.look = Some(Snapshot { agents: vec![agent("b", "working")], ..Snapshot::default() }.into());
+    let here = || present("here-1", vec![agent("c", "working")]);
+    d.screen.looked(Ok(crate::machine::merged(vec![here(), off.clone()])));
+    assert!(d.shows("nobody needs you") && !d.shows("! laptop") && !d.screen.title("whodo").contains('?'), "{}", d.draw());
+    d.letters("o");
+    assert!(d.shows("○ laptop: not reachable, last seen ") && !d.shows("! laptop"), "{}", d.draw());
+    d.letters("o");
+    (off.may_be_off, off.problem) = (true, MachineLook::of("", "its identity has changed", None).problem);
+    off.problem = Some(crate::model::Problem::Barred("its identity has changed".into(), "Find out why: ssh laptop".into()));
+    d.screen.looked(Ok(crate::machine::merged(vec![here(), off])));
+    assert!(d.shows("cannot see laptop") && d.shows("! laptop") && d.shows("press o for help"), "{}", d.draw());
+    // Many of them that are off are no problems.
+    let many = (0..12).map(|i| MachineLook { may_be_off: true, ..away(&format!("a-long-name-{i}"), 9e5, vec![]) }).collect();
+    (d.size, d.screen.selected) = ((36, 76), None);
+    d.screen.looked(Ok(crate::machine::merged(many)));
+    assert!(d.shows("machines not shown: ") && !d.shows("problems"), "{}", d.draw());
+}
+
+#[test]
+fn signs_say_all_of_it_and_move_no_house() {
+    let studio = || away("studio", 7200.0, vec![agent("a", "working")]);
+    for (lang, needed, worked) in [(Lang::En, "1 needed you then", "1 at work then"), (Lang::Tr, "seni bekleyen: 1", "1 agent çalışıyordu")]
+    {
+        let mut d = Desk::new();
+        crate::lang::set(lang);
+        d.size = (40, 100);
+        d.screen.looked(Ok(crate::machine::merged(vec![present("here-1", vec![agent("c", "working")]), studio()])));
+        assert!(d.shows(worked), "{}", d.draw());
+        let mut all = studio();
+        all.then = Some(Snapshot { agents: vec![agent("a", "needs")], ..Snapshot::default() }.into());
+        d.screen.looked(Ok(crate::machine::merged(vec![present("here-1", vec![agent("c", "working")]), all])));
+        assert!(d.shows(needed), "{}", d.draw());
+        crate::lang::set(Lang::En);
+    }
+    let mut d = Desk::new();
+    d.size = (40, 100);
+    let mut with = |free: f64, cpu: f64| {
+        let mut one = present("one", vec![agent("a", "working")]);
+        one.look = Some(Snapshot { disk_free: free, cpu, ..(**one.look.as_ref().unwrap()).clone() }.into());
+        d.screen.looked(Ok(crate::machine::merged(vec![one, present("two", vec![agent("b", "working")])])));
+        houses(&mut d)
+    };
+    assert_eq!(with(100.0, 9.0), with(99.0, 100.0));
+    d.screen.kept.sort = 3;
+    d.size = (30, 100);
+    assert!(d.shows("Machine ▴  Doing"), "{}", d.draw());
+    let only = MachineLook { watch_only: true, ..present("two", vec![]) };
+    d.size = (40, 124);
+    d.screen.looked(Ok(crate::machine::merged(vec![present("one", vec![agent("a", "working")]), only])));
+    assert!(d.shows("watch only"), "{}", d.draw());
 }
 
 #[test]

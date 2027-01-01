@@ -150,7 +150,10 @@ fn a_helper_that_is_not_the_one_of_whodo_is_not_started() {
     let own = fs::read(&far).unwrap();
     // Somebody over there puts a program of his own in its place.
     let mark = folder().join("somebody-else-ran");
-    fs::write(&far, format!("#!/bin/sh\ntouch {}\n", mark.display())).unwrap();
+    let own_program = cache.join("other");
+    fs::write(&own_program, format!("#!/bin/sh\ntouch {}\n", mark.display())).unwrap();
+    fs::set_permissions(&own_program, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::rename(&own_program, &far).unwrap();
     assert!(Command::new("pkill").args(["-9", "-f", far.to_str().unwrap()]).status().unwrap().success());
     until(|| m.look().problem.is_some());
     m.link.retry(false);

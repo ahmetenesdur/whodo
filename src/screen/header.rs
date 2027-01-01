@@ -1,5 +1,7 @@
 //! The first line of the screen, and what is told about the computers and the subscriptions.
 
+use std::sync::Arc;
+
 use super::street::About;
 use super::{EVERY, Hit, Key, PHONE, Screen, Section, TALL, wrapped};
 use crate::canvas::{Canvas, Color, Part, Parts, Style, alarm, bold, curve, heading, part, trail, wide};
@@ -31,7 +33,7 @@ fn today(s: &Snapshot, label: &str) -> Parts {
 
 /// The same for several computers.
 fn sum_of(view: &View) -> Option<Parts> {
-    Some(today(&view.now, tx("omp today, all"))).filter(|sum| !view.machines.is_empty() && !sum.is_empty())
+    Some(today(&view.now, tx("omp today, total"))).filter(|sum| !view.machines.is_empty() && !sum.is_empty())
 }
 
 impl Screen {
@@ -284,11 +286,16 @@ pub(super) fn sign_width(m: &MachineLook, signs: Signs) -> i32 {
     match signs {
         Signs::All(_) if m.is_unseen() => {
             let long = unseen_lines(m).iter().map(|(text, _)| wide(text)).max().unwrap_or(0);
-            long.min(18).max(name)
+            long.min(20).max(name)
         }
         Signs::All(_) => {
-            let more = m.look.iter().flat_map(|s| more_of(s)).map(|piece| width_of(&piece)).max().unwrap_or(13);
-            more.max(name + 5 + wide(tx("calm")))
+            // As wide as the numbers may get, or the houses would move with them.
+            let widest = |s: &Arc<Snapshot>| {
+                let disk = wide(&tf!("%.0f GB free", s.disk_total)) + 6;
+                let cost = today(s, tx("omp today")).first().map_or(0, |label| wide(&label.text) + 1 + 7.max(wide(&money(s.today))));
+                disk.max(cost).max(wide(tx("Memory")) + 5)
+            };
+            m.look.as_ref().map_or(13, widest).max(name + 5 + wide(tx("calm")))
         }
         Signs::Loads if !m.is_unseen() => name + 5,
         _ => name,
@@ -343,7 +350,8 @@ pub(super) fn signs(view: &View, signs: Signs, places: &[(i32, i32)], end: i32, 
                 if behind + 10 <= end {
                     lines[0].push(part(behind, trail(&s.history, 100.0).trim_start().to_owned(), color));
                 }
-                more_of(s).chunks(count).filter_map(|line| flow(line.to_vec(), x, end, 2).into_iter().next()).collect()
+                let only = m.watch_only.then(|| vec![part(x, tx("watch only"), Color::Dim)]);
+                more_of(s).chunks(count).filter_map(|line| flow(line.to_vec(), x, end, 2).into_iter().next()).chain(only).collect()
             }
             None if most == 1 => {
                 let (text, color) = unseen_lines(m).swap_remove(0);
@@ -382,8 +390,8 @@ fn machines(view: &View, x: i32, end: i32, most: i32) -> Vec<Parts> {
     let look = |m: &&MachineLook| {
         let (value, color) = match &m.look {
             _ if ill(m) => (tx("problem").to_owned(), Color::Wait), // the overview says which
-            Some(s) => (percent(s.cpu), busy(s.cpu).1),
-            None => ("…".into(), Color::Dim),
+            Some(s) if !m.is_unseen() => (percent(s.cpu), busy(s.cpu).1),
+            _ => (if m.is_connecting() { "…" } else { "–" }.into(), Color::Dim),
         };
         let name = shorten(&m.name, 14);
         let sign = if ill(m) { vec![bold(0, "!", color)] } else { vec![] };
@@ -408,11 +416,10 @@ fn machines(view: &View, x: i32, end: i32, most: i32) -> Vec<Parts> {
 /// One line for each machine, `most` at most, in columns x to `end`.
 fn machine_lines(view: &View, x: i32, end: i32, most: i32) -> Vec<Parts> {
     let silent = |m: &MachineLook| m.look.as_ref().is_some_and(|s| s.off == Off::Broken);
-    let sick = |m: &MachineLook| m.problem.is_some() || silent(m);
     let mut machines: Vec<_> = view.machines.iter().collect();
     let mut hidden = vec![];
     if machines.len() as i32 > most {
-        machines.sort_by_key(|m| !sick(m)); // those with a problem first
+        machines.sort_by_key(|m| !ill(m)); // those with a problem first
         hidden = machines.split_off((most - 1).max(0) as usize);
     }
     let name_w = machines.iter().map(|m| wide(&m.name)).max().unwrap_or(0).min(14);
@@ -475,7 +482,7 @@ fn machine_lines(view: &View, x: i32, end: i32, most: i32) -> Vec<Parts> {
     };
     let mut lines: Vec<Parts> = machines.iter().map(line).collect();
     if !hidden.is_empty() {
-        lines.push(match hidden.iter().filter(|m| sick(m)).count() {
+        lines.push(match hidden.iter().filter(|m| ill(m)).count() {
             0 => vec![part(x, tf!("machines not shown: %d", hidden.len()), Color::Dim)],
             problems => vec![part(x, tf!("not shown: %d, problems: %d", hidden.len(), problems), Color::Wait)],
         });

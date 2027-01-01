@@ -4,7 +4,7 @@
 use super::street::{self, About, Light};
 use super::{Folder, Group, Hit, Key, Kind, Row, Screen, Section, TALL, header, text_lines, whole, wrapped, written};
 use crate::canvas::{Canvas, Color, Parts, bold, heading, load, part, wide};
-use crate::lang::{ago, gigabytes, money, percent, tx};
+use crate::lang::{ago, capital, gigabytes, money, percent, tx};
 use crate::model::{Agent, Off, View};
 use crate::text::{clip, shorten};
 use crate::tf;
@@ -43,8 +43,9 @@ fn centered(text: &str, w: i32) -> String {
 fn ill_one(view: &View, w: i32) -> Option<(&str, String)> {
     let mut ill = view.machines.iter().filter(|m| header::ill(m));
     let m = ill.next().filter(|_| ill.next().is_none())?;
-    let text = if m.look.is_none() { tf!("%s offline", &m.name) } else { m.name.clone() };
-    (wide(&text) <= w - 8 - wide(tx("MY AGENTS"))).then_some((m.name.as_str(), text))
+    let why = m.problem.as_ref().map(|problem| format!("{}: {}", m.name, problem.brief()));
+    let text = why.into_iter().chain([m.name.clone()]).find(|text| wide(text) <= w - 8 - wide(tx("MY AGENTS")))?;
+    Some((m.name.as_str(), text))
 }
 
 /// How a button looks. There is one filled one on a screen at most.
@@ -300,7 +301,7 @@ impl Screen {
                 let mut parts = vec![part(2, shorten(&m.name, 14), Color::Dim)];
                 match &m.look {
                     Some(s) if m.problem.is_none() => parts.extend(header::figures_line(s, 18, w)),
-                    _ => parts.push(part(18, "–", Color::Dim)),
+                    _ => parts.push(part(18, clip(&out_of_sight(m), (w - 20).max(1) as usize), Color::Dim)),
                 }
                 lines.push(line(open(), parts));
             }
@@ -999,13 +1000,4 @@ impl Screen {
 
 fn first_of(key: &str) -> char {
     key.chars().next().unwrap_or(' ')
-}
-
-/// `go to its terminal` as the words of a button.
-fn capital(text: &str) -> String {
-    let mut letters = text.chars();
-    let Some(first) = letters.next() else { return String::new() };
-    let turkish = crate::lang::lang() == crate::lang::Lang::Tr && first == 'i';
-    let first: String = if turkish { "İ".into() } else { first.to_uppercase().collect() };
-    first + letters.as_str()
 }

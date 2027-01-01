@@ -251,8 +251,8 @@ impl Term {
         self.enter()
     }
 
-    /// Give the terminal to another program until `take_back`.
-    pub fn lend(&mut self) {
+    /// Give the terminal to another program until `take_back`. Not if whodo's own reader does not let go of it.
+    pub fn lend(&mut self) -> bool {
         restore();
         let mut loan = loan();
         loan.lent = true;
@@ -263,12 +263,15 @@ impl Term {
         while !loan.still && Instant::now() < end {
             loan = LOAN.1.wait_timeout(loan, Duration::from_millis(100)).unwrap_or_else(|broken| broken.into_inner()).0;
         }
+        loan.still
     }
 
     pub fn take_back(&mut self) -> io::Result<()> {
         // Whatever that left behind, such as other letters or a screen of fewer lines: a soft reset.
         write("\x1b[!p\x1b(B\x0f")?;
         self.renew()?;
+        // SAFETY: forgets what was typed before whodo had it back, which was not meant for whodo.
+        unsafe { libc::tcflush(libc::STDIN_FILENO, libc::TCIFLUSH) };
         loan().lent = false;
         LOAN.1.notify_all();
         Ok(())
@@ -493,7 +496,7 @@ pub fn read() -> io::Result<Input> {
         let event = event::read()?;
         let input = if letter(&event) == Some((']', true)) && ASKED.swap(false, Ordering::AcqRel) {
             // The parts of an answer may come one after another over a slow line.
-            let next = || event::poll(Duration::from_millis(500)).ok()?.then(event::read)?.ok();
+            let next = || (!is_lent() && event::poll(Duration::from_millis(500)).ok()?).then(event::read)?.ok();
             light(&told(std::iter::from_fn(next))).map(Input::Light)
         } else {
             input_of(event)

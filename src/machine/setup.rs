@@ -3,7 +3,7 @@
 use std::fs;
 use std::io::{self, BufRead, IsTerminal, Write};
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::Duration;
 
 use super::ssh::For;
@@ -42,7 +42,7 @@ pub fn add(address: &str, name: &str) -> i32 {
         let is_ip = host.bytes().all(|b| b.is_ascii_digit() || b == b'.' || b == b':');
         name = if is_ip { host } else { host.split('.').next().unwrap_or(host) }.into();
     }
-    if let Some(known) = rules().machine.iter().find(|m| m.ssh == *address) {
+    if let Some(known) = rules().machine.iter().find(|m| ssh::is_same(&m.ssh, address)) {
         println!("{}", tf!("This machine has already been added as '%s'", &known.name));
         return 0;
     }
@@ -54,8 +54,8 @@ pub fn add(address: &str, name: &str) -> i32 {
         return 2;
     }
     let section = format!("[machine.{name}]\nssh = {address}\n");
-    if name.contains(['[', ']']) || address.is_empty() {
-        eprintln!("whodo: {}", tf!("[%s]: '%s' is missing", format!("machine.{name}"), "ssh"));
+    if name.contains(['[', ']']) {
+        eprintln!("whodo: {}", tx("a name has no [ or ] in it"));
         return 2;
     }
     let before = fs::read_to_string(&*FILE).unwrap_or_default();
@@ -77,7 +77,7 @@ pub fn add(address: &str, name: &str) -> i32 {
     };
     println!("{}", tf!("Connecting to %s…", address));
     // With the terminal, so that ssh can ask whether to trust a computer it does not know.
-    let mut first = ssh::command(address, For::Program);
+    let mut first = ssh::command(address, For::Check, false);
     first.args(["exit 0"]).stdin(Stdio::inherit()).stdout(Stdio::null()).stderr(Stdio::piped());
     // Of these none is asked for a word each time.
     first.env("SSH_ASKPASS_REQUIRE", "never");
@@ -131,8 +131,7 @@ fn is_number(text: &str) -> bool {
 
 /// Whether ssh makes sure that a computer is the one it was the last time.
 fn checks_keys(address: &str) -> bool {
-    let said = run_for(10, Command::new("ssh").args(["-G", "--", address])).map(|done| done.out).unwrap_or_default();
-    !String::from_utf8_lossy(&said).lines().any(|line| ["stricthostkeychecking false", "stricthostkeychecking no"].contains(&line.trim()))
+    !ssh::settings_of(address).iter().any(|line| ["stricthostkeychecking false", "stricthostkeychecking no"].contains(&line.as_str()))
 }
 
 /// The same without an address: offer the names that ssh knows.
@@ -218,7 +217,7 @@ pub fn list() -> i32 {
         is_well &= !look.is_missed();
         let (mark, mut text) = match (&look.look, &look.problem) {
             (Some(s), None) => ("✓", tf!("Connected. Agents: %d", s.agents.len())),
-            (_, Some(Problem::Gone(what))) if rule.may_be_off => ("○", what.clone() + ", " + tx("as it may be")),
+            (_, Some(Problem::Gone(what, _))) if rule.may_be_off => ("○", what.clone() + ", " + tx("but you have said that it may be off")),
             (_, Some(Problem::Empty(what))) => ("○", what.clone()),
             (_, problem) => ("!", problem.as_ref().map_or_else(String::new, Problem::text)),
         };
@@ -248,15 +247,16 @@ pub fn remove(name: &str) -> i32 {
         return 1;
     }
     println!("✓ {}", tf!("Removed '%s' from %s", name, place));
-    if rules.iter().any(|m| m.ssh == rule.ssh && m.name != name) {
-        return 0; // the other one needs the helper
+    if let Some(other) = rules.iter().find(|m| m.name != name && ssh::is_same(&m.ssh, &rule.ssh)) {
+        println!("○ {}", tf!("'%s' is the same computer, so whodo's helper stays there", &other.name));
+        return 0;
     }
     let errand = format!("exec sh -c {}", quoted(helper::CLEAN));
-    let done = run_for(40, ssh::silently(&rule.ssh, For::Program).arg(&errand));
+    let done = run_for(40, ssh::silently(&rule.ssh, false).arg(&errand));
     if done.is_ok_and(|done| done.well) {
         println!("✓ {}", tx("Nothing of whodo is left over there"));
     } else {
-        println!("○ {}", tx("whodo cannot get there now, so its helper is still there. To delete it:"));
+        println!("○ {}", tx("whodo cannot get there now. If its helper is still there, this deletes it:"));
         println!("  ssh {} 'rm -rf ~/.local/share/whodo ~/.cache/whodo'", quoted(&rule.ssh));
     }
     0

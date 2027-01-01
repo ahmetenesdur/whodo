@@ -483,7 +483,7 @@ fn several(whole: Snapshot) -> View {
     let was = |at: usize| Agent { full: format!("old-{at}"), group: Group::Working, ..whole.agents[at].clone() };
     looks.push(MachineLook {
         name: "old-laptop".into(),
-        problem: Some(Problem::Gone(tx("not reachable").into())),
+        problem: Some(Problem::Gone(tx("not reachable").into(), String::new())),
         seen: Some(clock::now() - 2520.0),
         then: Some(Arc::new(Snapshot { agents: vec![was(1), was(4)], ..Snapshot::default() })),
         ..MachineLook::default()

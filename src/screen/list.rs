@@ -65,7 +65,8 @@ impl Table {
             0
         };
         let longest = shown.iter().map(|a| wide(&a.name)).max().unwrap_or(0).max(20);
-        let machine_w = if several && w >= 76 { (names().max().unwrap_or(0).max(wide(tx("Machine"))) + 2).min(18) } else { 0 };
+        let title = wide(if sort == 3 { tx("Machine ▴") } else { tx("Machine") });
+        let machine_w = if several && w >= 76 { (names().max().unwrap_or(0).max(title) + 2).min(18) } else { 0 };
         let rest = match (wide_one, machine_w) {
             (true, _) => 36,
             (_, 0) => 35,
@@ -88,8 +89,9 @@ impl Table {
     /// What an agent asks or has left, if its line has no room for all of it.
     fn cut(&self, a: &Agent) -> Option<String> {
         let (text, since) = split_time(&a.doing);
+        let seen = if a.lost { 2 + wide(&tf!("last seen %s", "00:00")) } else { 0 };
         let (line, rest) = match a.group {
-            Group::Needs => (wide(text) + 2 + wide(&a.question), a.question.clone()),
+            Group::Needs => (wide(text) + 2 + wide(&a.question) + seen, a.question.clone()),
             _ if a.left() > 0 && a.asks.is_empty() => (wide(&left_of(a)) + 2 + wide(since), a.unfinished.join(" · ")),
             _ => (wide(tx("Asks: %s")) - 2 + wide(&a.asks), a.asks.clone()),
         };
@@ -244,7 +246,7 @@ impl Screen {
                     self.build(c, street, ground);
                     signs.iter().filter(|_| split).take(1).for_each(|line| c.parts(ground, line));
                 }
-                None => self.build(c, &self.street(Some(view), &[0], 0, w - 2, high), ground),
+                None => self.build(c, &self.street(Some(view), &[], 0, w - 2, high), ground),
             }
         }
         // How many rows follow, not how many lines. A title without any of its rows tells nothing.

@@ -18,7 +18,7 @@ use serde_json::{Map, Value, json};
 use crate::act::{Outcome, Place};
 use crate::config::{MachineRule, Rules, rules};
 use crate::lang::{lang, tx};
-use crate::model::{Agent, Cut, MachineLook, Other, Problem, Snapshot, View, sum};
+use crate::model::{Agent, Cut, Group, MachineLook, Other, Problem, Snapshot, View, sum};
 use crate::run::quoted;
 use crate::screen::EVERY;
 use crate::words::plainly;
@@ -71,8 +71,9 @@ struct State {
     process: Option<u32>,
     /// What it prints into. A connection that the user shares has these ends, too, and keeps them when this ssh is long gone.
     ends: Vec<UnixStream>,
-    /// Try again now.
+    /// Try again now: by itself, or because the user wants it.
     retry: bool,
+    by_hand: bool,
 }
 
 /// The connection to a machine. Clones share it.
@@ -87,6 +88,16 @@ pub struct Link {
 /// Why a line from the far end cannot be used.
 #[derive(Debug)]
 struct Unknown;
+
+/// What a line from there was.
+#[derive(Debug)]
+enum Heard {
+    /// It took as good as no work.
+    Little,
+    Look,
+    /// A problem that ends the connection.
+    End(Problem),
+}
 
 impl Link {
     fn new(rule: &MachineRule) -> Link {
@@ -103,8 +114,12 @@ impl Link {
             let mut pause = EVERY;
             loop {
                 let began = clock::mono();
-                self.state().retry = false;
-                let problem = self.connect().unwrap_or_else(|_| Problem::Gone(tx("not reachable").into())); // no ssh on this computer
+                {
+                    let mut state = self.state();
+                    (state.retry, state.by_hand) = (false, false);
+                }
+                let gone = |e| Problem::Gone(tx("not reachable").into(), format!("ssh: {}", crate::config::reason(&e)));
+                let problem = self.connect().unwrap_or_else(gone);
                 if clock::mono() - began > 60.0 {
                     pause = EVERY;
                 }
@@ -112,7 +127,7 @@ impl Link {
                 let until = clock::mono() + if is_barred { BARRED } else { pause };
                 let mut state = self.state();
                 state.problem = Some(problem);
-                while !state.retry && clock::mono() < until {
+                while !state.goes_on(is_barred) && clock::mono() < until {
                     // In steps: this clock goes on while the computer sleeps, the one that is waited by does not.
                     let step = Duration::from_secs_f64((until - clock::mono()).clamp(0.0, 5.0));
                     state = self.state.1.wait_timeout(state, step).unwrap_or_else(|broken| broken.into_inner()).0;
@@ -125,7 +140,8 @@ impl Link {
     /// Try again now. `by_hand`: also where only the user can have changed something.
     pub fn retry(&self, by_hand: bool) {
         let mut state = self.state();
-        state.retry |= by_hand || !matches!(state.problem, Some(Problem::Barred(..)));
+        state.retry = true;
+        state.by_hand |= by_hand;
         drop(state);
         self.state.1.notify_all();
     }
@@ -150,7 +166,7 @@ impl Link {
         let alone = self.state().alone;
         let ((out, its_out), (err, its_err)) = (UnixStream::pair()?, UnixStream::pair()?);
         let ends = vec![out.try_clone()?, err.try_clone()?];
-        let mut command = ssh::silently(&self.ssh, if alone { For::ProgramAlone } else { For::Program });
+        let mut command = ssh::silently(&self.ssh, alone);
         let mut ssh = command.arg(Self::errand()).stdout(OwnedFd::from(its_out)).stderr(OwnedFd::from(its_err)).spawn()?;
         drop(command); // it has the other ends
         let errors = std::thread::spawn(move || last_words(err));
@@ -161,7 +177,7 @@ impl Link {
             (state.process, state.ends) = (Some(ssh.id()), ends);
             (state.heard, state.ready, state.greeting, state.unanswered) = (clock::mono(), false, Greeting::None, false);
         }
-        let unreadable = || Some(Problem::Gone(tx("sent data whodo cannot read").into()));
+        let unreadable = || Some(Problem::Gone(tx("sent data whodo cannot read").into(), String::new()));
         let (mut why, mut next) = (None, 0.0);
         let mut lines = BufReader::new(out);
         let mut line = vec![];
@@ -175,10 +191,11 @@ impl Link {
                 Ok(n) if n > 0 => {}
                 _ => break,
             }
-            match self.hear(&line) {
-                Ok(None) => {}
-                Ok(problem) => {
-                    why = problem;
+            let rest = match self.hear(&line) {
+                Ok(Heard::Little) => BRIEF,
+                Ok(Heard::Look) => LEAST,
+                Ok(Heard::End(problem)) => {
+                    why = Some(problem);
                     break;
                 }
                 Err(Unknown) => {
@@ -186,14 +203,12 @@ impl Link {
                     why = unreadable();
                     break;
                 }
-            }
+            };
             if clock::offset(clock::now() as i64) != offset {
                 break; // summer time began or ended; its "today" has to follow
             }
-            if line.len() > 1000 {
-                std::thread::sleep(Duration::from_secs_f64((next - clock::mono()).max(0.0)));
-                next = clock::mono() + LEAST;
-            }
+            std::thread::sleep(Duration::from_secs_f64((next - clock::mono()).max(0.0)));
+            next = clock::mono() + rest;
         }
         {
             let mut state = self.state();
@@ -219,9 +234,9 @@ impl Link {
         let mut state = self.state();
         Ok(match problem {
             // The next one goes its own way.
-            Problem::Gone(_) if state.unanswered => {
+            Problem::Gone(..) if state.unanswered => {
                 state.alone = true;
-                Problem::Gone(tf!("does not answer. Try it: ssh %s", &self.ssh))
+                Problem::Gone(tx("does not answer").into(), tf!("Try it: ssh %s", &self.ssh))
             }
             // The shared connection is the only way in, for example where a login needs more than a key.
             Problem::Barred(..) if alone => {
@@ -232,13 +247,12 @@ impl Link {
         })
     }
 
-    /// One line from over there; anything unknown, like a greeting of the shell, is skipped. Returns a problem that ends
-    /// the connection.
-    fn hear(&self, line: &[u8]) -> Result<Option<Problem>, Unknown> {
+    /// One line from over there; anything unknown, like a greeting of the shell, is skipped.
+    fn hear(&self, line: &[u8]) -> Result<Heard, Unknown> {
         if line.iter().filter(|byte| b",[{".contains(byte)).count() > PIECES {
             return Err(Unknown); // millions of empty lists take a thousand times the memory of their line
         }
-        let Some(mut message) = records::parse(line).filter(Value::is_object) else { return Ok(None) };
+        let Some(mut message) = records::parse(line).filter(Value::is_object) else { return Ok(Heard::Little) };
         if let Some(kind) = message["far"].as_str() {
             return self.greet(kind);
         }
@@ -247,7 +261,7 @@ impl Link {
             if let Some(waiting) = state.orders.remove(&number) {
                 let _ = waiting.send(message);
             }
-            return Ok(None);
+            return Ok(Heard::Little);
         }
         let there = message["now"].as_i64().filter(|there| (0..1 << 40).contains(there));
         if let Some(problem) = message["problem"].as_str() {
@@ -255,7 +269,7 @@ impl Link {
             state.problem = Some(match problem {
                 "closed" => Problem::Empty(tx("Paseo is not running").into()),
                 "missing" => Problem::Empty(tx("no Claude Code, Codex, OpenCode, omp or Paseo found").into()),
-                _ => Problem::Gone(tx("Paseo is not responding").into()),
+                _ => Problem::Gone(tx("Paseo is not responding").into(), String::new()),
             });
         } else if let Some(look) = message.get_mut("look").and_then(Value::as_object_mut) {
             let look = std::mem::take(look);
@@ -272,16 +286,16 @@ impl Link {
             state.at = Some(clock::mono());
             state.problem = None;
         } else {
-            return Ok(None);
+            return Ok(Heard::Little);
         }
         (state.heard, state.ready) = (clock::mono(), true);
         // Tells the far end that someone still listens.
         state.write(b"\n".to_vec(), None);
-        Ok(None)
+        Ok(Heard::Look)
     }
 
     /// The far side tells what system it is, if it needs the program, and that it is there; each of that once.
-    fn greet(&self, kind: &str) -> Result<Option<Problem>, Unknown> {
+    fn greet(&self, kind: &str) -> Result<Heard, Unknown> {
         let (greeting, going) = {
             let mut state = self.state();
             let next = if kind == "ready" { Greeting::Ready } else { Greeting::Asked };
@@ -303,10 +317,10 @@ impl Link {
             reply.extend(part);
         } else {
             let kind = crate::text::visible(crate::text::first(kind, 60));
-            return Ok(Some(Problem::Barred(tf!("runs %s", kind), tx("This build of whodo has no helper for that").into())));
+            return Ok(Heard::End(Problem::Barred(tf!("runs %s", kind), tx("This build of whodo has no helper for that").into())));
         }
         self.state().write(reply, None);
-        Ok(None)
+        Ok(Heard::Little)
     }
 
     /// Like `act::act`, on that machine.
@@ -314,7 +328,7 @@ impl Link {
         if self.only_watches {
             return Outcome::Failed;
         }
-        match self.ask(json!({"command": command})).map(|answer| answer["well"].as_bool()) {
+        match self.ask(json!({"command": command}), PATIENCE).map(|answer| answer["well"].as_bool()) {
             Ok(Some(true)) => Outcome::Done,
             Ok(Some(false)) => Outcome::Failed,
             Ok(None) => Outcome::Unknown,
@@ -324,15 +338,15 @@ impl Link {
 
     /// Like `act::whereabouts`, on that machine.
     pub fn whereabouts(&self, pid: i32) -> Option<Place> {
-        let mut answer = self.ask(json!({"where": pid})).ok()?;
+        let mut answer = self.ask(json!({"where": pid}), BEFORE_HIS_EYES).ok()?;
         let place: Place = serde_json::from_value(answer["place"].take()).ok()?;
         Some(Place { pane: plainly(&place.pane), prefix: plainly(&place.prefix), ..place })
     }
 
-    /// Send an order and wait for its answer, or tell what is known without one.
-    fn ask(&self, mut order: Value) -> Result<Value, Outcome> {
+    /// Send an order and wait for its answer, for so many seconds at most, or tell what is known without one.
+    fn ask(&self, mut order: Value, patience: u64) -> Result<Value, Outcome> {
         let (to, from) = mpsc::channel();
-        {
+        let number = {
             let mut state = self.state();
             if !state.ready {
                 return Err(Outcome::Failed); // the far end does not take orders yet
@@ -340,18 +354,26 @@ impl Link {
             state.count += 1;
             let number = state.count;
             order["id"] = number.into();
-            order["until"] = (clock::now() as i64 + state.ahead + 15 + PATIENCE as i64).into(); // by its clock, which is known that well
+            order["until"] = (clock::now() as i64 + state.ahead + 15 + patience as i64).into(); // by its clock, which is known that well
             if !state.write(format!("{order}\n").into_bytes(), Some(clock::mono() + 10.0)) {
                 return Err(Outcome::Failed);
             }
             state.orders.insert(number, to);
-        }
-        from.recv_timeout(Duration::from_secs(PATIENCE)).map_err(|why| {
-            if why == mpsc::RecvTimeoutError::Timeout {
-                self.state().hang_up(); // nothing of it may arrive later
+            number
+        };
+        from.recv_timeout(Duration::from_secs(patience)).map_err(|why| {
+            let mut state = self.state();
+            state.orders.remove(&number);
+            if why == mpsc::RecvTimeoutError::Timeout && patience >= PATIENCE {
+                state.hang_up(); // nothing of it may arrive later
             }
             Outcome::Unknown // it may have been carried out before the connection ended, too
         })
+    }
+
+    /// Like `act::select`, on that machine.
+    pub fn select(&self, pid: i32) -> bool {
+        self.ask(json!({"select": pid}), BEFORE_HIS_EYES).is_ok_and(|answer| answer["well"] == true)
     }
 
     /// The process of its ssh, if that runs.
@@ -359,11 +381,11 @@ impl Link {
         self.state().process
     }
 
-    /// What shows the pane of a process over there in this terminal.
-    pub fn visit(&self, pid: i32) -> Command {
+    /// What shows the pane of a process over there in this terminal. `outer`: see `act::way_back`.
+    pub fn visit(&self, pid: i32, outer: &str) -> Command {
         let pid = pid.to_string();
-        let words = ["sh", "-c", helper::VISIT, "whodo", &helper::BUILD, lang().code(), &pid, &helper::SUMS];
-        let mut ssh = ssh::command(&self.ssh, For::Eyes);
+        let words = ["sh", "-c", helper::VISIT, "whodo", &helper::BUILD, lang().code(), &pid, &helper::SUMS, outer];
+        let mut ssh = ssh::command(&self.ssh, For::Eyes, self.state().alone);
         ssh.arg(format!("exec {}", words.iter().map(|word| quoted(word)).collect::<Vec<_>>().join(" ")));
         ssh
     }
@@ -381,8 +403,10 @@ const AGENTS: usize = 1000;
 /// Lists, objects and values in it; a hundred agents take a quarter of that, too.
 const PIECES: usize = 200_000;
 
-/// Seconds between two looks that are taken from one computer at least. Whoever sends them faster has to wait.
+/// Seconds between two looks that are taken from one computer at least, and after any other line. Whoever sends them faster has
+/// to wait.
 const LEAST: f64 = 0.5;
+const BRIEF: f64 = 0.002;
 
 /// Seconds without a word at all after which a connection is given up, and without a new one from a helper that is at work. In
 /// between it may take the program, over a slow line.
@@ -396,6 +420,8 @@ const BARRED: f64 = 900.0;
 
 /// Seconds after which an order counts as failed; whatever paseo does over there ends sooner.
 const PATIENCE: u64 = 40;
+/// The same for what opens a window: later than that the user does something else, and would type into it.
+const BEFORE_HIS_EYES: u64 = 6;
 
 /// Write to ssh from a thread of its own, until there is nobody left to send anything.
 fn writer(mut to: ChildStdin) -> mpsc::SyncSender<Letter> {
@@ -430,6 +456,11 @@ fn weight(value: &Value) -> u64 {
 }
 
 impl State {
+    /// Whether it is time for the next try, before the pause is over. Only the user can have changed something about a closed door.
+    fn goes_on(&self, is_barred: bool) -> bool {
+        self.by_hand || self.retry && !is_barred
+    }
+
     /// Whether it is on its way; not if there is no connection, or one that takes nothing any more.
     fn write(&self, bytes: Vec<u8>, until: Option<f64>) -> bool {
         self.pipe.as_ref().is_some_and(|pipe| pipe.try_send(Letter { bytes, until }).is_ok())
@@ -537,7 +568,7 @@ impl Machine {
             (state.data.clone(), state.at.unwrap_or(f64::NEG_INFINITY), state.problem.clone())
         };
         if data.is_some() && problem.is_none() && now - at > 45.0 {
-            problem = Some(Problem::Gone(tx("no response").into())); // connected, but it stopped looking
+            problem = Some(Problem::Gone(tx("no response").into(), String::new())); // connected, but it stopped looking
         }
         let is_well = problem.is_none();
         if is_well {
@@ -547,10 +578,11 @@ impl Machine {
             self.well = now;
         }
         let seen = data.is_some().then(|| clock::now() - (now - at));
-        let is_known = is_well || now - at <= 90.0;
         let (look, then) = match data {
-            Some(s) if is_known => (Some(Arc::new(self.with_history(&s, is_well))), None),
-            then => (None, then),
+            Some(s) if is_well || now - at <= 90.0 => (Some(Arc::new(self.with_history(&s, is_well))), None),
+            // Whoever needed the user then may still wait for him. Of the others nobody knows anything.
+            Some(s) => (waiting(&s).map(Arc::new), Some(s)),
+            None => (None, None),
         };
         MachineLook { name: self.name.clone(), problem, look, seen, then, may_be_off: self.may_be_off, watch_only: self.link.only_watches }
     }
@@ -577,6 +609,13 @@ impl Machine {
     }
 }
 
+/// Only those who needed the user, or had asked him something, when their computer was seen last.
+fn waiting(s: &Snapshot) -> Option<Snapshot> {
+    let needy = s.agents.iter().filter(|a| a.group == Group::Needs && !a.closed || !a.asks.is_empty() && a.is_unseen());
+    let agents: Vec<Agent> = needy.cloned().collect();
+    (!agents.is_empty()).then(|| Snapshot { agents, ahead: s.ahead, ..Snapshot::default() })
+}
+
 /// One view of all machines.
 pub fn merged(looks: Vec<MachineLook>) -> View {
     let mut now = Snapshot { time: clock::wall(), ..Snapshot::default() };
@@ -585,9 +624,11 @@ pub fn merged(looks: Vec<MachineLook>) -> View {
         let Some(s) = &m.look else { continue };
         let id = |id: &str| format!("{}/{id}", m.name);
         let machine = Some(m.name.clone());
+        // What was so many seconds ago when it was seen last has become older.
+        let since = m.seen.filter(|_| m.problem.is_some()).map_or(0, |seen| (clock::now() - seen) as i64);
         now.agents.extend(s.agents.iter().map(|a| {
-            let (lost, watch_only) = (m.problem.is_some(), m.watch_only);
-            let mut a = Agent { id: id(&a.id), machine: machine.clone(), lost, watch_only, ..a.clone() };
+            let (lost, watch_only, quiet) = (m.problem.is_some(), m.watch_only, a.quiet + since);
+            let mut a = Agent { id: id(&a.id), machine: machine.clone(), lost, watch_only, quiet, ..a.clone() };
             if s.ahead != 0 {
                 let times = a.steps.iter_mut().map(|(at, _, _)| at).chain([&mut a.ended]);
                 times.flatten().for_each(|at| *at = clock::moved(at, s.ahead));

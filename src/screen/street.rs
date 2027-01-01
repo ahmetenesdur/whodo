@@ -562,8 +562,8 @@ impl Screen {
         stuck.or_else(|| agents.iter().find(|a| self.is_open(a))).copied()
     }
 
-    /// The street for columns 2 to `end`, `high` lines at most. `signs`: the columns that each computer needs below its houses; one
-    /// for all of them if they stand in one row. `between`: the columns between two computers. Without a view nobody has looked yet.
+    /// The street for columns 2 to `end`, `high` lines at most. `signs`: the columns that each computer needs below its houses; none
+    /// if all of them stand in one row. `between`: the columns between two computers. Without a view nobody has looked yet.
     pub(super) fn street<'a>(&self, view: Option<&'a View>, signs: &[i32], between: i32, end: i32, high: i32) -> Street<'a> {
         let agents = view.map_or(vec![], |view| self.everybody(view));
         let about = view.map(|view| self.verdict(view, 0).about);
@@ -579,24 +579,26 @@ impl Screen {
         lit.sort_by_key(|(a, light)| {
             (first.iter().position(|first| first == light).unwrap_or(first.len()), if *light == Light::Yarn { a.quiet } else { 0 })
         });
-        let machines = view.filter(|_| signs.len() > 1).map_or(&[][..], |view| &view.machines);
+        let machines = view.filter(|_| !signs.is_empty()).map_or(&[][..], |view| &view.machines);
         let quarter = |a: &Agent| machines.iter().position(|m| Some(&m.name) == a.machine.as_ref()).unwrap_or(0);
         let mut lights: Vec<Dweller> = lit.iter().map(|(a, light)| (a.id.as_str(), a.full.as_str(), *light, quarter(a))).collect();
         for (i, m) in machines.iter().enumerate() {
-            // Where nobody can look now, those who were there last still live there.
+            // Where nobody can look now, those who were there last still live there. Some of them are in the list.
+            let is_known = |a: &Agent| agents.iter().any(|known| known.full == a.full && known.machine.as_ref() == Some(&m.name));
             let there = m.then.iter().flat_map(|then| &then.agents).filter(|a| a.group != Group::Idle || self.kept.idle);
-            lights.extend(there.map(|a| ("", a.full.as_str(), Light::Blind, i)));
-            // A computer without agents has a house, too.
-            if !lights.iter().any(|dweller| dweller.3 == i) {
-                lights.push(("", &m.name, if m.is_unseen() { Light::Blind } else { Light::Off }, i));
+            lights.extend(there.filter(|a| !is_known(a)).map(|a| ("", a.full.as_str(), Light::Blind, i)));
+            if m.is_unseen() && !lights.iter().any(|dweller| dweller.3 == i) {
+                lights.push(("", &m.name, Light::Blind, i)); // nobody knows whether anyone lives there
             }
         }
         if lights.is_empty() {
-            lights = ["one", "two", "three", "four", "five", "six"].map(|name| ("", name, Light::Off, 0)).into();
+            let empty = || ["one", "two", "three", "four", "five", "six"].map(|name| ("", name, Light::Off, 0)).into();
+            let each = || machines.iter().enumerate().map(|(i, m)| ("", m.name.as_str(), Light::Off, i)).collect();
+            lights = if machines.is_empty() { empty() } else { each() };
         }
         // The cat is always there: in the light, with whoever deserves a look, or it just looks out.
         let looks_out = !matches!(about, Some(About::Needs | About::Maybe | About::Stuck));
-        let (windows, quarters) = places(&lights, signs, between, end, high, looks_out);
+        let (windows, quarters) = places(&lights, if signs.is_empty() { &[0] } else { signs }, between, end, high, looks_out);
         Street { is_whole: windows.len() == lights.len(), windows, quarters, high, looks_out, lids: self.lids(about) }
     }
 
@@ -728,7 +730,7 @@ impl Screen {
                 self.counts(c, view, self.verdict(view, w).about, y, 2, w - 2);
                 y += spare.min(2);
             }
-            self.build(c, &self.street(view.as_deref(), &[0], 0, w - 2, high), y + high);
+            self.build(c, &self.street(view.as_deref(), &[], 0, w - 2, high), y + high);
         }
         self.zones.clear(); // a tap would open what has no room here
     }

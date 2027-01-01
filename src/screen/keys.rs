@@ -1,6 +1,8 @@
 //! What the keys do. Nothing here sends anything: a confirmed action becomes a `Task`.
 
 use super::{Agent, Ask, Choice, Flow, Hit, Key, Kind, Row, Screen, Task, Visit, app_of, whose};
+use std::sync::Arc;
+
 use crate::canvas::{Canvas, Color};
 use crate::lang::{Lang, lang, tx};
 use crate::state::{SORTS, name_in};
@@ -617,7 +619,7 @@ impl Screen {
                 }
                 (Some(machine), Some(pid)) if !super::is_here(&a) && a.can_be_visited => {
                     self.say(tf!("Going to its terminal on %s…", machine), true, 30.0);
-                    let visit = Visit { id: a.id.clone(), machine: machine.clone(), pid, is_held: self.is_held() };
+                    let visit = Visit { id: a.id.clone(), machine: machine.clone(), pid, is_held: self.is_held(), trip: Arc::default() };
                     self.tasks.push(Task::Visit(Box::new(visit)));
                 }
                 (Some(machine), _) if !super::is_here(&a) => {

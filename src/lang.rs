@@ -175,6 +175,14 @@ pub fn ago(seconds: i64) -> String {
     if seconds < 60 { tx("just now").into() } else { lasted(seconds) + tx(" ago") }
 }
 
+/// A text as the beginning of a sentence or the words of a button.
+pub fn capital(text: &str) -> String {
+    let mut letters = text.chars();
+    let Some(first) = letters.next() else { return String::new() };
+    let first: String = if lang() == Lang::Tr && first == 'i' { "İ".into() } else { first.to_uppercase().collect() };
+    first + letters.as_str()
+}
+
 /// `5 h`, `7 d`: the length of a limit's window.
 pub fn span(seconds: i64) -> String {
     if seconds >= 86400 { tf!("%d d", seconds / 86400) } else { tf!("%d h", seconds / 3600) }

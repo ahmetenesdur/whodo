@@ -98,7 +98,7 @@ struct Computer {
 
 /// How many finished agents are told, the last ones first of all.
 const FINISHED: usize = 40;
-/// Agents in one list, of each computer.
+/// Agents in one list, of all computers together. Each of them has the same share.
 const MANY: usize = 200;
 
 /// All that is ever said about what an agent does. The names of tools and jobs come from others, and may tell too much.
@@ -347,12 +347,13 @@ fn line(
     let is_news = |one: &One| one.asked > 0 || one.left > 0;
     let is_late = |one: &One| ends[&one.machine].get(FINISHED - 1).is_none_or(|last| one.since >= *last);
     line.rest.retain(|one| one.state != "done" || is_news(one) || is_late(one));
+    let share = (MANY / view.machines.len().max(1)).max(20);
     for list in [&mut line.needs, &mut line.maybe, &mut line.rest] {
         let mut counts: HashMap<String, usize> = HashMap::new();
         list.retain(|one| {
             let count = counts.entry(one.machine.clone()).or_default();
             *count += 1;
-            *count <= MANY
+            *count <= share
         });
     }
     line.older = all - line.rest.len();
@@ -891,7 +892,7 @@ mod tests {
         // Nor does one that may be switched off, unless it is there and lets nobody in.
         let may_be_off = |problem| MachineLook { problem: Some(problem), may_be_off: true, ..MachineLook::of("laptop", "", None) };
         view.machines = vec![MachineLook::of("closed", "Paseo is not running", None), MachineLook::of("away", "not reachable", None)];
-        view.machines.push(may_be_off(Problem::Gone("not reachable".into())));
+        view.machines.push(may_be_off(Problem::Gone("not reachable".into(), String::new())));
         assert_eq!(line(&view, 1070, &mut since, tern).unseen, ["away"]);
         view.machines.push(may_be_off(Problem::Barred("refused the login".into(), String::new())));
         assert_eq!(line(&view, 1070, &mut since, tern).unseen, ["away", "laptop"]);

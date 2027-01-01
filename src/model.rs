@@ -357,8 +357,8 @@ pub enum Problem {
     Connecting,
     /// It answers, and there is nothing to see: no agent, and Paseo is closed or not there at all.
     Empty(String),
-    /// It cannot be seen for now, and whodo goes on trying.
-    Gone(String),
+    /// It cannot be seen for now, and whodo goes on trying; with the words of ssh, if it had any.
+    Gone(String, String),
     /// It stays so until the user does something: what it is, and what helps.
     Barred(String, String),
 }
@@ -368,14 +368,14 @@ impl Problem {
     pub fn brief(&self) -> &str {
         match self {
             Problem::Connecting => tx("connecting…"),
-            Problem::Empty(what) | Problem::Gone(what) | Problem::Barred(what, _) => what,
+            Problem::Empty(what) | Problem::Gone(what, _) | Problem::Barred(what, _) => what,
         }
     }
 
-    /// With what helps, if the user has to do something.
+    /// With what helps, if the user has to do something, or else why it is so.
     pub fn text(&self) -> String {
         match self {
-            Problem::Barred(what, help) => format!("{what}. {help}"),
+            Problem::Barred(what, more) | Problem::Gone(what, more) if !more.is_empty() => format!("{what}. {more}"),
             _ => self.brief().into(),
         }
     }
@@ -404,7 +404,7 @@ impl MachineLook {
             "" => None,
             "connecting…" => Some(Problem::Connecting),
             "Paseo is not running" => Some(Problem::Empty(problem.into())),
-            _ => Some(Problem::Gone(problem.into())),
+            _ => Some(Problem::Gone(problem.into(), String::new())),
         };
         MachineLook { name: name.into(), problem, look, ..MachineLook::default() }
     }
@@ -427,7 +427,7 @@ impl MachineLook {
 
     /// The same where that matters: one that may be switched off and does not answer is as it should be.
     pub fn is_missed(&self) -> bool {
-        self.is_unseen() && !(self.may_be_off && matches!(self.problem, Some(Problem::Gone(_))))
+        self.is_unseen() && !(self.may_be_off && matches!(self.problem, Some(Problem::Gone(..))))
     }
 
     /// The same after it was clear that it does not just take its time.

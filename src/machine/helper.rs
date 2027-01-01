@@ -43,11 +43,14 @@ pub const VISIT: &str = concat!(
     places!(),
     r#"k=$(uname -sm | tr " " -); f="$d/far-$1-$k"; s=$([ -x "$f" ] && "#,
     sum!(),
-    r#" < "$f"); case " $4 " in *" $k=${s%% *} "*) WHODO_LANG="$2" exec "$f" --visit "$3" ;; esac; exit 72"#
+    r#" < "$f"); case " $4 " in *" $k=${s%% *} "*) WHODO_LANG="$2" exec "$f" --visit "$3" "$5" ;; esac; exit 72"#
 );
 
-/// Takes all of it away again, and nothing else; tells what there was.
-pub const CLEAN: &str = concat!(places!(), r#"for p in "$d" "$o"; do ls "$p"/far-*; rm -f "$p"/far-*; rmdir "$p"; done 2>/dev/null; echo"#);
+/// Takes all of it away again, and nothing else; ends well if nothing is left.
+pub const CLEAN: &str = concat!(
+    places!(),
+    r#"for p in "$d" "$o"; do rm -f "$p"/far-*; rmdir "$p"; done 2>/dev/null; ! ls "$d"/far-* "$o"/far-* >/dev/null 2>&1"#
+);
 
 /// Where this program is, if the running one is another, as in tests.
 pub static PROGRAM: OnceLock<PathBuf> = OnceLock::new();

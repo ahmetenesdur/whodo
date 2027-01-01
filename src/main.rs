@@ -43,7 +43,7 @@ fn main() {
         }
         ["--demo", "--line"] | ["--line", "--demo"] => watch::tmux::demo(),
         ["--far"] => far::serve(),
-        ["--visit", pid] => far::visit(pid),
+        ["--visit", pid, outer] => far::visit(pid, outer),
         ["--version" | "-V"] => {
             println!("whodo {}", env!("CARGO_PKG_VERSION"));
             0

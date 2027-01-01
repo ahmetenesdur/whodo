@@ -7,7 +7,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 
 use crate::config::{rule_for, rules};
-use crate::lang::{ago, lasted, money, percent, span, tx};
+use crate::lang::{ago, capital, lasted, money, percent, span, tx};
 use crate::limits::together;
 use crate::logs::{Kind, Session};
 use crate::model::{Agent, Group, Job, MachineLook, Off, Problem, View};
@@ -626,28 +626,23 @@ pub fn out_of_sight(m: &MachineLook) -> String {
     [Some(brief.to_owned()), last_seen(m)].into_iter().flatten().collect::<Vec<_>>().join(", ")
 }
 
-/// The same with what helps, and who was there, in whole sentences.
+/// The same with what helps, and how many were there, in whole sentences.
 pub fn whole_story(m: &MachineLook) -> String {
-    let needed = || m.then.iter().flat_map(|then| &then.agents).filter(|a| a.group == Group::Needs && !a.closed);
-    let mut all = vec![out_of_sight(m)];
-    match &m.problem {
-        Some(Problem::Barred(_, help)) => all.extend([help.clone(), tx("Then press r").into()]),
-        Some(Problem::Gone(_)) => all.push(tx("whodo goes on trying").into()),
-        _ => {}
-    }
-    match (needed().next(), was_there(m)) {
-        (Some(one), _) if needed().count() == 1 => all.push(tf!("%s needed you then", one.title())),
-        (_, there) => all.extend(there.map(|(_, text)| text)),
-    }
-    all.join(". ")
+    let (more, goes_on) = match &m.problem {
+        Some(Problem::Barred(_, help)) => (format!("{help} ({})", tx("r tries again")), None),
+        Some(Problem::Gone(_, why)) => (why.clone(), Some(tx("whodo goes on trying").to_owned())),
+        _ => (String::new(), None),
+    };
+    let there = was_there(m).map(|(_, text)| capital(&text));
+    let all = [Some(out_of_sight(m)), there, goes_on, Some(more).filter(|more| !more.is_empty())];
+    all.into_iter().flatten().collect::<Vec<_>>().join(". ")
 }
 
 /// Until when a computer was seen that cannot be seen now.
 pub fn last_seen(m: &MachineLook) -> Option<String> {
     let seen = m.seen.filter(|_| m.is_unseen())?;
     let is_today = clock::midnight(clock::now() as i64) as f64 <= seen;
-    let when = if is_today { clock::hour_minute(seen as i64) } else { crate::lang::ago((clock::now() - seen) as i64) };
-    Some(tf!("last seen %s", when))
+    Some(if is_today { tf!("last seen %s", clock::hour_minute(seen as i64)) } else { tf!("seen %s", ago((clock::now() - seen) as i64)) })
 }
 
 /// Who was there when it was seen last: whether one needed the user, and how many needed him or else were at work.

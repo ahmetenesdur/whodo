@@ -11,7 +11,7 @@ use crate::lang::{lasted, percent, span, tx};
 use crate::limits::{as_known, together, used_up};
 use crate::model::{Account, Agent, Awake, Lid, MachineLook, Nap, Off, Provider, Rest, View};
 use crate::text::{clip, shorten, titled};
-use crate::words::out_of_sight;
+use crate::words::{out_of_sight, was_there};
 use crate::{clock, tf, words};
 
 /// From how much of a limit on it may be used up before the user is back, in percent: one of hours, and one of days.
@@ -555,7 +555,8 @@ impl Screen {
             add("!", Color::Wait, names(of(&crew.stuck), 60), tx("may be stuck").into());
         }
         for m in with_problem(view) {
-            add("?", Color::Wait, m.name.clone(), out_of_sight(m));
+            let there = was_there(m).map(|(_, text)| text);
+            add("?", Color::Wait, m.name.clone(), [out_of_sight(m)].into_iter().chain(there).collect::<Vec<_>>().join(", "));
         }
         for (s, place) in view.computers() {
             s.mute.iter().for_each(|name| add("?", Color::Wait, tf!("%s does not tell its state", name) + &place, String::new()));

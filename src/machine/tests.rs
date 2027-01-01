@@ -79,7 +79,7 @@ fn an_outage_is_no_load() {
     one.link.hear(&look(json!([agent()]))).unwrap();
     assert_eq!((seen(&mut one), seen(&mut one)), (vec![1.0], vec![1.0, 1.0]));
     // What was known last is still shown, but nobody knows what it does now.
-    one.link.state().problem = Some(Problem::Gone("gone".into()));
+    one.link.state().problem = Some(Problem::Gone("gone".into(), String::new()));
     assert_eq!((seen(&mut one), seen(&mut one)), (vec![1.0, 1.0], vec![1.0, 1.0]));
     one.link.state().problem = None;
     one.well -= 30.0;
@@ -106,7 +106,7 @@ fn another_format_is_told_and_does_no_harm() {
     assert!(machine().link.hear(&look(json!([a]))).is_err());
     assert!(machine().link.hear(&look(json!(5))).is_err());
     for greeting in [&b"Welcome to Ubuntu\n"[..], b"[1]", b"{}", b"", b"\xff\xfe"] {
-        assert!(machine().link.hear(greeting).unwrap().is_none());
+        assert!(matches!(machine().link.hear(greeting), Ok(Heard::Little)));
     }
 }
 
@@ -163,7 +163,8 @@ fn problems_from_over_there() {
         let seen = one.look();
         assert_eq!((seen.problem.as_ref().unwrap().brief(), seen.look.is_none(), seen.is_empty()), (expected, true, sent != "x"));
     }
-    assert!(machine().link.hear(br#"{"far":"SunOS sun4v"}"#).unwrap().unwrap().text().contains("SunOS sun4v"));
+    let Ok(Heard::End(problem)) = machine().link.hear(br#"{"far":"SunOS sun4v"}"#) else { panic!("it has no helper") };
+    assert!(problem.text().contains("SunOS sun4v"));
 }
 
 #[test]
@@ -183,12 +184,23 @@ fn what_was_there_is_kept_until_it_is_back() {
     assert!(one.look().is_connecting() && one.look().then.is_none() && one.look().seen.is_none());
     one.link.hear(&look(json!([agent()]))).unwrap();
     one.link.state().at = Some(clock::mono() - 3600.0);
-    one.link.state().problem = Some(Problem::Gone("gone".into()));
+    one.link.state().problem = Some(Problem::Gone("gone".into(), String::new()));
     let seen = one.look();
     assert!(seen.look.is_none() && seen.then.as_ref().unwrap().agents.len() == 1 && seen.is_missed() && seen.is_ill());
     assert!((seen.seen.unwrap() - (clock::now() - 3600.0)).abs() < 2.0);
-    // Of that nothing counts for who needs the user now.
+    // Of those who were at work nobody knows anything now.
     assert!(merged(vec![seen]).now.agents.is_empty());
+    // Whoever needed the user may still wait for him, for as long as it takes.
+    let with = |id: &str, key: &str, value: &str| {
+        let mut a = agent();
+        (a["id"], a[key]) = (json!(id), json!(value));
+        a
+    };
+    one.link.hear(&look(json!([agent(), with("b", "group", "needs"), with("c", "asks", "Shall I?")]))).unwrap();
+    (one.link.state().at, one.link.state().problem) = (Some(clock::mono() - 3600.0), Some(Problem::Gone("gone".into(), String::new())));
+    let now = merged(vec![one.look()]).now;
+    assert_eq!(now.agents.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(), ["one/b", "one/c"]);
+    assert!(now.agents.iter().all(|a| a.lost && (3598..3610).contains(&a.quiet)), "{:?}", now.agents[0].quiet);
     one.link.hear(&look(json!([agent()]))).unwrap();
     let back = one.look();
     assert!(back.look.is_some() && back.then.is_none() && !back.is_unseen());
@@ -196,14 +208,14 @@ fn what_was_there_is_kept_until_it_is_back() {
 
 #[test]
 fn only_the_user_sends_whodo_to_a_closed_door_again() {
+    // Whatever the problem was when he pressed the key: a login may be refused only then.
     let one = machine();
-    let tries = |problem: Option<Problem>, by_hand: bool| {
-        (one.link.state().problem, one.link.state().retry) = (problem, false);
-        one.link.retry(by_hand);
-        one.link.state().retry
-    };
-    let (gone, barred) = (Some(Problem::Gone("x".into())), Some(Problem::Barred("x".into(), "y".into())));
-    assert_eq!([tries(gone, false), tries(barred.clone(), false), tries(barred, true)], [true, false, true]);
+    let tries = |is_barred: bool| one.link.state().goes_on(is_barred);
+    assert_eq!([false, true].map(tries), [false, false]);
+    one.link.retry(false);
+    assert_eq!([false, true].map(tries), [true, false]);
+    one.link.retry(true);
+    assert_eq!([false, true].map(tries), [true, true]);
 }
 
 #[test]
@@ -235,7 +247,7 @@ fn machines_come_together() {
         one.link.hear(&look(json!([agent()]))).unwrap();
         looks.push(one.look());
     }
-    looks[1].problem = Some(Problem::Gone("gone".into()));
+    looks[1].problem = Some(Problem::Gone("gone".into(), String::new()));
     looks.push(MachineLook::of("three", "gone", None));
     let view = merged(looks);
     let seen: Vec<(&str, &str, bool)> = view.now.agents.iter().map(|a| (a.id.as_str(), a.machine.as_deref().unwrap(), a.lost)).collect();
@@ -299,8 +311,18 @@ mod hostile {
         let one = machine();
         let (pipe, sent) = mpsc::sync_channel(64);
         one.link.state().pipe = Some(pipe);
-        let asks: Vec<bool> = (0..5).map(|_| matches!(one.link.hear(br#"{"far":"ready"}"#), Ok(None))).collect();
+        let asks: Vec<bool> = (0..5).map(|_| one.link.hear(br#"{"far":"ready"}"#).is_ok()).collect();
         assert_eq!((asks, sent.try_iter().count()), (vec![true, false, false, false, false], 1));
+    }
+
+    #[test]
+    fn its_numbers_go_on_to_other_programs_as_they_look() {
+        let mut one = machine();
+        let mut a = agent();
+        (a["id"], a["full"], a["server"]) = (json!("a\u{1}\n"), json!("\u{7}".repeat(150) + "ses_1-b"), json!("\"\\é srv"));
+        one.link.hear(&look(json!([a]))).unwrap();
+        let a = &seen(&mut one).agents[0];
+        assert_eq!([&a.id, &a.full, &a.server], ["a", "ses_1-b", "srv"]);
     }
 
     #[test]
