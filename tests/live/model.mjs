@@ -105,6 +105,8 @@ function omp(asked, response) {
     ASK: [use("ask", { i: "Asking", html: `<form><p>Which color?</p>${color}</form>` })],
     CODE: [use("eval", { i: "Running code", language: "js", code: `await tool.bash({ i: "x", command: "${COMMAND}" })` })],
     LIST: [use("todo", { op: "init", items: list("item").map(({ item }) => item) })],
+    JOB: [use("bash", { i: "Building", command: "sleep 30 &", timeout: 60 })],
+    SERVER: [use("bash", { i: "Starting the server", command: "sleep 300 &", timeout: 0 })],
     END: ENDS,
     WORKER: ENDS,
   }[wants];

@@ -30,8 +30,12 @@ SEEN = ("idle", "Done, not viewed", "")
 # It ended with a question; a worker's is for the agent that started it.
 ENDED, ENDED_SEEN = (*DONE[:2], "Shall I push it?"), (*SEEN[:2], "Shall I push it?")
 # It has made a to-do list of two things and stops with that; then both are done.
-LEFT = ("idle", "2 left on its list", "")
+LEFT = ("idle", "2 left on its list", "Find it · Ask for the key")
 LIST = ("LIST", LEFT, "PLEASE TICK", DONE)
+# Its turn is over, but it goes on by itself once a command in the background has ended. A server never does.
+JOB = ("waiting", "Waiting for its background job", "")
+# Those of omp that need no permission for what they do.
+FREE = ("PLAN", "JOB", "SERVER")
 # It is not there any more.
 GONE = ("", "gone", None)
 # Its window is closed as soon as it is seen at work.
@@ -60,6 +64,7 @@ TABLE = {
     "omp": SHARED + [
         ("RUN", RUN, "Escape", DONE), ("ASK", COLOR), ("CODE", PERMISSION), ("PLAN", MAYBE, "Escape", None), ("LIMIT", FAILED), DOCKER, CLOSED,
         ("LIST", LEFT, "/todo done", DONE),  # the user changes the list himself
+        ("JOB", JOB, "", DONE), ("SERVER", DONE),
     ],
     # `y` is a key of whodo's: it allows what whodo shows.
     "opencode": SHARED + [
@@ -73,7 +78,7 @@ TABLE = {
     "codex in paseo": [("HELLO", SEEN), ("SLOW", THINKS, "", SEEN), ("END", ENDED_SEEN), ("RUN", PERMISSION), ("LIMIT", FAILED)],
     "omp in paseo": [
         ("HELLO", SEEN), ("SLOW", BUSY, "", SEEN), ("END", ENDED_SEEN), ("WORKER", SEEN), ("RUN", RUN, "y", SEEN), ("ASK", COLOR), ("LIMIT", FAILED),
-        ("LIST", LEFT),
+        ("LIST", LEFT), ("SERVER", SEEN),
     ],
     # Listing all requests takes Paseo long then, and whodo asks in another way.
     "claude in old paseo": [("HELLO", SEEN), ("RUN", RUN, "y", SEEN), ("SUB", PERMISSION), ("ASK", PERMISSION)],
@@ -324,15 +329,16 @@ args = {json.dumps(tool["args"])}
         names = lambda a: (a["name"], f"{a['name']} ({a['project']})")
         self.used = {a["project"].lower(): [name for user, name in used if user in names(a)] for a in look.get("agents", [])}
         for a in look.get("agents", []):
-            doing = (a["group"], a["doing"].split(" (")[0], a["question"] or a.get("asks", ""))
+            asks = a["question"] or a.get("asks") or " · ".join(a.get("unfinished", []))
+            doing = (a["group"], a["doing"].split(" (")[0], asks)
             found.setdefault(a["project"].lower(), []).append((*doing, a["may_ask"], a["awake"], a["ends_with"], a.get("in_tmp", False)))
         return found
 
     def leaves(self, name, one):
         """Whether whodo knows what this one does once the user is gone."""
         where, row = self.rows[name]
-        # All were started or set so that they ask for permissions, except for the one that shows a plan.
-        asks = one[3] == (row[0] != "PLAN")
+        # All were started or set so that they ask for permissions, except for these.
+        asks = one[3] == (row[0] not in FREE)
         # Whether it keeps a Mac awake while it works. Claude Code renews what does that, with a gap in between.
         awake = {"claude": "barely", "omp": "yes", "omp in paseo": "yes"}.get(where, "no")
         mac = sys.platform == "darwin"
@@ -384,9 +390,11 @@ args = {json.dumps(tool["args"])}
             if not self.paseo_home.exists():
                 self.start_paseo()
             for name in sorted(names, key=self.passes):
-                begin = lambda word, **env: self.paseo(
-                    "run", "--detach", "--provider", *PASEO[where.split()[0]], "--cwd", str(self.home / name), f"PLEASE {word}", **env)
                 word, above = self.rows[name][1][0], {}
+                *how, mode = PASEO[where.split()[0]]
+                begin = lambda word, **env: self.paseo(
+                    "run", "--detach", "--provider", *how, "full" if word in FREE else mode,
+                    "--cwd", str(self.home / name), f"PLEASE {word}", **env)
                 if word == "WORKER":
                     # An agent that starts another one gives its own id along, and both are in its folder.
                     begin("HELLO")
@@ -415,8 +423,8 @@ args = {json.dumps(tool["args"])}
                     claude.stdin.flush()
             return None
         for name in names:
-            plan = self.rows[name][1][0] == "PLAN"
-            more = {"claude": ["--permission-mode", "default"], "omp": ["--no-title", "--approval-mode", "yolo" if plan else "always-ask"]}
+            mode = "yolo" if self.rows[name][1][0] in FREE else "always-ask"
+            more = {"claude": ["--permission-mode", "default"], "omp": ["--no-title", "--approval-mode", mode]}
             self.open(name, *where.split(), *more.get(where, []))
             time.sleep(0.3)
         self.ready(names)
