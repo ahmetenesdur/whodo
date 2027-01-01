@@ -104,7 +104,8 @@ names it too. After three days it is no news in any case.
 There is no yarn
 
 - if you have stopped the agent yourself;
-- if it has done nothing about its list since you wrote to it last, or if the same things are left as when you looked;
+- if it has done nothing about its list since you wrote to it last;
+- if the same things are left as when you looked, and you have not written to it since;
 - for what subagents leave, and agents that belong to another one in Paseo, because that one sees it;
 - if the agent has set itself a reminder in Paseo, for then it goes on by itself;
 - for a list that several sessions of Claude Code share (`CLAUDE_CODE_TASK_LIST_ID`).
