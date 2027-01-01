@@ -271,7 +271,7 @@ source supports only servers with the same system and processor type as yours; t
 | `curl` | run the commands again | `rm ~/.local/bin/whodo` |
 | `cargo` | run the command again | `cargo uninstall whodo` |
 
-A whodo that is open stays the old one until you open it again.
+Then quit whodo with <kbd>q</kbd> and open it again to see the new version.
 
 Removing it leaves your settings in `~/.config/whodo` and `~/.local/state/whodo`, and the helper in the cache folder of your servers, usually
 `~/.cache/whodo`.

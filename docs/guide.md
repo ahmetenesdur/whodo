@@ -11,8 +11,8 @@ Where one may need you the light is faint: the cat sits there and wonders, or a 
 cat's eyes: in the window of an agent that may be stuck, keeps failing or still waits for your answer, or in any if all is well. They are gone while whodo
 does not know everything. Each agent keeps its place in the row, and a thin line lies over the window of the one that you have selected.
 
-A ball of yarn lies in the window of an agent that has [left something unfinished](#left-unfinished). When no other window needs the cat, she sits beside the
-latest one.
+A ball of yarn lies in the window of an agent that has [left something unfinished](#left-unfinished). When nobody needs you, the cat's eyes are beside the yarn
+of whoever stopped last.
 
 The cat is called Nochka. When you come back after a while and all is well, she blinks. `c` changes her name, in up to 16 columns: `Ctrl+U` empties the
 line, `Enter` keeps what is there, and an empty line leaves her without a name.
@@ -64,7 +64,8 @@ background of your terminal, dark or light, if the terminal tells it. `NO_COLOR=
   it ends with, or anywhere in it if the words turn to you, in English or Turkish. The `?` goes when you answer, when you have opened the question in the
   overview (`o`), in the agent's details (`Enter`) or in Paseo, when `p` has brought you to its terminal, or after an hour, not counting the time you were
   away. It also goes when you come back to it in OpenCode, if the terminal tells OpenCode that it is in front; tmux does so with `focus-events on`. If you
-  have read it but not answered, the first line and `w` still say so for that hour. What an agent in Paseo tells the agent that started it is not counted.
+  have read it but not answered, the first line and `w` still say so for that hour. An agent may go on by itself in between, because a job has ended or omp
+  reminds it of its list: then the question is still open, for nobody has answered it. What an agent in Paseo tells the agent that started it is not counted.
 - **omp goes on by itself** when a job ends that it waits for, such as a long build. Until then whodo says *Waiting for its background job*. A server that it
   has started is no such job: then omp is done, even where Paseo says that it waits.
 - **"Turn ended, no jobs running"** means that Paseo still lists the agent as running, while its log says that its turn is over and nothing that it has started
@@ -92,18 +93,20 @@ background of your terminal, dark or light, if the terminal tells it. `NO_COLOR=
 
 ## Left unfinished
 
-Many agents keep a to-do list while they work. When one stops before everything on it is done, a ball of yarn lies in its window, and the agent stands under
-*Left unfinished* with what is left: `2 left: Ask for the key`. Its details (`Enter`) have every step in full. It asks you nothing, but goes on only after a
-message. If it has also ended with a question, that comes first.
+Some agents keep a to-do list while they work; the table below says which. When one stops before everything on it is done, a ball of yarn lies in its window,
+and it stands under *Left unfinished* with what is left. Its details (`Enter`) list the first twelve steps. It asks you nothing, but usually goes on only after
+a message. If it says `2 left, a job is still running`, the end of that job may start it again. If it has ended with a question, you see the question instead.
 
 The yarn is news, and goes once you know: when you have opened the agent's details or the overview (`o`), when `p` has brought you to its terminal, when you
-have looked at it in Paseo, or after an hour, not counting the time you were away. What was left is in its details all the same.
+have looked at it in Paseo or OpenCode, or after an hour, not counting the time you were away. For that hour it stays in the list, with what is left, and `w`
+names it too. After three days it is no news in any case.
 
-There is none
+There is no yarn
 
 - if you have stopped the agent yourself;
-- if it has done nothing about its list since you wrote to it last, or the same things are left that you already know of;
-- for what subagents leave, or an agent that another one has started, because that one sees it;
+- if it has done nothing about its list since you wrote to it last, or if the same things are left as when you looked;
+- for what subagents leave, and agents that belong to another one in Paseo, because that one sees it;
+- if the agent has set itself a reminder in Paseo, for then it goes on by itself;
 - for a list that several sessions of Claude Code share (`CLAUDE_CODE_TASK_LIST_ID`).
 
 whodo takes the list as it is: an agent that has forgotten to tick something off has yarn too, and one without a list has none, whatever it has left out.
@@ -231,9 +234,12 @@ whodo --json | jq -r '.agents[] | select(.group == "needs") | .name'
 For a plugin or a status bar of your own, `whodo --watch` prints a line of JSON when something changes on your machines: who needs
 you (`needs`), who may (`maybe`, also one that ended with a question since you last looked at whodo), what the others are doing in a few fixed words, who has
 finished and which of them since then (`fresh`), how much one has left of its to-do list (`left`), and how busy each computer is. Of those that have finished
-it names the last 40 and counts the others (`older`). While somebody needs you it prints a line every few seconds, otherwise about one a minute. The lines
+it names at least the last 40 and counts the others (`older`). While somebody needs you it prints a line every few seconds, otherwise about one a minute. The lines
 have titles, projects and the names of busy programs, but no commands, questions or replies, and not what is left on a list. It ends when whoever started it
-closes the pipe to its input. `whodo --json` has all of that, also up to twelve steps of what is left (`unfinished`).
+closes the pipe to its input.
+
+`whodo --json` tells more about each agent of this computer: also its task and its last reply, how far its to-do list is (`plan`: done, all, the step in work)
+and the first twelve steps of what it has left unfinished (`unfinished`).
 
 `whodo --init-config` writes a commented example, or only shows it if you have a configuration file already. Use it to name the jobs of your own
 projects. A whodo that is open notices when the file changes, and begins anew. Run `whodo --help` for all other options.

@@ -30,6 +30,7 @@ Next to the cat is the first of these that is true:
 |---|---|
 | **2 need you** | they ask for permission, wait for your answer or stopped with an error; only this is amber |
 | 1 may need you | it ended with a question that you have not read (with whodo 1.12 or later), it may be stuck, or whodo cannot be sure, as with a Codex that runs without its app server |
+| 1 left unfinished | it has stopped with something left on its own to-do list since you last looked at whodo (with whodo 1.13 or later) |
 | 2 finished | since you last looked at whodo, in Tern or anywhere else |
 | 3 working | |
 | only the cat | no agent is working outside Tern |
@@ -41,7 +42,7 @@ Rest the pointer on the cat to see the card:
 
 - up to 14 small windows, one for each agent, with a cat in the light where somebody needs you
 - who needs you, for what, where and since when; **Open** goes to the agent if it is in Paseo
-- who finished since you last looked at whodo; **Seen** clears them here
+- who finished since you last looked at whodo, or stopped with something left to do; **Seen** clears them here
 - what the others are doing
 - what keeps this computer busy, once it is at least half busy: up to three programs, or agents with the jobs they started, that use 10 % or
   more, also those in Tern

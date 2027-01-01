@@ -30,7 +30,7 @@ SEEN = ("idle", "Done, not viewed", "")
 # It ended with a question; a worker's is for the agent that started it.
 ENDED, ENDED_SEEN = (*DONE[:2], "Shall I push it?"), (*SEEN[:2], "Shall I push it?")
 # It has made a to-do list of two things and stops with that; then both are done.
-LEFT = ("idle", "2 left on its list", "Find it · Ask for the key")
+LEFT = ("idle", "2 left to do", "Find it · Ask for the key")
 LIST = ("LIST", LEFT, "PLEASE TICK", DONE)
 # Its turn is over, but it goes on by itself once a command in the background has ended. A server never does.
 JOB = ("waiting", "Waiting for its background job", "")
