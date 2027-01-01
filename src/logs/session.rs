@@ -1,9 +1,9 @@
 //! What a session is doing now, from the end of its log. omp.rs, claude.rs and codex.rs know the three kinds of logs; what
 //! opencode.rs knows comes from a server.
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::VecDeque;
 use std::fs::File;
-use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom};
+use std::io::{self, BufRead, BufReader, Read};
 use std::path::Path;
 use std::sync::LazyLock;
 use std::time::SystemTime;
@@ -98,8 +98,12 @@ pub struct Session {
     /// (done, all, the one in work) of its to-do list, and what of that is not done.
     pub plan: Option<(i64, i64, String)>,
     pub undone: Vec<String>,
-    /// omp: the records that have followed on that list, by their ids.
-    pub(super) since: HashSet<u32>,
+    /// Whether it has done something about that list since the user wrote to it last. What was left before that is no news.
+    pub on_list: bool,
+    /// When that was.
+    pub(super) wrote: Option<String>,
+    /// omp: its own jobs in the background, and whether it goes on by itself once they end: not with a server that it has started.
+    pub jobs: IndexMap<String, bool>,
     /// Claude Code: when the folder with that list was changed.
     pub(super) listed: Option<SystemTime>,
     /// Codex: tool call -> the plan that it brings, if that is accepted.
@@ -258,9 +262,10 @@ impl Session {
         self.edits.insert(path, self.when.clone());
     }
 
-    /// Its to-do list is this one now. What was given up does not count.
+    /// Its to-do list is this one now. What was given up does not count, and `blocked` is what omp once called a task that waits.
     pub(super) fn plans<'a>(&mut self, tasks: impl IntoIterator<Item = &'a Value>) {
         let (mut done, mut now) = (0, "");
+        self.on_list = true;
         self.undone.clear();
         for task in tasks {
             let status = str_of(task, "status");
@@ -277,24 +282,6 @@ impl Session {
         }
         let all = done + self.undone.len() as i64;
         self.plan = (all > 0).then(|| (done, all, now.into()));
-    }
-
-    /// omp may have told its list last in what stands before the end that is read, `until`. Far before it, nobody looks.
-    fn look_back(&mut self, log: &mut File, mut until: u64) -> io::Result<()> {
-        let mut pieces = 8;
-        while until > 0 && pieces > 0 {
-            let from = tail_start(log, until, self.tail.unwrap_or(TAIL))?;
-            let mut piece = vec![];
-            log.seek(SeekFrom::Start(from))?;
-            log.take(until - from).read_to_end(&mut piece)?;
-            let mut lists = piece.rsplit(|byte| *byte == b'\n').filter(|line| omp::may_have_list(line)).filter_map(json::parse);
-            if let Some(d) = lists.find(|d| omp::list_of(d).is_some()) {
-                self.plans(omp::list_of(&d).into_iter().flatten());
-                break;
-            }
-            (until, pieces) = (from, pieces - 1);
-        }
-        Ok(())
     }
 
     /// The latest record ends the turn, or goes on with it.
@@ -322,11 +309,14 @@ impl Session {
         }
     }
 
-    /// The user wrote this.
-    pub(super) fn told(&mut self, text: String) {
+    /// This was written to it, `by_user` or by another agent or program.
+    pub(super) fn told(&mut self, text: String, by_user: bool) {
         if !text.is_empty() {
             self.asked = text;
             self.failed.clear(); // whoever writes knows about these
+            if by_user {
+                (self.on_list, self.wrote) = (false, self.when.clone());
+            }
         }
         if self.task.is_empty() {
             self.task.clone_from(&self.asked); // whodo may have known the session before its first message
@@ -357,12 +347,7 @@ impl Reader for Session {
             }
             self.task = self.opening(&line).unwrap_or_default();
         }
-        let mut file = file.into_inner();
-        let start = tail_start(&mut file, size, self.tail.unwrap_or(TAIL))?;
-        if self.kind == Kind::Omp {
-            self.look_back(&mut file, start)?;
-        }
-        Ok(start)
+        tail_start(&mut file.into_inner(), size, self.tail.unwrap_or(TAIL))
     }
 
     fn add(&mut self, line: &[u8]) {
@@ -487,6 +472,12 @@ pub(super) fn last_question(reply: &str) -> String {
         left = left.saturating_sub(block.chars().count() + 1);
     }
     String::new()
+}
+
+/// Whether the user has written this: Paseo marks what it sends for another agent, a schedule or a pull request.
+pub(super) fn is_from_user(content: &Value) -> bool {
+    let others = |text: &str| text.rsplit_once("<paseo-message kind=\"").is_some_and(|(_, kind)| !kind.starts_with("user-message\""));
+    !content.as_str().into_iter().chain(list(content).map(|part| str_of(part, "text"))).any(others)
 }
 
 /// Without what only the agent should read, like `<paseo-message …/>`, and the marks of Markdown.

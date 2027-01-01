@@ -6,7 +6,7 @@ use memchr::memmem::find;
 use regex::Regex;
 use serde_json::Value;
 
-use super::session::{Command, Session, asked_in, besides, files_of, keep, reply_in, words_of};
+use super::session::{Command, Session, asked_in, besides, files_of, is_from_user, keep, reply_in, words_of};
 use crate::json::{is_some, list, parse, stamp, str_of, text};
 use crate::text::{first, joined};
 
@@ -25,7 +25,7 @@ pub fn opening(s: &mut Session, line: &[u8]) -> Option<String> {
 pub fn begun(words: &str, at: i64) -> Session {
     let mut s = Session::new(super::Kind::Omp);
     s.when = Some(crate::clock::stamp_of(at));
-    s.told(super::plain(words));
+    s.told(super::plain(words), true);
     s.turn(false);
     s
 }
@@ -65,13 +65,8 @@ fn about(s: &mut Session, d: &Value) {
     }
 }
 
-/// Whether a line is worth a look for a list, without reading it.
-pub fn may_have_list(line: &[u8]) -> bool {
-    [&br#""toolName":"todo""#[..], br#""user_todo_edit""#].iter().any(|sign| find(line, sign).is_some())
-}
-
 /// The tasks of its to-do list, if this record tells that: what its tool has made of it, or the user with /todo.
-pub fn list_of(d: &Value) -> Option<impl Iterator<Item = &Value>> {
+fn list_of(d: &Value) -> Option<impl Iterator<Item = &Value>> {
     let msg = &d["message"];
     let phases = match str_of(d, "customType") {
         "user_todo_edit" => &d["data"]["phases"],
@@ -81,17 +76,18 @@ pub fn list_of(d: &Value) -> Option<impl Iterator<Item = &Value>> {
     phases.is_array().then(|| list(phases).flat_map(|phase| list(&phase["tasks"])))
 }
 
-/// Its log is a tree: the user may go back and begin another branch, where the list is what it was there.
-fn follow(s: &mut Session, d: &Value) {
-    let id = |key| u32::from_str_radix(str_of(d, key), 16).ok();
-    if let Some(tasks) = list_of(d) {
-        s.plans(tasks);
-        s.since = id("id").into_iter().collect();
-    } else if id("parentId").is_some_and(|before| s.since.contains(&before)) {
-        s.since.extend(id("id"));
-    } else if !s.since.is_empty() && d["type"] == "message" {
-        s.plans([]); // nobody knows it until it is told again
-        s.since.clear();
+/// What this tells about its jobs in the background. A subagent has a log of its own.
+fn jobs(s: &mut Session, details: &Value) {
+    let moved = &details["async"];
+    if moved["state"] != "running" {
+        s.jobs.shift_remove(str_of(moved, "jobId"));
+    } else if moved["type"] != "task" {
+        s.jobs.insert(str_of(moved, "jobId").into(), true);
+    }
+    let begun = list(&details["backgroundJobs"]);
+    s.jobs.extend(begun.filter_map(|job| Some((str_of(job, "id").into(), !job["observeOnly"].as_bool()?))));
+    for ended in list(&details["jobs"]).filter(|job| job["status"] != "running") {
+        ["id", "jobId"].iter().for_each(|key| _ = s.jobs.shift_remove(str_of(ended, key)));
     }
 }
 
@@ -100,7 +96,9 @@ pub fn add(s: &mut Session, d: &Value) {
         s.when = Some(at.into());
     }
     about(s, d);
-    follow(s, d);
+    if let Some(tasks) = list_of(d) {
+        s.plans(tasks);
+    }
     let data = &d["data"];
     let call = text(&data["toolCallId"]);
     match str_of(d, "customType") {
@@ -125,10 +123,15 @@ pub fn add(s: &mut Session, d: &Value) {
                 s.naming.shift_remove(&call);
             }
         }
-        "async-notify" | "session-stop-continuation" => s.turn(false),
+        "job_result" => jobs(s, &data["result"]["details"]),
+        "async-result" | "async-notify" | "session-stop-continuation" => {
+            jobs(s, &d["details"]);
+            s.turn(false);
+        }
         "session_exit" => s.closed = data["kind"] == "normal",
         "session_activation" => {
             s.closed = false;
+            s.jobs.clear(); // they have ended with its program
             if !s.turn_over && !s.task.is_empty() && s.error.is_empty() {
                 s.cut_off(); // it was opened again, and goes on with nothing by itself
             }
@@ -147,19 +150,21 @@ pub fn add(s: &mut Session, d: &Value) {
             s.running.shift_remove(&call);
             s.commands.shift_remove(&call);
             s.ran(&call, msg["details"]["async"]["state"] == "running");
+            jobs(s, &msg["details"]);
             s.approvals.shift_remove(&call);
             s.planned = words_of(&msg["content"]).starts_with("Plan ready for review");
             s.turn(false);
         }
-        // What the user has done with /todo is only noted for the next turn.
-        "developer" if msg["attribution"] == "user" && !is_some(&msg["synthetic"]) => {}
+        // What the user has done with /todo is only noted for the next turn, and he knows what is left.
+        "developer" if msg["attribution"] == "user" && !is_some(&msg["synthetic"]) => s.on_list = false,
         // omp itself tells it to go on, for example with what is left on its list.
         "developer" => s.turn(false),
         "user" => {
-            s.told(words_of(&msg["content"]));
+            s.told(words_of(&msg["content"]), msg["attribution"] != "agent" && is_from_user(&msg["content"]));
             s.turn(false);
             s.error.clear();
             s.planned = false;
+            s.jobs.retain(|_, goes_on| !*goes_on); // it is about something else now
         }
         "assistant" => {
             s.running.clear();

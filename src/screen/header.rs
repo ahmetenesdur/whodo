@@ -124,7 +124,7 @@ impl Screen {
             ),
             (if said == About::Maybe { 0 } else { maybe }, tf!("%d may need you", maybe), Section::Maybe.mark(), Color::Wait),
             (if said == About::Stuck && stuck == 1 { 0 } else { stuck }, tf!("%d may be stuck", stuck), "!", Color::Wait),
-            (unfinished, tf!("%d unfinished", unfinished), yarn.mark(), yarn.color()),
+            (unfinished, tf!("%d left unfinished", unfinished), yarn.mark(), yarn.color()),
             (working, tf!("%d working", working), "", Color::Ok),
             (waiting, tf!("%d waiting", waiting), "", Color::Plain),
             (idle, tf!("%d idle", idle), "", Color::Dim),

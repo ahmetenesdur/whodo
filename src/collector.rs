@@ -24,7 +24,7 @@ use crate::model::{Agent, Awake, Container, Cut, Group, Health, Nap, Off, Other,
 use crate::opencode::{self, Part, Window, Wish, part_of};
 use crate::paths::{Folders, base_name, is_repository, settings};
 use crate::sys::{self, Procs, cores, kids, tree};
-use crate::text::{clip, joined};
+use crate::text::{clip, first, joined};
 use crate::words::{self, State, discreet, doing, helper, jobs, other_name, program_name, queued, tool_name};
 use crate::{clock, limits, run};
 
@@ -320,8 +320,9 @@ struct Row {
     label: String,
     /// Another agent started it, and that one reads its replies.
     worker: bool,
-    /// How many agents and jobs it has started and still waits for, as Paseo counts them. Their end starts it again.
+    /// How many agents and jobs it has started and still waits for, as Paseo counts them, and how many of them are jobs.
     awaits: i64,
+    jobs: i64,
     /// Paseo has closed it, and it still has news.
     closed: bool,
     alone: Option<Alone>,
@@ -746,6 +747,10 @@ impl Collector {
                 label: json::text(&a["labels"]["project"]),
                 worker: is_there(&a["labels"]["paseo.parent-agent-id"]),
                 awaits: (a["waitingOn"].as_i64().unwrap_or(0) - watches(a)).max(0),
+                jobs: {
+                    let work = &a["backgroundWork"];
+                    (work["runningCount"].as_i64().or(work["count"].as_i64()).unwrap_or(0) - watches(a)).max(0)
+                },
                 closed: false,
                 alone: None,
             }
@@ -924,6 +929,7 @@ impl Collector {
             label: String::new(),
             worker: s.child,
             awaits: 0,
+            jobs: 0,
             closed: false,
             alone: Some(alone),
         }
@@ -2070,7 +2076,12 @@ impl Collector {
             None => (quiet, ended),
         };
         let recent = &history[history.len().saturating_sub(3)..];
-        let undone = s.filter(|_| !row.worker).map_or(&[][..], |s| &s.undone);
+        // What it has left is news if it was about that list since the user wrote to it, and he has not broken it off himself. What
+        // one that another agent has started has left is for that one to see.
+        let undone = s.filter(|s| !row.worker && s.on_list && !s.stopped).map_or(&[][..], |s| &s.undone);
+        // Paseo does not know that omp does not go on by itself once a server ends that it has started. The log may not tell its
+        // end, but Paseo then counts one less.
+        let aside = s.map_or(0, |s| s.jobs.values().filter(|goes_on| !**goes_on).count() as i64).min(row.jobs);
         let (group, text, stuck) = doing(&words::Facts {
             told: state,
             silent,
@@ -2081,14 +2092,16 @@ impl Collector {
             cpu: sum(recent.iter().copied()) / recent.len() as f64,
             quiet,
             queue: queued(&own, procs, kids),
-            awaits: row.awaits,
+            awaits: row.awaits - aside,
             subagents: subs.len() + below,
             busy: started.iter().any(is_job),
+            // With what the user has broken off it does not.
+            resumes: s.is_some_and(|s| !s.stopped && s.jobs.values().any(|goes_on| *goes_on)),
             left: undone.len(),
         });
         // More nobody reads.
         let most = if group == Group::Idle { 12 } else { 0 };
-        let unfinished = undone.iter().take(most).map(|text| discreet(&joined(text)).into_owned()).collect();
+        let unfinished = undone.iter().take(most).map(|text| first(&discreet(&joined(first(text, 2000))), 400).to_owned()).collect();
 
         let (mut usd, mut today, mut subs_usd) = (None, None, None);
         if !prices {

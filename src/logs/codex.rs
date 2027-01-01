@@ -3,10 +3,10 @@
 use std::sync::LazyLock;
 
 use regex::Regex;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::TAIL;
-use super::session::{Command, Session, edited_in, keep, last_question, outline, plain};
+use super::session::{Command, Session, edited_in, is_from_user, keep, last_question, outline, plain};
 use crate::docker::named;
 use crate::json::{is_some, list, parse, stamp, str_of, text};
 use crate::model::{Account, Provider, Window};
@@ -65,7 +65,6 @@ pub fn add(s: &mut Session, d: &Value) {
             s.escalated.clear();
             s.gated.clear();
             s.error.clear();
-            s.planning.clear();
             s.plans([]); // it makes one for each turn, if at all
             s.asks_user = false; // until this turn says who is asked
             s.turn(false);
@@ -75,7 +74,7 @@ pub fn add(s: &mut Session, d: &Value) {
             s.escalated.clear();
             s.gated.clear();
             s.turn(true);
-            s.stopped = str_of(p, "type") == "turn_aborted";
+            s.stopped = str_of(p, "type") == "turn_aborted" && p["reason"] != "budget_limited";
             s.error = plain(str_of(&p["error"], "message"));
             keep(&mut s.note, outline(str_of(p, "last_agent_message")));
             if s.error.is_empty() {
@@ -102,15 +101,19 @@ pub fn add(s: &mut Session, d: &Value) {
             }
             s.escalated.shift_remove(&id);
             s.gated.shift_remove(&id);
-            if let Some(args) = s.planning.shift_remove(&id).filter(|_| text(&p["output"]).contains("Plan updated")) {
-                s.plans(list(&args["plan"]));
+            if let Some(plan) = s.planning.shift_remove(&id) {
+                // A script says first whether all of it went well.
+                let said = p["output"].as_str().or_else(|| list(&p["output"]).next()?["text"].as_str()).unwrap_or_default();
+                if ["Plan updated", "Script completed"].iter().any(|well| said.starts_with(well)) {
+                    s.plans(list(&plan));
+                }
             }
             if well {
                 s.changed(&id);
             }
             s.touching.shift_remove(&id);
         }
-        "message" if !s.itemized && p["role"] == "user" => s.told(words(p)),
+        "message" if !s.itemized && p["role"] == "user" => s.told(words(p), is_from_user(&p["content"])),
         "message" if !s.itemized && p["role"] == "assistant" => keep(&mut s.note, reply(p)),
         _ => {}
     }
@@ -145,10 +148,12 @@ fn call(s: &mut Session, p: &Value) {
     let id = text(&p["call_id"]);
     let has = |sign: &str| name.contains(sign) || whole.contains(sign);
     let mut detail = String::new();
+    // Newer models call every tool from a script.
+    let plan = if name == "update_plan" { parse(whole.as_bytes()).map(|mut args| args["plan"].take()) } else { planned(&whole) };
+    let has_plan = plan.is_some();
+    s.planning.extend(plan.map(|plan| (id.clone(), plan)));
     let tool = if name == "update_plan" {
-        // First of all, for its steps may have anything in them.
-        s.planning.insert(id.clone(), parse(whole.as_bytes()).unwrap_or_default());
-        "todo"
+        "todo" // first of all, for its steps may have anything in them
     } else if let Some(found) = COMMAND.captures(&whole) {
         detail = parse(format!("\"{}\"", &found[1]).as_bytes()).map_or_else(|| found[1].to_owned(), |v| text(&v));
         // Plain JSON holds one whole command; what a script runs is only known in part.
@@ -180,6 +185,8 @@ fn call(s: &mut Session, p: &Value) {
         "web_search"
     } else if has("write_stdin") && !has("exec_command") && !WRITES.is_match(&whole) {
         "wait" // it only looks whether a command that goes on has said more
+    } else if has_plan {
+        "todo"
     } else if matches!(name, "exec" | "shell" | "exec_command" | "write_stdin") {
         "bash"
     } else {
@@ -205,11 +212,29 @@ fn call(s: &mut Session, p: &Value) {
     }
 }
 
+/// The plan that a script gives to `update_plan` last, if it stands there word by word.
+fn planned(script: &str) -> Option<Value> {
+    static STEP: LazyLock<Regex> = LazyLock::new(|| {
+        let text = r#"(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|`((?:[^`\\]|\\.)*)`)"#;
+        Regex::new(&format!(r#"\bstep["']?\s*:\s*{text}|\bstatus["']?\s*:\s*["'`](pending|in_progress|completed)\b"#)).unwrap()
+    });
+    let (_, plan) = script.rsplit_once("tools.update_plan(")?;
+    let (mut names, mut states) = (vec![], vec![]);
+    for found in STEP.captures_iter(plan) {
+        match found.get(4) {
+            Some(state) => states.push(state.as_str()),
+            None => names.extend((1..4).find_map(|i| found.get(i)).map(|name| name.as_str())),
+        }
+    }
+    let steps = || names.iter().zip(&states).map(|(step, status)| json!({"step": step, "status": status})).collect();
+    (names.len() == states.len()).then(steps)
+}
+
 fn item(s: &mut Session, item: &Value) {
     s.itemized = true;
     let step = |s: &mut Session, tool: &str, detail: &str| s.step(Session::step_of(s.when.clone(), tool, detail));
     match str_of(item, "type") {
-        "UserMessage" => s.told(words(item)),
+        "UserMessage" => s.told(words(item), is_from_user(&item["content"])),
         "AgentMessage" => keep(&mut s.note, reply(item)),
         "CommandExecution" => {
             let words = item["command"].as_array();

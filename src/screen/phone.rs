@@ -434,8 +434,8 @@ impl Screen {
         }
         let mut side: Vec<Parts> = if tall && texts.len() < 6 { vec![vec![]] } else { vec![] };
         side.extend(texts.into_iter().map(|text| vec![bold(x, text, says.color)]));
-        // The one whose ball of yarn the cat watches.
-        let yarn = shown.iter().find(|a| nobody && self.light(a) == Light::Yarn);
+        // The one whose ball of yarn the cat watches: the latest.
+        let yarn = shown.iter().filter(|a| nobody && self.light(a) == Light::Yarn).min_by_key(|a| a.quiet);
         if tall && nobody {
             let count = |section| shown.iter().filter(|a| self.section(a) == section).count();
             let (working, waiting, unfinished) = (count(Section::Working), count(Section::Waiting), count(Section::Unfinished));
@@ -443,7 +443,7 @@ impl Screen {
             let counts: Vec<String> = counts.into_iter().filter(|(count, _)| *count > 0).map(|(_, text)| text).collect();
             // What the yarn means stands beside it.
             let (text, color) =
-                if yarn.is_some() { (tf!("%d unfinished", unfinished), Color::Thread) } else { (counts.join(", "), Color::Dim) };
+                if yarn.is_some() { (tf!("%d left unfinished", unfinished), Color::Thread) } else { (counts.join(", "), Color::Dim) };
             side.extend([vec![], vec![part(x, clip(&text, room), color)]]);
         }
         let odd = self.odd(shown).filter(|_| says.about == About::Stuck);
@@ -458,7 +458,7 @@ impl Screen {
             _ => street::watching(2, if nobody { self.lids() } else { street::Lids::Open }, yarn.is_some()),
         };
         let lines = window.into_iter().zip(beside).enumerate().map(|(y, (window, beside))| {
-            let below = yarn.filter(|_| y as i32 >= street::TALLEST / 2).map(|a| Hit::Row(a.id.clone()));
+            let below = yarn.filter(|_| y >= 2).map(|a| Hit::Row(a.id.clone())); // above it are the eyes
             line(below.or(hit.clone()), window.into_iter().chain(beside).collect())
         });
         lines.chain([Line::default()]).collect()
@@ -497,7 +497,7 @@ impl Screen {
             1 if a.found => (percent(Row::Agent(a).load()), Color::Dim),
             2 => (if a.priced { money(a.usd) } else { "–".into() }, Color::Dim),
             _ if open => (tx("Has a question").into(), Color::Plain),
-            _ if a.left() > 0 => (tf!("%d left", a.left()), Color::Plain),
+            _ if a.left() > 0 => (tf!("%d left", a.left()), if self.section(a) == Section::Unfinished { Color::Plain } else { Color::Dim }),
             _ if a.group == Group::Idle && !since.is_empty() => (since.to_owned(), Color::Dim),
             // The section says already that it waits.
             _ => (

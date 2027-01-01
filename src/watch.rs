@@ -64,6 +64,8 @@ struct One {
     state: &'static str,
     /// One of `DOINGS`, for how many subagents it waits, or how much is left on its own list.
     doing: String,
+    /// How much it has left undone of its own list, since the user wrote to it. One with nothing left is finished.
+    left: usize,
     /// It finished since the user looked at whodo last, in whatever window; where whodo itself was never opened, since this
     /// began to watch.
     fresh: bool,
@@ -149,7 +151,7 @@ fn doing(a: &Agent) -> String {
     };
     let others = ["subagent", "subagents", "agent or job", "agents or jobs"];
     if DOINGS.contains(&text)
-        || counts(text, &["left on its list", "left on its list, a job is still running"])
+        || counts(text, &["left on its list", "left, a job is still running"])
         || text.strip_prefix("Waiting for ").is_some_and(|rest| counts(rest, &others))
     {
         return text.into();
@@ -241,6 +243,7 @@ fn one(a: &Agent, state: &'static str, since: i64, variable: &impl Fn(i32, &str)
         dated: true,
         state,
         doing: doing(a),
+        left: a.left(),
         fresh: false,
         asks: asks(a) && (a.new || a.quiet < 86400),
         steps,
@@ -320,7 +323,8 @@ fn line(view: &View, now: i64, waits: &mut HashMap<String, Wait>, variable: impl
     if ends.len() > FINISHED {
         ends.sort_unstable_by(|a, b| b.cmp(a));
         let all = line.rest.len();
-        line.rest.retain(|one| one.state != "done" || one.asks || one.since >= ends[FINISHED - 1]);
+        let is_news = |one: &One| one.asks || one.left > 0 && now - one.since < 86400;
+        line.rest.retain(|one| one.state != "done" || is_news(one) || one.since >= ends[FINISHED - 1]);
         line.older = all - line.rest.len();
     }
     line.computers = computers(view, &config::rules().load);
@@ -519,6 +523,9 @@ mod tests {
             (done.state, done.doing.as_str()) == ("done", "Has a question") && (clock::now() as i64 - 240 - done.since).abs() < 60,
             "{done:?}"
         );
+        let early = of("Faster start of the app");
+        assert_eq!((early.state, early.doing.as_str(), early.left), ("done", "1 left on its list", 1));
+        assert!(all.rest.iter().filter(|one| one.left > 0).count() == 1, "{all:?}");
         assert!(of("Map tile cache").agent.is_empty()); // it runs without Paseo
         assert_eq!(all.needs.len() + all.maybe.len() + all.rest.len(), view.now.agents.len());
         // The last ones that finished, however long ago; how many more there are is told.
@@ -528,6 +535,14 @@ mod tests {
         let many = said(&view);
         assert_eq!((many.rest.len(), many.older), (FINISHED, 10));
         assert!(many.rest.iter().all(|one| one.name == first.name && one.id != "/9"), "{many:?}");
+        // One that has left something undone is not among those that are only counted, for a day.
+        for (hours, is_told) in [(5, true), (25, false)] {
+            let of = |ago: i64| Some(clock::stamp_of(clock::now() as i64 - ago));
+            view.now.agents.iter_mut().for_each(|a| a.ended = of(60));
+            let a = &mut view.now.agents[7];
+            (a.ended, a.plan, a.unfinished) = (of(3600 * hours), Some((1, 2, String::new())), vec!["Push it".into()]);
+            assert_eq!(said(&view).rest.iter().any(|one| one.left == 1), is_told, "{hours}");
+        }
     }
 
     #[test]

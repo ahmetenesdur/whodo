@@ -1,7 +1,8 @@
 //! The overview, the help, and the question before anything is sent.
 
 use super::{
-    Ask, Kind, PHONE, Screen, Section, Who, beside, colored, header, text_lines, told, whole, whose, wrapped, wrapped_in, written,
+    Ask, Ending, Kind, PHONE, Screen, Section, Who, beside, colored, ending_of, header, left_of, text_lines, told, whole, whose, wrapped,
+    wrapped_in, written,
 };
 use crate::canvas::{Canvas, Color, Part, Parts, bold, columns, heading, part, wide};
 use crate::lang::{lasted, money, tx};
@@ -72,8 +73,8 @@ impl Screen {
         // With two columns the agents are on the left, and on the right is what they cost.
         let left = two.map_or(w, |(left, _)| left);
         let of = |section| -> Vec<&Agent> { view.now.agents.iter().filter(|a| self.section(a) == section).collect() };
-        let (needs, maybe, unfinished) = (of(Section::Needs), of(Section::Maybe), of(Section::Unfinished));
-        let (ended, stuck) = (self.ended(view, since), self.stuck(view));
+        let (needs, maybe) = (of(Section::Needs), of(Section::Maybe));
+        let (unfinished, ended, stuck) = (self.unfinished(view, since), self.ended(view, since), self.stuck(view));
         let time = tf!("since %s (%s)", clock::hour_minute(since as i64), lasted((clock::now() - since) as i64));
         let title = tx("OVERVIEW");
         let mut news =
@@ -97,7 +98,7 @@ impl Screen {
         news.agents(&Section::Needs.title(), Section::Needs.color(), &needs, &wants, 2, left);
         news.agents(&Section::Maybe.title(), Section::Maybe.color(), &maybe, &maybe_wants, 2, left);
         news.agents(tx("! MAY BE STUCK"), Color::Wait, &stuck, &odd, 2, left);
-        news.agents(&Section::Unfinished.title(), Section::Unfinished.color(), &unfinished, &last_words, 2, left);
+        news.agents(&Section::Unfinished.title(), Section::Unfinished.color(), &unfinished, &last_words, 1, left);
         news.agents(tx("○ FINISHED"), Color::Ok, &ended, &last_words, said, left);
         if nothing {
             news.lines.extend([vec![], vec![part(2, tx("No agent has finished, and none seems stuck."), Color::Plain)]]);
@@ -244,7 +245,7 @@ impl Screen {
                 lines.push(if key.is_empty() { vec![] } else { heading(key, Color::Head, "", w) });
                 continue;
             }
-            let words = [tx("Needs you"), tx("May need you"), tx("Working"), tx("Waiting"), tx("Unfinished"), tx("Idle")];
+            let words = [tx("Needs you"), tx("May need you"), tx("Working"), tx("Waiting"), tx("Left unfinished"), tx("Idle")];
             let section = Section::ALL.into_iter().zip(words).find(|(_, word)| *word == key).map(|(section, _)| section);
             let word = section.map_or(key.to_owned(), |section| format!("{} {key}", section.mark()));
             let color = if key == "▁" { Color::Head } else { section.map_or(Color::Plain, Section::color) };
@@ -270,7 +271,7 @@ impl Screen {
 struct News {
     lines: Vec<Parts>,
     links: Vec<(usize, String)>,
-    asked: Vec<(std::ops::Range<usize>, Who, String)>,
+    asked: Vec<(std::ops::Range<usize>, Who, Ending)>,
 }
 
 impl News {
@@ -282,7 +283,9 @@ impl News {
         let lines = &mut self.lines;
         lines.extend([vec![], heading(title, color, &agents.len().to_string(), w)]);
         for a in agents {
-            let at = a.ended.as_deref().map(|at| clock::hour_minute(clock::moment(at))).unwrap_or_default();
+            let is_old = a.quiet >= 86_400; // then the hour alone would look like one of today
+            let at = a.ended.as_deref().map(|at| if is_old { lasted(a.quiet) } else { clock::hour_minute(clock::moment(at)) });
+            let at = at.unwrap_or_default();
             let first = lines.len();
             // A long name leaves room for the computer, and in a wide window for the project.
             let (room, machine) = (w - 11, a.at_machine());
@@ -293,15 +296,15 @@ impl News {
             let from = part(11 + wide(&name), format!("{project}{machine}"), Color::Dim);
             lines.push(vec![part(2, at, Color::Dim), bold(9, name, Color::Plain), from]);
             if title == Section::Unfinished.title() {
-                // What it has not done matters more than what it says of the rest.
-                lines.extend(text_lines(9, wrapped(9, &a.unfinished.join(" · "), 2, w), Color::Plain));
+                lines.extend(text_lines(9, wrapped(9, &left_of(a), 2, w), Color::Dim));
+                self.asked.push((first..first + 2, whose(a), ending_of(a)));
             }
             let says = says(a);
             // A question is shown whole, for then it counts as read.
             let whole = !a.asks.is_empty() && says == a.asks;
             lines.extend(text_lines(9, told(9, &says, if whole { usize::MAX } else { most }, w), Color::Dim));
             if whole {
-                self.asked.push((first..lines.len(), whose(a), says));
+                self.asked.push((first..lines.len(), whose(a), ending_of(a)));
             }
             if w < PHONE {
                 lines.push(vec![]); // room for a finger
@@ -356,8 +359,8 @@ fn help() -> Vec<(&'static str, &'static str)> {
         (tx("Lit"), tx("This agent needs you. The cat sits in its window.")),
         ("?", tx("A faint light: this agent may need you")),
         (tx("Dark"), tx("whodo knows of nothing that this agent needs from you")),
-        (tx("Eyes"), tx("The cat looks out where a look is worth it. If nobody needs you, it just looks out.")),
-        (tx("Yarn"), tx("A loose end: this agent stopped with something left on its own to-do list")),
+        (tx("Eyes"), tx("The cat looks out where a look is worth it. If nobody needs you, it watches the yarn or just looks out.")),
+        (tx("Ball of yarn"), tx("This agent has just stopped with something left on its own to-do list")),
         ("▁", tx("A line above a window: it is that of the selected agent. There are as many windows as fit.")),
         ("", ""),
         (tx("NAVIGATION"), ""),
@@ -369,7 +372,12 @@ fn help() -> Vec<(&'static str, &'static str)> {
         ("/", tx("Search by name, project, machine, activity or tool")),
         ("s", tx("Sort by project and name, by load or by cost")),
         (tx("i"), tx("Show all idle agents, or hide older ones")),
-        ("o", tx("Overview: who finished while you were away or in the last hour, who may be stuck, today's cost and your limits")),
+        (
+            "o",
+            tx(
+                "Overview: who finished while you were away or in the last hour, who stopped with work left, who may be stuck, today's cost and your limits",
+            ),
+        ),
         ("w", tx("Before you go: who would stop once you walk away, close the lid, quit an app or restart, and why")),
         ("", ""),
         (tx("AGENT ACTIONS"), ""),
@@ -395,7 +403,12 @@ fn help() -> Vec<(&'static str, &'static str)> {
         ),
         (tx("Working"), tx("Doing something right now")),
         (tx("Waiting"), tx("Has a task, but is waiting for its turn, an update or another job")),
-        (tx("Unfinished"), tx("Stopped with something left on its to-do list. A message gets it going again.")),
+        (
+            tx("Left unfinished"),
+            tx(
+                "Stopped with something left on its own to-do list. It asks nothing, but goes on only after a message. Once you have looked at it, it counts as idle.",
+            ),
+        ),
         (
             tx("Idle"),
             tx(

@@ -1,12 +1,12 @@
 //! The list as a table, with the details of the selected row beside or below it.
 
 use super::details::in_docker;
-use super::{Group, Key, Row, SPLIT, Screen, Section, TALL, header, lately, street, wrapped};
+use super::{Group, Key, Row, SPLIT, Screen, Section, TALL, header, lately, left_of, street, wrapped};
 use crate::canvas::{Canvas, Color, Parts, Style, heading, load, part, wide};
 use crate::lang::{ago, gigabytes, money, tx};
 use crate::model::View;
 use crate::text::{clip, first, fold, shorten};
-use crate::words::{alarms, split_time};
+use crate::words::{alarms, job_goes_on, split_time};
 use crate::{clock, tf};
 
 /// How wide the list is in a window of `w` columns with the details beside it.
@@ -393,6 +393,8 @@ impl Screen {
             let text = match a.question.as_str() {
                 _ if apart => text.to_owned(),
                 "" if !a.asks.is_empty() => tf!("Asks: %s", &a.asks),
+                // What is left says more than how much, but not without since when.
+                "" if a.left() > 0 && !job_goes_on(a) => clip(&left_of(a), (room - 2 - wide(since)).max(1) as usize).into_owned(),
                 "" => text.to_owned(),
                 question => format!("{text}: {question}"),
             };

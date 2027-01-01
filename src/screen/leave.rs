@@ -5,7 +5,7 @@
 use indexmap::IndexMap;
 
 use super::street::{ASLEEP, AWAKE, BLIND, Drawing, Light, PROMPT, ROUND, WIDTH, painted, painted_large, window};
-use super::{Group, PHONE, Screen, Section, wrapped, wrapped_in};
+use super::{Group, PHONE, Screen, Section, left_of, wrapped, wrapped_in};
 use crate::canvas::{Canvas, Color, Part, Parts, bold, part, wide};
 use crate::lang::{lasted, percent, span, tx};
 use crate::limits::{as_known, together, used_up};
@@ -604,11 +604,14 @@ impl Screen {
             () if notes.is_empty() => Light::Eyes,
             () => Light::Maybe,
         };
-        // This holds up nobody, but a message before the user goes would get it going again.
-        let unfinished: Vec<&Agent> = view.now.agents.iter().filter(|a| self.section(a) == Section::Unfinished).collect();
-        if !unfinished.is_empty() {
+        // This holds up nobody, but a message before the user goes would get it going again, also one that he has looked at.
+        let has_left = |a: &&Agent| a.group == Group::Idle && a.left() > 0 && self.is_recent(a) && !self.is_open(a);
+        let stopped: Vec<&Agent> = view.now.agents.iter().filter(has_left).collect();
+        if let Some(first) = stopped.first() {
             let (mark, color) = (Section::Unfinished.mark(), Section::Unfinished.color());
-            notes.push(Note::of(mark, color, names(of(&unfinished), 60), tx("stopped, with something left on its own list")));
+            let one = || tx("has stopped, ").to_owned() + &left_of(first);
+            let what = if stopped.len() == 1 { one() } else { tx("have stopped, with work left to do").into() };
+            notes.push(Note { mark, color, who: names(of(&stopped), 60), what, cut: true });
         }
         // What was looked at and is well, and what cannot be looked at.
         if !crew.all.is_empty() && sure {

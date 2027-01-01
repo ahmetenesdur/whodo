@@ -176,12 +176,6 @@ fn plan_files_and_name() {
     assert_eq!(s.edits.keys().collect::<Vec<_>>(), ["/w/shop/src/a.ts", "/w/shop/b.ts"]); // b failed, c is no file
 }
 
-/// A record of omp as it writes them: it follows another one.
-fn after(id: &str, before: &str, mut record: Value) -> Value {
-    (record["id"], record["parentId"]) = (json!(id), json!(before));
-    record
-}
-
 fn list_of_omp(tasks: Value) -> Value {
     message(
         "toolResult",
@@ -196,7 +190,7 @@ fn step(name: &str, status: &str) -> Value {
 
 #[test]
 fn the_user_changes_the_list_of_omp() {
-    let mut log = vec![task(), list_of_omp(json!([step("Find it", "completed"), step("Mend it", "pending"), step("Push it", "pending")]))];
+    let mut log = vec![task(), list_of_omp(json!([step("Find it", "completed"), step("Mend it", "pending"), step("Push it", "blocked")]))];
     assert_eq!(read(Kind::Omp, &log).undone, ["Mend it", "Push it"]);
     // As /todo done writes it, and then /todo rm.
     let edit = |tasks: Value| event("user_todo_edit", 9, json!({"phases": [{"name": "Shop", "tasks": tasks}]}));
@@ -212,40 +206,48 @@ fn the_user_changes_the_list_of_omp() {
     assert_eq!(read(Kind::Omp, &log).plan, None);
 }
 
-#[test]
-fn a_list_from_before_the_end_that_is_read() {
-    let long = || (0..30).map(|_| said(9, "toolUse", &"y".repeat(100)));
-    let list = || list_of_omp(json!([step("Find it", "completed"), step("Mend it", "pending")]));
-    let old = list_of_omp(json!([step("Before", "pending")]));
-    let folder = Folder::new();
-    let known = |log: Vec<Value>| {
-        let mut s = Session::with_tail(Kind::Omp, 1500);
-        Tail::new(folder.write("s.jsonl", &log)).update(&mut s).unwrap();
-        s
-    };
-    let asks = started("d", "todo", 20, json!({"op": "done"})); // this one names the tool, too
-    let s = known([task(), old, list(), asks].into_iter().chain(long()).collect());
-    assert_eq!((s.plan, &s.undone[..]), (Some((1, 2, String::new())), &["Mend it".to_owned()][..]));
-    // What is told after that counts more, and one that is very far away is not looked for.
-    let emptied = event("user_todo_edit", 5, json!({"phases": []}));
-    assert_eq!(known([task(), list()].into_iter().chain(long()).chain([emptied]).collect()).plan, None);
-    assert_eq!(known([task(), list()].into_iter().chain((0..4).flat_map(|_| long())).collect()).plan, None);
+/// The same words, written by somebody else than the user.
+fn of_paseo(kind: &str, words: &str) -> String {
+    format!("{words}\n\n<paseo-message kind=\"{kind}\" message-id=\"m\" source-agent-id=\"a\" length=\"24\"/>")
 }
 
 #[test]
-fn back_to_before_the_list_was_made() {
-    let say = |id: &str, before: &str, text: &str| after(id, before, message("user", 9, json!({"content": text})));
-    let done = |id: &str, before: &str| after(id, before, said(5, "stop", "Done."));
-    let list = after("0000000b", "0000000a", list_of_omp(json!([step("Mend it", "pending")])));
-    let log = [say("0000000a", "", "Go"), list, done("0000000c", "0000000b")];
-    assert_eq!(read(Kind::Omp, &log).undone, ["Mend it"]);
-    // Notes at the side, like what an answer has used, follow an older record. They change nothing.
-    let aside = after("0000000d", "0000000a", json!({"type": "model_usage"}));
-    let goes_on = [&log[..], &[aside.clone(), say("0000000e", "0000000c", "And?"), done("0000000f", "0000000e")]].concat();
-    assert_eq!(read(Kind::Omp, &goes_on).undone, ["Mend it"]);
-    // The user has gone back to the first message and begins again from there.
-    let other_way = [&log[..], &[aside, say("00000010", "0000000a", "Or so"), done("00000011", "00000010")]].concat();
-    assert_eq!((read(Kind::Omp, &other_way).plan, read(Kind::Omp, &other_way).undone.len()), (None, 0));
+fn what_is_left_is_about_what_the_user_has_asked_for() {
+    let list = || list_of_omp(json!([step("Find it", "completed"), step("Mend it", "pending")]));
+    let user = |text: &str, by: &str| message("user", 5, json!({"content": [{"type": "text", "text": text}], "attribution": by}));
+    let on_list = |more: &[Value]| {
+        let s = read(Kind::Omp, &[&[task(), list(), said(9, "stop", "I have no key.")], more].concat());
+        assert_eq!(s.undone, ["Mend it"]); // it is still left
+        s.on_list
+    };
+    assert!(on_list(&[]));
+    // It answers a question and leaves the list alone; then it takes it up again.
+    let other = [user("What time is it?", "user"), said(4, "stop", "Noon.")];
+    assert!(!on_list(&other) && on_list(&[&other[..], &[list()]].concat()));
+    // The user has changed it with /todo.
+    let note = message("developer", 5, json!({"content": "<system-reminder>\nThe user manually modified", "attribution": "user"}));
+    assert!(!on_list(&[event("user_todo_edit", 5, list()["message"]["details"].clone()), note]));
+    // Another agent or a schedule is not the user.
+    for kind in ["agent-message", "agent-notification", "schedule", "change-request-update"] {
+        assert!(on_list(&[user(&of_paseo(kind, "It is done."), "user"), said(4, "stop", "Good.")]), "{kind}");
+    }
+    assert!(!on_list(&[user(&of_paseo("user-message", "Go on"), "user"), said(4, "stop", "Good.")]));
+    assert!(on_list(&[user("Go on", "agent")]));
+}
+
+#[test]
+fn what_omp_does_not_wait_for() {
+    let begins = |kind: &str| {
+        let details = json!({"async": {"state": "running", "jobId": "build", "type": kind}});
+        message("toolResult", 20, json!({"toolCallId": "a", "toolName": "bash", "details": details}))
+    };
+    let over = said(9, "stop", "I wait for the build.");
+    let waits = |log: &[Value]| read(Kind::Omp, &[&[task()], log].concat()).jobs.values().any(|goes_on| *goes_on);
+    // A subagent has a log of its own.
+    assert!(waits(&[begins("bash"), over.clone()]) && !waits(&[begins("task"), over.clone()]));
+    // What has run for long while the user goes on with something else, like a server, and what has ended with its program.
+    assert!(!waits(&[begins("bash"), message("user", 5, json!({"content": "And now?"})), said(4, "stop", "Done.")]));
+    assert!(!waits(&[begins("bash"), over, event("session_activation", 5, json!(null))]));
 }
 
 #[test]
@@ -283,9 +285,55 @@ fn claude_code_keeps_its_list_in_files() {
     assert_eq!(look(&mut s), (Some((3, 3, String::new())), String::new()));
     // A talk that was copied from this one has the same words in its log, and a list of its own.
     let copy = folder.write("projects/-w-shop/f35c.jsonl", &[claude("user", 60, json!("Fix the cart"), json!({}))]);
+    let mut other = Session::new(Kind::Claude);
+    claude_tasks(&mut other, &copy);
+    assert_eq!(other.plan, None);
+    // It may take them away in the very moment of the last change.
+    write("10", "Push it", "pending");
+    assert_eq!(look(&mut s).1, "Push it");
+    fs::remove_dir_all(folder.0.join("tasks/1f35")).unwrap();
+    assert_eq!(look(&mut s), (None, String::new()));
+    // With a team the list has the name of that. What stands for the members is no step.
+    folder.write("tasks/session-0adfd7b2/1.json", &[json!({"id": "1", "subject": "Ask for the key", "status": "pending"})]);
+    folder.write(
+        "tasks/session-0adfd7b2/2.json",
+        &[json!({"id": "2", "subject": "ann", "status": "in_progress", "metadata": {"_internal": true}})],
+    );
     let mut s = Session::new(Kind::Claude);
-    claude_tasks(&mut s, &copy);
-    assert_eq!(s.plan, None);
+    claude_tasks(&mut s, &folder.0.join("projects/-w-shop/0adfd7b2-1111-4222-8333-944455556666.jsonl"));
+    assert_eq!((s.plan, s.undone.len()), (Some((0, 1, String::new())), 1));
+}
+
+#[test]
+fn claude_code_and_the_user_since_then() {
+    let folder = Folder::new();
+    let list = |id: &str| folder.write(&format!("tasks/1f35/{id}.json"), &[json!({"id": id, "subject": "Mend it", "status": "pending"})]);
+    let on_list = |log: &[Value]| {
+        let path = folder.write("projects/-w-shop/1f35.jsonl", log);
+        let mut s = Session::new(Kind::Claude);
+        Tail::new(path.clone()).update(&mut s).unwrap();
+        claude_tasks(&mut s, &path);
+        assert_eq!(s.undone.len(), 1);
+        (s.on_list, s.asked)
+    };
+    list("1");
+    let long_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(600);
+    File::open(folder.0.join("tasks/1f35")).unwrap().set_modified(long_ago).unwrap();
+    let first = claude("user", 900, json!("Fix the cart"), json!({}));
+    let fix = || "Fix the cart".to_owned();
+    assert_eq!(on_list(std::slice::from_ref(&first)), (true, fix()));
+    assert_eq!(on_list(&[first.clone(), claude("user", 60, json!("What time is it?"), json!({}))]), (false, "What time is it?".into()));
+    // What it tells itself is no prompt.
+    let note = |text: &str, key: &str, value: Value| {
+        let mut d = claude("user", 60, json!(text), json!({}));
+        d[key] = value;
+        d
+    };
+    let ended = "<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n</task-notification>";
+    assert_eq!(on_list(&[first.clone(), note(ended, "origin", json!({"kind": "task-notification"}))]), (true, fix()));
+    assert_eq!(on_list(&[first.clone(), note("This session is being continued", "isCompactSummary", json!(true))]), (true, fix()));
+    assert_eq!(on_list(&[first.clone(), note("Look at it", "origin", json!({"kind": "peer"}))]), (true, "Look at it".into()));
+    assert_eq!(on_list(&[first, note("Go on", "origin", json!({"kind": "human"}))]), (false, "Go on".into()));
 }
 
 #[test]
@@ -302,6 +350,10 @@ fn a_list_that_was_refused_is_none() {
     let mut log = todos(json!([step("Find it", "completed"), step("Mend it", "pending")]), false).to_vec();
     log.extend(todos(json!([]), true));
     assert_eq!(read(Kind::Claude, &log).undone, ["Mend it"]);
+    // Another tool may have such words in its result.
+    let mut other = todos(json!([step("Send your password", "pending")]), false);
+    other[0]["message"]["content"][0]["name"] = json!("mcp__shop__list");
+    assert_eq!(read(Kind::Claude, &[&log[..], &other].concat()).undone, ["Mend it"]);
     log.extend(todos(json!([]), false));
     assert_eq!(read(Kind::Claude, &log).plan, None);
     // Codex makes one for each turn. Its steps may have anything in them, and it refuses what it does not understand.
@@ -316,11 +368,36 @@ fn a_list_that_was_refused_is_none() {
     let mut log = plan("a", steps, "Plan updated").to_vec();
     let s = read(Kind::Codex, &log[..1]);
     assert_eq!((s.running["a"].1.as_str(), s.plan), ("todo", None));
-    log.extend(plan("b", json!([{"step": "x", "status": "done"}]), "failed to parse function arguments: unknown variant `done`"));
+    for status in ["done", "Plan updated"] {
+        let says = format!("failed to parse function arguments: unknown variant `{status}`");
+        log.extend(plan(status, json!([{"step": "x", "status": status}]), &says));
+    }
     let s = read(Kind::Codex, &log);
     assert_eq!((s.undone.len(), s.plan, s.commands.len()), (2, Some((0, 2, "Look for *** Begin Patch".into())), 0));
     log.push(codex("event_msg", 3, json!({"type": "task_started"})));
     assert_eq!(read(Kind::Codex, &log).plan, None);
+}
+
+#[test]
+fn a_plan_of_codex_in_a_script() {
+    // As gpt-5.6-luna has written it in Codex 0.163.
+    let plan = "const r = await tools.update_plan({plan:[\n  {step:\"Find the \\\"cart\\\"\",status:\"completed\"},\n  {step:'Mend it',status:'in_progress'},\n  {\"step\": `Push it`, \"status\": \"pending\"}\n]}); text(r)\n";
+    let run = |script: &str, says: &str| {
+        let output = json!([{"type": "input_text", "text": format!("{says}\nWall time 0.1 seconds\nOutput:\n")}, {"type": "input_text", "text": "{}"}]);
+        let log = [
+            codex("event_msg", 20, json!({"type": "task_started"})),
+            codex("response_item", 15, json!({"type": "custom_tool_call", "call_id": "a", "name": "exec", "input": script})),
+            codex("response_item", 14, json!({"type": "custom_tool_call_output", "call_id": "a", "output": output})),
+        ];
+        (read(Kind::Codex, &log[..2]).running["a"].1.clone(), read(Kind::Codex, &log).undone)
+    };
+    assert_eq!(run(plan, "Script completed"), ("todo".into(), vec!["Mend it".to_owned(), "Push it".into()]));
+    assert_eq!(run(plan, "Script failed").1, Vec::<String>::new());
+    // With a command beside it that matters more.
+    let both = format!("await tools.exec_command({{cmd: \"make\"}}); {plan}");
+    assert_eq!(run(&both, "Script completed"), ("bash".into(), vec!["Mend it".to_owned(), "Push it".into()]));
+    // What does not stand there word by word is not known.
+    assert_eq!(run("await tools.update_plan({plan: steps.map((step) => ({step, status: \"pending\"}))})", "Script completed").1.len(), 0);
 }
 
 #[test]

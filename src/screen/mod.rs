@@ -48,7 +48,7 @@ enum Section {
     Maybe,
     Working,
     Waiting,
-    /// It has stopped, but not everything on its own list is done.
+    /// It has stopped with something left on its own list, and the user may not know that yet.
     Unfinished,
     Idle,
 }
@@ -62,7 +62,7 @@ impl Section {
             Section::Maybe => tx("MAY NEED YOU"),
             Section::Working => tx("WORKING"),
             Section::Waiting => tx("WAITING"),
-            Section::Unfinished => tx("UNFINISHED"),
+            Section::Unfinished => tx("LEFT UNFINISHED"),
             Section::Idle => tx("IDLE"),
         }
     }
@@ -434,6 +434,30 @@ fn whose(a: &Agent) -> Who {
     (a.machine.clone().unwrap_or_default(), a.full.clone())
 }
 
+/// What an agent leaves the user with: its question, and what is left on its list.
+type Ending = (String, Vec<String>);
+
+fn has_ending(a: &Agent) -> bool {
+    !a.asks.is_empty() || !a.unfinished.is_empty()
+}
+
+fn ending_of(a: &Agent) -> Ending {
+    (a.asks.clone(), a.unfinished.clone())
+}
+
+/// `2 left: Ask for the key · Push it`
+fn left_of(a: &Agent) -> String {
+    tf!("%d left: %s", a.left(), a.unfinished.join(" · "))
+}
+
+fn knows((asks, left): &Ending, a: &Agent) -> bool {
+    *asks == a.asks && *left == a.unfinished
+}
+
+fn ended_since(a: &Agent, since: f64) -> bool {
+    a.ended.as_ref().is_some_and(|at| clock::moment(at) as f64 >= since)
+}
+
 pub struct Screen {
     view: Option<Arc<View>>,
     error: Option<Trouble>,
@@ -498,10 +522,10 @@ pub struct Screen {
     away: Option<f64>,
     /// When every absence began and ended.
     absences: Vec<(f64, f64)>,
-    /// The questions at the end that the user has read here, until they are answered, and those on the open page: they are
-    /// read once it is left, for nothing may move under the user's eyes.
-    read: HashMap<Who, String>,
-    reading: HashMap<Who, String>,
+    /// The questions at the end that the user has read here, until they are answered, and what is left on lists, until something
+    /// else is; and those on the open page: they are read once it is left, for nothing may move under the user's eyes.
+    read: HashMap<Who, Ending>,
+    reading: HashMap<Who, Ending>,
     /// The page: the row whose details are open, and whether the overview is.
     page: (Option<String>, bool),
     /// The very first time, until a key is pressed.
@@ -676,10 +700,11 @@ impl Screen {
         self.urgent.extend(now.into_iter().map(|(key, _)| key));
         self.met.extend(view.machines.iter().filter(|m| m.look.is_some()).map(|m| m.name.clone()));
         self.looks = self.looks.saturating_add(1);
-        // Once it is at work again, the same question counts anew. While it is still told, only a subagent or a job goes on.
-        self.read.retain(|who, asks| {
+        // Once it is at work again, the same question counts anew. While it is still told, only a subagent or a job goes on. What is
+        // left on its list is known until something else is.
+        self.read.retain(|who, read| {
             let is = |a: &&Agent| a.full == who.1 && a.machine.as_deref().unwrap_or_default() == who.0;
-            let goes_on = |a: &Agent| if a.asks.is_empty() { a.group == Group::Working } else { a.asks != *asks };
+            let goes_on = |a: &Agent| if has_ending(a) { !knows(read, a) } else { a.group == Group::Working && read.1.is_empty() };
             !view.now.agents.iter().find(is).is_some_and(goes_on)
         });
         self.finished(&view);
@@ -856,15 +881,15 @@ impl Screen {
         if there && !self.is_held() {
             // Now the user reads there what it asks. Of their own agents Paseo and OpenCode tell that themselves.
             let agents = self.view.iter().flat_map(|view| &view.now.agents);
-            let agent = agents.filter(|a| !a.is_watched() && a.process() == Some(pid) && !a.asks.is_empty()).find(|a| Self::has_place(a));
-            self.read.extend(agent.map(|a| (whose(a), a.asks.clone())));
+            let agent = agents.filter(|a| !a.is_watched() && a.process() == Some(pid) && has_ending(a)).find(|a| Self::has_place(a));
+            self.read.extend(agent.map(|a| (whose(a), ending_of(a))));
         }
     }
 
-    /// These questions stand in these lines of a page. Those that are whole in sight are read once it is left.
-    fn saw(&mut self, seen: std::ops::Range<usize>, asked: impl IntoIterator<Item = (std::ops::Range<usize>, Who, String)>) {
+    /// What these agents leave the user with stands in these lines of a page. Those that are whole in sight are read once it is left.
+    fn saw(&mut self, seen: std::ops::Range<usize>, asked: impl IntoIterator<Item = (std::ops::Range<usize>, Who, Ending)>) {
         let whole = asked.into_iter().filter(|(lines, ..)| seen.start <= lines.start && lines.end <= seen.end);
-        self.reading.extend(whole.map(|(_, who, asks)| (who, asks)));
+        self.reading.extend(whole.map(|(_, who, rest)| (who, rest)));
     }
 
     /// A link could not be opened; not told over news of a later key.
@@ -948,7 +973,7 @@ impl Screen {
         let shown = |a: &&Agent| {
             a.group != Group::Idle
                 || self.kept.idle
-                || a.left() > 0
+                || self.section(a) == Section::Unfinished
                 || !query.trim().is_empty()
                 || a.cpu >= 2.0
                 || results.contains(a.id.as_str())
@@ -959,7 +984,8 @@ impl Screen {
         let matches = |a: &&Agent| {
             let program = words::program(&a.tool);
             let stuck = if a.stuck { tx("may be stuck") } else { "" };
-            let known = [a.name.as_str(), &a.project, &a.doing, self.doing(a).0, &a.id, &program, stuck]; // the id has the machine
+            let yarn = if self.section(a) == Section::Unfinished { tx("Left unfinished") } else { "" };
+            let known = [a.name.as_str(), &a.project, &a.doing, self.doing(a).0, &a.id, &program, stuck, yarn]; // the id has the machine
             speaks_of(query, known.into_iter().chain(a.tools.iter().map(String::as_str)).chain(in_containers(&a.containers)))
         };
         let found = view.now.agents.iter().filter(shown).filter(matches);
@@ -1032,10 +1058,17 @@ impl Screen {
     /// left on their list.
     fn ended<'a>(&self, view: &'a View, since: f64) -> Vec<&'a Agent> {
         let is_done = |a: &Agent| a.group == Group::Idle && !self.asks(a) && a.left() == 0;
-        let since_then = |a: &&Agent| is_done(a) && a.ended.as_ref().is_some_and(|at| clock::moment(at) as f64 >= since);
-        let mut ended: Vec<&Agent> = view.now.agents.iter().filter(since_then).collect();
+        let mut ended: Vec<&Agent> = view.now.agents.iter().filter(|a| is_done(a) && ended_since(a, since)).collect();
         ended.sort_by(|a, b| b.ended.cmp(&a.ended));
         ended
+    }
+
+    /// Those with something left on their list that stopped since then, or that the user may not know of yet, latest first.
+    fn unfinished<'a>(&self, view: &'a View, since: f64) -> Vec<&'a Agent> {
+        let is_known = |a: &Agent| self.section(a) == Section::Idle && a.left() > 0 && !a.lost && ended_since(a, since);
+        let mut found: Vec<&Agent> = view.now.agents.iter().filter(|a| self.section(a) == Section::Unfinished || is_known(a)).collect();
+        found.sort_by_key(|a| a.quiet);
+        found
     }
 
     /// Those that may be stuck. Whoever asks something only waits for the answer.
@@ -1050,16 +1083,26 @@ impl Screen {
         a.group == Group::Waiting && !a.stuck && (!a.question.is_empty() || unsure())
     }
 
-    /// Whether it ended with a question that the user may not have read, here or there: OpenCode tells whether a result was opened,
-    /// and Paseo once nothing goes on any more.
-    fn asks(&self, a: &Agent) -> bool {
+    /// Whether the user may not know yet how it ended, here or there: OpenCode tells whether a result was opened, and Paseo once
+    /// nothing goes on any more.
+    fn is_news(&self, a: &Agent) -> bool {
         let is_new = a.new || !a.is_watched() || !a.alone && a.group != Group::Idle;
-        is_new && self.read.get(&whose(a)) != Some(&a.asks) && self.is_open(a)
+        is_new && !self.read.get(&whose(a)).is_some_and(|read| knows(read, a)) && self.is_recent(a)
     }
 
-    /// Whether it ended with a question that nobody has answered. After an hour with the user nobody will.
+    /// After an hour with the user that is no news any more.
+    fn is_recent(&self, a: &Agent) -> bool {
+        !a.lost && self.here_since(clock::now() - a.quiet as f64) < 3600.0
+    }
+
+    /// Whether it ended with a question that the user may not have read.
+    fn asks(&self, a: &Agent) -> bool {
+        !a.asks.is_empty() && self.is_news(a)
+    }
+
+    /// Whether it ended with a question that nobody has answered. After an hour nobody will.
     fn is_open(&self, a: &Agent) -> bool {
-        !a.asks.is_empty() && !a.lost && self.here_since(clock::now() - a.quiet as f64) < 3600.0
+        !a.asks.is_empty() && self.is_recent(a)
     }
 
     /// What an agent does, and since when. One that has a question is not just done.
@@ -1088,7 +1131,7 @@ impl Screen {
             Group::Needs => Section::Needs,
             Group::Working => Section::Working,
             Group::Waiting => Section::Waiting,
-            Group::Idle if a.left() > 0 && !a.lost => Section::Unfinished,
+            Group::Idle if a.left() > 0 && self.is_news(a) => Section::Unfinished,
             Group::Idle => Section::Idle,
         }
     }

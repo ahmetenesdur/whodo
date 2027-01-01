@@ -4,7 +4,7 @@ use std::path::{Component, Path, PathBuf};
 
 use serde_json::{Value, json};
 
-use super::session::{Command, Kind, Session, asked_in, besides, files_of, keep, reply_in, words_of};
+use super::session::{Command, Kind, Session, asked_in, besides, files_of, is_from_user, keep, reply_in, words_of};
 use crate::clock;
 use crate::direct::OLD;
 use crate::json::{self, is_some, list, str_of};
@@ -86,7 +86,7 @@ fn add(s: &mut Session, m: &Value) {
             s.commands.clear();
             s.turn(false);
             s.error.clear();
-            s.told(words_of(&m["text"]));
+            s.told(words_of(&m["text"]), is_from_user(&m["text"]));
         }
         "assistant" => {
             s.error.clear(); // it may have been started again by what a subagent reported
@@ -120,7 +120,7 @@ fn add(s: &mut Session, m: &Value) {
             match str_of(m, "outcome") {
                 "failed" => s.error = Some(str_of(&m["error"], "message")).filter(|why| !why.is_empty()).unwrap_or("?").into(),
                 "succeeded" => s.asks = asks,
-                _ => {}
+                _ => s.stopped = true,
             }
         }
         _ => {}
@@ -158,6 +158,7 @@ fn call(s: &mut Session, part: &Value) {
     if status == "completed" && matches!(name, "edit" | "write") {
         files_of_patch(input).iter().for_each(|path| s.edited(path));
     }
+    s.on_list |= status == "completed" && name == "todo";
 }
 
 /// The tools of OpenCode itself with all that they take. It drops whatever else a model writes, so nobody may count on that; only
@@ -404,7 +405,9 @@ pub fn told(d: &Value) -> Told {
     list(&d["messages"]).for_each(|m| add(&mut s, m));
     keep(&mut s.model, str_of(&info["model"], "id"));
     keep(&mut s.provider, str_of(&info["model"], "providerID"));
-    s.plans(list(&d["todos"]));
+    let on_list = s.on_list;
+    s.plans(list(&d["todos"])); // which may be from before these messages
+    s.on_list = on_list;
     // A rule of its own; those of the settings are not told.
     s.may_ask = list(&info["permissions"]).any(|rule| rule["effect"] == "ask").then_some(true);
 

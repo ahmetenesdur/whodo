@@ -1467,7 +1467,8 @@ fn a_question_at_the_end_is_for_whoever_reads_the_reply() {
     let mut home = home(&[task(), said(5, "stop", "Done. Shall I push it?")]);
     let a = home.agent();
     assert!(a.alone && a.group == Group::Idle && a.asks == "Shall I push it?" && a.question.is_empty());
-    let log = home.folder.write("log.jsonl", &[task(), said(5, "stop", "Done. Which one?")]);
+    let list = to_do(json!([{"content": "Push it", "status": "pending"}]));
+    let log = home.folder.write("log.jsonl", &[task(), list, said(5, "stop", "Done. Which one?")]);
     let meta =
         json!({"lastStatus": "idle", "requiresAttention": true, "attentionReason": "finished", "persistence": {"nativeHandle": log}});
     home.facts().procs.clear();
@@ -1476,12 +1477,15 @@ fn a_question_at_the_end_is_for_whoever_reads_the_reply() {
     for (parent, read) in [("one", true), ("gone", false)] {
         if let Some(Ok(rows)) = &mut home.facts().listing {
             rows[1]["labels"] = json!({"paseo.parent-agent-id": parent});
+            rows.as_array_mut().unwrap().iter_mut().for_each(|row| row["status"] = json!("idle"));
         }
         home.collector.paseo.at = None; // ask it again
-        let mut found: Vec<_> = home.look().agents.into_iter().map(|a| (a.id, a.asks)).collect();
-        found.sort();
-        let of_two = if read { "" } else { "Which one?" };
-        assert_eq!(found, [("one".to_owned(), "Which one?".to_owned()), ("two".to_owned(), of_two.to_owned())]);
+        let mut found: Vec<_> = home.look().agents.into_iter().map(|a| (a.left(), a.id, a.asks)).collect();
+        found.sort_by(|a, b| a.1.cmp(&b.1));
+        let asks = "Which one?".to_owned();
+        // What is left on its list is for that one to see, too.
+        let of_two = if read { (0, "two".into(), String::new()) } else { (1, "two".into(), asks.clone()) };
+        assert_eq!(found, [(1, "one".into(), asks), of_two]);
     }
 }
 
@@ -1864,28 +1868,105 @@ fn what_omp_asks_and_the_plan_it_shows() {
     assert_eq!(see(&[mode("plan"), message("user", 5, json!({"content": "Shorter"}))]), "Thinking");
 }
 
+fn to_do(tasks: Value) -> Value {
+    message("toolResult", 20, json!({"toolCallId": "d", "toolName": "todo", "details": {"phases": [{"tasks": tasks}]}}))
+}
+
 #[test]
 fn what_is_left_on_its_list() {
-    let list =
-        |tasks: Value| message("toolResult", 20, json!({"toolCallId": "d", "toolName": "todo", "details": {"phases": [{"tasks": tasks}]}}));
     let step = |name: &str, status: &str| json!({"content": name, "status": status});
     let open = json!([step("Find it", "completed"), step("Mend\nit", "in_progress"), step("TOKEN=hunter2hunter2 ./push", "pending")]);
+    let begun = [task(), to_do(open)];
+    let ends = |more: &[Value]| home(&[&begun[..], more].concat()).agent();
     let over = said(9, "stop", "Done so far.");
-    let a = home(&[task(), list(open.clone()), over.clone()]).agent();
+    let a = ends(std::slice::from_ref(&over));
     assert_eq!((a.group, a.doing.as_str(), a.left()), (Group::Idle, "2 left on its list (just now)", 2));
     assert!(a.unfinished[0] == "Mend it" && !a.unfinished[1].contains("hunter2"), "{:?}", a.unfinished);
-    // While it is at work, that is no news.
-    let a = home(&[task(), list(open.clone()), over.clone(), message("user", 5, json!({"content": "Go on"}))]).agent();
-    assert_eq!((a.doing.as_str(), a.left(), a.plan.map(|plan| plan.1)), ("Thinking", 0, Some(3)));
-    let a = home(&[task(), list(json!([step("Find it", "completed")])), over.clone()]).agent();
+    // While it is at work, that is no news, and neither is what the user has broken off himself, or what was left before he asked
+    // for something else. How far it is can be seen all the same.
+    let ask = |words: &str| message("user", 5, json!({"content": words}));
+    let other = [over.clone(), ask("What time is it?"), said(4, "stop", "Noon.")];
+    for (more, doing) in
+        [(&[over.clone(), ask("Go on")][..], "Thinking"), (&[said(9, "aborted", "")], "Done, your turn"), (&other, "Done, your turn")]
+    {
+        let a = ends(more);
+        assert_eq!((a.doing.split(" (").next(), a.left(), a.plan.map(|plan| plan.1)), (Some(doing), 0, Some(3)));
+    }
+    let a = home(&[task(), to_do(json!([step("Find it", "completed")])), over.clone()]).agent();
     assert_eq!((a.doing.as_str(), a.left()), ("Done, your turn (just now)", 0));
-    // A job that it has left behind is told too, and still counts as one.
-    let mut home = home(&[task(), list(open), over]);
-    home.facts().procs.push((11, Proc { ppid: 10, cpu: 90.0, ..proc("node build.js", 400.0) }));
-    (0..3).for_each(|_| drop(home.look()));
-    let a = home.agent();
-    assert_eq!((a.doing.as_str(), a.left()), ("2 left on its list, a job is still running", 2));
-    assert!(words::job_goes_on(&a));
+    // A job that it has left behind is told too, however quiet it is, and still counts as one.
+    for cpu in [0.0, 90.0] {
+        let mut home = home(&[&begun[..], std::slice::from_ref(&over)].concat());
+        home.facts().procs.push((11, Proc { ppid: 10, cpu, ..proc("node build.js", 400.0) }));
+        (0..3).for_each(|_| drop(home.look()));
+        let a = home.agent();
+        assert_eq!((a.doing.as_str(), a.left()), ("2 left, a job is still running", 2), "{cpu}");
+        assert!(words::job_goes_on(&a));
+    }
+    // A text that is no name of a step takes up no more room than one.
+    let long = to_do(json!(vec![step(&"x ".repeat(10_000), "pending"); 20]));
+    let a = home(&[task(), long, over]).agent();
+    assert_eq!((a.left(), a.unfinished.len()), (20, 12));
+    assert!(a.unfinished.iter().all(|step| step.len() <= 400));
+}
+
+#[test]
+fn omp_waits_for_its_own_job() {
+    let result = |details: Value| message("toolResult", 15, json!({"toolCallId": "b", "toolName": "bash", "details": details}));
+    let moved = |kind: &str, state: &str| json!({"async": {"state": state, "jobId": "build", "type": kind}});
+    let beside = |is_only_watched: bool| json!({"backgroundJobs": [{"id": "build", "observeOnly": is_only_watched}]});
+    let begun = [task(), to_do(json!([{"content": "Look at the build", "status": "pending"}]))];
+    let see = |more: &[Value]| {
+        let a = home(&[&begun[..], more].concat()).agent();
+        (a.group, a.doing.clone(), a.left())
+    };
+    let waits = (Group::Waiting, "Waiting for its background job".to_owned(), 0);
+    let over = said(9, "stop", "I go on once it is built.");
+    for details in [moved("bash", "running"), moved("eval", "running"), beside(false)] {
+        assert_eq!(see(&[result(details.clone()), over.clone()]), waits, "{details}");
+        // omp does not go on by itself with what the user has broken off.
+        assert_eq!(see(&[result(details), said(9, "aborted", "")]), (Group::Idle, "Done, your turn (just now)".into(), 0));
+    }
+    // A server that it has only started, and a job whose end it knows.
+    let left = (Group::Idle, "1 left on its list (just now)".to_owned(), 1);
+    assert_eq!(see(&[result(beside(true)), over.clone()]), left);
+    let ended = json!({"type": "custom", "customType": "job_result", "timestamp": at(12),
+        "data": {"toolCallId": "b", "result": {"details": moved("bash", "completed")}}});
+    let read = |status: &str| result(json!({"jobs": [{"id": "build", "type": "bash", "status": status}]}));
+    for (end, is) in [(ended, &left), (read("failed"), &left), (read("running"), &waits)] {
+        assert_eq!(see(&[result(moved("bash", "running")), end.clone(), over.clone()]), *is, "{end}");
+    }
+    let told = json!({"type": "custom_message", "customType": "async-result", "timestamp": at(8),
+        "details": {"jobs": [{"jobId": "build", "type": "bash", "status": "completed"}]}});
+    let job = result(moved("bash", "running"));
+    assert_eq!(see(&[job.clone(), over.clone(), told.clone()]).1, "Thinking");
+    assert_eq!(see(&[job.clone(), over.clone(), told, said(3, "stop", "It is red. I need the key.")]), left);
+    // In Paseo, which calls it idle or running, and counts what it waits for. It also counts a server, for as long as that runs, and
+    // in a later turn.
+    let later = [result(beside(true)), over.clone(), message("user", 8, json!({"content": "Go on"})), to_do(json!([])), over.clone()];
+    let server = [result(beside(true)), over.clone()];
+    let agents = (Group::Waiting, "Waiting for 1 agent or job".to_owned(), 0);
+    let done = (Group::Idle, "Idle (just now)".to_owned(), 0);
+    let job = [job, over.clone()];
+    for (status, log, awaits, jobs, is) in [
+        ("idle", &job[..], 0, 0, &waits),
+        ("running", &job, 0, 0, &waits),
+        ("idle", &server, 1, 1, &left),
+        ("idle", &later, 1, 1, &done),
+        ("idle", &server, 2, 1, &agents),
+        ("idle", &server, 1, 0, &agents), // the server has ended, and it waits for an agent
+    ] {
+        let mut home = home(&[]);
+        let log = home.folder.write("log.jsonl", &[&begun[..], log].concat());
+        home.facts().procs.clear();
+        home.paseo("one", "omp", json!({"lastStatus": status, "persistence": {"nativeHandle": log}}));
+        if let Some(Ok(rows)) = &mut home.facts().listing {
+            (rows[0]["status"], rows[0]["waitingOn"], rows[0]["backgroundWork"]) = (json!(status), json!(awaits), json!({"count": jobs}));
+        }
+        home.collector.paseo.at = None;
+        let a = home.agent();
+        assert_eq!((a.group, a.doing, a.unfinished.len()), *is, "{status} {awaits} {jobs}");
+    }
 }
 
 #[test]

@@ -225,7 +225,6 @@ fn agents() -> Vec<Agent> {
         Agent {
             tools: vec![tx("Tests").into(), "Node".into()],
             plan: Some((3, 5, "Fix the two tests that still fail".into())),
-            unfinished: vec!["Fix the two tests that still fail".into(), "Try it in airplane mode".into()],
             shared: vec![("api.ts".into(), vec!["Search results page".into()])],
             jobs: vec![
                 (format!("{} · node vitest checkout", tx("Tests")), 9.4, 0.9, 8.0),
@@ -263,7 +262,6 @@ fn agents() -> Vec<Agent> {
             subs_total: 5,
             subs_usd: Some(7.7),
             plan: Some((3, 6, "Check dates and plurals".into())),
-            unfinished: ["Check dates and plurals", "Shorten what does not fit", "Read it all once more"].map(String::from).into(),
             ..agent(4, "Onboarding in Spanish", "Atlas", Group::Working, tf!("Waiting for %d subagents", 2), 40)
         }
         .load(1.6, 0.6, 9.0)
@@ -337,12 +335,12 @@ fn agents() -> Vec<Agent> {
             new: true,
             tool: "omp".into(),
             plan: Some((4, 5, String::new())),
-            unfinished: vec!["Measure it on an old tablet".into()],
+            unfinished: vec!["Add a test that keeps it this fast".into()],
             ..agent(13, "Faster start of the app", "Atlas", Group::Idle, tf!("%d left on its list (%s)", 1, ago(2100)), 2100)
         }
         .cost(3.37)
-        .task("The app takes four seconds to start. Make it two, on old tablets too.")
-        .says("It starts in 1.7 seconds now. Most of the time went into fonts that no screen used. No old tablet is connected."),
+        .task("The app takes four seconds to start. Make it two.")
+        .says("It starts in 1.7 seconds now. Most of the time went into fonts that no screen used."),
         agent(10, "Flaky login test", "Atlas", Group::Idle, tf!("Idle (%s)", ago(5400)), 5400)
             .cost(0.66)
             .says("It was a race condition in the test helper. I fixed it, and the test passed 200 times in a row."),
@@ -386,9 +384,9 @@ fn follow(a: &mut Agent, orders: &Orders) {
     let Some((kind, at)) = orders.given.get(&a.full) else { return };
     let since = clock::now() as i64 - at;
     (a.requests, a.question, a.asks, a.stuck, a.new) = (vec![], String::new(), String::new(), false, false);
+    a.unfinished.clear(); // the user knows, or it is at work on that
     (a.quiet, a.ended, a.may_ask) = (since, Some(stamp(*at)), Some(false));
     (a.group, a.doing) = match kind {
-        Kind::Stop if a.left() > 0 => (Group::Idle, tf!("%d left on its list (%s)", a.left(), ago(since))),
         Kind::Stop => (Group::Idle, tf!("Idle (%s)", ago(since))),
         _ => (Group::Working, tx("Thinking").into()),
     };
@@ -407,7 +405,6 @@ fn snapshot(orders: &Orders) -> Snapshot {
         [2.1, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.4, 6.8, 9.9, 7.2, 3.1, 8.4, 11.6, 9.3, 5.2, 6.1, 3.3, 1.2, 0.0, 0.0, 0.0, 0.0];
     let mut agents = agents();
     agents.iter_mut().for_each(|a| follow(a, orders));
-    agents.iter_mut().filter(|a| a.group != Group::Idle).for_each(|a| a.unfinished.clear()); // it counts once the turn is over
     if orders.given.contains_key("demo-1") {
         // Meanwhile the job that it waited for has reported back.
         for a in agents.iter_mut().filter(|a| a.stuck) {
@@ -495,5 +492,9 @@ mod tests {
         orders.given.insert("demo-2".into(), (Kind::Stop, clock::now() as i64));
         let (allowed, stopped) = (find(&orders, "demo-1"), find(&orders, "demo-2"));
         assert!(allowed.group == Group::Working && allowed.requests.is_empty() && stopped.group == Group::Idle);
+        // With a message it goes on with what it has left.
+        assert_eq!((find(&orders, "demo-13").left(), stopped.left()), (1, 0));
+        orders.given.insert("demo-13".into(), (Kind::Message, clock::now() as i64));
+        assert_eq!((find(&orders, "demo-13").left(), find(&orders, "demo-13").group), (0, Group::Working));
     }
 }

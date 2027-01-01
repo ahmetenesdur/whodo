@@ -55,16 +55,17 @@ impl Colors {
         static EXACT: LazyLock<bool> = LazyLock::new(|| shows_all(|name| env::var(name).unwrap_or_default()));
         const LAMP: (&str, &str) = ("2;255;196;90", "5;221");
         const CAT: (&str, &str) = ("2;13;19;48", "5;233");
-        const YARN: (&str, &str) = ("2;232;120;160", "5;175");
-        const STRAND: (&str, &str) = ("2;166;62;112", "5;132");
+        // Neither red, which means more, nor gray, for whoever does not see all colors.
+        const YARN: (&str, &str) = ("2;205;140;235", "5;177");
+        const STRAND: (&str, &str) = ("2;132;78;172", "5;97");
         let light = match self {
             // On white, those of the light and of the yarn would not be read.
             Colors::Many(None) if color == Color::Lamp => return ";33".into(),
             Colors::Many(None) if color == Color::Thread => return ";35".into(),
             Colors::Many(light) => light == Some(true),
             Colors::Few => {
-                const CODES: [&str; 14] =
-                    ["34", "34;44", "33", "30;43", "33;44", "36", "30;46", "30;44", "33;44", "33;40", "35;44", "30;45", "30;44", "35"];
+                const CODES: [&str; 13] =
+                    ["34", "34;44", "33", "30;43", "33;44", "36", "30;46", "30;44", "33;44", "33;40", "35;44", "30;45", "35"];
                 return format!(";{}", CODES[color as usize - Color::Window as usize]);
             }
             Colors::None => {
@@ -94,7 +95,6 @@ impl Colors {
             Color::Glint => (LAMP, Some(CAT)),
             Color::Yarn => (YARN, Some(window)),
             Color::Strand => (STRAND, Some(YARN)),
-            Color::Fringe => (STRAND, Some(window)),
             Color::Thread => (if light { STRAND } else { YARN }, None),
             _ => (window, None),
         };

@@ -1,6 +1,6 @@
 //! All about one row: what it says before what it uses.
 
-use super::{EVERY, PHONE, Row, Screen, beside, colored, lately, text_lines, told, whose, wrapped, wrapped_in};
+use super::{EVERY, PHONE, Row, Screen, beside, colored, ending_of, lately, text_lines, told, whose, wrapped, wrapped_in};
 use crate::canvas::{Canvas, Color, Part, Parts, bold, curve, heading, load, part, wide};
 use crate::lang::{ago, gigabytes, lasted, money, percent, tx};
 use crate::model::{Agent, Container, Health, View};
@@ -40,10 +40,10 @@ impl Screen {
         keys.push(("↑↓", tx("previous / next").into()));
         keys.extend(Self::visit_key(row.agent()));
         let seen = self.page(c, lines, &[], keys, w);
-        self.saw(seen, row.agent().filter(|_| !asked.is_empty()).map(|a| (asked, whose(a), a.asks.clone())));
+        self.saw(seen, row.agent().filter(|_| !asked.is_empty()).map(|a| (asked, whose(a), ending_of(a))));
     }
 
-    /// `w` columns wide, on a screen of `h` lines, and which of the lines are what it asked at the end. In the pane, beside
+    /// `w` columns wide, on a screen of `h` lines, and which of the lines are what it left the user with. In the pane, beside
     /// the list, a bit shorter; its words get the lines of `room` that nothing else needs.
     pub(super) fn detail_lines(
         &self,
@@ -111,7 +111,8 @@ impl Screen {
         if a.left() > 0 {
             let all = a.plan.as_ref().map_or(0, |(_, all, _)| *all);
             let steps: Vec<String> = a.unfinished.iter().take(if pane { 5 } else { usize::MAX }).map(|name| format!("· {name}")).collect();
-            lines.extend(head(tx("LEFT ON ITS LIST"), &tf!("%d of %d", a.left(), all)));
+            lines.extend(head(tx("LEFT ON ITS LIST"), &tf!("%d of %d done", all - a.left() as i64, all)));
+            asked = if asked.is_empty() { lines.len() } else { asked.start }..lines.len() + 1;
             lines.extend(text_lines(2, told(2, &steps.join("\n"), usize::MAX, w), Color::Plain));
             if a.left() > steps.len() {
                 lines.push(vec![part(2, format!("+{}", a.left() - steps.len()), Color::Dim)]);
@@ -201,7 +202,7 @@ impl Screen {
         let (left, count) = (a.unfinished.join(" · "), lines.len());
         let said = [(tx("Asks for"), &a.question), (tx("Asks you"), &a.asks), (tx("Reply"), &a.note), (tx("Task"), &a.task)];
         let said = said.into_iter().find(|(_, text)| !text.is_empty());
-        for (label, text, most) in [(tx("Left"), &left, 2)].into_iter().chain(said.map(|(label, text)| (label, text, 3))) {
+        for (label, text, most) in [(tx("To do"), &left, 2)].into_iter().chain(said.map(|(label, text)| (label, text, 3))) {
             for (i, text) in wrapped(12, text, most, w).into_iter().enumerate().filter(|(_, text)| !text.is_empty()) {
                 lines.push(vec![part(2, if i == 0 { label } else { "" }, Color::Dim), part(12, text, Color::Plain)]);
             }

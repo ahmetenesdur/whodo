@@ -1313,6 +1313,22 @@ mod tests {
     }
 
     #[test]
+    fn a_plan_from_before_a_gap_may_be_an_old_one() {
+        let home = home(vec![session("ses_a", "/w/shop", 60.0, true)]);
+        home.facts().active = vec!["ses_a".into()];
+        let plan = json!({"id": "m0", "type": "assistant", "content": [{"name": "todowrite", "state": {"status": "completed", "input": {"todos": ["one"]}}}]});
+        home.facts().messages.insert("ses_a".into(), vec![plan]);
+        let mut known = home.ask(Wish::default(), &[]);
+        for (until, todos) in [(30, json!(["one"])), (60, json!(["one"])), (200, Value::Null)] {
+            let from = home.facts().messages["ses_a"].len();
+            let steps = (from..until).map(|id| json!({"id": format!("m{id}"), "type": "assistant"}));
+            home.facts().messages.get_mut("ses_a").unwrap().extend(steps);
+            known = home.ask(Wish::default(), &known);
+            assert_eq!(known[0]["todos"], todos, "{until}");
+        }
+    }
+
+    #[test]
     fn what_has_not_changed_is_not_asked_again() {
         let home = home(vec![session("ses_a", "/w/shop", 60.0, true)]);
         home.tabs(json!({"/w/shop": ["ses_a"]}));

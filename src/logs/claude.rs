@@ -1,16 +1,19 @@
 //! Logs of Claude Code.
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use memchr::memmem::find;
 use regex::Regex;
 use serde_json::Value;
 
-use super::session::{Command, Session, asked_in, files_of, keep, reply_in, words_of};
+use super::session::{Command, Session, asked_in, files_of, is_from_user, keep, reply_in, words_of};
+use crate::clock;
 use crate::json::{is_some, list, parse, stamp, str_of, text};
 use crate::paths::{entries, settings};
+use crate::text::first;
 
 /// Claude Code's tools by omp's names, which `words::action` knows; others keep their own.
 pub fn tool(name: &str) -> &str {
@@ -50,21 +53,28 @@ fn question(args: &Value) -> Option<String> {
     (!asked.is_empty()).then(|| asked.join(" "))
 }
 
-/// Its to-do list, which it keeps beside its logs: a file for each task in a folder with the name of the session. One that
-/// several sessions share has another name, which no log tells.
+/// Its to-do list, which it keeps beside its logs: a file for each task in a folder with the name of the session, or of the team
+/// that the session may have. One that several sessions share has another name, which no log tells.
 pub fn tasks(s: &mut Session, log: &Path) {
-    let folder = log.ancestors().nth(3).zip(log.file_stem()).map(|(home, id)| home.join("tasks").join(id)).unwrap_or_default();
-    let changed = fs::metadata(&folder).and_then(|about| about.modified()).ok(); // it writes every file anew
+    let Some((home, id)) = log.ancestors().nth(3).zip(log.file_stem().and_then(|id| id.to_str())) else { return };
+    let folders = [id.to_owned(), format!("session-{}", first(id, 8))].map(|name| home.join("tasks").join(name));
+    let changed_at = |folder: PathBuf| Some((fs::metadata(&folder).ok()?.modified().ok()?, folder)); // it writes every file anew
+    let (changed, folder) = folders.into_iter().find_map(changed_at).unzip();
     if changed == s.listed {
         return;
     }
     // Right after a change there may be another one that is not seen by the time.
-    s.listed = changed.filter(|at| at.elapsed().is_ok_and(|age| age.as_secs() >= 2));
-    let number = |path: &Path| path.file_name()?.to_str()?.strip_suffix(".json")?.parse::<u64>().ok();
-    let files = entries(folder).into_iter().filter_map(|path| Some((number(&path)?, parse(settings(path)?.as_bytes())?)));
-    let mut tasks: Vec<(u64, Value)> = files.collect();
-    tasks.sort_by_key(|(number, _)| *number);
-    s.plans(tasks.iter().map(|(_, task)| task));
+    let is_settled = |at: &SystemTime| at.elapsed().map_or(true, |age| age.as_secs() >= 2);
+    s.listed = changed.map(|at| if is_settled(&at) { at } else { UNIX_EPOCH });
+    let number = |path: &PathBuf| path.file_name()?.to_str()?.strip_suffix(".json")?.parse::<u64>().ok();
+    let all = folder.map_or(vec![], entries);
+    let mut files: Vec<(u64, PathBuf)> = all.into_iter().filter_map(|path| Some((number(&path)?, path))).collect();
+    files.sort_unstable_by_key(|(number, _)| *number);
+    files.truncate(1000);
+    let tasks: Vec<Value> = files.into_iter().filter_map(|(_, path)| parse(settings(path)?.as_bytes())).collect();
+    s.plans(tasks.iter().filter(|task| !is_some(&task["metadata"]["_internal"]))); // those stand for the members of a team
+    let wrote = s.wrote.as_deref().map_or(0, clock::moment);
+    s.on_list = changed.and_then(|at| at.duration_since(UNIX_EPOCH).ok()).is_some_and(|at| at.as_secs() as i64 >= wrote);
 }
 
 pub fn opening(s: &mut Session, line: &[u8]) -> Option<String> {
@@ -118,8 +128,9 @@ pub fn add(s: &mut Session, d: &Value) {
                 }
                 if !failed {
                     s.changed(&call);
-                    // The list as older versions keep it, and newer ones if they are told to.
-                    if let Some(todos) = d["toolUseResult"]["newTodos"].as_array() {
+                    // The list as older versions keep it, and newer ones if they are told to. No other tool has one.
+                    let is_list = s.running.get(&call).is_none_or(|(_, tool, _)| tool == "todo");
+                    if let Some(todos) = d["toolUseResult"]["newTodos"].as_array().filter(|_| is_list) {
                         s.plans(todos);
                     }
                 }
@@ -134,7 +145,7 @@ pub fn add(s: &mut Session, d: &Value) {
                 s.stopped = true;
             } else if results {
                 s.turn(false);
-                s.told(String::new());
+                s.told(String::new(), false);
             } else if !words.is_empty() && !is_some(&d["isMeta"]) {
                 // A new turn: what the last one left without a result, as when the computer went off, is over.
                 s.running.clear();
@@ -142,7 +153,11 @@ pub fn add(s: &mut Session, d: &Value) {
                 s.touching.clear();
                 s.turn(false);
                 s.error.clear();
-                s.told(words);
+                // That a command in the background has ended, and what is kept of a long talk, it tells itself.
+                let origin = str_of(&d["origin"], "kind");
+                let is_note = is_some(&d["isCompactSummary"]) || origin == "task-notification";
+                let by_user = matches!(origin, "" | "human") && is_from_user(&msg["content"]);
+                s.told(if is_note { String::new() } else { words }, by_user);
             }
         }
         "assistant" => {

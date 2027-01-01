@@ -86,26 +86,20 @@ const YARN: [&str; 12] = [
     "--------------",
     "::::::::::::::",
     "::::::::::::::",
-    ":o::o::yyyy:::",
-    "::::::yyyssy::",
-    ":::::yyssyyys:",
-    ":::::ssyyyssy:",
-    ":::::yyyssyyy:",
-    ":::::yssyyyss:",
-    ":yy:::yyyssy::",
+    ":o::o:::::::::",
+    ":::::::yyyy:::",
+    "::::::yyssyy::",
+    ":::::yyssyysy:",
+    ":::::yssyyssy:",
+    ":::::ysyyssyy:",
+    ":yy:::yyssyy::",
     "y::y:::yyyy:::",
     ":::yyyyy::::::",
 ];
 /// With the thread below its eyes it would be a snail.
-const LOW_YARN: [&str; 6] = ["------------", "::::::::::::", ":::::::yyy::", ":o::o:yyssy:", "::::::ssyyy:", ":::::::yyy::"];
-/// The ball alone, the largest first.
-const BALLS: [&[&str]; 5] = [
-    &["::yyy::", ":yyssy:", "yssyyys", "syyyssy", "yyssyyy", ":syyys:", "::yyy::"],
-    &[":yyyy:", "yyssyy", "ssyyys", "yyyssy", "yssyyy", ":yyyy:"],
-    &[":yyy:", "yyysy", "yysyy", "ysyyy", ":yyy:"],
-    &[":yy:", "yysy", "ysyy", ":yy:"],
-    &["yy", "sy"],
-];
+const LOW_YARN: [&str; 6] = ["------------", "::::::::::::", ":::::::yyy::", ":o:o::yyssy:", "::::::yssyy:", ":::::::yyy::"];
+/// The ball alone. It has the same size wherever there is room: a larger one would look as if more was left.
+const BALLS: [&[&str]; 3] = [&["::yyy::", ":yyssy:", ":yssyy:", "::yyy::"], &[":yy:", "yysy", "ysyy", ":yy:"], &["yy", "sy"]];
 
 /// A closed laptop with the cat asleep on it, or awake behind it.
 pub(super) const ASLEEP: [&str; 12] = [
@@ -209,7 +203,7 @@ pub enum Light {
     Off,
     /// Dark, but the eyes of the cat are seen: where one deserves a look, or anywhere if all is well.
     Eyes,
-    /// Dark, with a ball of yarn: its agent has stopped, but not everything on its own list is done.
+    /// Dark, with a ball of yarn: its agent has stopped with something left on its own list.
     Yarn,
 }
 
@@ -280,7 +274,7 @@ pub(super) fn painted(x: i32, drawing: Drawing) -> Vec<Parts> {
         let (front, color) = match () {
             () if has('?') => ('?', Color::Glow),
             () if has('o') => ('o', if has(':') { Color::Eyes } else { Color::Glint }),
-            () if has('s') => ('s', if has('y') { Color::Strand } else { Color::Fringe }),
+            () if has('s') => ('s', Color::Strand),
             () if has('y') => ('y', Color::Yarn),
             () if has('-') => ('-', Color::Edge),
             () if has(':') => (':', Color::Window),
@@ -508,9 +502,13 @@ impl Screen {
         let about = view.map(|view| self.verdict(view, 0).about);
         let odd = self.odd(&agents).filter(|_| about == Some(About::Stuck)).map(|a| &a.id);
         let light = |a: &Agent| if odd == Some(&a.id) { Light::Eyes } else { self.light(a) };
-        let mut lights: Vec<_> = agents.iter().map(|a| (a.id.as_str(), a.full.as_str(), light(a))).collect();
+        let mut lit: Vec<_> = agents.iter().map(|a| (*a, light(a))).collect();
         let first = [Light::On, Light::Maybe, Light::Eyes, Light::Yarn];
-        lights.sort_by_key(|(.., light)| first.iter().position(|first| first == light).unwrap_or(first.len()));
+        // Of several balls of yarn the cat is with the latest, in whatever order the list is.
+        lit.sort_by_key(|(a, light)| {
+            (first.iter().position(|first| first == light).unwrap_or(first.len()), if *light == Light::Yarn { a.quiet } else { 0 })
+        });
+        let mut lights: Vec<_> = lit.iter().map(|(a, light)| (a.id.as_str(), a.full.as_str(), *light)).collect();
         if lights.is_empty() {
             lights = ["one", "two", "three", "four", "five", "six"].map(|name| ("", name, Light::Off)).into();
         }

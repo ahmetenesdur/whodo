@@ -326,6 +326,8 @@ pub struct Facts<'a> {
     pub subagents: usize,
     /// A process it started is still at work.
     pub busy: bool,
+    /// It has a job whose end its program tells it: then it goes on by itself.
+    pub resumes: bool,
     /// How much of its own to-do list is not done, if that is the user's concern.
     pub left: usize,
 }
@@ -344,7 +346,7 @@ pub fn call(a: &Agent) -> &'static str {
 
 /// Whether one that is done has left a job at work.
 pub fn job_goes_on(a: &Agent) -> bool {
-    let unfinished = || tf!("%d left on its list, a job is still running", a.left());
+    let unfinished = || tf!("%d left, a job is still running", a.left());
     a.group == Group::Idle && (a.doing == tx("Done, but a job is still running") || a.doing == unfinished())
 }
 
@@ -385,10 +387,17 @@ pub fn doing(f: &Facts) -> (Group, String, bool) {
     if f.status == "idle" && f.awaits > 0 {
         return awaits();
     }
+    if f.status == "idle" && f.resumes {
+        return match loaded {
+            true => told(Group::Working, tx("Its background job is running")),
+            false => told(Group::Waiting, tx("Waiting for its background job")),
+        };
+    }
     if f.status == "idle" {
         let since = ago(f.quiet);
         return match f.attention {
-            _ if loaded && f.left > 0 => (Group::Idle, tf!("%d left on its list, a job is still running", f.left), false),
+            // That may be what it waits for, however quiet it is.
+            _ if (loaded || f.busy) && f.left > 0 => (Group::Idle, tf!("%d left, a job is still running", f.left), false),
             _ if loaded => told(Group::Idle, tx("Done, but a job is still running")),
             _ if f.left > 0 => (Group::Idle, tf!("%d left on its list (%s)", f.left, since), false),
             Some("finished") => (Group::Idle, tf!("Done, not viewed (%s)", since), false),
@@ -433,7 +442,7 @@ pub fn doing(f: &Facts) -> (Group, String, bool) {
             (Group::Working, tf!("Waiting for %d subagents", f.subagents), false)
         } else if loaded {
             told(Group::Working, job.unwrap_or(tx("Its background job is running")))
-        } else if f.busy {
+        } else if f.busy || f.resumes {
             told(Group::Waiting, tx("Waiting for its background job"))
         } else if waits {
             (Group::Waiting, tf!("Waiting for an update (%s)", lasted(f.quiet)), f.quiet > 1800)
@@ -691,6 +700,7 @@ mod tests {
             awaits: 0,
             subagents: 0,
             busy: false,
+            resumes: false,
             left: 0,
         };
         change(&mut facts);

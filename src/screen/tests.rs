@@ -1654,7 +1654,7 @@ fn the_first_line_leaves_out_what_matters_least() {
     // A name of the usual length is whole, one that is a whole message is not.
     (d.agents[0].group, d.agents[1].stuck, d.agents[2].group) = (Group::Working, false, Group::Working);
     d.agents[3] = Agent { group: Group::Idle, asks: "Shall I push it?".into(), name: "Tax rules for 2027".into(), ..d.agents[3].clone() };
-    d.screen.read.insert(whose(&d.agents[3]), "Shall I push it?".into());
+    d.screen.read.insert(whose(&d.agents[3]), ending_of(&d.agents[3]));
     assert!(first(&mut d).contains("All dark, but Tax rules for 2027 still waits for your answer.   3 working"), "{}", d.draw());
     d.agents[3].name = "Go through every page of the shop and write down what is wrong".into();
     assert!(first(&mut d).contains("Go through every page of the shop and… what is wrong still waits for your answer."), "{}", d.draw());
@@ -2047,47 +2047,114 @@ fn whoever_may_need_the_user_has_a_window_first() {
     assert!(mark, "{}", d.draw());
 }
 
-/// Agent 7 of nine has stopped with two things left on its list.
+/// Agent 7 of nine, in a terminal, has stopped twenty minutes ago with two things left on its list.
 fn with_yarn(size: (i32, i32)) -> Desk {
     let mut d = Desk::new();
     (d.size, d.screen.kept.idle) = (size, false);
     // Too long ago for an idle one to be listed, if everything was done.
     d.agents = (0..9).map(|i| Agent { quiet: 90_000, ..agent(&format!("{i}"), "idle") }).collect();
-    let a = &mut d.agents[7];
-    (a.plan, a.unfinished) = (Some((3, 5, String::new())), vec!["Ask for the key".into(), "Push it".into()]);
-    a.doing = "2 left on its list (1 d ago)".into();
+    stops_early(&mut d.agents[7], 1200, &["Ask for the key", "Push it"]);
     d.look();
     d.screen.before = None; // it was there for a while
     d
 }
 
+fn stops_early(a: &mut Agent, since: i64, steps: &[&str]) {
+    (a.alone, a.pid) = (true, Some(5));
+    (a.quiet, a.ended) = (since, Some(clock::stamp_of(clock::now() as i64 - since) + ".000Z"));
+    (a.plan, a.unfinished) = (Some((3, 3 + steps.len() as i64, String::new())), steps.iter().map(|step| step.to_string()).collect());
+    a.doing = format!("{} left on its list ({})", steps.len(), crate::lang::ago(since));
+}
+
 fn is_yarn(cell: &crate::canvas::Cell) -> bool {
-    matches!(cell.style.color, Color::Yarn | Color::Strand | Color::Fringe)
+    matches!(cell.style.color, Color::Yarn | Color::Strand)
+}
+
+/// Whether there is yarn, which every part of the screen has to say.
+fn has_yarn(d: &mut Desk) -> bool {
+    d.look();
+    let (drawn, text) = (d.grid().cells.iter().any(is_yarn), d.draw());
+    let (counted, apart) = (text.contains(" left unfinished"), text.contains("◕ LEFT UNFINISHED"));
+    assert!(drawn == counted && drawn == apart, "{text}");
+    drawn
 }
 
 #[test]
 fn yarn_lies_where_something_is_left() {
     for size in [(60, 220), (40, 120), (24, 80), (14, 100), (36, 44)] {
         let mut d = with_yarn(size);
-        let at = d.grid().cells.iter().rposition(is_yarn).unwrap_or_else(|| panic!("{size:?}\n{}", d.draw())) as i32;
+        assert!(has_yarn(&mut d) && d.shows("2 left") && d.shows("1 left unfinished"), "{size:?}\n{}", d.draw());
         assert!(d.shows("Nobody needs you") || d.shows("nobody needs you") || d.shows("needs you."), "{size:?}\n{}", d.draw());
-        assert!(d.shows("1 unfinished") && d.shows("2 left"), "{size:?}\n{}", d.draw());
+        if size.1 > 44 {
+            assert!(d.shows("2 left: Ask for the key") && d.shows("20 min ago"), "{size:?}\n{}", d.draw());
+        }
         // The cat watches it, and its eyes are in no other window.
         let grid = d.grid();
-        let (y, x) = (at / size.1, at % size.1);
+        let pink: Vec<i32> = (0..).zip(&grid.cells).filter(|(_, cell)| is_yarn(cell)).map(|(at, _)| at).collect();
         let eyes: Vec<i32> = (0..).zip(&grid.cells).filter(|(_, cell)| cell.style.color == Color::Eyes).map(|(at, _)| at).collect();
-        assert!(eyes.len() == 2 && eyes.iter().all(|at| at / size.1 < y && (x - 12..x).contains(&(at % size.1))), "{size:?} {eyes:?}");
-        d.keys([Key::Tap(x, y)]);
-        assert_eq!(d.screen.detail.as_ref().map(|open| open.row().name().to_owned()), Some("Agent 7".into()), "{size:?}");
-        assert!(d.shows("LEFT ON ITS LIST") && d.shows("2 of 5") && d.shows("Ask for the key"), "{size:?}\n{}", d.draw());
-        // Everything is done, or it goes on with it, or nobody knows how it is now.
+        let (y, x) = (pink[0] / size.1, pink[0] % size.1);
+        assert!(eyes.len() == 2 && eyes.iter().all(|at| at / size.1 <= y && (x - 12..x).contains(&(at % size.1))), "{size:?} {eyes:?}");
+        // All of it leads to that agent.
+        for at in [pink[0], pink[pink.len() - 1]] {
+            d.keys([Key::Tap(at % size.1, at / size.1)]);
+            assert_eq!(d.screen.detail.as_ref().map(|open| open.row().name().to_owned()), Some("Agent 7".into()), "{size:?}");
+            assert!(
+                d.shows("LEFT ON ITS LIST 3 of 5 done") && d.shows("· Ask for the key") && d.shows("· Push it"),
+                "{size:?}\n{}",
+                d.draw()
+            );
+            d = with_yarn(size);
+        }
+        // Everything is done, or nobody knows how it is now.
         for change in [|a: &mut Agent| a.unfinished.clear(), |a: &mut Agent| a.lost = true] {
             let mut d = with_yarn(size);
             change(&mut d.agents[7]);
-            d.look();
-            assert!(!d.grid().cells.iter().any(is_yarn) && !d.shows("unfinished"), "{size:?}\n{}", d.draw());
+            assert!(!has_yarn(&mut d), "{size:?}");
         }
     }
+}
+
+#[test]
+fn yarn_lies_there_until_the_user_knows() {
+    let opens = |d: &mut Desk| {
+        d.screen.selected = Some("7".into());
+        d.keys([Key::Enter]);
+        assert!(d.shows("LEFT ON ITS LIST"), "{}", d.draw());
+        d.keys([Key::Esc]);
+    };
+    let sees_all = |d: &mut Desk| {
+        d.letters("o");
+        assert!(d.shows("◕ LEFT UNFINISHED 1") && d.shows("2 left: Ask for the key · Push it"), "{}", d.draw());
+        d.letters("o");
+    };
+    for looks in [&opens as &dyn Fn(&mut Desk), &sees_all, &|d: &mut Desk| d.screen.went(5, true, "Terminal")] {
+        let mut d = with_yarn(FULL);
+        looks(&mut d);
+        assert!(!has_yarn(&mut d));
+        // Now it is one of the idle ones, and the list still tells what is left.
+        assert!(d.shows("○ IDLE 9") && d.shows("2 left: Ask for the key"), "{}", d.draw());
+        // It has worked again, and the same is left.
+        let stopped = d.agents[7].clone();
+        (d.agents[7].group, d.agents[7].unfinished) = (Group::Working, vec![]);
+        d.look();
+        d.agents[7] = stopped;
+        assert!(!has_yarn(&mut d));
+        // Something else is left.
+        d.agents[7].unfinished.remove(0);
+        assert!(has_yarn(&mut d));
+    }
+    // After an hour with the user, but not after one without.
+    let mut d = with_yarn(FULL);
+    d.agents[7].quiet = 3700;
+    assert!(!has_yarn(&mut d));
+    d.screen.absences = vec![(clock::now() - 3000.0, clock::now() - 60.0)];
+    assert!(has_yarn(&mut d));
+    // Paseo knows whether its result was opened there.
+    let mut d = with_yarn(FULL);
+    (d.agents[7].alone, d.agents[7].pid) = (false, None);
+    assert!(!has_yarn(&mut d));
+    d.agents[7].new = true;
+    assert!(has_yarn(&mut d));
 }
 
 #[test]
@@ -2100,7 +2167,7 @@ fn what_is_left_can_be_read_in_full() {
         d.look();
         d.letters("/7");
         d.keys([Key::Enter, Key::Enter]);
-        assert!(d.shows("20 of 25"), "{size:?}\n{}", d.draw());
+        assert!(d.shows("LEFT ON ITS LIST 5 of 25"), "{size:?}\n{}", d.draw());
         let mut read = d.draw();
         for _ in 0..30 {
             d.keys([Key::PageDown]);
@@ -2114,28 +2181,26 @@ fn what_is_left_can_be_read_in_full() {
 #[test]
 fn what_is_left_is_no_finished_work() {
     let mut d = with_yarn(FULL);
-    for i in [6, 7] {
-        d.agents[i].ended = Some(clock::stamp_of(clock::now() as i64 - 1200) + ".000Z");
-        d.agents[i].quiet = 1200;
-    }
+    (d.agents[6].quiet, d.agents[6].ended) = (1200, d.agents[7].ended.clone());
     d.agents[7].note = "It is half done. I have no key.".into();
     d.screen.kept.last = clock::now() - 3600.0;
     d.look();
     assert!(d.shows("1 finished since you last looked"), "{}", d.draw());
-    // In the overview it stands by itself, with what is left before what it has said.
-    d.letters("o");
-    let text = d.draw();
-    let line = |words: &str| text.lines().position(|line| line.contains(words)).unwrap_or_else(|| panic!("{words}\n{text}"));
-    assert!(line("UNFINISHED 1") < line("Ask for the key · Push it") && line("Push it") < line("I have no key"), "{text}");
-    assert!(line("I have no key") < line("○ FINISHED 1") && line("○ FINISHED 1") < line("Agent 6"), "{text}");
-    // A question counts more, until it is read.
-    d.letters("o");
+    // In the overview it stands by itself, with what is left before what it has said, also once the user knows it.
+    for _ in 0..2 {
+        d.letters("o");
+        let text = d.draw();
+        let line = |words: &str| text.lines().position(|line| line.contains(words)).unwrap_or_else(|| panic!("{words}\n{text}"));
+        assert!(line("◕ LEFT UNFINISHED 1") < line("2 left: Ask for the key · Push it"), "{text}");
+        assert!(line("· Push it") < line("I have no key") && line("I have no key") < line("○ FINISHED 1"), "{text}");
+        assert!(line("○ FINISHED 1") < line("Agent 6"), "{text}");
+        d.letters("o");
+    }
+    // A question counts more; once that is read, so is the list.
     (d.agents[7].new, d.agents[7].asks) = (true, "Shall I ask for it?".into());
-    d.look();
-    assert!(d.shows("Agent 7 has a question for you.") && !d.shows("unfinished"), "{}", d.draw());
-    d.screen.read.insert(super::whose(&d.agents[7]), d.agents[7].asks.clone());
-    d.look();
-    assert!(d.shows("Agent 7 still waits for your answer.") && d.shows("1 unfinished"), "{}", d.draw());
+    assert!(!has_yarn(&mut d) && d.shows("Agent 7 has a question for you."), "{}", d.draw());
+    d.screen.read.insert(whose(&d.agents[7]), ending_of(&d.agents[7]));
+    assert!(!has_yarn(&mut d) && d.shows("Agent 7 still waits for your answer."), "{}", d.draw());
     // Both have just stopped, and only one of them is done.
     let stopped = d.agents.clone();
     d.agents[6..8].iter_mut().for_each(|a| (a.group, a.unfinished) = (Group::Working, vec![]));
@@ -2143,6 +2208,50 @@ fn what_is_left_is_no_finished_work() {
     d.agents = stopped;
     d.look();
     assert!(d.shows("✓ Agent 6") && !d.shows("✓ Agent 7"), "{}", d.draw());
+}
+
+#[test]
+fn an_hour_of_another_day_says_which() {
+    let mut d = with_yarn(FULL);
+    d.screen.kept.last = clock::now() - 3.0 * 86_400.0;
+    stops_early(&mut d.agents[7], 2 * 86_400 + 600, &["Ask for the key"]);
+    d.look();
+    d.letters("o");
+    assert!(d.shows("2 d    Agent 7"), "{}", d.draw());
+}
+
+#[test]
+fn the_cat_is_with_the_latest_ball() {
+    for size in [FULL, (36, 44)] {
+        let mut d = with_yarn(size);
+        d.agents.iter_mut().for_each(|a| a.quiet = 90_000);
+        for (i, minutes) in [(2, 30), (4, 10), (7, 20)] {
+            stops_early(&mut d.agents[i], 60 * minutes, &["Push it"]);
+            (d.agents[i].usd, d.agents[i].pid) = (Some(9.0 - i as f64), Some(i as i32));
+        }
+        // In whatever order the list is.
+        for sort in 0..3 {
+            d.screen.kept.sort = sort;
+            d.look();
+            d.screen.before = None;
+            let grid = d.grid();
+            let eye = grid.cells.iter().rposition(|cell| cell.style.color == Color::Eyes).unwrap() as i32;
+            let (x, y) = (eye % size.1, eye / size.1);
+            let ball = (x..x + 12).find(|x| is_yarn(&grid.cells[((y + 1) * size.1 + x) as usize])).unwrap();
+            d.keys([Key::Tap(ball, y + 1)]);
+            assert_eq!(d.screen.detail.as_ref().map(|open| open.row().name().to_owned()), Some("Agent 4".into()), "{size:?} {sort}");
+            d.screen.detail = None;
+            d.screen.read.clear();
+            d.screen.reading.clear();
+        }
+    }
+    // Whoever needs the user has a window, however many balls there are.
+    let mut d = with_yarn((24, 80));
+    d.agents = (0..40).map(|i| agent(&format!("{i}"), "idle")).collect();
+    d.agents.iter_mut().for_each(|a| stops_early(a, 60, &["Push it"]));
+    d.agents.push(agent("needy", "needs"));
+    d.look();
+    assert!(d.grid().cells.iter().any(|cell| cell.style.color == Color::Cat), "{}", d.draw());
 }
 
 #[test]
@@ -2633,6 +2742,30 @@ impl Desk {
         let drawn = |word: &&str| word.contains(['█', '▀', '▄']);
         self.draw().split_whitespace().filter(|word| !drawn(word)).collect::<Vec<_>>().join(" ")
     }
+}
+
+#[test]
+fn what_is_left_is_told_before_the_user_goes() {
+    let mut d = with_yarn(FULL);
+    d.letters("w");
+    let one = "◕ Agent 7 has stopped, 2 left: Ask for the key · Push it";
+    assert!(d.words().contains("Nobody is working.") && d.words().contains(one), "{}", d.draw());
+    // It holds up nobody, so the light stays out.
+    assert!(!d.grid().cells.iter().any(|cell| cell.style.color == Color::Cat || cell.style.color == Color::Dusk), "{}", d.draw());
+    // Also once he knows, but not for longer than an hour.
+    d.screen.read.insert(whose(&d.agents[7]), ending_of(&d.agents[7]));
+    assert!(d.leaves(|_| ()).contains(one), "{}", d.draw());
+    let both = d.leaves(|d| stops_early(&mut d.agents[3], 60, &["Push it"]));
+    assert!(both.contains("◕ Agent 3, Agent 7 have stopped, with work left to do"), "{}", d.draw());
+    let asks = d.leaves(|d| (d.agents[3].new, d.agents[3].asks) = (true, "Which one?".into()));
+    assert!(asks.contains("Agent 3 has finished and asks: Which one?") && asks.contains(one), "{}", d.draw());
+    assert!(!d.leaves(|d| d.agents[7].quiet = 4000).contains("has stopped"), "{}", d.draw());
+    // A job that one has left behind ends with the computer.
+    let busy = |d: &mut Desk| {
+        stops_early(&mut d.agents[7], 60, &["Push it"]);
+        d.agents[7].doing = "1 left, a job is still running".into();
+    };
+    assert!(!d.leaves(busy).contains("Nobody is working."), "{}", d.draw());
 }
 
 #[test]
