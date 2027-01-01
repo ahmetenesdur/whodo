@@ -1,7 +1,7 @@
 //! The first line of the screen, and what is told about the computers and the subscriptions.
 
 use super::street::About;
-use super::{EVERY, Hit, Key, PHONE, Screen, Section, TALL};
+use super::{EVERY, Hit, Key, PHONE, Screen, Section, TALL, wrapped};
 use crate::canvas::{Canvas, Color, Part, Parts, Style, alarm, bold, curve, heading, part, trail, wide};
 use crate::lang::{lasted, money, percent, span, tx};
 use crate::limits::together;
@@ -231,6 +231,104 @@ pub(super) fn status_lines(view: &View, w: i32, most: i32) -> Vec<Parts> {
     let (lines, more) = (flow(pieces(None), x, end, 3), flow(pieces(Some(disk(s))), x, end, 3));
     let lines = if more.len() == lines.len() { more } else { lines };
     lines.into_iter().take(most as usize).collect()
+}
+
+/// The lines at the bottom of a window of `w` columns and `h` lines where the computers have theirs already, below their houses: the
+/// subscriptions follow, and what omp has cost on all of them.
+pub(super) fn below_signs(view: &View, mut signs: Vec<Parts>, w: i32, h: i32) -> Vec<Parts> {
+    let (x, end) = (2, w - 1);
+    if h >= TALL {
+        if signs.len() == 1 {
+            signs.extend(machine_lines(view, x, end, h / 4 - 1)); // below the houses there was only room for the names
+        }
+        signs.extend(flow(sum_of(view).into_iter().chain(limits(view, end - x)).collect(), x, end, 3).into_iter().next());
+        return signs;
+    }
+    // In a low window they stand beside the names, or cost a line if there is one to spare.
+    let at = signs.last().map_or(x, |line| width_of(line) + 4);
+    let beside = flow(limits(view, end - at), at, end, 3);
+    match signs.last_mut().filter(|_| beside.len() == 1) {
+        Some(line) => line.extend(beside.into_iter().flatten()),
+        None if h >= 30 => signs.extend(flow(limits(view, end - x), x, end, 3).into_iter().next()),
+        None => {}
+    }
+    signs
+}
+
+/// Whether nobody knows how the agents of a computer are now.
+pub(super) fn is_away(m: &MachineLook) -> bool {
+    !m.is_empty() && m.problem != tx("connecting…") && (m.look.is_none() || !m.problem.is_empty())
+}
+
+/// The pieces of what there is to say about a computer that can be seen, besides how busy it is.
+fn more_of(s: &Snapshot) -> Vec<Parts> {
+    let used = s.mem_free.map(|free| 100 - free);
+    let memory = used.map_or("?".into(), |used| percent(used as f64));
+    let color = used.map_or(Color::Plain, |used| memory_color(used, Color::Plain));
+    let mut all = vec![piece(tx("Memory"), memory, color), disk(s), today(s, tx("omp today"))];
+    all.retain(|piece| !piece.is_empty());
+    all
+}
+
+/// The columns that a computer needs for what stands below its houses: for all of it, and for its name alone.
+pub(super) fn sign_width(m: &MachineLook) -> (i32, i32) {
+    let name = wide(&shorten(&m.name, 14)) + if ill(m) { 2 } else { 0 };
+    let more = m.look.iter().filter(|_| !is_away(m)).flat_map(|s| more_of(s)).map(|piece| width_of(&piece)).max().unwrap_or(13);
+    (more.max(name + 5 + wide(tx("calm"))), if is_away(m) { name } else { name + 5 })
+}
+
+/// What stands below the houses of the computers, `most` lines at most: their names and how busy they are, and then what else there
+/// is to say about each, in the same order everywhere. `places`: the first column of each computer, and how many it has. `chosen`:
+/// the one of the selected row.
+pub(super) fn signs(view: &View, places: &[(i32, i32)], most: usize, chosen: Option<&String>) -> Vec<Parts> {
+    let machines = || view.machines.iter().zip(places);
+    let seen = |m: &MachineLook| !is_away(m) && m.look.as_ref().is_some_and(|s| s.off != Off::Broken);
+    // As few lines as all of them have room for.
+    let fits = |count: usize| {
+        let room = |(m, (_, w)): (&MachineLook, &(i32, i32))| {
+            let Some(s) = m.look.as_ref().filter(|_| seen(m)) else { return true };
+            more_of(s).chunks(count).all(|line| line.iter().map(|piece| width_of(piece) + 2).sum::<i32>() - 2 <= *w)
+        };
+        machines().all(room)
+    };
+    let count = (1..=3).rev().find(|count| fits(*count)).unwrap_or(1);
+    let mut lines: Vec<Parts> = vec![vec![]];
+    for (m, (x, w)) in machines() {
+        let (x, end) = (*x, x + w);
+        let bad = ill(m) && !m.is_empty();
+        let (at, name) = (if bad { x + 2 } else { x }, shorten(&m.name, 14));
+        lines[0].extend(bad.then(|| bold(x, "!", Color::Wait)));
+        lines[0].push(bold(at, name.as_ref(), if chosen == Some(&m.name) { Color::Head } else { Color::Plain }));
+        let more: Vec<Parts> = match m.look.as_ref().filter(|_| seen(m)) {
+            Some(s) => {
+                let ((word, color), number) = (busy(s.cpu), percent(s.cpu));
+                let after = at + wide(&name) + if at + wide(&name) + 2 + wide(&number) > end { 1 } else { 2 };
+                lines[0].push(bold(after, number.as_str(), color));
+                let behind = after + wide(&number) + 1;
+                if behind + wide(word) <= end {
+                    lines[0].push(part(behind, word, color));
+                }
+                let behind = behind + wide(word) + 2;
+                if behind + 10 <= end {
+                    lines[0].push(part(behind, trail(&s.history, 100.0).trim_start().to_owned(), color));
+                }
+                more_of(s).chunks(count).filter_map(|line| flow(line.to_vec(), x, end, 2).into_iter().next()).collect()
+            }
+            None => {
+                let words = if m.problem.is_empty() { tx("Paseo is not responding") } else { &m.problem };
+                let color = if bad { Color::Wait } else { Color::Dim };
+                wrapped(0, words, 2, w + 2).into_iter().map(|line| vec![part(x, line, color)]).collect()
+            }
+        };
+        for (i, line) in more.into_iter().enumerate() {
+            if lines.len() == i + 1 {
+                lines.push(vec![]);
+            }
+            lines[i + 1].extend(line);
+        }
+    }
+    lines.truncate(most);
+    lines
 }
 
 /// Whether something is wrong with a machine.

@@ -2635,7 +2635,12 @@ fn every_computer_tells_how_much_room_its_disk_has() {
 
 #[test]
 fn only_the_light_moves() {
-    use super::street::{LOW, Light, TALLEST, places};
+    use super::street::{LOW, Light, TALLEST, Window};
+    // All on one computer.
+    fn places<'a>(agents: &[(&'a str, &'a str, Light)], end: i32, high: i32, calm: bool) -> Vec<Window<'a>> {
+        let agents: Vec<_> = agents.iter().map(|(id, full, light)| (*id, *full, *light, 0)).collect();
+        super::street::places(&agents, &[0], end, high, calm).0
+    }
     for high in [TALLEST, LOW] {
         for count in [1, 2, 3, 5, 8, 13, 21, 40, 90] {
             for end in [20, 30, 50, 64, 82, 106, 131, 140] {

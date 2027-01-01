@@ -1,9 +1,10 @@
 //! Every agent has a window, and at the bottom of the screen they stand side by side like the houses of a street. A light is
 //! on, with a cat in it, where one needs the user. Where one may, the light is faint and the cat wonders. Where all are dark, only
 //! its eyes are seen. A ball of yarn lies where an agent has stopped and its own list is not done. Every agent keeps its place in
-//! the row.
+//! the row. With several computers the houses of each stand together above its name, and where whodo cannot see one, its blinds are
+//! down.
 
-use super::{Failure, Hit, Screen, Section, TALL, wrapped};
+use super::{Failure, Hit, Screen, Section, TALL, header, wrapped};
 use crate::canvas::{Canvas, Color, Parts, part, wide};
 use crate::lang::tx;
 use crate::model::{Agent, View};
@@ -205,6 +206,8 @@ pub enum Light {
     Eyes,
     /// Dark, with a ball of yarn: its agent has stopped with something left on its own list.
     Yarn,
+    /// Nobody knows what is behind it now: its computer cannot be seen.
+    Blind,
 }
 
 /// How far the cat has its eyes open: half while it cannot see everyone.
@@ -253,7 +256,7 @@ pub(super) fn window(light: Light) -> Drawing<'static> {
     match light {
         Light::On => &CAT,
         Light::Maybe => &WONDERS,
-        Light::Off | Light::Yarn => &DARK,
+        Light::Off | Light::Yarn | Light::Blind => &DARK,
         Light::Eyes => &EYES,
     }
 }
@@ -318,35 +321,53 @@ pub(super) struct Window<'a> {
     pub h: i32,
 }
 
-/// Where the windows are in columns 2 to `end`, `high` lines at most. `agents`: whoever needs the user first, as (id, its own
-/// name for good, light). `looks_out`: no light is on, and nobody deserves a look, so the eyes of the cat are seen in any of
-/// them. They are as different as the houses of a street, and the same every day. With many agents they get narrower, down to
-/// two columns; whoever still finds no room has none.
-pub(super) fn places<'a>(agents: &[(&'a str, &str, Light)], end: i32, high: i32, looks_out: bool) -> Vec<Window<'a>> {
+/// Who lives in the street: its id, its own name for good, its light, and the place of its computer among all of them.
+pub(super) type Dweller<'a> = (&'a str, &'a str, Light, usize);
+
+/// Columns between the houses of two computers.
+const BETWEEN: i32 = 4;
+
+/// Where the windows are in columns 2 to `end`, `high` lines at most, and for each computer the first column of its houses and how
+/// many it has. `agents`: whoever needs the user first. `signs`: the columns that each computer needs for what stands below its
+/// houses. `looks_out`: no light is on, and nobody deserves a look, so the eyes of the cat are seen in any of them. They are as
+/// different as the houses of a street, and the same every day. With many agents they get narrower, down to two columns; whoever
+/// still finds no room has none.
+pub(super) fn places<'a>(
+    agents: &[Dweller<'a>],
+    signs: &[i32],
+    end: i32,
+    high: i32,
+    looks_out: bool,
+) -> (Vec<Window<'a>>, Vec<(i32, i32)>) {
     const FACE: i32 = 8; // columns for two eyes, as far apart as in the large drawings, with some dark around them
-    let (tall, room) = (high == TALLEST, end - 2);
+    let (tall, room) = (high == TALLEST, end - 2 - BETWEEN * (signs.len() as i32 - 1));
     let large = if tall { WIDTH } else { HEAD[0].len() as i32 };
+    // How many columns all of it takes, by those that the houses of each computer have with a gap behind every one.
+    let across = |houses: &[i32], gap: i32| houses.iter().zip(signs).map(|(w, sign)| (w - gap).max(*sign)).sum::<i32>();
     // The cat has its room also while it is in no window, so that the houses stay as they are when a light goes on.
-    let lit = agents.iter().filter(|(.., light)| *light == Light::On).count().max(1) as i32;
-    let others = (agents.len() as i32 - lit).max(1);
-    let size = |gap: i32| (room + gap - lit * (large + gap)) / others - gap;
-    let gap = if size(2) >= 5 { 2 } else { 1 };
-    let size = size(gap).max(2);
+    let lit = agents.iter().filter(|(_, _, light, _)| *light == Light::On).count().max(1) as i32;
+    let of = |quarter: usize| agents.iter().filter(|agent| agent.3 == quarter).count() as i32;
+    let crowds: Vec<i32> = (0..signs.len()).map(of).collect();
+    let taken =
+        |size: i32, gap: i32| across(&crowds.iter().map(|count| count * (size + gap)).collect::<Vec<_>>(), gap) + lit * (large - size);
+    let sizes = (5..=15).rev().map(|size| (size, 2)).chain((2..=5).rev().map(|size| (size, 1)));
+    let (size, gap) = sizes.into_iter().find(|(size, gap)| taken(*size, *gap) <= room).unwrap_or((2, 1));
     let more = ((size - 7) / 2).clamp(0, 4); // in a street with room some are large
     // Where each of them stands, and what it is like.
     let place_of = |full: &str| full.bytes().fold(0x811c_9dc5_u32, |sum, b| (sum ^ u32::from(b)).wrapping_mul(0x0100_0193));
     let kind_of = |place: u32| ((place ^ place >> 15).wrapping_mul(0x2c1b_3c6d) >> 8) as i32;
     let natural_of = |place: u32| if tall { 5 } else { 4 } + kind_of(place) % 3 + more;
     // Columns that are left over make some of the narrow ones wider, so that the street ends where the list does.
-    let spare = (room + gap - lit * (large + gap) - others * (size + gap)).max(0) as usize;
-    let mut wider: Vec<(u32, &str)> = agents.iter().map(|(id, full, _)| (place_of(full), *id)).collect();
+    let spare = (room - taken(size, gap)).max(0) as usize;
+    let mut wider: Vec<(u32, &str)> = agents.iter().map(|(id, full, ..)| (place_of(full), *id)).collect();
     wider.retain(|(place, _)| natural_of(*place) > size);
     wider.sort_unstable();
     wider.truncate(spare);
 
-    let mut left = room;
-    let mut windows: Vec<(u32, Window)> = vec![];
-    for (i, (id, full, light)) in agents.iter().enumerate() {
+    let mut houses = vec![0; signs.len()];
+    let mut full_up = vec![false; signs.len()];
+    let mut windows: Vec<((usize, u32), Window)> = vec![];
+    for (i, (id, full, light, quarter)) in agents.iter().enumerate() {
         let place = place_of(full);
         let kind = kind_of(place);
         // Where no light is on, the cat is with the first who may need the user, or beside the first ball of yarn.
@@ -356,41 +377,83 @@ pub(super) fn places<'a>(agents: &[(&'a str, &str, Light)], end: i32, high: i32,
             () if wider.contains(&(place, *id)) => size + 1,
             () => size.min(natural_of(place)),
         };
-        if w > left {
-            break;
+        if full_up[*quarter] {
+            continue;
         }
-        left -= w + gap;
+        houses[*quarter] += w + gap;
+        if across(&houses, gap) > room {
+            houses[*quarter] -= w + gap;
+            // Nobody gets a window in the place of one who needs the user.
+            if *light == Light::Off {
+                full_up[*quarter] = true
+            } else {
+                full_up.fill(true)
+            }
+            continue;
+        }
         let h = match () {
             () if is_large || !tall && matches!(light, Light::Maybe | Light::Yarn) => high,
             () if !tall => 2 + kind / 3 % 2,
             () if w > 8 => 4 + kind / 3 % 2,
             () => 3 + kind / 3 % 3,
         };
-        windows.push((place, Window { id, light: *light, large: is_large, yarn: *light == Light::Yarn, x: 0, w, h }));
+        windows.push(((*quarter, place), Window { id, light: *light, large: is_large, yarn: *light == Light::Yarn, x: 0, w, h }));
     }
     windows.sort_by_key(|(place, window)| (*place, window.id));
     if looks_out {
         // It looks out of a high house near the middle, unless there is yarn.
         let middle = windows.len() / 2;
-        let far = |i: usize| (!windows[i].1.large, windows[i].1.yarn, i.abs_diff(middle) as i32 - 2 * windows[i].1.h);
+        let far = |i: usize| {
+            let window = &windows[i].1;
+            (window.light == Light::Blind, !window.large, window.yarn, i.abs_diff(middle) as i32 - 2 * window.h)
+        };
         if let Some(i) = (0..windows.len()).min_by_key(|i| far(*i)) {
             windows[i].1.light = Light::Eyes;
         }
     }
-    if let Some((_, window)) = windows.iter_mut().find(|(_, window)| window.light == Light::Eyes) {
-        window.w = window.w.max(FACE.min(room));
-        while windows.iter().map(|(_, window)| window.w + gap).sum::<i32>() > room + gap {
+    if let Some(((quarter, _), window)) = windows.iter_mut().find(|(_, window)| window.light == Light::Eyes) {
+        let w = window.w.max(FACE.min(room));
+        houses[*quarter] += w - window.w;
+        window.w = w;
+        while across(&houses, gap) > room {
             let Some(last) = windows.iter().rposition(|(_, window)| window.light != Light::Eyes) else { break };
-            windows.remove(last);
+            let ((quarter, _), window) = windows.remove(last);
+            houses[quarter] -= window.w + gap;
         }
     }
     let mut x = 2;
-    let stand = |(_, mut window): (u32, Window<'a>)| {
-        window.x = x;
-        x += window.w + gap;
+    let quarters = houses.iter().zip(signs).map(|(w, sign)| {
+        let quarter = (x, (w - gap).max(*sign));
+        x += quarter.1 + BETWEEN;
+        quarter
+    });
+    let quarters: Vec<(i32, i32)> = quarters.collect();
+    let mut next: Vec<i32> = quarters.iter().map(|(x, _)| *x).collect();
+    let stand = |((quarter, _), mut window): ((usize, u32), Window<'a>)| {
+        window.x = next[quarter];
+        next[quarter] += window.w + gap;
         window
     };
-    windows.into_iter().map(stand).collect()
+    (windows.into_iter().map(stand).collect(), quarters)
+}
+
+/// The street, ready to be drawn.
+pub(super) struct Street<'a> {
+    windows: Vec<Window<'a>>,
+    /// For each computer the first column of its houses and how many it has.
+    pub quarters: Vec<(i32, i32)>,
+    /// Whether everybody has a window.
+    is_whole: bool,
+    high: i32,
+    looks_out: bool,
+    lids: Lids,
+}
+
+impl Street<'_> {
+    /// Whether everybody has a window of so many columns.
+    pub(super) fn is_roomy(&self, least: i32) -> bool {
+        self.is_whole && self.windows.iter().all(|window| window.w >= least)
+    }
 }
 
 impl Window<'_> {
@@ -412,6 +475,9 @@ impl Window<'_> {
             return;
         }
         let top = ground - h;
+        if light == Light::Blind {
+            return (top..ground).for_each(|y| c.put(y, x, &"▀".repeat(w as usize), Color::Edge));
+        }
         let marks = light == Light::Maybe;
         if let Some(rows) = marked(w, 2 * h).filter(|_| marks) {
             let rows: Vec<&str> = rows.iter().map(String::as_str).collect();
@@ -439,7 +505,7 @@ impl Window<'_> {
                 [0, apart].iter().for_each(|eye| c.put(top + 1, x + (w - apart - 1) / 2 + eye, sign, Color::Eyes));
             }
             Light::Maybe => c.put_bold(top + h / 2, x + (w - 1) / 2, "?", Color::Eyes), // too small for a drawn one
-            Light::On | Light::Off | Light::Yarn => {}
+            Light::On | Light::Off | Light::Yarn | Light::Blind => {}
         }
     }
 }
@@ -498,39 +564,56 @@ impl Screen {
         stuck.or_else(|| agents.iter().find(|a| self.is_open(a))).copied()
     }
 
-    /// The windows of all agents in columns 2 to `end`, `high` lines at most, on the line `ground`; that of the selected one has a
-    /// roof in the color of its row. Without a view nobody has looked yet.
-    pub(super) fn street(&mut self, c: &mut Canvas, view: Option<&View>, ground: i32, end: i32, high: i32) {
+    /// The street for columns 2 to `end`, `high` lines at most. `signs`: the columns that each computer needs below its houses; one
+    /// for all of them if they stand in one row. Without a view nobody has looked yet.
+    pub(super) fn street<'a>(&self, view: Option<&'a View>, signs: &[i32], end: i32, high: i32) -> Street<'a> {
         let agents = view.map_or(vec![], |view| self.everybody(view));
         let about = view.map(|view| self.verdict(view, 0).about);
         let odd = self.odd(&agents).filter(|_| about == Some(About::Stuck)).map(|a| &a.id);
-        let light = |a: &Agent| if odd == Some(&a.id) { Light::Eyes } else { self.light(a) };
+        let light = |a: &Agent| match self.light(a) {
+            _ if odd == Some(&a.id) => Light::Eyes,
+            Light::Off if a.lost => Light::Blind,
+            light => light,
+        };
         let mut lit: Vec<_> = agents.iter().map(|a| (*a, light(a))).collect();
         let first = [Light::On, Light::Maybe, Light::Eyes, Light::Yarn];
         // Of several balls of yarn the cat is with the latest, in whatever order the list is.
         lit.sort_by_key(|(a, light)| {
             (first.iter().position(|first| first == light).unwrap_or(first.len()), if *light == Light::Yarn { a.quiet } else { 0 })
         });
-        let mut lights: Vec<_> = lit.iter().map(|(a, light)| (a.id.as_str(), a.full.as_str(), *light)).collect();
+        let machines = view.filter(|_| signs.len() > 1).map_or(&[][..], |view| &view.machines);
+        let quarter = |a: &Agent| machines.iter().position(|m| Some(&m.name) == a.machine.as_ref()).unwrap_or(0);
+        let mut lights: Vec<Dweller> = lit.iter().map(|(a, light)| (a.id.as_str(), a.full.as_str(), *light, quarter(a))).collect();
+        // A computer without agents has a house, too.
+        for (i, m) in machines.iter().enumerate() {
+            if !lights.iter().any(|dweller| dweller.3 == i) {
+                lights.push(("", &m.name, if header::is_away(m) { Light::Blind } else { Light::Off }, i));
+            }
+        }
         if lights.is_empty() {
-            lights = ["one", "two", "three", "four", "five", "six"].map(|name| ("", name, Light::Off)).into();
+            lights = ["one", "two", "three", "four", "five", "six"].map(|name| ("", name, Light::Off, 0)).into();
         }
         // The cat is always there: in the light, with whoever deserves a look, or it just looks out.
         let looks_out = !matches!(about, Some(About::Needs | About::Maybe | About::Stuck));
-        let lids = self.lids(about);
-        for window in places(&lights, end, high, looks_out) {
-            window.draw(c, ground, high, lids);
+        let (windows, quarters) = places(&lights, signs, end, high, looks_out);
+        Street { is_whole: windows.len() == lights.len(), windows, quarters, high, looks_out, lids: self.lids(about) }
+    }
+
+    /// Draw it on the line `ground`; the window of the selected agent has a roof in the color of its row.
+    pub(super) fn build(&mut self, c: &mut Canvas, street: &Street, ground: i32) {
+        for window in &street.windows {
+            window.draw(c, ground, street.high, street.lids);
             if self.selected.as_deref() == Some(window.id) && !super::too_small(c.grid.h, c.grid.w) {
                 let (top, roof) = (ground - window.h, |half: &str| half.repeat(window.w as usize));
                 if c.grid.row(top)[window.x as usize].style.color == Color::Edge {
                     c.put(top, window.x, &roof("▀"), Color::Roof);
-                } else if c.grid.h >= 20 || window.h < high {
+                } else if c.grid.h >= 20 || window.h < street.high {
                     // A light has none, and the cat needs all of it. In a low screen the notes stand right above the highest ones.
                     c.put(top - 1, window.x, &roof("▄"), Color::Head);
                 }
             }
             let hit = match window.light {
-                Light::Eyes if looks_out && !window.yarn => Hit::Cat, // that agent is like any other
+                Light::Eyes if street.looks_out && !window.yarn => Hit::Cat, // that agent is like any other
                 _ if window.id.is_empty() => continue,
                 _ => Hit::Row(window.id.into()),
             };
@@ -643,7 +726,7 @@ impl Screen {
                 self.counts(c, view, self.verdict(view, w).about, y, 2, w - 2);
                 y += spare.min(2);
             }
-            self.street(c, view.as_deref(), y + high, w - 2, high);
+            self.build(c, &self.street(view.as_deref(), &[0], w - 2, high), y + high);
         }
         self.zones.clear(); // a tap would open what has no room here
     }

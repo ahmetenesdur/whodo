@@ -1,7 +1,8 @@
 //! The list as a table, with the details of the selected row beside or below it.
 
 use super::details::in_docker;
-use super::{Group, Key, Row, SPLIT, Screen, Section, TALL, header, lately, left_of, street, wrapped};
+use super::street::{self, Street};
+use super::{Group, Key, Row, SPLIT, Screen, Section, TALL, header, lately, left_of, wrapped};
 use crate::canvas::{Canvas, Color, Parts, Style, heading, load, part, wide};
 use crate::lang::{ago, gigabytes, money, tx};
 use crate::model::{Agent, View};
@@ -114,6 +115,23 @@ impl Table {
 }
 
 impl Screen {
+    /// The street with the houses of each computer apart, and the lines that stand below them, `most` at most, if all that has room
+    /// in columns 2 to `end`.
+    fn by_computer<'a>(&self, view: &'a View, end: i32, high: i32, most: usize) -> Option<(Street<'a>, Vec<Parts>)> {
+        if view.machines.is_empty() || high == 0 {
+            return None;
+        }
+        let (all, names): (Vec<i32>, Vec<i32>) = view.machines.iter().map(header::sign_width).unzip();
+        let roomy = |signs: &[i32], least| Some(self.street(Some(view), signs, end, high)).filter(|street| street.is_roomy(least));
+        let (street, most) = match roomy(&all, 4).filter(|_| most > 1) {
+            Some(street) => (street, most),
+            None => (roomy(&names, 3)?, 1),
+        };
+        let chosen = view.now.agents.iter().find(|a| Some(&a.id) == self.selected.as_ref()).and_then(|a| a.machine.as_ref());
+        let signs = header::signs(view, &street.quarters, most, chosen);
+        Some((street, signs))
+    }
+
     pub(super) fn list_view(&mut self, c: &mut Canvas, view: &View) {
         let h = c.grid.h;
         let full = c.grid.w.min(240);
@@ -124,11 +142,17 @@ impl Screen {
         // At the bottom are the keys, and above them the computers, unless they have a place beside the list. The windows of
         // the agents stand on that, and also on a question. A very low window has no line to spare for them.
         let mut high = street::high(h);
-        let status = if split { vec![] } else { header::status_lines(view, full, if h >= TALL { h / 4 } else { 1 }) };
+        // With several computers what there is to say about each stands below its houses, if that has room.
+        let computers = self.by_computer(view, w - 2, high, if split || h < TALL { 1 } else { 4 });
+        let status = match &computers {
+            _ if split => vec![],
+            Some((_, signs)) => header::below_signs(view, signs.clone(), full, h),
+            None => header::status_lines(view, full, if h >= TALL { h / 4 } else { 1 }),
+        };
         let mut start = if h >= 20 { 2 } else { 1 };
         // Right below the windows the figures would pass for what the windows measure.
         let figures = h - 1 - status.len() as i32;
-        let apart = i32::from(!split && h >= 40);
+        let apart = i32::from(!split && h >= 40 && computers.is_none());
         let mut ground = figures.min(h - 2).min(h - self.ask_lines(h, c.grid.w)) - if self.ask.is_none() { apart } else { 0 };
         if high == 0 {
             ground = h - 1;
@@ -204,7 +228,13 @@ impl Screen {
         };
         // The windows stand below, and what is written over them counts more.
         if high > 0 {
-            self.street(c, Some(view), ground, w - 2, high);
+            match &computers {
+                Some((street, signs)) => {
+                    self.build(c, street, ground);
+                    signs.iter().filter(|_| split).take(1).for_each(|line| c.parts(ground, line));
+                }
+                None => self.build(c, &self.street(Some(view), &[0], w - 2, high), ground),
+            }
         }
         // How many rows follow, not how many lines. A title without any of its rows tells nothing.
         let mut end = ((self.top + room) as usize).min(lines.len());
