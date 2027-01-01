@@ -32,8 +32,9 @@ ENDED, ENDED_SEEN = (*DONE[:2], "Shall I push it?"), (*SEEN[:2], "Shall I push i
 # It has made a to-do list of two things and stops with that; then both are done.
 LEFT = ("idle", "2 left to do", "Find it · Ask for the key")
 LIST = ("LIST", LEFT, "PLEASE TICK", DONE)
-# Its turn is over, but it goes on by itself once a command in the background has ended. A server never does.
-JOB = ("waiting", "Waiting for its background job", "")
+# Its turn is over, with a question, but it goes on by itself once a command in the background has ended. Nobody has answered then.
+# A server never ends.
+JOB = ("waiting", "Waiting for its background job", "Shall I push it?")
 # Those of omp that need no permission for what they do.
 FREE = ("PLAN", "JOB", "SERVER")
 # It is not there any more.
@@ -64,7 +65,7 @@ TABLE = {
     "omp": SHARED + [
         ("RUN", RUN, "Escape", DONE), ("ASK", COLOR), ("CODE", PERMISSION), ("PLAN", MAYBE, "Escape", None), ("LIMIT", FAILED), DOCKER, CLOSED,
         ("LIST", LEFT, "/todo done", DONE),  # the user changes the list himself
-        ("JOB", JOB, "", DONE), ("SERVER", DONE),
+        ("JOB", JOB, "", ENDED), ("SERVER", DONE),
     ],
     # `y` is a key of whodo's: it allows what whodo shows.
     "opencode": SHARED + [

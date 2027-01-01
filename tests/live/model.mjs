@@ -98,6 +98,8 @@ function omp(asked, response) {
     use("write", { i: "Writing the plan", path: "local://shop-plan.md", content: "# Shop\n\n1. Do it\n" }),
     use("bash", { i: "Proposing the plan", command: 'propose "shop"' }),
   ][(all.match(/"tool_result"/g) ?? []).length];
+  // While its job runs it asks something, and not any more once that has ended.
+  const asks = all.includes("PLEASE JOB") && users.at(-1).includes('"tool_result"');
   const color = '<label><input type="radio" name="color" value="red">Red</label>';
   const content = {
     RUN: [use("bash", { i: "Making a file", command: COMMAND })],
@@ -110,7 +112,7 @@ function omp(asked, response) {
     END: ENDS,
     WORKER: ENDS,
   }[wants];
-  answer(asked, response, plan ? [plan] : (content ?? DONE), SLOW.includes(wants));
+  answer(asked, response, plan ? [plan] : (content ?? (asks ? ENDS : DONE)), SLOW.includes(wants));
 }
 
 function opencode(asked, response) {
