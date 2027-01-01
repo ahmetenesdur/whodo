@@ -191,6 +191,10 @@ pub struct Term {
 const ENTER: &str = "\x1b[22;0t\x1b[?1049h\x1b[?25l\x1b[?7l\x1b[?2004h\x1b[?1004h\x1b[2J";
 const LEAVE: &str = "\x1b]7501;state=clear\x07\x1b[?1006l\x1b[?1000l\x1b[?1004l\x1b[?2004l\x1b[?7h\x1b[0m\x1b[?25h\x1b[?1049l\x1b[23;0t";
 
+/// Takes back what a program may have left behind that did not end in order, like the tmux at the end of a connection that was
+/// lost: letters of another set, a screen of fewer lines, and the keys and the mouse as only that one reads them.
+const TIDY: &str = "\x1b[!p\x1b(B\x0f\x1b[r\x1b[?1l\x1b>\x1b[>4m\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l";
+
 fn write(text: &str) -> io::Result<()> {
     let mut out = io::stdout().lock();
     out.write_all(text.as_bytes())?;
@@ -202,6 +206,13 @@ pub fn restore() {
     if FULL.swap(false, Ordering::AcqRel) {
         let _ = write(LEAVE);
         let _ = terminal::disable_raw_mode();
+    }
+}
+
+/// The same while another program has it, once that has ended.
+pub fn restore_lent() {
+    if is_lent() {
+        let _ = write(&format!("{TIDY}{LEAVE}"));
     }
 }
 
@@ -267,8 +278,7 @@ impl Term {
     }
 
     pub fn take_back(&mut self) -> io::Result<()> {
-        // Whatever that left behind, such as other letters or a screen of fewer lines: a soft reset.
-        write("\x1b[!p\x1b(B\x0f")?;
+        write(TIDY)?;
         self.renew()?;
         // SAFETY: forgets what was typed before whodo had it back, which was not meant for whodo.
         unsafe { libc::tcflush(libc::STDIN_FILENO, libc::TCIFLUSH) };

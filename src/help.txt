@@ -44,7 +44,9 @@ XDG_CONFIG_HOME and XDG_STATE_HOME change their location.
 
 Other machines need your agents, but not whodo: it copies a small helper to
 ~/.local/share/whodo there, or to XDG_DATA_HOME if that is set. Ports and other
-SSH options belong in ~/.ssh/config.
+SSH options belong in ~/.ssh/config. p shows you an agent there if it runs in
+tmux. In config.ini, may-be-off = yes is for a machine that need not answer,
+and watch-only = yes for one where whodo only looks.
 
 Language: English or Turkish. It follows the system's language until you press
 l to switch; WHODO_LANG=en|tr overrides both. NO_COLOR=1 turns colors off.

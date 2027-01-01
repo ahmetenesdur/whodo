@@ -137,16 +137,17 @@ The agents on your servers join the same list, and each computer has its own hou
 whodo --add-machine me@server.example.com
 ```
 
-Use the name or address you type after `ssh`; it has to work without a password. <kbd>p</kbd> takes you to an agent over there, and back. When a
-server cannot be seen, its blinds go down, and whodo tells you until when it was and who was at work.
+Use the name or address you type after `ssh`; it has to work without a password. If an agent over there runs in tmux, <kbd>p</kbd> shows it to you right
+here, and when you detach you are back. When a server cannot be seen, its blinds go down. Whoever needed you there stays in the list, and whodo tells you when
+it saw the server last, and how many were at work.
 
-Nothing to install there and no port to open: whodo sends a small helper over your own SSH and runs it only while you are connected. It cannot find agents
+Nothing to install there and no port to open: whodo sends a small helper over your own SSH and runs it only while whodo is open here. It cannot find agents
 inside containers yet. [Servers that may be off, or are only watched, and what a server gets to see](docs/guide.md#servers)
 
 <p>
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/readme/servers-light.webp">
-  <img src="docs/readme/servers-dark.webp" width="838" alt="A line for each computer: here, CPU 34%, memory 52%, 212 GB free; studio, 58%, 39% and 1480 GB; frankfurt, 9%, 63% and 61 GB; old-laptop, not reachable, trying again.">
+  <img src="docs/readme/servers-dark.webp" width="838" alt="Houses of four computers, with the name of each below them and how busy it is. In one a light is on, with a cat in it: somebody there needs you. The last one is old-laptop, with its blinds down: not reachable, last seen at 14:20, two at work then.">
 </picture>
 </p>
 
@@ -240,7 +241,7 @@ https://github.com/user-attachments/assets/f733bddc-6116-426e-9be8-606dec5f70a8
 
 | | See&nbsp;it | Answer it |
 |---|:---:|---|
-| Claude Code, Codex or omp in a terminal | ✓ | in that terminal; <kbd>p</kbd> tries to go there, on this computer |
+| Claude Code, Codex or omp in a terminal | ✓ | in that terminal; <kbd>p</kbd> tries to go there, on a server if it runs in tmux |
 | OpenCode 2, outside Paseo | ✓ | in whodo: message, stop, allow or deny; you answer its questions in its window |
 | Claude Code in the Claude app, Codex in the ChatGPT app | ✓ | in that app; on a Mac <kbd>p</kbd> brings it to the front |
 | Your agents in Paseo | ✓ | in whodo: message, stop, deny; allow shell commands of Claude Code and omp |
@@ -310,7 +311,7 @@ in `~/.local/share/whodo` there, and until whodo 1.14 it was in `~/.cache/whodo`
 | <kbd>↑</kbd> <kbd>↓</kbd> <kbd>Enter</kbd> | select an agent, open its details: its task, its latest reply and its last steps |
 | <kbd>a</kbd> | allow or deny what it asks for (OpenCode, and in Paseo) |
 | <kbd>m</kbd> <kbd>x</kbd> | message it, stop it (OpenCode, and in Paseo) |
-| <kbd>p</kbd> | go to its terminal, also on a server, or open it in the Paseo app; if it cannot, it tells you where to look |
+| <kbd>p</kbd> | go to its terminal, also in tmux on a server, or open it in the Paseo app; if it cannot, it tells you where to look |
 | <kbd>o</kbd> | overview: what happened, today's cost and your usage limits |
 | <kbd>w</kbd> | before you go: who would stop while you are away, and why |
 | <kbd>s</kbd> | sort by project and name, by load or by cost, or by machine if there are several |

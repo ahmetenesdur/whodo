@@ -297,6 +297,7 @@ impl Drop for OnTheWay {
             while visit.trip.ssh.load(Ordering::Acquire) > 0 && clock::mono() < end {
                 std::thread::sleep(Duration::from_millis(5));
             }
+            term::restore_lent();
         }
     }
 }

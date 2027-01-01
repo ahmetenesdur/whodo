@@ -310,13 +310,18 @@ impl Screen {
         if chosen.is_some() {
             keys.push(("Enter", tx("details").into()));
         }
+        // What is wrong with a computer stands there. The last keys go first where there is no room for all.
+        let is_ill = view.machines.iter().any(header::ill);
+        let overview = || ("o", tx("overview").to_owned());
+        keys.extend(is_ill.then(overview));
         keys.extend(self.agent_keys(agent));
         // One in a terminal can only be answered there; for others that is one way of several.
         let (only, other) =
             if agent.is_some_and(|a| a.takes_orders()) { (None, self.visit_key(agent)) } else { (self.visit_key(agent), None) };
         keys.extend(only);
         let before = ("w", tx("before you go").to_owned());
-        keys.extend([("o", tx("overview").into()), before, ("/", tx("search").into())]);
+        keys.extend((!is_ill).then(overview));
+        keys.extend([before, ("/", tx("search").into())]);
         keys.extend(other);
         keys.extend([("q", tx("quit").into()), ("?", tx("all keys").into())]);
         self.footer(c, keys);

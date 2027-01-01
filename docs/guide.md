@@ -9,7 +9,7 @@ The [README](../README.md) tells what whodo is for and how to install it. This i
 The first line says who needs you. At the bottom are the windows of your agents, as many as fit. The one that needs you is lit, with a cat in it.
 Where one may need you the light is faint: the cat sits there and wonders, or a `?` stands there if there are several. When all is dark, you see only the
 cat's eyes: in the window of an agent that may be stuck, keeps failing or still waits for your answer, or in any other. They are narrow while whodo cannot
-see everyone, as when a server is not reachable. Each agent keeps its place in the row. The window of the one that you have selected has a turquoise roof.
+see everyone, as when a server is not reachable; the windows of the agents there have their blinds down. Each agent keeps its place in the row. The window of the one that you have selected has a turquoise roof.
 
 A ball of yarn lies in the window of an agent that has [left something unfinished](#left-unfinished). When nobody needs you, the cat's eyes are beside the yarn
 of whoever stopped last.
@@ -203,25 +203,30 @@ whodo --add-machine me@server.example.com
 
 ![Agents from three computers in one list. In the street below, each computer has its own houses, with its name, how busy it is, and its memory and disk. A fourth cannot be seen: its blinds are down, and it says when it was seen last and that two were at work then](machines.png)
 
-- **Use the name or address you type after `ssh`.** It has to work without a password; if it does not yet, `ssh-copy-id` copies your public key there. If your key has a
-  passphrase, add it to your ssh-agent with `ssh-add`. Ports and other options belong in `~/.ssh/config`. Without an address, `whodo --add-machine` offers the names
-  that you have there.
+- **Use the name or address you type after `ssh`.** Try `ssh me@server.example.com` first: it has to work without a password. If it asks for one, make a key with
+  `ssh-keygen` unless you have one, then run `ssh-copy-id me@server.example.com` and type the password once more. A server that takes no passwords at all needs your
+  public key where you rented it. If your key has a passphrase, add it to your ssh-agent with `ssh-add`. Ports and other options belong in `~/.ssh/config`. Without an
+  address, `whodo --add-machine` offers the names that you have there.
 - **The server needs your agents, but not whodo.** whodo copies a small helper (2 MB to send, 4 MB there) to `~/.local/share/whodo`, or `whodo` in its
-  `XDG_DATA_HOME`, and runs it only while you are connected. The helper sends what your agents there do over SSH, with their tasks, replies and requests.
-- **`p` takes you to an agent over there.** If a window on your computer shows its terminal already, that one comes to the front. Else, if the agent runs in tmux on
-  the server, whodo steps aside and shows it to you. Detach, usually with `Ctrl+b` and then `d`, and you are back. In a tmux of your own it opens in a new window.
-- **Your answer** goes only to the machine that the confirmation names.
+  `XDG_DATA_HOME`. It runs only while whodo is open on your computer; the cat in tmux and the plugins count, too. The helper sends what your agents there do over SSH,
+  with their tasks, replies and requests.
+- **Start your agents there in tmux:** `tmux new -s work`, then for example `claude`. They go on when your connection ends, and `p` can show them to you.
+- **`p` takes you to an agent over there.** If a window on your computer shows its terminal already, that one comes to the front. Else whodo steps aside and shows you its
+  tmux on the server. To come back, press `Ctrl+b`, then `d`. If you work in a tmux of your own, it opens there in a new window; then press `Ctrl+b` twice, then `d`. The
+  bottom line tells you so for a moment, also if your tmux uses another key.
+- **Before you allow, send or stop anything,** whodo shows the name of the computer. It goes only there.
 - **To remove one,** `whodo --remove-machine NAME` takes it out of `config.ini` and deletes the helper over there.
 
 whodo cannot find agents inside containers yet.
 
 ### When one cannot be seen
 
-Its houses stay, with their blinds down, and below them stands why, until when whodo saw it, and who was at work then. whodo goes on trying, soon at first and then once
-a minute. Where only you can help, as with a login that is refused, it waits a quarter of an hour before it tries again: a server locks out whoever it has to
-refuse too often, and that would be you. `o` says what to do, and `r` tries at once. `whodo --machines` checks all of them.
+Whoever needed you there stays in the list, under *May need you*, with the time when whodo saw the server last. The others leave it after a minute and a half. The
+houses of all who were at work stay, with their blinds down, and below them stands why, and how many were at work or needed you. whodo goes on trying, soon at first and
+then once a minute. Where only you can help, as with a login that is refused, it waits a quarter of an hour before it tries again: a server locks out whoever it has to
+refuse too often, and that would be you. `o` tells more, also what to do, and `r` tries at once. `whodo --machines` checks all of them.
 
-Two more settings for a machine in `~/.config/whodo/config.ini`:
+There are two more settings for a machine in `~/.config/whodo/config.ini`. `--add-machine` has written the first two lines already; add the others right below them:
 
 ```ini
 [machine.laptop]
@@ -237,10 +242,11 @@ watch-only = yes
 
 - **whodo uses your own ssh, with your settings.** It opens no port, here or there, and needs no root.
 - **Your keys stay here.** whodo forwards neither your ssh-agent nor your screen, and sets up none of your tunnels, even if `~/.ssh/config` asks for that. It never
-  confirms who a server is: ssh asks you about that the first time, and if it changes, whodo does not connect.
+  confirms who a server is: ssh asks you about that the first time, and if it changes, whodo does not connect. `StrictHostKeyChecking no` turns that off; then
+  `--add-machine` warns you.
 - **What a server sends is only text to whodo.** It can start or open nothing on your computer, cannot steer your terminal, and cannot pass as another of your
-  machines. Only what you see in full can be allowed.
-- **What it gets:** your messages and answers to the agents there, the names and descriptions you gave to jobs in your configuration and how they are recognized, your
+  machines. Only what you see in full can be allowed. While `p` shows you a terminal over there, you see directly what that sends, as with `ssh` itself.
+- **What it gets:** your messages and answers to the agents there, what you type while `p` shows you one, the names and descriptions you gave to jobs in your configuration and how they are recognized, your
   language and your time zone. If somebody else has taken it over, he reads that, and can show you agents that do not exist, but only as agents of that server.
 - **whodo may do there what your login may do.** `watch-only` is for your own slips; it does not stop somebody who has your key.
 - **The helper** comes out of the whodo that you have installed. The server loads nothing from the internet, and starts only what has the right SHA-256.
@@ -256,7 +262,7 @@ watch-only = yes
     ControlPersist 8h
     ServerAliveInterval 15
   ```
-- **Through another server** (`ProxyJump`): connect once by hand, so that ssh knows both, and have the keys for both in your ssh-agent.
+- **Through another server** (`ProxyJump`): connect once by hand, so that ssh knows both. If your keys have a passphrase, add both with `ssh-add`.
 - **Tailscale SSH** in check mode wants to be confirmed in the browser now and then. whodo then says that the server does not answer. Connect once by hand, or set
   `"action": "accept"` for it in the policy of your tailnet.
 
