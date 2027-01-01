@@ -168,7 +168,8 @@ impl Source {
     }
 }
 
-/// An entry of `claude agents --json`. Its documentation names the values; others say nothing that whodo could rely on.
+/// An entry of `claude agents --json`. Its documentation names the values; others say nothing that whodo could rely on. Only
+/// its notes say `shell`: its turn is over, and a command that it has left in the background goes on.
 fn of_claude(d: &Value) -> Option<Told> {
     // One in the background may have only a short one yet.
     let id = Some(str_of(d, "sessionId")).filter(|id| !id.is_empty()).unwrap_or(str_of(d, "id"));
@@ -186,10 +187,10 @@ fn of_claude(d: &Value) -> Option<Told> {
             _ => State::Blocked,
         },
         ("busy", _) => State::Working,
-        ("idle", "blocked") => State::Blocked,
-        ("idle", "failed") => State::Failed,
-        ("idle", "working") => State::Between,
-        ("idle", _) => State::Idle,
+        ("idle" | "shell", "blocked") => State::Blocked,
+        ("idle" | "shell", "failed") => State::Failed,
+        ("idle" | "shell", "working") => State::Between,
+        ("idle" | "shell", _) => State::Idle,
         _ => State::Unknown,
     };
     let (name, cwd) = (str_of(d, "name"), str_of(d, "cwd"));
@@ -232,8 +233,9 @@ fn state_of_codex(d: &Value) -> State {
 
 /// Ask Claude Code about its sessions; `folder` as the sessions have it in their environment.
 pub fn ask_claude(folder: Option<PathBuf>) -> Option<Vec<Value>> {
+    let noted = folder.clone().unwrap_or_else(|| crate::paths::HOME.join(".claude"));
     if run::which("claude").is_none() {
-        return Some(noted_claude(&folder.unwrap_or_else(|| crate::paths::HOME.join(".claude"))));
+        return Some(noted_claude(&noted));
     }
     let ask = |args: &[&str]| {
         let mut command = Command::new("claude");
@@ -246,7 +248,18 @@ pub fn ask_claude(folder: Option<PathBuf>) -> Option<Vec<Value>> {
         json::parse(&done.out)?.as_array().cloned()
     };
     // Those without a process are only told with --all, which came later.
-    ask(&["agents", "--json", "--all"]).or_else(|| ask(&["agents", "--json"]))
+    let told = ask(&["agents", "--json", "--all"]).or_else(|| ask(&["agents", "--json"]))?;
+    Some(told.into_iter().map(|entry| with_note(entry, &noted)).collect())
+}
+
+/// The command calls a session busy for as long as anything goes on that it has left in the background, be it a server that
+/// never ends. Its note knows better.
+fn with_note(mut entry: Value, folder: &Path) -> Value {
+    let note = || json::parse(&std::fs::read(folder.join(format!("sessions/{}.json", entry["pid"]))).ok()?);
+    if entry["status"] == "busy" && note().is_some_and(|note| note["status"] == "shell" && note["sessionId"] == entry["sessionId"]) {
+        entry["status"] = "shell".into();
+    }
+    entry
 }
 
 /// The same from the notes of the sessions themselves. The Claude app brings a Claude Code of its own, without the command.
@@ -492,6 +505,20 @@ mod tests {
     }
 
     #[test]
+    fn claude_with_a_server_left_running_is_not_busy() {
+        let folder = crate::logs::tests::Folder::new();
+        let state = |status: &str, noted: Value| {
+            folder.write("sessions/5.json", &[noted]);
+            of_claude(&with_note(json!({"pid": 5, "sessionId": "s", "status": status}), &folder.0)).unwrap().state
+        };
+        let noted = |status: &str| json!({"pid": 5, "sessionId": "s", "status": status});
+        assert_eq!([state("busy", noted("shell")), state("busy", noted("busy"))], [State::Idle, State::Working]);
+        // The note may be older than what the command says, or about a session before this one.
+        assert_eq!(state("waiting", noted("shell")), State::Blocked);
+        assert_eq!(state("busy", json!({"pid": 5, "sessionId": "another", "status": "shell"})), State::Working);
+    }
+
+    #[test]
     fn what_claude_says() {
         let state = |more: Value| {
             let mut entry = json!({"pid": 5, "sessionId": "s", "cwd": "/w/shop", "name": "shop-5f"});
@@ -506,6 +533,8 @@ mod tests {
             (json!({"status": "waiting", "waitingFor": "something new"}), Some(State::Blocked)),
             (json!({"status": "idle", "state": "working"}), Some(State::Between)),
             (json!({"status": "idle", "state": "done"}), Some(State::Idle)),
+            (json!({"status": "shell"}), Some(State::Idle)),
+            (json!({"status": "shell", "state": "working"}), Some(State::Between)),
             (json!({"pid": null, "state": "blocked"}), Some(State::Blocked)),
             (json!({"pid": null, "state": "blocked", "sessionId": null, "id": "7f3a"}), Some(State::Blocked)),
             (json!({"pid": null, "state": "working"}), Some(State::Between)),

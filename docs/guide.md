@@ -68,6 +68,9 @@ background of your terminal, dark or light, if the terminal tells it. `NO_COLOR=
   reminds it of its list: then the question is still open, for nobody has answered it. What an agent in Paseo tells the agent that started it is not counted.
 - **omp goes on by itself** when a job ends that it waits for, such as a long build. Until then whodo says *Waiting for its background job*. A server that it
   has started is no such job: then omp is done, even where Paseo says that it waits.
+- **Claude Code goes on by itself, too,** when a command ends that it has left in the background. Nobody can tell whether it waits for that one, as for tests,
+  or not, as for a server. So whodo says what its own window says: in a terminal that it is done, in Paseo that it waits for a job. If it has left a subagent
+  at work, it waits for that one. What it has asked you is shown in every case.
 - **"Turn ended, no jobs running"** means that Paseo still lists the agent as running, while its log says that its turn is over and nothing that it has started
   is at work. After five minutes it counts as one that may be stuck, as does one whose model has said nothing for ten minutes.
 - **Which program an agent is** stands in its details (`Enter`) below the name. Agents that are marked as background in Paseo, or whose

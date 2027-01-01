@@ -1949,6 +1949,10 @@ impl Collector {
         let cpu = sum(own.iter().map(|pid| procs[pid].cpu)) / cores();
         let history = self.past(&row.id, cpu);
         let s = log.as_ref().map(|(_, s)| s);
+        // Claude Code calls itself busy for as long as a subagent is that it has left in the background, though its turn is over.
+        if state == Some(State::Working) && shared && s.is_some_and(|s| s.kind == Kind::Claude && s.turn_over) {
+            state = Some(State::Between);
+        }
         let prices = s.is_some_and(|s| s.kind == Kind::Omp); // only omp's logs have them
         // Without a readable log Paseo still knows when a finished agent was last at work.
         let ended = match s {

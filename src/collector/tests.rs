@@ -1722,8 +1722,13 @@ fn claude_in_a_terminal() {
     let asks = claude("assistant", 5, json!([{"type": "text", "text": "Done. Shall I push it?"}]), json!({"stop_reason": "end_turn"}));
     let a = only_claude(json!({"status": "idle", "state": "working"}), std::slice::from_ref(&asks)).agent();
     assert_eq!((a.group, a.doing.as_str(), a.asks.as_str()), (Group::Waiting, "Between two steps", "Shall I push it?"));
-    let a = only_claude(json!({"status": "busy"}), &[asks]).agent();
+    let mut busy = only_claude(json!({"status": "busy"}), &[asks]);
+    let a = busy.agent();
     assert_eq!((a.group, a.asks.as_str()), (Group::Working, "")); // it is at work again
+    // Or a subagent still is that it has left in the background: then it is busy for itself, too.
+    busy.folder.write(&format!(".claude/projects/-w-shop/{CLAUDE}/subagents/agent-1.jsonl"), &[call("x", "Read", json!({}))]);
+    let a = busy.agent();
+    assert_eq!((a.group, a.doing.as_str(), a.asks.as_str()), (Group::Working, "Waiting for 1 subagent", "Shall I push it?"));
     let a = only_claude(json!({"status": "dreaming"}), &[done]).agent();
     assert_eq!((a.group, a.doing.as_str(), a.stuck), (Group::Waiting, "State unknown", false));
 }

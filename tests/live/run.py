@@ -32,9 +32,9 @@ ENDED, ENDED_SEEN = (*DONE[:2], "Shall I push it?"), (*SEEN[:2], "Shall I push i
 # It has made a to-do list of two things and stops with that; then both are done.
 LEFT = ("idle", "2 left to do", "Find it · Ask for the key")
 LIST = ("LIST", LEFT, "PLEASE TICK", DONE)
-# Its turn is over, with a question, but it goes on by itself once a command in the background has ended. Nobody has answered then.
-# A server never ends.
-JOB = ("waiting", "Waiting for its background job", "Shall I push it?")
+# Its turn is over, with a question, but it goes on by itself once a command in the background has ended, or a subagent. Nobody
+# has answered then. A server never ends.
+JOB, HELPER = ("waiting", "Waiting for its background job", "Shall I push it?"), ("working", "Waiting for 1 subagent", "Shall I push it?")
 # Those of omp that need no permission for what they do.
 FREE = ("PLAN", "JOB", "SERVER")
 # It is not there any more.
@@ -50,7 +50,7 @@ SHARED = [("HELLO", DONE), ("SLOW", THINKS, "", DONE), ("END", ENDED)]
 TABLE = {
     "claude": SHARED + [
         ("RUN", RUN, "Escape", DONE), ("ASK", COLOR, "Escape", DONE), ("TWO", PERMISSION), ("SUB", SUBAGENT), ("MCP", PERMISSION, "Enter", DONE),
-        ("LIMIT", FAILED), ("CREDIT", FAILED), ("MENU", DONE), LIST, DOCKER, CLOSED,
+        ("LIMIT", FAILED), ("CREDIT", FAILED), ("MENU", DONE), LIST, DOCKER, CLOSED, ("JOB", HELPER, "", ENDED), ("SERVER", DONE),
     ],
     "claude in an app": [("HELLO", DONE), ("END", ENDED), ("RUN", RUN), ("ASK", COLOR), ("LIMIT", FAILED)],
     "codex": SHARED + [
@@ -338,8 +338,9 @@ args = {json.dumps(tool["args"])}
     def leaves(self, name, one):
         """Whether whodo knows what this one does once the user is gone."""
         where, row = self.rows[name]
-        # All were started or set so that they ask for permissions, except for these.
-        asks = one[3] == (row[0] not in FREE)
+        # All were started or set so that they ask for permissions, except for these of omp.
+        is_free = where.startswith("omp") and row[0] in FREE
+        asks = one[3] == (not is_free)
         # Whether it keeps a Mac awake while it works. Claude Code renews what does that, with a gap in between.
         awake = {"claude": "barely", "omp": "yes", "omp in paseo": "yes"}.get(where, "no")
         mac = sys.platform == "darwin"

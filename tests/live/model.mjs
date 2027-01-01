@@ -62,6 +62,8 @@ const use = (name, input) => ({ type: "tool_use", name, input });
 const DONE = [{ type: "text", text: "All done." }];
 /** The same with a question to whoever reads it. */
 const ENDS = [{ type: "text", text: "All done.\n\n**Shall I push it?** A yes is enough." }];
+/** While its job runs it asks something, and not any more once that has ended. */
+const ending = (users) => (users.join("\n").includes("PLEASE JOB") && users.at(-1).includes('"tool_result"') ? ENDS : DONE);
 /** A to-do list, by what each program calls a step: LIST makes it, TICK says that all of it is done. */
 const list = (name, done) => ["Find it", "Ask for the key"].map((step, i) => ({ [name]: step, status: done ? "completed" : i ? "pending" : "in_progress" }));
 const said = (asked) => (asked.messages ?? []).filter((m) => m.role === "user").map((m) => JSON.stringify(m));
@@ -83,10 +85,12 @@ function claude(asked, response) {
     MCP: [use(mcp ?? "none", {})],
     LIST: list("subject").map(({ subject }) => use("TaskCreate", { subject, description: "a step" })),
     TICK: ["1", "2"].map((taskId) => use("TaskUpdate", { taskId, status: "completed" })),
+    JOB: [use("Agent", { description: "helper", prompt: "PLEASE SLOW", subagent_type: "general-purpose", run_in_background: true })],
+    SERVER: [use("Bash", { command: "sleep 300", description: "Starting the server", run_in_background: true })],
     END: ENDS,
     WORKER: ENDS,
   }[wants];
-  answer(asked, response, content ?? DONE, SLOW.includes(wants));
+  answer(asked, response, content ?? ending(users), SLOW.includes(wants));
 }
 
 function omp(asked, response) {
@@ -98,8 +102,6 @@ function omp(asked, response) {
     use("write", { i: "Writing the plan", path: "local://shop-plan.md", content: "# Shop\n\n1. Do it\n" }),
     use("bash", { i: "Proposing the plan", command: 'propose "shop"' }),
   ][(all.match(/"tool_result"/g) ?? []).length];
-  // While its job runs it asks something, and not any more once that has ended.
-  const asks = all.includes("PLEASE JOB") && users.at(-1).includes('"tool_result"');
   const color = '<label><input type="radio" name="color" value="red">Red</label>';
   const content = {
     RUN: [use("bash", { i: "Making a file", command: COMMAND })],
@@ -112,7 +114,7 @@ function omp(asked, response) {
     END: ENDS,
     WORKER: ENDS,
   }[wants];
-  answer(asked, response, plan ? [plan] : (content ?? (asks ? ENDS : DONE)), SLOW.includes(wants));
+  answer(asked, response, plan ? [plan] : (content ?? ending(users)), SLOW.includes(wants));
 }
 
 function opencode(asked, response) {
