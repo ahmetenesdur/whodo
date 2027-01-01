@@ -12,6 +12,7 @@ use crossterm::terminal;
 
 use crate::canvas::{Cell, Color, Grid, Style};
 use crate::lang::tx;
+use crate::run;
 use crate::screen::Key;
 
 /// How the colors are written.
@@ -395,7 +396,17 @@ fn light_background() -> Option<bool> {
         // What was typed after the answer is for whodo.
         libc::tcsetattr(fd, if answered(&reply) { libc::TCSADRAIN } else { libc::TCSAFLUSH }, &before);
     }
-    light(&String::from_utf8_lossy(&reply))
+    light(&String::from_utf8_lossy(&reply)).or_else(light_tmux)
+}
+
+/// The same from tmux itself, which knows it since 3.6: in a window that it lays over others it leaves that question unanswered.
+fn light_tmux() -> Option<bool> {
+    env::var_os("TMUX").filter(|tmux| !tmux.is_empty())?;
+    match run::output("tmux", &["display-message", "-p", "#{client_theme}"]).trim() {
+        "light" => Some(true),
+        "dark" => Some(false),
+        _ => None,
+    }
 }
 
 /// `ESC [ ? 62 ; 22 c`
