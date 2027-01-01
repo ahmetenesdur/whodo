@@ -264,7 +264,10 @@ local function look(line: Line): WidgetView
 	end
 	for i = 1, ended do
 		local ago = lasted(done[i].since)
-		table.insert(card, { label = called(done[i]), text = if ago == "just now" then ago else `{ago} ago` })
+		local when = if ago == "just now" then ago else `{ago} ago`
+		-- It has stopped, but not with all that was on its own to-do list.
+		local left = string.match(done[i].doing or "", "^%d+ left")
+		table.insert(card, { label = called(done[i]), text = if left ~= nil then `{left}, {when}` else when })
 	end
 	if at > 0 then
 		table.insert(card, { heading = true, text = "Working" })
