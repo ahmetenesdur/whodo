@@ -62,12 +62,13 @@ impl Sight {
             }
         }
         let has_time = |one: &One| self.came.get(&one.id).is_some_and(|came| now - one.since.max(*came) < Self::PATIENCE);
-        let is_opened = |one: &One| one.state == "done" && agents.get(&one.id).is_some_and(|a| !a.is_unseen());
+        // Paseo shows itself who has finished there. With many agents that is a new number every minute.
+        let is_told = |one: &One, a: &Agent| one.state == "done" && (!a.is_unseen() || !a.alone && one.left == 0);
         // Who waits for an answer goes on with that. All else has happened, and he knows it.
         let waits = |one: &One| one.asked == 0;
         line.needs.retain(|one| !has_time(one));
         line.maybe.retain(|one| if waits(one) { !has_time(one) } else { !self.seen.contains_key(&one.id) });
-        line.rest.retain(|one| !self.seen.contains_key(&one.id) && !is_opened(one));
+        line.rest.retain(|one| !self.seen.contains_key(&one.id) && !agents.get(&one.id).is_some_and(|a| is_told(one, a)));
         line
     }
 }
@@ -327,9 +328,18 @@ mod tests {
         assert_eq!(told(&in_terminal(|a| (a.tool, a.new) = ("opencode".into(), true))), (1, 1));
         assert_eq!(told(&in_terminal(|a| (a.tool, a.blind, a.pid, a.near) = ("opencode".into(), true, None, vec![7]))), (1, 1));
         assert_eq!(told(&in_terminal(|a| a.machine = Some("dev-01".into()))), (1, 1));
-        // Paseo tells whether he has opened it there, at times a moment late.
-        let in_paseo = |new| in_terminal(|a| (a.alone, a.group, a.new) = (false, Group::Idle, new));
-        assert_eq!((told(&in_paseo(false)).1, told(&in_paseo(true)).1), (0, 1));
+    }
+
+    #[test]
+    fn who_has_finished_in_paseo_is_shown_there() {
+        let told = |left, new| {
+            let line = Line { rest: some(&["Docs"], "done", left), ..Line::default() };
+            let view = in_terminal(|a| (a.alone, a.group, a.new) = (false, Group::Idle, new));
+            Sight::default().leave(line, &view, 100, |_| false).rest.len()
+        };
+        assert_eq!((told(0, true), told(0, false)), (0, 0));
+        // But not that something is left on its list, until he has opened it there.
+        assert_eq!((told(2, true), told(2, false)), (1, 0));
     }
 
     #[test]

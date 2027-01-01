@@ -247,7 +247,7 @@ a theme. They need tmux 3.2 or later.
 | `=o.o=  Release notes for 2.4 needs you` | On an amber ground; nothing else there is ever lit. Several are counted: `2 agents need you`. |
 | `=^.^=  Tax rules for 2027 has a question for you` | It ended with a question, or whodo cannot tell for sure. No light: it can wait. |
 | `=-.-=  cannot see dev-01` | whodo cannot see everyone now, as when a server is not reachable. |
-| `=^.^=  3 agents have finished` | Since you last looked at whodo. In the same way it tells who left work unfinished or may be stuck. |
+| `=^.^=  3 agents have finished` | Since you last looked at whodo, without those in Paseo, which shows that itself. In the same way it tells who left work unfinished or may be stuck. |
 | `=-.-=  Problem in config.ini` | There is a mistake in whodo's own settings. Open whodo, and it says where. |
 | nothing | whodo does not run: is it on the `PATH` of your tmux? Or something further down sets `status-right` again. |
 
