@@ -174,6 +174,9 @@ pub struct Agent {
     /// Its machine cannot be reached now; this is the last that was known.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub lost: bool,
+    /// The user has said that nothing is to be done on its machine.
+    #[serde(skip)]
+    pub watch_only: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -344,17 +347,89 @@ pub enum Trouble {
     Broken,
 }
 
-#[derive(Clone, Debug)]
+/// Why there is nothing new from a computer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Problem {
+    /// The first look at it is on its way.
+    Connecting,
+    /// It answers, and there is nothing to see: no agent, and Paseo is closed or not there at all.
+    Empty(String),
+    /// It cannot be seen for now, and whodo goes on trying.
+    Gone(String),
+    /// It stays so until the user does something: what it is, and what helps.
+    Barred(String, String),
+}
+
+impl Problem {
+    /// What it is, in few words.
+    pub fn brief(&self) -> &str {
+        match self {
+            Problem::Connecting => tx("connecting…"),
+            Problem::Empty(what) | Problem::Gone(what) | Problem::Barred(what, _) => what,
+        }
+    }
+
+    /// With what helps, if the user has to do something.
+    pub fn text(&self) -> String {
+        match self {
+            Problem::Barred(what, help) => format!("{what}. {help}"),
+            _ => self.brief().into(),
+        }
+    }
+}
+
+/// A computer, as it was seen last.
+#[derive(Clone, Debug, Default)]
 pub struct MachineLook {
     pub name: String,
-    pub problem: String,
+    pub problem: Option<Problem>,
+    /// What is known of it now. It stays for a moment after the connection is lost.
     pub look: Option<Arc<Snapshot>>,
+    /// Until when it was seen, in seconds since 1970, and what there was: kept for as long as it cannot be seen.
+    pub seen: Option<f64>,
+    pub then: Option<Arc<Snapshot>>,
+    /// What the user has said about it: it may be switched off, and nothing is to be done there.
+    pub may_be_off: bool,
+    pub watch_only: bool,
+}
+
+#[cfg(test)]
+impl MachineLook {
+    /// One for a test, with its problem in words; none if they are empty.
+    pub fn of(name: &str, problem: &str, look: Option<Arc<Snapshot>>) -> MachineLook {
+        let problem = match problem {
+            "" => None,
+            "connecting…" => Some(Problem::Connecting),
+            "Paseo is not running" => Some(Problem::Empty(problem.into())),
+            _ => Some(Problem::Gone(problem.into())),
+        };
+        MachineLook { name: name.into(), problem, look, ..MachineLook::default() }
+    }
 }
 
 impl MachineLook {
-    /// Whether it answers, and there is nothing: no agent, and Paseo is closed or not there at all.
+    /// Whether it answers, and there is nothing.
     pub fn is_empty(&self) -> bool {
-        [tx("Paseo is not running"), tx("no Claude Code, Codex, OpenCode, omp or Paseo found")].contains(&self.problem.as_str())
+        matches!(self.problem, Some(Problem::Empty(_)))
+    }
+
+    pub fn is_connecting(&self) -> bool {
+        self.problem == Some(Problem::Connecting)
+    }
+
+    /// Whether nobody knows how its agents are now, for whatever reason.
+    pub fn is_unseen(&self) -> bool {
+        !self.is_empty() && (self.look.is_none() || self.problem.is_some())
+    }
+
+    /// The same where that matters: one that may be switched off and does not answer is as it should be.
+    pub fn is_missed(&self) -> bool {
+        self.is_unseen() && !(self.may_be_off && matches!(self.problem, Some(Problem::Gone(_))))
+    }
+
+    /// The same after it was clear that it does not just take its time.
+    pub fn is_ill(&self) -> bool {
+        self.is_missed() && !self.is_connecting()
     }
 }
 

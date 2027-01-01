@@ -241,7 +241,7 @@ impl Screen {
                 return Flow::Speak(other);
             }
             (Key::Char('r' | 'R'), _) => {
-                self.tasks.push(Task::Refresh);
+                self.tasks.push(Task::Retry);
                 self.say(tx("Refreshing"), true, 1.5);
             }
             (Key::Char('n' | 'N'), _) => {

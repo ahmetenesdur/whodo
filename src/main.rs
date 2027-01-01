@@ -26,8 +26,11 @@ fn main() {
         }
         ["--line"] => watch::tmux::serve(),
         ["--tmux"] => watch::tmux::settings(),
-        ["--add-machine", ssh] => configured(|| machine::add(ssh, "")),
-        ["--add-machine", ssh, name] => configured(|| machine::add(ssh, name)),
+        ["--add-machine"] => configured(machine::setup::offer),
+        ["--add-machine", ssh] => configured(|| machine::setup::add(ssh, "")),
+        ["--add-machine", ssh, name] => configured(|| machine::setup::add(ssh, name)),
+        ["--machines"] => configured(machine::setup::list),
+        ["--remove-machine", name] => configured(|| machine::setup::remove(name)),
         ["--init-config"] => config::write_example(),
         ["--demo"] => show(demo::Demo::new(false), demo::state(), false),
         ["--demo", "--popup"] => show(demo::Demo::new(false), demo::state(), true),
@@ -48,8 +51,8 @@ fn main() {
             print!("{}", include_str!("help.txt"));
             0
         }
-        ["--add-machine"] => {
-            eprintln!("whodo: {}", tx("the address is missing, as in: whodo --add-machine me@server"));
+        ["--remove-machine"] => {
+            eprintln!("whodo: {}", tx("the name is missing, as in: whodo --remove-machine server"));
             2
         }
         _ => {

@@ -1,15 +1,15 @@
 //! Other computers, each watched over one SSH connection that comes back by itself.
 //!
-//! whodo brings itself: the first time it puts a small program into the cache folder over there, which later connections
-//! find again. Then `far` runs on that side.
+//! whodo brings itself: the first time it puts a small program into a folder over there, which later connections find again.
+//! Then `far` runs on that side.
 
 use std::collections::{HashMap, VecDeque};
-use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::{self, BufRead, BufReader, Read, Write};
-use std::os::unix::process::CommandExt;
-use std::path::PathBuf;
-use std::process::{ChildStdin, Command, Stdio};
-use std::sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard, OnceLock, mpsc};
+use std::net::Shutdown;
+use std::os::fd::OwnedFd;
+use std::os::unix::net::UnixStream;
+use std::process::ChildStdin;
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, mpsc};
 use std::time::Duration;
 
 use indexmap::IndexMap;
@@ -18,95 +18,17 @@ use serde_json::{Map, Value, json};
 use crate::act::Outcome;
 use crate::config::{MachineRule, Rules, rules};
 use crate::lang::{lang, tx};
-use crate::model::{Agent, Cut, MachineLook, Other, Snapshot, View, sum};
+use crate::model::{Agent, Cut, MachineLook, Other, Problem, Snapshot, View, sum};
 use crate::run::quoted;
 use crate::screen::EVERY;
 use crate::{clock, json as records, tf};
 
 mod gate;
+mod helper;
+pub mod setup;
+mod ssh;
 
-/// whodo for other systems, as `uname -sm` calls them, with the SHA-256 of each, unpacked.
-static PARTS: &[(&str, &str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/far.rs"));
-
-/// The SHA-256 of the input, with whatever a system has for that.
-macro_rules! sum {
-    () => {
-        "{ sha256sum || shasum -a 256 || openssl dgst -sha256 -r; } 2>/dev/null"
-    };
-}
-
-/// Runs over there: use the program that is there or take it from the input, then start it. Before that it asks for what it
-/// needs with a line of JSON; whatever a server prints at a login is no such line. What is there may come from somebody who can
-/// write into the cache but start nothing outside of a sandbox, like an agent, so it has to be the very program.
-const START: &str = concat!(
-    r#"d="${XDG_CACHE_HOME:-$HOME/.cache}/whodo"; k=$(uname -sm | tr " " -); f="$d/far-$1-$k"; s=$([ -x "$f" ] && "#,
-    sum!(),
-    r#" < "$f"); case " $4 " in *" $k=${s%% *} "*) ;; *) echo "{\"far\":\"$(uname -sm)\"}"; read n || exit 1; umask 077; "#,
-    r#"mkdir -p "$d" && head -c "$n" | gzip -dc > "$f.$$" && chmod 700 "$f.$$" && mv -f "$f.$$" "$f" || { rm -f "$f.$$"; exit 73; }; "#,
-    r#"find "$d" -name "far-*" -mtime +30 -exec rm -f {} + ;; esac; "#,
-    r#"echo "{\"far\":\"ready\"}"; WHODO_LANG="$2" TZ="$3" exec "$f" --far"#
-);
-
-/// Where this program is, if the running one is another, as in tests.
-pub static PROGRAM: OnceLock<PathBuf> = OnceLock::new();
-
-fn program() -> Option<PathBuf> {
-    PROGRAM.get().cloned().or_else(|| std::env::current_exe().ok())
-}
-
-/// Which program this is: another version or build gets its own place over there.
-static BUILD: LazyLock<String> = LazyLock::new(|| {
-    let mut all = DefaultHasher::new();
-    PARTS.hash(&mut all);
-    if PARTS.is_empty() {
-        program().and_then(|path| std::fs::read(path).ok()).hash(&mut all);
-    }
-    format!("{}-{:016x}", env!("CARGO_PKG_VERSION"), all.finish())
-});
-
-/// What `uname -sm` says here.
-const OWN: &str = match (std::env::consts::OS.as_bytes(), std::env::consts::ARCH.as_bytes()) {
-    (b"macos", b"aarch64") => "Darwin arm64",
-    (b"macos", _) => "Darwin x86_64",
-    (_, b"aarch64") => "Linux aarch64",
-    _ => "Linux x86_64",
-};
-
-/// The programs that may run over there, each as `SYSTEM=SHA-256`.
-static SUMS: LazyLock<String> = LazyLock::new(|| {
-    let mut all: Vec<(&str, String)> = PARTS.iter().map(|(kind, sum, _)| (*kind, (*sum).to_owned())).collect();
-    if !all.iter().any(|(kind, _)| *kind == OWN)
-        && let Some(own) = program().and_then(|path| std::fs::File::open(path).ok())
-        && let Ok(done) = Command::new("sh").args(["-c", sum!()]).stdin(own).output()
-    {
-        all.extend(String::from_utf8_lossy(&done.stdout).split_whitespace().next().map(|sum| (OWN, sum.to_owned())));
-    }
-    all.iter().map(|(kind, sum)| format!("{}={sum}", kind.replace(' ', "-"))).collect::<Vec<_>>().join(" ")
-});
-
-/// The program for a system, packed with gzip.
-fn part_for(kind: &str) -> Option<Vec<u8>> {
-    if let Some((.., part)) = PARTS.iter().find(|(name, ..)| *name == kind) {
-        return Some(part.to_vec());
-    }
-    // A build from source has no parts, but itself.
-    let program = program().filter(|_| kind == OWN)?;
-    let packed = Command::new("gzip").arg("-c").arg(program).stdin(Stdio::null()).stderr(Stdio::null()).output().ok()?;
-    packed.status.success().then_some(packed.stdout)
-}
-
-/// What ssh's own words mean for the user, and what to do about it.
-fn refusal(said: &str, ssh: &str) -> String {
-    if said.contains("IDENTIFICATION HAS CHANGED") {
-        tf!("its identity has changed! Find out why before you continue: ssh %s", ssh)
-    } else if said.contains("verification failed") {
-        tf!("its identity is not confirmed yet. Connect once: ssh %s", ssh)
-    } else if said.contains("Permission denied") {
-        tf!("refused the login. Add your SSH key to the ssh-agent: ssh-add. If it was never there: ssh-copy-id %s", ssh)
-    } else {
-        tx("not reachable, trying again").into()
-    }
-}
+pub use helper::PROGRAM;
 
 /// How far the far side has come in saying who it is.
 #[derive(Clone, Copy, Debug, Default, PartialEq, PartialOrd)]
@@ -127,7 +49,11 @@ struct State {
     heard: f64,
     ready: bool,
     greeting: Greeting,
-    problem: String,
+    problem: Option<Problem>,
+    /// Not over a connection that the user shares: that one may hang on a line that is dead.
+    alone: bool,
+    /// It was given up before it said a word.
+    unanswered: bool,
     rows: IndexMap<String, Map<String, Value>>,
     limits: Value,
     /// Who is at work there, in words that only the far end reads: it gets them back when it begins anew.
@@ -141,6 +67,8 @@ struct State {
     count: u64,
     /// ssh, while it runs.
     process: Option<u32>,
+    /// What it prints into. A connection that the user shares has these ends, too, and keeps them when this ssh is long gone.
+    ends: Vec<UnixStream>,
     /// Try again now.
     retry: bool,
 }
@@ -149,6 +77,8 @@ struct State {
 #[derive(Clone)]
 pub struct Link {
     ssh: String,
+    /// The user wants nothing done there.
+    only_watches: bool,
     state: Arc<(Mutex<State>, Condvar)>,
 }
 
@@ -157,9 +87,9 @@ pub struct Link {
 struct Unknown;
 
 impl Link {
-    fn new(ssh: &str) -> Link {
-        let state = State { problem: tx("connecting…").into(), limits: json!([]), ..State::default() };
-        Link { ssh: ssh.into(), state: Arc::new((Mutex::new(state), Condvar::new())) }
+    fn new(rule: &MachineRule) -> Link {
+        let state = State { problem: Some(Problem::Connecting), limits: json!([]), ..State::default() };
+        Link { ssh: rule.ssh.clone(), only_watches: rule.watch_only, state: Arc::new((Mutex::new(state), Condvar::new())) }
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
@@ -172,76 +102,72 @@ impl Link {
             loop {
                 let began = clock::mono();
                 self.state().retry = false;
-                let problem = self.connect().unwrap_or_else(|_| tx("not reachable, trying again").into()); // no ssh on this computer
-                self.state().problem = problem;
+                let problem = self.connect().unwrap_or_else(|_| Problem::Gone(tx("not reachable").into())); // no ssh on this computer
                 if clock::mono() - began > 60.0 {
                     pause = EVERY;
                 }
-                let state = self.state();
-                let _ = self.state.1.wait_timeout_while(state, Duration::from_secs_f64(pause), |state| !state.retry);
-                pause = (2.0 * pause).min(60.0);
+                let is_barred = matches!(problem, Problem::Barred(..));
+                let until = clock::mono() + if is_barred { BARRED } else { pause };
+                let mut state = self.state();
+                state.problem = Some(problem);
+                while !state.retry && clock::mono() < until {
+                    // In steps: this clock goes on while the computer sleeps, the one that is waited by does not.
+                    let step = Duration::from_secs_f64((until - clock::mono()).clamp(0.0, 5.0));
+                    state = self.state.1.wait_timeout(state, step).unwrap_or_else(|broken| broken.into_inner()).0;
+                }
+                pause = if is_barred { EVERY } else { (2.0 * pause).min(60.0) };
             }
         });
     }
 
-    pub fn retry(&self) {
-        self.state().retry = true;
+    /// Try again now. `by_hand`: also where only the user can have changed something.
+    pub fn retry(&self, by_hand: bool) {
+        let mut state = self.state();
+        state.retry |= by_hand || !matches!(state.problem, Some(Problem::Barred(..)));
+        drop(state);
         self.state.1.notify_all();
     }
 
-    fn command(&self) -> Command {
+    /// End ssh. Whoever is at the other end may ignore that nobody listens any more.
+    pub fn end(&self) {
+        self.state().hang_up();
+    }
+
+    /// What runs over there.
+    fn errand() -> String {
         let offset = -clock::offset(clock::now() as i64) / 60;
         // "Today" is this user's day.
         let zone = format!("<LOC>{}{}:{:02}", if offset < 0 { "-" } else { "+" }, offset.abs() / 60, offset.abs() % 60);
-        let far: Vec<String> = ["sh", "-c", START, "whodo", &BUILD, lang().code(), &zone, &SUMS].iter().map(|word| quoted(word)).collect();
-        let mut ssh = Command::new("ssh");
-        // Neither the user's keys nor the screen are for the other side.
-        ssh.args([
-            "-T",
-            "-a",
-            "-x",
-            // Nor is it for the tunnels that they set up for this host: they would take the ports.
-            "-o",
-            "ClearAllForwardings=yes",
-            // It may use a connection that the user shares, but the user's own must not hang on this one.
-            "-o",
-            "ControlMaster=no",
-            "-o",
-            "BatchMode=yes",
-            "-o",
-            "ConnectTimeout=10",
-            "-o",
-            "ServerAliveInterval=10",
-            "-o",
-            "ServerAliveCountMax=3",
-        ]);
-        ssh.args(["-o", "Compression=yes", "--", &self.ssh, &format!("exec {}", far.join(" "))]);
-        ssh.process_group(0).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
-        ssh
+        let words = ["sh", "-c", helper::START, "whodo", &helper::BUILD, lang().code(), &zone, &helper::SUMS];
+        format!("exec {}", words.iter().map(|word| quoted(word)).collect::<Vec<_>>().join(" "))
     }
 
     /// Hold one connection until it ends; returns why it did.
-    fn connect(&self) -> io::Result<String> {
+    fn connect(&self) -> io::Result<Problem> {
         let offset = clock::offset(clock::now() as i64);
-        let mut ssh = self.command().spawn()?;
-        let (out, err) = (ssh.stdout.take(), ssh.stderr.take());
+        let alone = self.state().alone;
+        let ((out, its_out), (err, its_err)) = (UnixStream::pair()?, UnixStream::pair()?);
+        let ends = vec![out.try_clone()?, err.try_clone()?];
+        let mut command = ssh::silently(&self.ssh, alone);
+        let mut ssh = command.arg(Self::errand()).stdout(OwnedFd::from(its_out)).stderr(OwnedFd::from(its_err)).spawn()?;
+        drop(command); // it has the other ends
         let errors = std::thread::spawn(move || last_words(err));
         {
             let mut state = self.state();
             state.rows.clear();
             state.pipe = ssh.stdin.take().map(writer);
-            state.process = Some(ssh.id());
-            (state.heard, state.ready, state.greeting) = (clock::mono(), false, Greeting::None);
+            (state.process, state.ends) = (Some(ssh.id()), ends);
+            (state.heard, state.ready, state.greeting, state.unanswered) = (clock::mono(), false, Greeting::None, false);
         }
-        let mut next = 0.0;
-        let mut why = String::new();
-        let mut lines = BufReader::new(out.expect("piped"));
+        let unreadable = || Some(Problem::Gone(tx("sent data whodo cannot read").into()));
+        let (mut why, mut next) = (None, 0.0);
+        let mut lines = BufReader::new(out);
         let mut line = vec![];
         loop {
             line.clear();
             match lines.by_ref().take(MOST).read_until(b'\n', &mut line) {
                 Ok(n) if n as u64 == MOST => {
-                    why = tx("sent data whodo cannot read").into();
+                    why = unreadable();
                     break;
                 }
                 Ok(n) if n > 0 => {}
@@ -249,13 +175,13 @@ impl Link {
             }
             match self.hear(&line) {
                 Ok(None) => {}
-                Ok(Some(problem)) => {
+                Ok(problem) => {
                     why = problem;
                     break;
                 }
                 Err(Unknown) => {
                     self.state().data = None;
-                    why = tx("sent data whodo cannot read").into();
+                    why = unreadable();
                     break;
                 }
             }
@@ -274,17 +200,42 @@ impl Link {
         }
         end(ssh.id(), libc::SIGKILL);
         let code = ssh.wait()?.code();
+        // What it said last is there already. Whoever else has that end, like a master, may keep it for hours.
+        let end = clock::mono() + 0.2;
+        while !errors.is_finished() && clock::mono() < end {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        self.state().turn_away();
         let said = errors.join().unwrap_or_default();
-        Ok(match code {
-            _ if !why.is_empty() => why,
-            Some(73 | 126) => tx("does not let whodo install or run its helper").into(),
-            _ => refusal(&said, &self.ssh),
+        let problem = why.unwrap_or_else(|| match code {
+            Some(73 | 126) => Problem::Barred(
+                tx("does not let whodo install or run its helper").into(),
+                tf!("Look at the space and the rights of ~/.local/share there: ssh %s", &self.ssh),
+            ),
+            _ => ssh::problem(&said, &self.ssh),
+        });
+        let mut state = self.state();
+        Ok(match problem {
+            // The next one goes its own way.
+            Problem::Gone(_) if state.unanswered => {
+                state.alone = true;
+                Problem::Gone(tf!("does not answer. Try it: ssh %s", &self.ssh))
+            }
+            // The shared connection is the only way in, for example where a login needs more than a key.
+            Problem::Barred(..) if alone => {
+                state.alone = false;
+                problem
+            }
+            problem => problem,
         })
     }
 
     /// One line from over there; anything unknown, like a greeting of the shell, is skipped. Returns a problem that ends
     /// the connection.
-    fn hear(&self, line: &[u8]) -> Result<Option<String>, Unknown> {
+    fn hear(&self, line: &[u8]) -> Result<Option<Problem>, Unknown> {
+        if line.iter().filter(|byte| b",[{".contains(byte)).count() > PIECES {
+            return Err(Unknown); // millions of empty lists take a thousand times the memory of their line
+        }
         let Some(mut message) = records::parse(line).filter(Value::is_object) else { return Ok(None) };
         if let Some(kind) = message["far"].as_str() {
             return self.greet(kind);
@@ -303,12 +254,11 @@ impl Link {
         let there = message["now"].as_i64().filter(|there| (0..1 << 40).contains(there));
         if let Some(problem) = message["problem"].as_str() {
             state.data = None;
-            state.problem = match problem {
-                "closed" => tx("Paseo is not running"),
-                "missing" => tx("no Claude Code, Codex, OpenCode, omp or Paseo found"),
-                _ => tx("Paseo is not responding."),
-            }
-            .into();
+            state.problem = Some(match problem {
+                "closed" => Problem::Empty(tx("Paseo is not running").into()),
+                "missing" => Problem::Empty(tx("no Claude Code, Codex, OpenCode, omp or Paseo found").into()),
+                _ => Problem::Gone(tx("Paseo is not responding").into()),
+            });
         } else if let Some(look) = message.get_mut("look").and_then(Value::as_object_mut) {
             let look = std::mem::take(look);
             // A few seconds are the way from there. What was found stays until it is clearly another: times must not tremble.
@@ -322,7 +272,7 @@ impl Link {
             }
             state.data = Some(Arc::new(Snapshot { ahead: state.ahead, ..look }));
             state.at = Some(clock::mono());
-            state.problem.clear();
+            state.problem = None;
         } else {
             return Ok(None);
         }
@@ -333,7 +283,7 @@ impl Link {
     }
 
     /// The far side tells what system it is, if it needs the program, and that it is there; each of that once.
-    fn greet(&self, kind: &str) -> Result<Option<String>, Unknown> {
+    fn greet(&self, kind: &str) -> Result<Option<Problem>, Unknown> {
         let (greeting, going) = {
             let mut state = self.state();
             let next = if kind == "ready" { Greeting::Ready } else { Greeting::Asked };
@@ -350,12 +300,12 @@ impl Link {
             let mut first = serde_json::to_value(Rules { machine: vec![], ..rules().clone() }).unwrap_or_default();
             first["going"] = going;
             reply.extend((first.to_string() + "\n").bytes());
-        } else if let Some(part) = part_for(kind) {
+        } else if let Some(part) = helper::part_for(kind) {
             reply.extend(format!("{}\n", part.len()).bytes());
             reply.extend(part);
         } else {
             let kind = crate::text::visible(crate::text::first(kind, 60));
-            return Ok(Some(tf!("runs %s, which this build of whodo does not support", kind)));
+            return Ok(Some(Problem::Barred(tf!("runs %s", kind), tx("This build of whodo has no helper for that").into())));
         }
         self.state().write(reply, None);
         Ok(None)
@@ -366,8 +316,8 @@ impl Link {
         let (to, from) = mpsc::channel();
         {
             let mut state = self.state();
-            if !state.ready {
-                return Outcome::Failed; // the far end does not take orders yet
+            if !state.ready || self.only_watches {
+                return Outcome::Failed; // the far end does not take orders yet, or never
             }
             state.count += 1;
             let number = state.count;
@@ -399,9 +349,21 @@ struct Letter {
 /// Bytes in a line from the other side, and agents in it; a look at a hundred agents takes a quarter of that.
 const MOST: u64 = 4_000_000;
 const AGENTS: usize = 1000;
+/// Lists, objects and values in it; a hundred agents take a quarter of that, too.
+const PIECES: usize = 200_000;
 
 /// Seconds between two looks that are taken from one computer at least. Whoever sends them faster has to wait.
 const LEAST: f64 = 0.5;
+
+/// Seconds without a word at all after which a connection is given up, and without a new one from a helper that is at work. In
+/// between it may take the program, over a slow line.
+const SPEECHLESS: f64 = 45.0;
+const SILENT: f64 = 90.0;
+const SLOW: f64 = 600.0;
+
+/// Seconds until the next try where only the user can have changed something. A server bars whoever it has to refuse several times
+/// in a few minutes, and with him everybody at the same address.
+const BARRED: f64 = 900.0;
 
 /// Seconds after which an order counts as failed; whatever paseo does over there ends sooner.
 const PATIENCE: u64 = 40;
@@ -444,11 +406,18 @@ impl State {
         self.pipe.as_ref().is_some_and(|pipe| pipe.try_send(Letter { bytes, until }).is_ok())
     }
 
+    /// Hear nothing more.
+    fn turn_away(&mut self) {
+        self.ends.drain(..).for_each(|end| _ = end.shutdown(Shutdown::Both));
+    }
+
     /// End a connection that hangs; its thread makes a new one.
     fn hang_up(&mut self) {
         self.pipe = None;
+        self.turn_away();
         if let Some(pid) = self.process.take() {
-            end(pid, libc::SIGTERM);
+            self.unanswered = self.greeting == Greeting::None;
+            end(pid, libc::SIGKILL); // one that was stopped would not hear anything else
         }
     }
 
@@ -493,9 +462,8 @@ impl State {
 }
 
 /// The end of what ssh complains about.
-fn last_words(from: Option<impl Read>) -> String {
+fn last_words(mut from: impl Read) -> String {
     let (mut all, mut buffer) = (VecDeque::new(), [0; 4096]);
-    let Some(mut from) = from else { return String::new() };
     while let Ok(n @ 1..) = from.read(&mut buffer) {
         all.extend(&buffer[..n]);
         all.drain(..all.len().saturating_sub(65536));
@@ -507,6 +475,7 @@ fn last_words(from: Option<impl Read>) -> String {
 pub struct Machine {
     pub name: String,
     pub link: Link,
+    may_be_off: bool,
     /// The far end does not send its graphs.
     history: HashMap<String, VecDeque<f64>>,
     /// When it was seen last without a problem.
@@ -515,7 +484,7 @@ pub struct Machine {
 
 impl Machine {
     pub fn new(rule: &MachineRule) -> Machine {
-        Machine { name: rule.name.clone(), link: Link::new(&rule.ssh), history: HashMap::new(), well: 0.0 }
+        Machine { name: rule.name.clone(), link: Link::new(rule), may_be_off: rule.may_be_off, history: HashMap::new(), well: 0.0 }
     }
 
     pub fn start(self) -> Machine {
@@ -528,24 +497,33 @@ impl Machine {
         let now = clock::mono();
         let (data, at, mut problem) = {
             let mut state = self.link.state();
-            // Before it is ready it may still take the program, over a slow line.
-            if state.process.is_some() && now - state.heard > if state.ready { 90.0 } else { 600.0 } {
+            let patience = match state.greeting {
+                _ if state.ready => SILENT,
+                Greeting::None => SPEECHLESS,
+                _ => SLOW,
+            };
+            if state.process.is_some() && now - state.heard > patience {
                 state.hang_up();
             }
             (state.data.clone(), state.at.unwrap_or(f64::NEG_INFINITY), state.problem.clone())
         };
-        if data.is_some() && problem.is_empty() && now - at > 45.0 {
-            problem = tx("no response, trying again").into(); // connected, but it stopped looking
+        if data.is_some() && problem.is_none() && now - at > 45.0 {
+            problem = Some(Problem::Gone(tx("no response").into())); // connected, but it stopped looking
         }
-        let is_well = problem.is_empty();
+        let is_well = problem.is_none();
         if is_well {
             if now - self.well > 20.0 {
                 self.history.clear(); // what was before says nothing about the time when it is back
             }
             self.well = now;
         }
-        let look = data.filter(|_| is_well || now - at <= 90.0).map(|s| Arc::new(self.with_history(&s, is_well)));
-        MachineLook { name: self.name.clone(), problem, look }
+        let seen = data.is_some().then(|| clock::now() - (now - at));
+        let is_known = is_well || now - at <= 90.0;
+        let (look, then) = match data {
+            Some(s) if is_known => (Some(Arc::new(self.with_history(&s, is_well))), None),
+            then => (None, then),
+        };
+        MachineLook { name: self.name.clone(), problem, look, seen, then, may_be_off: self.may_be_off, watch_only: self.link.only_watches }
     }
 
     /// `is_new`: these loads are of now, not the last ones that were known.
@@ -579,7 +557,8 @@ pub fn merged(looks: Vec<MachineLook>) -> View {
         let id = |id: &str| format!("{}/{id}", m.name);
         let machine = Some(m.name.clone());
         now.agents.extend(s.agents.iter().map(|a| {
-            let mut a = Agent { id: id(&a.id), machine: machine.clone(), lost: !m.problem.is_empty(), ..a.clone() };
+            let (lost, watch_only) = (m.problem.is_some(), m.watch_only);
+            let mut a = Agent { id: id(&a.id), machine: machine.clone(), lost, watch_only, ..a.clone() };
             if s.ahead != 0 {
                 let times = a.steps.iter_mut().map(|(at, _, _)| at).chain([&mut a.ended]);
                 times.flatten().for_each(|at| *at = clock::moved(at, s.ahead));
@@ -599,119 +578,6 @@ pub fn merged(looks: Vec<MachineLook>) -> View {
         now.hourly = (0..24).map(|hour| sum(seen().filter_map(|s| s.hourly.get(hour).copied()))).collect();
     }
     View { now, machines: looks }
-}
-
-/// `whodo --add-machine`: check a computer step by step and write it to the configuration; says what to do when something is
-/// missing. Returns the exit code.
-pub fn add(ssh: &str, name: &str) -> i32 {
-    use crate::config::{self, FILE, reason};
-    let mut name = name.split_whitespace().collect::<Vec<_>>().join(" ");
-    if name.is_empty() {
-        // me@web.example.com:22 -> web, but a whole IP address
-        let host = ssh.trim_start_matches("ssh://").rsplit('@').next().unwrap_or("");
-        let host = host.rsplit_once(':').filter(|(_, port)| port.bytes().all(|b| b.is_ascii_digit())).map_or(host, |(host, _)| host);
-        let address = host.bytes().all(|b| b.is_ascii_digit() || b == b'.' || b == b':');
-        name = if address { host } else { host.split('.').next().unwrap_or(host) }.into();
-    }
-    if let Some(known) = rules().machine.iter().find(|m| m.ssh == ssh) {
-        println!("{}", tf!("This machine has already been added as '%s'", &known.name));
-        return 0;
-    }
-    if rules().machine.iter().any(|m| m.name == name) {
-        eprintln!(
-            "whodo: {}",
-            tf!("Another machine is called '%s' already. Give this one a name: whodo --add-machine %s NAME", &name, ssh)
-        );
-        return 2;
-    }
-    let section = format!("[machine.{name}]\nssh = {ssh}\n");
-    if name.contains(['[', ']']) || ssh.is_empty() {
-        eprintln!("whodo: {}", tf!("[%s]: '%s' is missing", format!("machine.{name}"), "ssh"));
-        return 2;
-    }
-    let before = std::fs::read_to_string(&*FILE).unwrap_or_default();
-    let gap = if before.is_empty() {
-        ""
-    } else if before.ends_with('\n') {
-        "\n"
-    } else {
-        "\n\n"
-    };
-    let addition = format!("{gap}{section}");
-    if let Err(why) = config::parse(&(before + &addition), Rules::default()) {
-        eprintln!("whodo: {why}");
-        return 2;
-    }
-    let failed = |why: &str| {
-        eprintln!("{}", tf!("Not added. %s: %s", &name, why.replace(tx("not reachable, trying again"), tx("not reachable"))));
-        1
-    };
-    println!("{}", tf!("Connecting to %s…", ssh));
-    // With the terminal, so that ssh can ask whether to trust a computer it does not know.
-    let tried = Command::new("ssh")
-        .args([
-            "-T",
-            "-a",
-            "-x",
-            "-o",
-            "ClearAllForwardings=yes",
-            "-o",
-            "ControlMaster=no",
-            "-o",
-            "ConnectTimeout=10",
-            "-o",
-            "PreferredAuthentications=publickey",
-            "--",
-            ssh,
-            "exit 0",
-        ])
-        .stdin(Stdio::inherit())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .output();
-    match tried {
-        Err(e) => return failed(&reason(&e)),
-        Ok(done) if !done.status.success() => {
-            let said = String::from_utf8_lossy(&done.stderr);
-            // Later the same words more often mean that this computer is offline, so only this check blames the address.
-            let lost = said.contains("Could not resolve");
-            return failed(&if lost { tf!("cannot find a computer at this address: %s", ssh) } else { refusal(&said, ssh) });
-        }
-        Ok(_) => println!("✓ {}", tx("SSH lets you in")),
-    }
-    let machine = Machine::new(&MachineRule { name: name.clone(), ssh: ssh.into() }).start();
-    let end = clock::mono() + 300.0; // a slow line takes its time for the program
-    let (data, problem) = loop {
-        std::thread::sleep(Duration::from_millis(100));
-        let state = machine.link.state();
-        if state.data.is_some() || state.problem != tx("connecting…") || clock::mono() > end {
-            break (state.data.clone(), state.problem.clone());
-        }
-    };
-    match data {
-        Some(s) => println!("✓ {}", tf!("Connected. Agents: %d", s.agents.len())),
-        None if problem == tx("Paseo is not running") => {
-            println!("○ {}", tx("Paseo is not running there; its agents will appear once it is"))
-        }
-        // It was let in a moment ago, when it could ask the user something.
-        None if problem == refusal("Permission denied", ssh) => {
-            return failed(tx("SSH asks for something each time, like the passphrase of your key. Add the key to your ssh-agent: ssh-add"));
-        }
-        None if problem == tx("connecting…") => return failed(tx("it took too long to answer")),
-        None => return failed(&problem),
-    }
-    let place = FILE.display().to_string();
-    let write = || -> io::Result<()> {
-        std::fs::create_dir_all(FILE.parent().unwrap_or(&FILE))?;
-        std::fs::File::options().append(true).create(true).open(&*FILE)?.write_all(addition.as_bytes())
-    };
-    if let Err(e) = write() {
-        eprintln!("{}", tf!("Could not write %s: %s", place, reason(&e)));
-        return 1;
-    }
-    println!("✓ {}", tf!("Added as '%s' to %s", &name, place));
-    println!("{}", tx("Open whodo to see it. One that is already open shows it in a moment."));
-    0
 }
 
 #[cfg(test)]

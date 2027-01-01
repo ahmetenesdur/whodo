@@ -7,7 +7,7 @@ use std::io::IsTerminal;
 
 use super::{Line, One, id, line, machine};
 use crate::far::{CALMLY, find_programs, say};
-use crate::model::{Agent, View};
+use crate::model::{Agent, MachineLook, View};
 use crate::screen::EVERY;
 use crate::text::{cells, shorten};
 use crate::{clock, config, demo, lang::tx, run, sys, tf};
@@ -203,7 +203,7 @@ pub fn serve() -> i32 {
     let (mut sight, mut told, mut at) = (Sight::default(), Says::default(), 0.0);
     super::follow("--line", |view, line| {
         let (now, says) = (clock::mono(), says(&sight.leave(line, view, clock::now() as i64, Sight::of_tmux())));
-        let is_connecting = || view.machines.iter().any(|m| m.problem == tx("connecting…"));
+        let is_connecting = || view.machines.iter().any(MachineLook::is_connecting);
         if says.face == BLIND && told == Says::default() && now < 10.0 && is_connecting() {
             return EVERY; // nothing is wrong yet
         }

@@ -280,7 +280,7 @@ fn computers(view: &View, named: &[config::Rule]) -> Vec<Computer> {
     if view.machines.is_empty() {
         return vec![of("", &view.now)];
     }
-    let there = view.machines.iter().filter(|m| m.problem.is_empty());
+    let there = view.machines.iter().filter(|m| m.problem.is_none());
     there.filter_map(|m| Some(of(&m.name, m.look.as_ref()?))).collect()
 }
 
@@ -362,10 +362,10 @@ fn line(
         line.unseen.extend(paseo.into_iter().chain(computer.mute.iter().cloned()).map(|what| what + &name));
     }
     let misses = |m: &crate::model::MachineLook| m.look.as_ref().is_some_and(|s| s.missing);
-    for m in view.machines.iter().filter(|m| !m.problem.is_empty() && !m.is_empty() || misses(m)) {
+    for m in view.machines.iter().filter(|m| m.is_missed() || misses(m)) {
         match m.name.as_str() {
             name if name != tx("here") => line.unseen.push(name.into()),
-            _ if m.problem == tx("Paseo is not responding.") => line.unseen.push("Paseo".into()),
+            _ if m.problem.is_some() => line.unseen.push("Paseo".into()),
             _ => {}
         }
     }
@@ -514,6 +514,7 @@ fn follow(option: &str, mut tell: impl FnMut(&View, Line) -> f64) -> ! {
 mod tests {
     use super::*;
     use crate::demo;
+    use crate::model::Problem;
     use crate::model::{MachineLook, Request};
 
     fn nowhere(_: i32, _: &str) -> Option<String> {
@@ -809,7 +810,7 @@ mod tests {
         let mut told = |ended: i64, ahead: i64| {
             a.ended = Some(clock::stamp_of(ended));
             let look = Snapshot { agents: vec![a.clone()], ahead, ..Snapshot::default() };
-            let machine = MachineLook { name: "dev".into(), problem: String::new(), look: Some(std::sync::Arc::new(look)) };
+            let machine = MachineLook::of("dev", "", Some(look.into()));
             let all = said(&crate::machine::merged(vec![machine]));
             (all.rest[0].since, all.rest[0].finish)
         };
@@ -887,12 +888,16 @@ mod tests {
         let said = line(&view, 1070, &mut since, tern);
         assert_eq!((said.needs.len(), said.unseen), (0, vec!["Paseo".to_owned()]));
         // A server without anything open lacks nothing.
-        let machine = |name: &str, problem: &str| MachineLook { name: name.into(), problem: problem.into(), look: None };
-        view.machines = vec![machine("closed", tx("Paseo is not running")), machine("away", tx("not reachable, trying again"))];
+        // Nor does one that may be switched off, unless it is there and lets nobody in.
+        let may_be_off = |problem| MachineLook { problem: Some(problem), may_be_off: true, ..MachineLook::of("laptop", "", None) };
+        view.machines = vec![MachineLook::of("closed", "Paseo is not running", None), MachineLook::of("away", "not reachable", None)];
+        view.machines.push(may_be_off(Problem::Gone("not reachable".into())));
         assert_eq!(line(&view, 1070, &mut since, tern).unseen, ["away"]);
+        view.machines.push(may_be_off(Problem::Barred("refused the login".into(), String::new())));
+        assert_eq!(line(&view, 1070, &mut since, tern).unseen, ["away", "laptop"]);
         // Nor does one tell all that still looks for somebody.
         let look = Snapshot { missing: true, ..Snapshot::default() };
-        view.machines = vec![MachineLook { look: Some(std::sync::Arc::new(look)), ..machine("back", "") }];
+        view.machines = vec![MachineLook::of("back", "", Some(look.into()))];
         assert_eq!(line(&view, 1070, &mut since, tern).unseen, ["back"]);
     }
 }

@@ -4,10 +4,10 @@
 //! the row. With several computers the houses of each stand together above its name, and where whodo cannot see one, its blinds are
 //! down.
 
-use super::{Failure, Hit, Screen, Section, TALL, header, wrapped};
+use super::{Failure, Hit, Key, Screen, Section, TALL, wrapped};
 use crate::canvas::{Canvas, Color, Parts, part, wide};
 use crate::lang::tx;
-use crate::model::{Agent, View};
+use crate::model::{Agent, Group, View};
 use crate::text::shorten;
 use crate::{clock, tf};
 
@@ -584,10 +584,13 @@ impl Screen {
         let machines = view.filter(|_| signs.len() > 1).map_or(&[][..], |view| &view.machines);
         let quarter = |a: &Agent| machines.iter().position(|m| Some(&m.name) == a.machine.as_ref()).unwrap_or(0);
         let mut lights: Vec<Dweller> = lit.iter().map(|(a, light)| (a.id.as_str(), a.full.as_str(), *light, quarter(a))).collect();
-        // A computer without agents has a house, too.
         for (i, m) in machines.iter().enumerate() {
+            // Where nobody can look now, those who were there last still live there.
+            let there = m.then.iter().flat_map(|then| &then.agents).filter(|a| a.group != Group::Idle || self.kept.idle);
+            lights.extend(there.map(|a| ("", a.full.as_str(), Light::Blind, i)));
+            // A computer without agents has a house, too.
             if !lights.iter().any(|dweller| dweller.3 == i) {
-                lights.push(("", &m.name, if header::is_away(m) { Light::Blind } else { Light::Off }, i));
+                lights.push(("", &m.name, if m.is_unseen() { Light::Blind } else { Light::Off }, i));
             }
         }
         if lights.is_empty() {
@@ -614,6 +617,7 @@ impl Screen {
             }
             let hit = match window.light {
                 Light::Eyes if street.looks_out && !window.yarn => Hit::Cat, // that agent is like any other
+                Light::Blind if window.id.is_empty() => Hit::Key(Key::Char('o')), // where more is told of its computer
                 _ if window.id.is_empty() => continue,
                 _ => Hit::Row(window.id.into()),
             };

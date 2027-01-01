@@ -5,8 +5,9 @@ use super::{EVERY, Hit, Key, PHONE, Screen, Section, TALL, wrapped};
 use crate::canvas::{Canvas, Color, Part, Parts, Style, alarm, bold, curve, heading, part, trail, wide};
 use crate::lang::{lasted, money, percent, span, tx};
 use crate::limits::together;
-use crate::model::{MachineLook, Off, Provider, Snapshot, Trouble, View, sum};
+use crate::model::{MachineLook, Off, Problem, Provider, Snapshot, Trouble, View, sum};
 use crate::text::{clip, shorten, titled};
+use crate::words::{last_seen, out_of_sight, was_there};
 use crate::{clock, tf};
 
 /// How busy a computer is, in a word.
@@ -255,11 +256,6 @@ pub(super) fn below_signs(view: &View, mut signs: Vec<Parts>, w: i32, h: i32) ->
     signs
 }
 
-/// Whether nobody knows how the agents of a computer are now.
-pub(super) fn is_away(m: &MachineLook) -> bool {
-    !m.is_empty() && m.problem != tx("connecting…") && (m.look.is_none() || !m.problem.is_empty())
-}
-
 /// The pieces of what there is to say about a computer that can be seen, besides how busy it is.
 fn more_of(s: &Snapshot) -> Vec<Parts> {
     let used = s.mem_free.map(|free| 100 - free);
@@ -273,8 +269,22 @@ fn more_of(s: &Snapshot) -> Vec<Parts> {
 /// The columns that a computer needs for what stands below its houses: for all of it, and for its name alone.
 pub(super) fn sign_width(m: &MachineLook) -> (i32, i32) {
     let name = wide(&shorten(&m.name, 14)) + if ill(m) { 2 } else { 0 };
-    let more = m.look.iter().filter(|_| !is_away(m)).flat_map(|s| more_of(s)).map(|piece| width_of(&piece)).max().unwrap_or(13);
-    (more.max(name + 5 + wide(tx("calm"))), if is_away(m) { name } else { name + 5 })
+    if m.is_unseen() {
+        let long = unseen_lines(m).iter().map(|(text, _)| wide(text)).max().unwrap_or(0);
+        return (long.min(18).max(name), name);
+    }
+    let more = m.look.iter().flat_map(|s| more_of(s)).map(|piece| width_of(&piece)).max().unwrap_or(13);
+    (more.max(name + 5 + wide(tx("calm"))), name + 5)
+}
+
+/// What there is to say about a computer that cannot be seen: why, until when it was, and who was there.
+fn unseen_lines(m: &MachineLook) -> Vec<(String, Color)> {
+    let color = if m.is_ill() { Color::Wait } else { Color::Dim };
+    let brief = m.problem.as_ref().map_or(tx("Paseo is not responding"), Problem::brief);
+    let help = matches!(m.problem, Some(Problem::Barred(..))).then(|| (tx("press o for help").to_owned(), Color::Dim));
+    let there = was_there(m).map(|(needed, text)| (text, if needed { Color::Wait } else { Color::Dim }));
+    let seen = last_seen(m).map(|text| (text, Color::Dim));
+    [Some((brief.to_owned(), color)), help, seen, there].into_iter().flatten().collect()
 }
 
 /// What stands below the houses of the computers, `most` lines at most: their names and how busy they are, and then what else there
@@ -282,7 +292,7 @@ pub(super) fn sign_width(m: &MachineLook) -> (i32, i32) {
 /// the one of the selected row.
 pub(super) fn signs(view: &View, places: &[(i32, i32)], most: usize, chosen: Option<&String>) -> Vec<Parts> {
     let machines = || view.machines.iter().zip(places);
-    let seen = |m: &MachineLook| !is_away(m) && m.look.as_ref().is_some_and(|s| s.off != Off::Broken);
+    let seen = |m: &MachineLook| !m.is_unseen() && m.look.as_ref().is_some_and(|s| s.off != Off::Broken);
     // As few lines as all of them have room for.
     let fits = |count: usize| {
         let room = |(m, (_, w)): (&MachineLook, &(i32, i32))| {
@@ -295,7 +305,7 @@ pub(super) fn signs(view: &View, places: &[(i32, i32)], most: usize, chosen: Opt
     let mut lines: Vec<Parts> = vec![vec![]];
     for (m, (x, w)) in machines() {
         let (x, end) = (*x, x + w);
-        let bad = ill(m) && !m.is_empty();
+        let bad = ill(m);
         let (at, name) = (if bad { x + 2 } else { x }, shorten(&m.name, 14));
         lines[0].extend(bad.then(|| bold(x, "!", Color::Wait)));
         lines[0].push(bold(at, name.as_ref(), if chosen == Some(&m.name) { Color::Head } else { Color::Plain }));
@@ -315,9 +325,10 @@ pub(super) fn signs(view: &View, places: &[(i32, i32)], most: usize, chosen: Opt
                 more_of(s).chunks(count).filter_map(|line| flow(line.to_vec(), x, end, 2).into_iter().next()).collect()
             }
             None => {
-                let words = if m.problem.is_empty() { tx("Paseo is not responding") } else { &m.problem };
-                let color = if bad { Color::Wait } else { Color::Dim };
-                wrapped(0, words, 2, w + 2).into_iter().map(|line| vec![part(x, line, color)]).collect()
+                let lines = unseen_lines(m)
+                    .into_iter()
+                    .flat_map(|(text, color)| wrapped(0, &text, 2, w + 2).into_iter().map(move |line| vec![part(x, line, color)]));
+                lines.collect()
             }
         };
         for (i, line) in more.into_iter().enumerate() {
@@ -333,7 +344,7 @@ pub(super) fn signs(view: &View, places: &[(i32, i32)], most: usize, chosen: Opt
 
 /// Whether something is wrong with a machine.
 pub(super) fn ill(m: &MachineLook) -> bool {
-    !m.problem.is_empty() && m.problem != tx("connecting…") || m.look.as_ref().is_some_and(|s| s.off == Off::Broken)
+    m.is_ill() || m.look.as_ref().is_some_and(|s| s.off == Off::Broken)
 }
 
 /// How busy each machine is, those with a problem first, in columns x to `end` and `most` lines; the last word is then how
@@ -370,7 +381,7 @@ fn machines(view: &View, x: i32, end: i32, most: i32) -> Vec<Parts> {
 /// One line for each machine, `most` at most, in columns x to `end`.
 fn machine_lines(view: &View, x: i32, end: i32, most: i32) -> Vec<Parts> {
     let silent = |m: &MachineLook| m.look.as_ref().is_some_and(|s| s.off == Off::Broken);
-    let sick = |m: &MachineLook| !m.problem.is_empty() || silent(m);
+    let sick = |m: &MachineLook| m.problem.is_some() || silent(m);
     let mut machines: Vec<_> = view.machines.iter().collect();
     let mut hidden = vec![];
     if machines.len() as i32 > most {
@@ -398,8 +409,13 @@ fn machine_lines(view: &View, x: i32, end: i32, most: i32) -> Vec<Parts> {
         let mut parts = vec![bold(x, shorten(&m.name, name_w as usize), Color::Plain)];
         let room = (end - at).max(1) as usize;
         match &m.look {
-            _ if !m.problem.is_empty() => {
-                parts.push(part(at, clip(&m.problem, room), if m.problem == tx("connecting…") { Color::Dim } else { Color::Wait }));
+            _ if m.problem.is_some() => {
+                let color = if m.is_ill() { Color::Wait } else { Color::Dim };
+                // The overview has more.
+                let there = was_there(m).map(|(_, text)| format!(" · {text}"));
+                let whole = out_of_sight(m) + &there.unwrap_or_default();
+                let text = if wide(&whole) <= room as i32 { whole } else { out_of_sight(m) };
+                parts.push(part(at, clip(&text, room), color));
             }
             Some(_) if silent(m) => parts.push(part(at, clip(tx("Paseo is not responding"), room), Color::Wait)),
             Some(s) => {

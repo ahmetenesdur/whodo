@@ -10,7 +10,7 @@ use crate::config::{rule_for, rules};
 use crate::lang::{ago, lasted, money, percent, span, tx};
 use crate::limits::together;
 use crate::logs::{Kind, Session};
-use crate::model::{Agent, Group, Job, Off, View};
+use crate::model::{Agent, Group, Job, MachineLook, Off, Problem, View};
 use crate::paths::base_name;
 use crate::sys::{MAC, Proc, Procs, cores, tree};
 use crate::text::{clip, first, fold, titled, visible};
@@ -618,6 +618,49 @@ fn notices(view: &View) -> Vec<Notice> {
     }
     out.extend(agents().filter(|a| a.stuck).map(|a| tell(false, a, tf!("Silent for %s, may be stuck", lasted(a.quiet)))));
     out
+}
+
+/// Why a computer cannot be seen, and until when it was: `not reachable, last seen 14:32`.
+pub fn out_of_sight(m: &MachineLook) -> String {
+    let brief = m.problem.as_ref().map_or(tx("Paseo is not responding"), Problem::brief);
+    [Some(brief.to_owned()), last_seen(m)].into_iter().flatten().collect::<Vec<_>>().join(", ")
+}
+
+/// The same with what helps, and who was there, in whole sentences.
+pub fn whole_story(m: &MachineLook) -> String {
+    let needed = || m.then.iter().flat_map(|then| &then.agents).filter(|a| a.group == Group::Needs && !a.closed);
+    let mut all = vec![out_of_sight(m)];
+    match &m.problem {
+        Some(Problem::Barred(_, help)) => all.extend([help.clone(), tx("Then press r").into()]),
+        Some(Problem::Gone(_)) => all.push(tx("whodo goes on trying").into()),
+        _ => {}
+    }
+    match (needed().next(), was_there(m)) {
+        (Some(one), _) if needed().count() == 1 => all.push(tf!("%s needed you then", one.title())),
+        (_, there) => all.extend(there.map(|(_, text)| text)),
+    }
+    all.join(". ")
+}
+
+/// Until when a computer was seen that cannot be seen now.
+pub fn last_seen(m: &MachineLook) -> Option<String> {
+    let seen = m.seen.filter(|_| m.is_unseen())?;
+    let is_today = clock::midnight(clock::now() as i64) as f64 <= seen;
+    let when = if is_today { clock::hour_minute(seen as i64) } else { crate::lang::ago((clock::now() - seen) as i64) };
+    Some(tf!("last seen %s", when))
+}
+
+/// Who was there when it was seen last: whether one needed the user, and how many needed him or else were at work.
+pub fn was_there(m: &MachineLook) -> Option<(bool, String)> {
+    let agents = || m.then.iter().flat_map(|then| &then.agents);
+    let needs = agents().filter(|a| a.group == Group::Needs && !a.closed).count();
+    let works = agents().filter(|a| matches!(a.group, Group::Working | Group::Waiting)).count();
+    match (needs, works) {
+        (0, 0) => None,
+        (0, works) => Some((false, tf!("%d at work then", works))),
+        (1, _) => Some((true, tf!("%d needed you then", 1))),
+        (needs, _) => Some((true, tf!("%d needed you then", needs))),
+    }
 }
 
 /// What a notification is about: the machine, who or what there, and what about it.

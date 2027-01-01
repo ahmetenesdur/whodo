@@ -11,6 +11,7 @@ use crate::lang::{lasted, percent, span, tx};
 use crate::limits::{as_known, together, used_up};
 use crate::model::{Account, Agent, Awake, Lid, MachineLook, Nap, Off, Provider, Rest, View};
 use crate::text::{clip, shorten, titled};
+use crate::words::out_of_sight;
 use crate::{clock, tf, words};
 
 /// From how much of a limit on it may be used up before the user is back, in percent: one of hours, and one of days.
@@ -175,7 +176,7 @@ fn computers(view: &View) -> Vec<(Option<&str>, &str, &Rest)> {
 }
 
 fn with_problem(view: &View) -> impl Iterator<Item = &MachineLook> {
-    view.machines.iter().filter(|m| !m.is_empty() && !m.problem.is_empty())
+    view.machines.iter().filter(|m| m.is_missed())
 }
 
 /// The computer that whodo runs on.
@@ -399,7 +400,7 @@ impl Screen {
         }
         // This computer is not away, and one that is being asked right now may answer any moment.
         let odd: Vec<&MachineLook> = with_problem(view).collect();
-        let is_near = |m: &MachineLook| m.name == tx("here") || m.problem == tx("connecting…");
+        let is_near = |m: &MachineLook| m.name == tx("here") || m.is_connecting();
         Crew {
             needs: of(Section::Needs),
             maybe: of(Section::Maybe),
@@ -554,7 +555,7 @@ impl Screen {
             add("!", Color::Wait, names(of(&crew.stuck), 60), tx("may be stuck").into());
         }
         for m in with_problem(view) {
-            add("?", Color::Wait, m.name.clone(), m.problem.clone());
+            add("?", Color::Wait, m.name.clone(), out_of_sight(m));
         }
         for (s, place) in view.computers() {
             s.mute.iter().for_each(|name| add("?", Color::Wait, tf!("%s does not tell its state", name) + &place, String::new()));

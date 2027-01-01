@@ -2288,6 +2288,7 @@ impl Collector {
             containers: vec![],
             machine: None,
             lost: false,
+            watch_only: false,
         };
         log.into_iter().for_each(|log| self.keep(log));
         Some(agent)

@@ -10,8 +10,8 @@ use crate::app::{Event, Latest, World, show};
 use crate::lang::{ago, lasted, tx};
 use crate::machine::merged;
 use crate::model::{
-    Account, Agent, Awake, Container, Group, Health, Job, Lid, MachineLook, Nap, Off, Other, Provider, Request, Rest, Snapshot, View,
-    Window, sum,
+    Account, Agent, Awake, Container, Group, Health, Job, Lid, MachineLook, Nap, Off, Other, Problem, Provider, Request, Rest, Snapshot,
+    View, Window, sum,
 };
 use crate::screen::{EVERY, Kind, Task};
 use crate::state::State;
@@ -73,7 +73,7 @@ impl World for Demo {
                 orders.leaving += 1;
                 show(&self.latest, to, Ok(view(self.machines, &orders)));
             }
-            Task::Notify(_) | Task::Refresh | Task::Save(_) | Task::Looked => {}
+            Task::Notify(_) | Task::Refresh | Task::Retry | Task::Save(_) | Task::Looked => {}
         }
     }
 
@@ -161,6 +161,7 @@ fn agent(number: i32, name: &str, project: &str, group: Group, doing: impl Into<
         in_tmp: false,
         machine: None,
         lost: false,
+        watch_only: false,
         untitled: false,
     }
 }
@@ -476,9 +477,16 @@ fn several(whole: Snapshot) -> View {
             rest: if here { whole.rest.clone() } else { Rest { nap: Nap::Never, ..Rest::default() } },
             ..whole.clone()
         };
-        looks.push(MachineLook { name: name.into(), problem: String::new(), look: Some(Arc::new(look)) });
+        looks.push(MachineLook { name: name.into(), look: Some(Arc::new(look)), ..MachineLook::default() });
     }
-    looks.push(MachineLook { name: "old-laptop".into(), problem: tx("not reachable, trying again").into(), look: None });
+    let was = |at: usize| Agent { full: format!("old-{at}"), group: Group::Working, ..whole.agents[at].clone() };
+    looks.push(MachineLook {
+        name: "old-laptop".into(),
+        problem: Some(Problem::Gone(tx("not reachable").into())),
+        seen: Some(clock::now() - 2520.0),
+        then: Some(Arc::new(Snapshot { agents: vec![was(1), was(4)], ..Snapshot::default() })),
+        ..MachineLook::default()
+    });
     merged(looks)
 }
 

@@ -234,6 +234,8 @@ pub enum Task {
     Notify(String),
     /// Look again now.
     Refresh,
+    /// The same because the user wants it: also look for a computer that only he can have put right.
+    Retry,
     /// The same, for a user who is about to leave: what keeps a computer awake is not looked at every time.
     Leave,
     /// Write down these choices.
@@ -1110,7 +1112,7 @@ impl Screen {
 
     /// The machines that cannot be seen now. One without anything open lacks nothing.
     fn away(view: &View) -> impl Iterator<Item = &MachineLook> {
-        view.machines.iter().filter(|m| !m.is_empty() && (m.look.is_none() || !m.problem.is_empty()))
+        view.machines.iter().filter(|m| m.is_missed())
     }
 
     /// Whether those that can be seen tell how all of their agents are.
@@ -1530,7 +1532,7 @@ impl Screen {
                 tf!("Nothing matches “%s”. Esc clears the search.", query)
             });
         }
-        let quiet = view.now.agents.is_empty() && view.machines.iter().all(|m| m.problem.is_empty());
+        let quiet = view.now.agents.is_empty() && view.machines.iter().all(|m| m.problem.is_none());
         quiet.then(|| crate::words::no_agents().into())
     }
 }

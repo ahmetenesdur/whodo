@@ -1,3 +1,5 @@
+use std::os::unix::process::CommandExt;
+
 use serde_json::json;
 
 use super::*;
@@ -20,7 +22,7 @@ fn look(agents: Value) -> Vec<u8> {
 
 fn machine() -> Machine {
     crate::lang::set(crate::lang::Lang::En);
-    Machine::new(&MachineRule { name: "one".into(), ssh: "one".into() })
+    Machine::new(&MachineRule { name: "one".into(), ssh: "one".into(), ..MachineRule::default() })
 }
 
 #[test]
@@ -77,9 +79,9 @@ fn an_outage_is_no_load() {
     one.link.hear(&look(json!([agent()]))).unwrap();
     assert_eq!((seen(&mut one), seen(&mut one)), (vec![1.0], vec![1.0, 1.0]));
     // What was known last is still shown, but nobody knows what it does now.
-    one.link.state().problem = "gone".into();
+    one.link.state().problem = Some(Problem::Gone("gone".into()));
     assert_eq!((seen(&mut one), seen(&mut one)), (vec![1.0, 1.0], vec![1.0, 1.0]));
-    one.link.state().problem.clear();
+    one.link.state().problem = None;
     one.well -= 30.0;
     assert_eq!(seen(&mut one), [1.0]);
 }
@@ -153,15 +155,15 @@ fn problems_from_over_there() {
     for (sent, expected) in [
         ("closed", "Paseo is not running"),
         ("missing", "no Claude Code, Codex, OpenCode, omp or Paseo found"),
-        ("x", "Paseo is not responding."),
+        ("x", "Paseo is not responding"),
     ] {
         let mut one = machine();
         one.link.hear(&look(json!([]))).unwrap();
         one.link.hear(json!({"problem": sent}).to_string().as_bytes()).unwrap();
         let seen = one.look();
-        assert_eq!((seen.problem.as_str(), seen.look.is_none()), (expected, true));
+        assert_eq!((seen.problem.as_ref().unwrap().brief(), seen.look.is_none(), seen.is_empty()), (expected, true, sent != "x"));
     }
-    assert!(machine().link.hear(br#"{"far":"SunOS sun4v"}"#).unwrap().unwrap().contains("SunOS sun4v"));
+    assert!(machine().link.hear(br#"{"far":"SunOS sun4v"}"#).unwrap().unwrap().text().contains("SunOS sun4v"));
 }
 
 #[test]
@@ -171,8 +173,58 @@ fn a_silent_connection_is_noticed() {
     for (ago, shown, problem) in [(40.0, true, false), (50.0, true, true), (100.0, false, true)] {
         one.link.state().at = Some(clock::mono() - ago);
         let seen = one.look();
-        assert_eq!((seen.look.is_some(), !seen.problem.is_empty()), (shown, problem), "{ago}");
+        assert_eq!((seen.look.is_some(), seen.problem.is_some()), (shown, problem), "{ago}");
     }
+}
+
+#[test]
+fn what_was_there_is_kept_until_it_is_back() {
+    let mut one = machine();
+    assert!(one.look().is_connecting() && one.look().then.is_none() && one.look().seen.is_none());
+    one.link.hear(&look(json!([agent()]))).unwrap();
+    one.link.state().at = Some(clock::mono() - 3600.0);
+    one.link.state().problem = Some(Problem::Gone("gone".into()));
+    let seen = one.look();
+    assert!(seen.look.is_none() && seen.then.as_ref().unwrap().agents.len() == 1 && seen.is_missed() && seen.is_ill());
+    assert!((seen.seen.unwrap() - (clock::now() - 3600.0)).abs() < 2.0);
+    // Of that nothing counts for who needs the user now.
+    assert!(merged(vec![seen]).now.agents.is_empty());
+    one.link.hear(&look(json!([agent()]))).unwrap();
+    let back = one.look();
+    assert!(back.look.is_some() && back.then.is_none() && !back.is_unseen());
+}
+
+#[test]
+fn only_the_user_sends_whodo_to_a_closed_door_again() {
+    let one = machine();
+    let tries = |problem: Option<Problem>, by_hand: bool| {
+        (one.link.state().problem, one.link.state().retry) = (problem, false);
+        one.link.retry(by_hand);
+        one.link.state().retry
+    };
+    let (gone, barred) = (Some(Problem::Gone("x".into())), Some(Problem::Barred("x".into(), "y".into())));
+    assert_eq!([tries(gone, false), tries(barred.clone(), false), tries(barred, true)], [true, false, true]);
+}
+
+#[test]
+fn one_that_says_nothing_at_all_is_given_up() {
+    let mut one = machine();
+    let mut ssh = std::process::Command::new("sleep").arg("60").process_group(0).spawn().unwrap();
+    for (ready, greeting, ago, ends) in [
+        (false, Greeting::None, 40.0, false),
+        (false, Greeting::Asked, 300.0, false),
+        (true, Greeting::Ready, 80.0, false),
+        (false, Greeting::None, 50.0, true),
+    ] {
+        {
+            let mut state = one.link.state();
+            (state.process, state.ready, state.greeting, state.heard) = (Some(ssh.id()), ready, greeting, clock::mono() - ago);
+        }
+        one.look();
+        let state = one.link.state();
+        assert_eq!((state.process.is_none(), state.unanswered), (ends, ends), "{ago}");
+    }
+    assert!(!ssh.wait().unwrap().success());
 }
 
 #[test]
@@ -183,8 +235,8 @@ fn machines_come_together() {
         one.link.hear(&look(json!([agent()]))).unwrap();
         looks.push(one.look());
     }
-    looks[1].problem = "gone".into();
-    looks.push(MachineLook { name: "three".into(), problem: "gone".into(), look: None });
+    looks[1].problem = Some(Problem::Gone("gone".into()));
+    looks.push(MachineLook::of("three", "gone", None));
     let view = merged(looks);
     let seen: Vec<(&str, &str, bool)> = view.now.agents.iter().map(|a| (a.id.as_str(), a.machine.as_deref().unwrap(), a.lost)).collect();
     assert_eq!(seen, [("one/a", "one", false), ("two/a", "two", true)]);
@@ -224,6 +276,22 @@ mod hostile {
         let began = clock::mono();
         let lines = crate::text::wrap(&format!("a{}", "\u{301}".repeat(1000)).repeat(500), 80, Some(2));
         assert!(lines.len() == 2 && clock::mono() - began < 1.0, "{}", clock::mono() - began);
+    }
+
+    #[test]
+    fn a_short_line_takes_no_gigabytes() {
+        // An empty list takes three bytes here and seventy in the memory.
+        let line = format!(r#"{{"look":{{"x":[{}[]]}}}}"#, "[],".repeat(1_000_000));
+        assert!(line.len() < MOST as usize && machine().link.hear(line.as_bytes()).is_err());
+        let hundred: Vec<Value> = (0..100)
+            .map(|i| {
+                let mut a = agent();
+                a["id"] = json!(i.to_string());
+                a["steps"] = json!(vec![[json!(null), json!("bash"), json!("ls")]; 40]);
+                a
+            })
+            .collect();
+        assert!(machine().link.hear(&look(json!(hundred))).is_ok());
     }
 
     #[test]

@@ -372,8 +372,8 @@ fn a_machine_that_comes_back_brings_no_old_news() {
     let mut told = |agents: &[Agent], away: bool| {
         let now = Snapshot { agents: agents.to_vec(), omp: true, ..Snapshot::default() };
         let look = (!away).then(|| std::sync::Arc::new(Snapshot::default()));
-        let problem = if away { "not reachable" } else { "" }.to_owned();
-        d.screen.looked(Ok(View { now, machines: vec![crate::model::MachineLook { name: "studio".into(), problem, look }] }));
+        let problem = if away { "not reachable" } else { "" };
+        d.screen.looked(Ok(View { now, machines: vec![MachineLook::of("studio", problem, look)] }));
         std::mem::take(&mut d.screen.tasks).into_iter().filter(|task| matches!(task, Task::Notify(_))).count()
     };
     let far = [far];
@@ -1040,7 +1040,7 @@ fn a_computer_that_never_stops_hides_nobody() {
         if turn == 0 {
             agents.clear();
         }
-        let machine = |name: &str| MachineLook { name: name.into(), problem: String::new(), look: Some(Snapshot::default().into()) };
+        let machine = |name: &str| MachineLook::of(name, "", Some(Snapshot::default().into()));
         let mut end = cut(&format!("End {turn}"));
         end.machine = Some("loud".into());
         let now = Snapshot { agents, cut: vec![end], ..Snapshot::default() };
@@ -1335,13 +1335,13 @@ fn a_silent_paseo_is_told_on_every_window() {
 fn machines_with_problems_are_never_silently_left_out() {
     let mut d = Desk::new();
     let look = |off| Some(std::sync::Arc::new(Snapshot { off, ..Snapshot::default() }));
-    let machine = |i: i32, off| crate::model::MachineLook { name: format!("a-long-machine-{i}"), problem: String::new(), look: look(off) };
+    let machine = |i: i32, off| MachineLook::of(&format!("a-long-machine-{i}"), "", look(off));
     use crate::model::Off;
     let now = Snapshot { agents: d.agents.clone(), ..Snapshot::default() };
     d.size = (12, 32);
     d.screen.looked(Ok(View { now: now.clone(), machines: vec![machine(1, Off::No), machine(2, Off::Broken)] }));
     assert!(d.shows("problem"));
-    let silent = crate::model::MachineLook { problem: "Paseo is not responding.".into(), look: None, ..machine(1, Off::No) };
+    let silent = MachineLook::of("a-long-machine-1", "Paseo is not responding", None);
     d.screen.looked(Ok(View { now: now.clone(), machines: vec![silent] }));
     assert!(d.shows("problem"));
     let machines = (1..=5).map(|i| machine(i, if i < 4 { Off::Broken } else { Off::No })).collect();
@@ -2557,10 +2557,9 @@ fn the_eyes_of_the_cat_touch_no_wall() {
 
 #[test]
 fn it_is_told_who_cannot_be_seen() {
-    let machine = |name: &str, problem: &str, mute: bool| MachineLook {
-        name: name.into(),
-        problem: problem.into(),
-        look: problem.is_empty().then(|| Snapshot { mute: if mute { vec!["Codex".into()] } else { vec![] }, ..Snapshot::default() }.into()),
+    let machine = |name: &str, problem: &str, mute: bool| {
+        let look = Snapshot { mute: if mute { vec!["Codex".into()] } else { vec![] }, ..Snapshot::default() };
+        MachineLook::of(name, problem, problem.is_empty().then(|| look.into()))
     };
     let (away, closed) = ("not reachable, trying again", "Paseo is not running");
     for (machines, name, text) in [
@@ -2606,8 +2605,7 @@ fn every_computer_tells_how_much_room_its_disk_has() {
         for name in ["dev-01", "a-long-name-it"] {
             let mut d = Desk::new();
             crate::lang::set(lang);
-            let machine =
-                |name: &str, look| MachineLook { name: name.into(), problem: String::new(), look: Some(std::sync::Arc::new(look)) };
+            let machine = |name: &str, look: Snapshot| MachineLook::of(name, "", Some(look.into()));
             let machines = vec![machine(tx("here"), look(49.0, 161.0)), machine(name, look(97.0, 1612.0))];
             for w in (80..260).step_by(3).chain([162]) {
                 d.size = (53, w);
@@ -2852,8 +2850,8 @@ fn what_ends_on_another_computer_is_told_once() {
     let mut look = |cut: &[Cut], problem: &str, missing: bool| {
         let there = Snapshot { agents: vec![agent("a", "working")], cut: cut.into(), missing, ..Snapshot::default() };
         let there = (problem.is_empty()).then(|| Arc::new(there));
-        let here = MachineLook { name: "here".into(), problem: String::new(), look: Some(Snapshot::default().into()) };
-        let machines = vec![here, MachineLook { name: "studio".into(), problem: problem.into(), look: there.clone() }];
+        let here = MachineLook::of("here", "", Some(Snapshot::default().into()));
+        let machines = vec![here, MachineLook::of("studio", problem, there.clone())];
         d.screen.looked(Ok(View { now: there.map_or(Snapshot::default(), |s| (*s).clone()), machines }));
         let first = d.draw().lines().next().unwrap().split("   ").next().unwrap().trim().to_owned();
         let count = d.screen.failures.len();
@@ -3418,11 +3416,7 @@ fn leaving_agents_on_several_computers() {
             a.machine = Some(name.into());
         }
         d.agents[1].awake = awake;
-        let machine = |name: &str, problem: &str, look: &Snapshot| crate::model::MachineLook {
-            name: name.into(),
-            problem: problem.into(),
-            look: Some(std::sync::Arc::new(look.clone())),
-        };
+        let machine = |name: &str, problem: &str, look: &Snapshot| MachineLook::of(name, problem, Some(look.clone().into()));
         let machines = vec![machine("here", "", &here), machine("studio", problem, &far)];
         d.screen.looked(Ok(View { now: Snapshot { agents: d.agents.clone(), ..Snapshot::default() }, machines }));
         d.words()
@@ -3453,10 +3447,8 @@ fn leaving_agents_on_several_computers() {
     d.now.rest = Rest { nap: Nap::Kept, battery: Some((9, Some(20))), ..here.rest.clone() };
     let mut laptop = here.clone();
     laptop.rest = d.now.rest.clone();
-    let machine = |name: &str, look: Option<&Snapshot>| crate::model::MachineLook {
-        name: name.into(),
-        problem: if look.is_some() { "" } else { "Paseo is not running" }.into(),
-        look: look.map(|look| std::sync::Arc::new(look.clone())),
+    let machine = |name: &str, look: Option<&Snapshot>| {
+        MachineLook::of(name, if look.is_some() { "" } else { "Paseo is not running" }, look.map(|look| look.clone().into()))
     };
     for (look, says) in [(Some(&laptop), "Not yet: the battery of"), (None, "You can go, but Agent b may stop.")] {
         let machines = vec![machine("here", look), machine("studio", Some(&far))];
@@ -3465,8 +3457,10 @@ fn leaving_agents_on_several_computers() {
         assert!(page.starts_with(says), "{page}");
     }
     for (name, problem) in [("here", "Paseo is not responding"), ("studio", "connecting…")] {
-        let mut machines = vec![machine("here", Some(&here)), machine("studio", Some(&far))];
-        machines.iter_mut().filter(|m| m.name == name).for_each(|m| m.problem = problem.into());
+        let machines = [("here", &here), ("studio", &far)];
+        let machines =
+            machines.map(|(known, look)| MachineLook::of(known, if known == name { problem } else { "" }, Some(look.clone().into())));
+        let machines = machines.into();
         d.screen.looked(Ok(View { now: Snapshot { agents: vec![], ..Snapshot::default() }, machines }));
         let page = d.words();
         assert!(page.starts_with("Not everything is known right now.") && page.contains(&format!("? {name} {problem}")), "{page}");
@@ -3596,7 +3590,7 @@ fn which_account_has_room() {
             let rest = Rest { nap: Nap::Never, ..Rest::default() };
             Some(std::sync::Arc::new(Snapshot { limits, rest, ..Snapshot::default() }))
         };
-        let machine = |name: &str, look| crate::model::MachineLook { name: name.into(), problem: String::new(), look };
+        let machine = |name: &str, look| MachineLook::of(name, "", look);
         let machines = vec![machine("here", look(here)), machine("studio", look(studio))];
         let mut limits = vec![];
         [here, studio].iter().filter(|own| !own.is_empty()).for_each(|own| crate::limits::add(&mut limits, &claude(own)));

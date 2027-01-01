@@ -8,7 +8,7 @@ use crate::lang::{ago, gigabytes, money, percent, tx};
 use crate::model::{Agent, Off, View};
 use crate::text::{clip, shorten};
 use crate::tf;
-use crate::words::{alarms, program, split_time};
+use crate::words::{alarms, out_of_sight, program, split_time};
 
 /// A line of a page: what a tap on it does, and whether it belongs to the selected row.
 #[derive(Default)]
@@ -211,8 +211,8 @@ impl Screen {
         };
         alarms(view).iter().filter(|note| !note.urgent).take(2).for_each(|note| tell(&note.what, &note.text));
         // The one that the title names is known.
-        let ill = view.machines.iter().filter(|m| !m.problem.is_empty() && m.problem != tx("connecting…"));
-        ill.take(2).filter(|m| ill_one(view, w).is_none_or(|(one, _)| one != m.name)).for_each(|m| tell(&m.name, &m.problem));
+        let ill = view.machines.iter().filter(|m| m.is_ill());
+        ill.take(2).filter(|m| ill_one(view, w).is_none_or(|(one, _)| one != m.name)).for_each(|m| tell(&m.name, &out_of_sight(m)));
         if let Some(ended) = self.absent().map(|since| self.ended(view, since).len()).filter(|ended| *ended > 0) {
             let parts = vec![bold(2, "✓", Color::Ok), part(4, tf!("%d finished", ended), Color::Plain)];
             notes.push([vec![line(Some(Hit::Key(Key::Char('o'))), parts)], vec![]]);
@@ -299,7 +299,7 @@ impl Screen {
             for m in &view.machines {
                 let mut parts = vec![part(2, shorten(&m.name, 14), Color::Dim)];
                 match &m.look {
-                    Some(s) if m.problem.is_empty() => parts.extend(header::figures_line(s, 18, w)),
+                    Some(s) if m.problem.is_none() => parts.extend(header::figures_line(s, 18, w)),
                     _ => parts.push(part(18, "–", Color::Dim)),
                 }
                 lines.push(line(open(), parts));
@@ -603,7 +603,7 @@ impl Screen {
         Self::rule(c, y, 0);
         let third = (w - 4) / 3;
         let news = !alarms(view).is_empty()
-            || view.machines.iter().any(|m| !m.problem.is_empty() && m.problem != tx("connecting…"))
+            || view.machines.iter().any(|m| m.is_ill())
             || self.absent().is_some_and(|since| !self.ended(view, since).is_empty());
         for (i, text) in [tx("Agents"), tx("Overview"), tx("More")].into_iter().enumerate() {
             let x = 2 + i as i32 * third;

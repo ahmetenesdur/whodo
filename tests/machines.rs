@@ -1,7 +1,7 @@
 //! The real program on both ends, behind a stand-in for ssh.
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
@@ -35,9 +35,11 @@ Host key verification failed." >&2; exit 255; }
 # What it has started holds on to where it complains.
 [ "$target" = clingy ] && { sleep 60 >/dev/null & echo "connect to host clingy port 22: Operation timed out" >&2; exit 255; }
 echo "Welcome to $target"
-export MACHINE=$target HOME="$FOLDER/home-$target"; unset XDG_CACHE_HOME; mkdir -p "$HOME"
-[ "$target" = readonly ] && echo x > "$HOME/.cache"
-[ "$target" = noexec ] && { mkdir -p "$HOME/.cache/whodo"; far=$(echo "$far" | sed 's/chmod 700/chmod 600/'); }
+export MACHINE=$target HOME="$FOLDER/home-$target"; unset XDG_CACHE_HOME XDG_DATA_HOME; mkdir -p "$HOME"
+[ "$target" = readonly ] && echo x > "$HOME/.local"
+[ "$target" = noexec ] && far=$(echo "$far" | sed 's/chmod 700/chmod 600/')
+# A title of the window without an end of its line, as some set it in their shell's file.
+[ "$target" = titled ] && printf '\033]0;me@titled\007'
 exec sh -c "$far"
 "#;
 
@@ -75,7 +77,7 @@ fn folder() -> &'static Path {
 
 fn machine(name: &str) -> Machine {
     folder();
-    Machine::new(&MachineRule { name: name.into(), ssh: name.into() }).start()
+    Machine::new(&MachineRule { name: name.into(), ssh: name.into(), ..MachineRule::default() }).start()
 }
 
 #[track_caller]
@@ -143,16 +145,16 @@ fn what_a_line_has_held_up_is_not_done() {
 fn a_helper_that_is_not_the_one_of_whodo_is_not_started() {
     let mut m = machine("sandbox");
     until(|| m.look().look.is_some());
-    let cache = folder().join("home-sandbox/.cache/whodo");
+    let cache = folder().join("home-sandbox/.local/share/whodo");
     let far = fs::read_dir(&cache).unwrap().next().unwrap().unwrap().path();
     let own = fs::read(&far).unwrap();
     // Somebody over there puts a program of his own in its place.
     let mark = folder().join("somebody-else-ran");
     fs::write(&far, format!("#!/bin/sh\ntouch {}\n", mark.display())).unwrap();
     assert!(Command::new("pkill").args(["-9", "-f", far.to_str().unwrap()]).status().unwrap().success());
-    until(|| !m.look().problem.is_empty());
-    m.link.retry();
-    until(|| m.look().problem.is_empty());
+    until(|| m.look().problem.is_some());
+    m.link.retry(false);
+    until(|| m.look().problem.is_none());
     assert!(!mark.exists() && fs::read(&far).unwrap() == own);
 }
 
@@ -160,20 +162,41 @@ fn a_helper_that_is_not_the_one_of_whodo_is_not_started() {
 fn the_program_is_brought_once_and_a_lost_connection_comes_back() {
     let mut m = machine("again");
     until(|| m.look().look.is_some());
-    let cache = folder().join("home-again/.cache/whodo");
+    let cache = folder().join("home-again/.local/share/whodo");
     let names = || fs::read_dir(&cache).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect::<Vec<_>>();
     let (before, written) = (names(), fs::metadata(cache.join(&names()[0])).unwrap());
     assert_eq!(before.len(), 1);
     assert_eq!(written.permissions().mode() & 0o777, 0o700);
     let far = cache.join(&before[0]);
     assert!(Command::new("pkill").args(["-9", "-f", far.to_str().unwrap()]).status().unwrap().success());
-    until(|| !m.look().problem.is_empty());
+    until(|| m.look().problem.is_some());
     assert_eq!(m.link.act(&command(&["paseo", "stop", "id"])), Outcome::Failed);
     assert!(m.look().look.is_some()); // for a while the last known agents stay
-    m.link.retry();
-    until(|| m.look().problem.is_empty());
+    m.link.retry(false);
+    until(|| m.look().problem.is_none());
     assert_eq!(names(), before);
-    assert_eq!(fs::metadata(&far).unwrap().modified().unwrap(), written.modified().unwrap()); // it was still there
+    assert_eq!(fs::metadata(&far).unwrap().ino(), written.ino()); // it was still there
+}
+
+#[test]
+fn a_login_that_prints_something_odd_is_no_reason_to_wait() {
+    let mut m = machine("titled");
+    until(|| m.look().look.is_some());
+}
+
+#[test]
+fn what_nobody_has_used_for_long_is_taken_away() {
+    // Where it was until 1.14, and next to the new one.
+    let home = folder().join("home-old");
+    let old = [".cache/whodo", ".local/share/whodo"].map(|place| home.join(place).join("far-1.13.0-abc-Linux-x86_64"));
+    for file in &old {
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, "").unwrap();
+        assert!(Command::new("touch").args(["-t", "202601010000"]).arg(file).status().unwrap().success());
+    }
+    let mut m = machine("old");
+    until(|| m.look().look.is_some());
+    assert!(old.iter().all(|file| !file.exists()) && !home.join(".cache/whodo").exists());
 }
 
 #[test]
@@ -191,9 +214,10 @@ fn problems_are_told_apart() {
         ("noexec", "does not let whodo install or run"),
     ] {
         let mut m = machine(name);
-        until(|| m.look().problem != "connecting…");
+        until(|| !m.look().is_connecting());
         let seen = m.look();
-        assert!(seen.problem.contains(expected) && seen.look.is_none(), "{name}: {}", seen.problem);
+        let told = seen.problem.as_ref().unwrap().text();
+        assert!(told.contains(expected) && seen.look.is_none(), "{name}: {told}");
     }
 }
 

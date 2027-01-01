@@ -13,8 +13,11 @@ use crate::{paths, tf};
 
 pub static FILE: LazyLock<PathBuf> = LazyLock::new(|| paths::base("XDG_CONFIG_HOME", ".config").join("config.ini"));
 const EXAMPLE: &str = include_str!("example.ini");
-const KEYS: [(&str, &[&str]); 3] =
-    [("load", &["match", "name", "name.tr", "about", "about.tr"]), ("wait", &["match", "name", "name.tr"]), ("machine", &["ssh", "name"])];
+const KEYS: [(&str, &[&str]); 3] = [
+    ("load", &["match", "name", "name.tr", "about", "about.tr"]),
+    ("wait", &["match", "name", "name.tr"]),
+    ("machine", &["ssh", "name", "may-be-off", "watch-only"]),
+];
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Rule {
@@ -25,10 +28,16 @@ pub struct Rule {
     pub about: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct MachineRule {
     pub name: String,
     pub ssh: String,
+    /// Nobody has to worry when it does not answer.
+    #[serde(default)]
+    pub may_be_off: bool,
+    /// Its agents get no message and no answer from here.
+    #[serde(default)]
+    pub watch_only: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -150,13 +159,21 @@ pub fn parse(text: &str, mut rules: Rules) -> Result<Rules, String> {
         if kind == "machine" {
             let ssh = value("ssh");
             let name = if value("name").is_empty() { label } else { value("name") };
-            if ssh.starts_with('-') || ssh.split_whitespace().count() > 1 {
+            // No address has such signs, and the user's own configuration may hand it to a shell.
+            let is_odd = |c: char| c.is_whitespace() || c.is_control() || "$`\"'\\;&|<>(){}*?!#".contains(c);
+            if ssh.starts_with('-') || ssh.contains(is_odd) {
                 return Err(tf!(
                     "[%s]: '%s' takes one name or address, as in ssh NAME. Ports and keys belong in ~/.ssh/config",
                     &title,
                     "ssh"
                 ));
             }
+            let is_set = |key: &str| match value(key) {
+                "yes" => Ok(true),
+                "no" | "" => Ok(false),
+                _ => Err(tf!("[%s]: '%s' takes yes or no", &title, key)),
+            };
+            let (may_be_off, watch_only) = (is_set("may-be-off")?, is_set("watch-only")?);
             if crate::canvas::wide(name) > 40 {
                 return Err(tf!("[%s]: the name is too long; at most 40 columns", &title)); // questions show all of it
             }
@@ -164,7 +181,7 @@ pub fn parse(text: &str, mut rules: Rules) -> Result<Rules, String> {
             if ["here", "burada"].contains(&name) || rules.machine.iter().any(|m| m.name == name) {
                 return Err(tf!("[%s]: another machine is already called '%s'", &title, name));
             }
-            rules.machine.push(MachineRule { name: name.into(), ssh: ssh.into() });
+            rules.machine.push(MachineRule { name: name.into(), ssh: ssh.into(), may_be_off, watch_only });
             continue;
         }
         let local = |key: &str| {
@@ -176,6 +193,33 @@ pub fn parse(text: &str, mut rules: Rules) -> Result<Rules, String> {
         if kind == "load" { rules.load.push(rule) } else { rules.wait.push(rule) }
     }
     Ok(rules)
+}
+
+/// The same text without the section of a machine. What stands right above the next section belongs to that one.
+pub fn without(text: &str, machine: &str) -> String {
+    let name_of = |section: &Section| {
+        let label = section.title.strip_prefix("machine.")?;
+        let own = section.values.iter().find(|(key, value)| key == "name" && !value.is_empty());
+        Some(own.map_or(label, |(_, value)| value).to_owned())
+    };
+    let found = sections(text).unwrap_or_default();
+    let Some(title) = found.iter().find(|section| name_of(section).as_deref() == Some(machine)).map(|section| &section.title) else {
+        return text.into();
+    };
+    let lines: Vec<&str> = text.split_inclusive('\n').collect();
+    let is_title = |line: &str| line.trim_start_matches('\u{feff}').trim().starts_with('[');
+    let is_it = |line: &str| {
+        line.trim_start_matches('\u{feff}').trim().strip_prefix('[').is_some_and(|rest| rest.starts_with(&format!("{title}]")))
+    };
+    let Some(start) = lines.iter().position(|line| is_it(line)) else { return text.into() };
+    let mut end = lines[start + 1..].iter().position(|line| is_title(line)).map_or(lines.len(), |at| start + 1 + at);
+    if end < lines.len() {
+        while end > start + 1 && lines[end - 1].trim().starts_with('#') {
+            end -= 1;
+        }
+    }
+    let (before, after) = (lines[..start].concat(), lines[end..].concat());
+    if after.trim().is_empty() && !before.trim().is_empty() { before.trim_end().to_owned() + "\n" } else { before + &after }
 }
 
 /// An error of the system without the number behind it.
@@ -239,6 +283,25 @@ mod tests {
     }
 
     #[test]
+    fn a_machine_is_taken_out_and_nothing_else() {
+        let text = "# mine\n[load.x]\nmatch = a\nname = one\n\n[machine.one]\nssh = me@one # not a comment\n\n# the big one\n[machine.b]\nname = two\nssh = b\n";
+        let rest = without(text, "one");
+        assert_eq!(rest, "# mine\n[load.x]\nmatch = a\nname = one\n\n# the big one\n[machine.b]\nname = two\nssh = b\n");
+        assert_eq!(without(&rest, "two"), "# mine\n[load.x]\nmatch = a\nname = one\n\n# the big one\n");
+        // Its label is not its name where it has another one.
+        assert_eq!([without(text, "b"), without(text, "x"), without("", "x")], [text, text, ""]);
+        assert_eq!(without("[machine.a]\nssh = a", "a"), "");
+    }
+
+    #[test]
+    fn what_a_machine_may_be() {
+        let of = |more: &str| read(&format!("[machine.x]\nssh = a\n{more}")).map(|rules| rules.machine[0].clone());
+        let rule = of("may-be-off = yes\nwatch-only = yes").unwrap();
+        assert!(rule.may_be_off && rule.watch_only && of("may-be-off = no") == of(""));
+        assert!(of("watch-only = maybe").unwrap_err().contains("'watch-only' takes yes or no"));
+    }
+
+    #[test]
     fn mistakes_are_named() {
         for (text, expected) in [
             ("match = x", "line 1"),
@@ -254,6 +317,7 @@ mod tests {
             ("[machine.x]", "'ssh' is missing"),
             ("[machine.x]\nssh = -oProxyCommand=boom", "takes one name"),
             ("[machine.x]\nssh = a b", "takes one name"),
+            ("[machine.x]\nssh = me@x$(id)y", "takes one name"),
             ("[machine.x]\nssh = a\nname = aaaaaaaaaabbbbbbbbbbccccccccccddddddddddx", "too long"),
             ("[machine.here]\nssh = a", "'here'"),
             ("[machine.x]\nssh = a\n[machine.y]\nssh = b\nname = x\n", "'x'"),

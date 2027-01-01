@@ -5,7 +5,7 @@ use crate::canvas::{Canvas, Color, Part, Parts, bold, columns, heading, part, wi
 use crate::lang::{lasted, money, tx};
 use crate::model::{Agent, View};
 use crate::text::{clip, shorten};
-use crate::words::alarms;
+use crate::words::{alarms, whole_story};
 use crate::{clock, tf};
 
 /// What stopping an agent means.
@@ -84,8 +84,9 @@ impl Screen {
         for note in alarms(view) {
             warn(&mut news.lines, format!("{}: {}", note.what, note.text), if note.urgent { Color::Bad } else { Color::Wait });
         }
-        for m in view.machines.iter().filter(|m| !m.problem.is_empty() && m.problem != tx("connecting…")) {
-            warn(&mut news.lines, format!("{}: {}", m.name, m.problem), Color::Wait);
+        for m in view.machines.iter().filter(|m| m.problem.is_some() && !m.is_connecting()) {
+            let color = if m.is_ill() { Color::Wait } else { Color::Dim };
+            warn(&mut news.lines, format!("{}: {}", m.name, whole_story(m)), color);
         }
         let nothing = [&maybe, &needs, &stuck, &unfinished, &ended].iter().all(|some| some.is_empty());
         let wants = |a: &Agent| if a.question.is_empty() { a.doing.clone() } else { a.question.clone() };

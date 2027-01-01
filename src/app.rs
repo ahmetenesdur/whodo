@@ -12,7 +12,7 @@ use crate::collector::Collector;
 use crate::config::{self, rules};
 use crate::lang::tx;
 use crate::machine::{Link, Machine, merged};
-use crate::model::{MachineLook, Trouble, View};
+use crate::model::{MachineLook, Problem, Trouble, View};
 use crate::screen::{Ask, Choice, EVERY, Flow, Key, PHONE, Screen, Task};
 use crate::term::{self, Input, Term};
 use crate::{act, clock, state, sys};
@@ -75,12 +75,12 @@ pub fn look(collector: &mut Collector, machines: &mut [Machine]) -> Result<View,
     if machines.is_empty() {
         return here.map(|now| View { now, machines: vec![] });
     }
-    let line = |look, problem: &str| MachineLook { name: tx("here").into(), problem: problem.into(), look };
+    let line = |look, problem| MachineLook { name: tx("here").into(), problem, look, ..MachineLook::default() };
     let mut looks = match here {
-        Ok(s) => vec![line(Some(Arc::new(s)), "")],
+        Ok(s) => vec![line(Some(Arc::new(s)), None)],
         Err(Trouble::Missing) => vec![], // no agents here: only the others count
-        Err(Trouble::Closed) => vec![line(None, tx("Paseo is not running"))],
-        Err(Trouble::Broken) => vec![line(None, tx("Paseo is not responding."))], // the others go on
+        Err(Trouble::Closed) => vec![line(None, Some(Problem::Empty(tx("Paseo is not running").into())))],
+        Err(Trouble::Broken) => vec![line(None, Some(Problem::Gone(tx("Paseo is not responding").into())))], // the others go on
     };
     looks.extend(machines.iter_mut().map(Machine::look));
     Ok(merged(looks))
@@ -147,12 +147,12 @@ impl World for Computers {
                 std::thread::spawn(move || to.send(if act::open(&link) { Event::Opened(text) } else { Event::NotOpened(text) }));
             }
             Task::Notify(text) => sys::notify(&text),
-            Task::Refresh | Task::Leave => {
+            Task::Refresh | Task::Retry | Task::Leave => {
                 self.look_again.store(true, Ordering::Release);
                 if let Some(wake) = &self.wake {
                     let _ = wake.send(());
                 }
-                self.links.values().for_each(Link::retry);
+                self.links.values().for_each(|link| link.retry(matches!(task, Task::Retry)));
             }
             Task::Looked => state::save(last, |_| {}),
             Task::Save(choice) => state::save(last, |kept| match choice {
@@ -168,6 +168,7 @@ impl World for Computers {
 
     fn leave(&mut self, last: f64, read: Vec<u64>) {
         state::save(last, |kept| kept.learned(read));
+        self.links.values().for_each(Link::end);
     }
 }
 
