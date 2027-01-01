@@ -1359,7 +1359,8 @@ impl Screen {
         if a.failing || a.stuck {
             return Some(("!", if a.failing { Color::Bad } else { Color::Wait }));
         }
-        self.fresh.get(&a.id).filter(|until| **until > clock::mono()).map(|_| ("✓", Color::Ok))
+        let is_new = self.fresh.get(&a.id).is_some_and(|until| *until > clock::mono());
+        (is_new && a.left() == 0).then_some(("✓", Color::Ok))
     }
 
     /// The title line of a section, or None if it is empty. Hidden agents are counted, unseen results too.

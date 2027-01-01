@@ -2136,6 +2136,13 @@ fn what_is_left_is_no_finished_work() {
     d.screen.read.insert(super::whose(&d.agents[7]), d.agents[7].asks.clone());
     d.look();
     assert!(d.shows("Agent 7 still waits for your answer.") && d.shows("1 unfinished"), "{}", d.draw());
+    // Both have just stopped, and only one of them is done.
+    let stopped = d.agents.clone();
+    d.agents[6..8].iter_mut().for_each(|a| (a.group, a.unfinished) = (Group::Working, vec![]));
+    d.look();
+    d.agents = stopped;
+    d.look();
+    assert!(d.shows("✓ Agent 6") && !d.shows("✓ Agent 7"), "{}", d.draw());
 }
 
 #[test]
