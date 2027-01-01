@@ -9,7 +9,8 @@ const light = z.object({
   /** From outside nobody can be sure of these. */
   maybe: z.number(),
   stuck: z.number(),
-  /** Since the user looked at whodo last, in whatever window. */
+  /** Stopped since the user looked at whodo last, in whatever window: with something left on its own to-do list, or done. */
+  unfinished: z.number(),
   finished: z.number(),
   /** Whether an agent may be missing. */
   blind: z.boolean(),
@@ -18,7 +19,7 @@ const light = z.object({
 });
 export type Light = z.infer<typeof light>;
 
-export const NOTHING: Omit<Light, "state"> = { needs: 0, maybe: 0, stuck: 0, finished: 0, blind: false, windows: [] };
+export const NOTHING: Omit<Light, "state"> = { needs: 0, maybe: 0, stuck: 0, unfinished: 0, finished: 0, blind: false, windows: [] };
 
 /** The light, now and whenever it changes. Only for the owner. With another `round` a row listens anew. */
 export const lights = defineSubscription({ name: "whodo.lights", input: z.object({ round: z.number() }), event: light });

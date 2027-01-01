@@ -3,7 +3,7 @@ import type { Light } from "../shared/light.ts";
 /** What matters most, in a few words; nothing while nobody needs the user. */
 export function about(light: Light | null): string {
   if (!light) return "cannot see everyone";
-  const { state, needs, maybe, stuck, finished, blind } = light;
+  const { state, needs, maybe, stuck, unfinished, finished, blind } = light;
   if (state === "missing") return "not installed";
   if (state === "old") return "needs an update";
   if (state === "newer") return "this plugin needs an update";
@@ -11,6 +11,7 @@ export function about(light: Light | null): string {
   if (maybe > 0) return `${maybe} may need you`;
   if (blind) return "cannot see everyone";
   if (stuck > 0) return `${stuck} may be stuck`;
+  if (unfinished > 0) return `${unfinished} left unfinished`;
   return finished > 0 ? `${finished} finished` : "";
 }
 

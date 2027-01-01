@@ -5,7 +5,7 @@ A light in Paseo's sidebar goes on when one of your AI coding agents needs you: 
 | The window | The words | |
 | --- | --- | --- |
 | Lit, with a cat in it | "1 needs you" | An agent asks for permission, waits for your answer, or failed and stopped |
-| Two eyes in the dark | None, or "3 finished" | Nobody needs you. Finished means since you last looked at whodo, in Paseo or anywhere else |
+| Two eyes in the dark | None, "3 finished" or "1 left unfinished" | Nobody needs you. Both mean since you last looked at whodo, in Paseo or anywhere else. Left unfinished: an agent has stopped with something left on its own to-do list |
 | Dark | "1 may need you", "1 may be stuck", "cannot see everyone" | An agent ended with a question that you have not read (with whodo 1.12 or later), whodo is not sure, or it cannot reach a server |
 
 Beside the words are up to six small windows, one for each agent that has not finished.

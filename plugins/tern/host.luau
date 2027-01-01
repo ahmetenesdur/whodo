@@ -19,6 +19,8 @@ type Agent = {
 	server: string?,
 	-- Finished since the user looked at whodo last; a whodo before 1.6 does not tell.
 	fresh: boolean?,
+	-- How much it has left undone of its own to-do list; a whodo before 1.13 does not tell.
+	left: number?,
 }
 type Computer = { name: string, cpu: number, others: { { any } } }
 type Line = {
@@ -78,7 +80,8 @@ local function called(one: Agent): string
 	return if one.name ~= "" then cut(one.name) else "A session"
 end
 
-local function count(needs: number, maybe: number, done: number, busy: number): { string }
+-- `stopped`: those that have finished, and those that have left something undone.
+local function count(needs: number, maybe: number, stopped: { Agent }, busy: number): { string }
 	local parts = {}
 	if needs > 0 then
 		table.insert(parts, if needs == 1 then "1 needs you" else `{needs} need you`)
@@ -86,8 +89,15 @@ local function count(needs: number, maybe: number, done: number, busy: number): 
 	if maybe > 0 then
 		table.insert(parts, `{maybe} may need you`)
 	end
-	if done > 0 then
-		table.insert(parts, `{done} finished`)
+	local early = 0
+	for _, one in stopped do
+		early += if (one.left or 0) > 0 then 1 else 0
+	end
+	if early > 0 then
+		table.insert(parts, `{early} left unfinished`)
+	end
+	if #stopped > early then
+		table.insert(parts, `{#stopped - early} finished`)
 	end
 	if busy > 0 then
 		table.insert(parts, `{busy} working`)
@@ -115,7 +125,7 @@ local function outside(all: { Agent }): { Agent }
 	return found
 end
 
--- Whose finish the user has not seen, here or in whodo, the latest first.
+-- Whose finish the user has not seen, here or in whodo: those that have left something undone, then the others, the latest first.
 local function finished(line: Line): { Agent }
 	local done: { Agent } = {}
 	local from = math.max(seen.from, os.time() - DAY)
@@ -127,6 +137,10 @@ local function finished(line: Line): { Agent }
 		end
 	end
 	table.sort(done, function(a: Agent, b: Agent)
+		local first, second = (a.left or 0) > 0, (b.left or 0) > 0
+		if first ~= second then
+			return first
+		end
 		return a.since > b.since
 	end)
 	return done
@@ -260,14 +274,13 @@ local function look(line: Line): WidgetView
 		ask(card, maybe[i], false)
 	end
 	if ended > 0 then
-		table.insert(card, { id = offer(done), heading = true, text = "Finished", actions = { { id = "seen", label = "Seen" } } })
+		local title = if (done[1].left or 0) == 0 then "Finished" elseif (done[#done].left or 0) > 0 then "Left unfinished" else "Stopped"
+		table.insert(card, { id = offer(done), heading = true, text = title, actions = { { id = "seen", label = "Seen" } } })
 	end
 	for i = 1, ended do
-		local ago = lasted(done[i].since)
+		local ago, left = lasted(done[i].since), done[i].left or 0
 		local when = if ago == "just now" then ago else `{ago} ago`
-		-- It has stopped, but not with all that was on its own to-do list.
-		local left = string.match(done[i].doing or "", "^%d+ left")
-		table.insert(card, { label = called(done[i]), text = if left ~= nil then `{left}, {when}` else when })
+		table.insert(card, { label = called(done[i]), text = if left > 0 then `{when}, {left} left to do` else when })
 	end
 	if at > 0 then
 		table.insert(card, { heading = true, text = "Working" })
@@ -275,7 +288,7 @@ local function look(line: Line): WidgetView
 	for i = 1, at do
 		table.insert(card, { label = called(busy[i]), text = cut(busy[i].doing or "") })
 	end
-	local more = count(#needs - sure, #maybe - unsure, #done - ended, #busy - at)
+	local more = count(#needs - sure, #maybe - unsure, table.move(done, ended + 1, #done, 1, {}), #busy - at)
 	if #more > 0 then
 		table.insert(card, { text = `More: {table.concat(more, ", ")}` })
 	end
@@ -287,7 +300,7 @@ local function look(line: Line): WidgetView
 	end
 	load(card, line)
 
-	local text = count(#needs, #maybe, #done, working)[1] or ""
+	local text = count(#needs, #maybe, done, working)[1] or ""
 	if #line.unseen > 0 then
 		text ..= if text == "" then "?" else " ?" -- not all is known, so this must not look like peace
 	end

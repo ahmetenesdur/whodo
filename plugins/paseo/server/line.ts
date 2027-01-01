@@ -29,8 +29,9 @@ export const line = z.object({
   needs: z.array(agent),
   /** Those that may need the user. */
   maybe: z.array(agent),
-  /** Everybody else; whodo before 1.5 does not tell. `fresh`: finished since the user looked; told since 1.6. */
-  rest: z.array(z.object({ state: z.string(), fresh: z.boolean().default(false) })).optional(),
+  /** Everybody else; whodo before 1.5 does not tell. `fresh`: finished since the user looked; told since 1.6. `left`: how much
+   * it has left undone of its own to-do list; told since 1.13. */
+  rest: z.array(z.object({ state: z.string(), fresh: z.boolean().default(false), left: z.number().default(0) })).optional(),
   /** How many are at work, by place. */
   working: z.record(z.string(), z.number()),
   /** What cannot be seen now, so that its agents may be missing. */
@@ -51,7 +52,7 @@ const MOST = 6;
 
 export function lightOf({ state, line }: Look): Light {
   if (!line) return { state, ...NOTHING, blind: state === "ended" };
-  const count = (is: (one: { state: string; fresh: boolean }) => boolean) => (line.rest ?? []).filter(is).length;
+  const count = (is: (one: { state: string; fresh: boolean; left: number }) => boolean) => (line.rest ?? []).filter(is).length;
   const busy = line.rest
     ? count((one) => one.state !== "done")
     : Object.values(line.working).reduce((sum, count) => sum + count, 0);
@@ -61,7 +62,8 @@ export function lightOf({ state, line }: Look): Light {
     needs,
     maybe,
     stuck: count((one) => one.state === "stuck"),
-    finished: count((one) => one.fresh),
+    unfinished: count((one) => one.fresh && one.left > 0),
+    finished: count((one) => one.fresh && one.left === 0),
     blind: line.unseen.length > 0,
     windows: Array.from({ length: Math.min(MOST, needs + maybe + busy) }, (_, i) => i < needs),
   };
