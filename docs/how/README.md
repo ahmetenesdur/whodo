@@ -20,7 +20,7 @@ It needs tmux, Google Chrome (or `CHROME=path`) and Python 3.9 or later. Put thi
 
 The plan stands at the top of `moving.py`. Change it there: keys, seconds, words, sizes.
 
-`whodo-dark.webp` and `whodo-light.webp`: 110 columns, 38 lines, 20.4 seconds, 838 px wide, twice as sharp.
+`whodo-dark.webp` and `whodo-light.webp`: 112 columns, 41 lines, 20.4 seconds, 838 px wide, twice as sharp.
 
 | Second | Key | What happens | The words above |
 |---|---|---|---|
@@ -49,10 +49,10 @@ In the demo the page before leaving says at first that nothing keeps the Mac awa
 | `nobody` | 86 × 9 | the answers | "All dark. Nochka checked: nobody needs you." and the row of windows |
 | `needs-you` | 86 × 9 | | "… needs you." and the row of windows |
 | `away` | 84 × 26 | the answers, `w` | from "Not yet: …" to the last way to leave |
-| `finished` | 84 × 50 | `o` | FINISHED, up to what today cost |
+| `finished` | 84 × 50 | `o` | LEFT UNFINISHED and FINISHED, up to what today cost |
 | `trouble` | 84 × 50 | `o` | "Same file", and MAY BE STUCK |
 | `cost` | 84 × 50 | `o` | from COST TODAY to the end of LIMITS |
-| `busy` | 100 × 46 | `s` | from WORKING to the end of OTHER LOAD |
+| `busy` | 100 × 50 | `s` | from WORKING to the end of OTHER LOAD |
 | `docker` | 84 × 30 | `/docker` `Enter` `End` `Enter` | from CONTAINERS to the last one |
 | `servers` | 84 × 46, `--machines` | | the list to the end of WORKING, and the computers below it |
 | `phones` | 44 × 36 | none; the answers | the whole screen, twice |

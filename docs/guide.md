@@ -146,7 +146,7 @@ been tried with them yet.
 Press `w` before you leave your computer. At the top is the answer. Below it is what happens to your agents if you walk away, close the lid of a
 laptop, quit the apps that they run in or restart the computer, and, for agents that you started over SSH, if that connection ends.
 
-![You can go. Leave the lid open. All 10 agents keep working: no agent waits for you, none is set to ask for permissions, caffeinate keeps this Mac awake, and no usage limit is near. With the lid closed all 10 pause. If you quit Paseo and Terminal, 9 will stop and 1 will keep working. If you restart this Mac, all 10 stop, and one of them works in /tmp, which a restart empties](leaving.png)
+![You can go. Leave the lid open. All 10 agents at work keep working, and one more has stopped with a step left. No agent waits for you, none is set to ask for permissions, caffeinate keeps this Mac awake, and no usage limit is near. With the lid closed all 10 pause. If you quit Paseo and Terminal, 9 will stop and 1 will keep working. If you restart this Mac, all 10 stop, and one of them works in /tmp, which a restart empties](leaving.png)
 
 | | Does it keep a Mac awake while it works? | Does it stop when you close its window? |
 |---|---|---|
@@ -190,7 +190,7 @@ ended with a question, comes first. *Left unfinished* names those that stopped [
 *Finished* names the agents that have finished in that time and still are: one that got new work is at work again, one with a question that you have not
 read stands above, and one that you have closed is gone. With omp you also see what its sessions cost today, and your usage limits.
 
-![The overview: who needs you, who may be stuck, the cost of each hour, the limits of each account, and what has finished](overview.png)
+![The overview: who needs you, who may be stuck, what was left unfinished, what has finished, the cost of each hour, and the limits of each account](overview.png)
 
 ## Servers
 

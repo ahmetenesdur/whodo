@@ -100,7 +100,7 @@ class Parts:
 
     def finished(self, mode):
         screen, theme, rows = self.overview(mode)
-        first = line(rows, "FINISHED")
+        first = line(rows, "LEFT UNFINISHED")
         last = line(rows, "COST TODAY", first)
         while not rows[last - 1].strip():
             last -= 1
@@ -119,7 +119,7 @@ class Parts:
     # The list by load, and the list with the agents of several computers
 
     def busy(self, mode):
-        size = (100, 46)  # from here on each agent has its small graph, and those are the point
+        size = (100, 50)  # from here on each agent has its small graph, and those are the point
         screen, theme = self.screen(mode, size, ("s",))
         rows = plain(screen)
         first = line(rows, "● WORKING")

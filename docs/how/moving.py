@@ -10,7 +10,7 @@ from drawing import ART, AMBER, COLORS, face, image, lay, picture, save, solid
 from program import sitting
 
 PLAN = {
-    "size": (110, 38),          # columns and lines: with these, whodo shows every agent and the row of windows, in letters that can be read
+    "size": (112, 41),          # columns and lines: with these, whodo shows every agent and the row of windows, in letters that can be read
     "seconds": 20.4,
     "keys": [(2.6, "a"), (4.2, "y"),                       # what it asks for; allow, yes: the light goes out
              (6.6, "m"), (9.0, "Enter"), (10.4, "y"),      # the question of another one is answered

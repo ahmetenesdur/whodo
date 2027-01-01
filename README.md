@@ -11,7 +11,7 @@
 <picture>
   <source media="(prefers-reduced-motion: reduce)" srcset="docs/readme/whodo-still.webp">
   <source media="(prefers-color-scheme: light)" srcset="docs/readme/whodo-light.webp">
-  <img src="docs/readme/whodo-dark.webp" width="838" alt="whodo in use, with a black cat on its window. Release notes for 2.4 needs you: it asks for git push origin release/2.4, and its window is lit. Another agent has a question. Six are working, two are waiting, and two have finished since you last looked.">
+  <img src="docs/readme/whodo-dark.webp" width="838" alt="whodo in use, with a black cat on its window. Release notes for 2.4 needs you: it asks for git push origin release/2.4, and its window is lit. Another agent has a question. Six are working, two are waiting, one has finished since you last looked, and one has stopped with a step of its to-do list left.">
 </picture>
 </p>
 
@@ -38,7 +38,7 @@ to-do list was done. [More about the yarn](docs/guide.md#left-unfinished)
 <p>
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/readme/nobody-light.webp">
-  <img src="docs/readme/nobody-dark.webp" width="838" alt="All dark. Nochka checked: nobody needs you. Below: a row of dark windows, with two eyes in one of them.">
+  <img src="docs/readme/nobody-dark.webp" width="838" alt="All dark. Nochka checked: nobody needs you. Below: a row of dark windows. In one of them two eyes look out beside a ball of yarn.">
 </picture>
 </p>
 
@@ -51,7 +51,7 @@ You can answer OpenCode and your agents in Paseo from whodo. Claude Code, Codex 
 <p>
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/readme/needs-you-light.webp">
-  <img src="docs/readme/needs-you-dark.webp" width="838" alt="Release notes for 2.4 needs you. Below: the same row, but the first window is lit, with a black cat in it, and another one has a question mark.">
+  <img src="docs/readme/needs-you-dark.webp" width="838" alt="Release notes for 2.4 needs you. Below: the same row, but the first window is lit, with a black cat in it, another one has a question mark, and the yarn is smaller.">
 </picture>
 </p>
 
@@ -63,7 +63,7 @@ awake, it runs on battery, or a usage limit is near. It also tells who stops if 
 <p>
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/readme/away-light.webp">
-  <img src="docs/readme/away-dark.webp" width="838" alt="Not yet: this Mac goes to sleep within 10 min. If you walk away, all 10 agents pause until you are back: nothing keeps this Mac awake, and caffeinate -i in a terminal does. No agent waits for you, none is set to ask for permissions, and no usage limit is near. If you close the lid, all 10 pause until you open it. If you quit Paseo and Terminal, 9 of 10 will stop. If you restart this Mac, all 10 stop, and Crash on rotation works in /tmp, which a restart empties.">
+  <img src="docs/readme/away-dark.webp" width="838" alt="Not yet: this Mac goes to sleep within 10 min. If you walk away, all 10 agents pause until you are back: nothing keeps this Mac awake, and caffeinate -i in a terminal does. Faster start of the app has stopped, 1 left: Test on Android. No agent waits for you, none is set to ask for permissions, and no usage limit is near. If you close the lid, all 10 pause until you open it. If you quit Paseo and Terminal, 9 of 10 will stop. If you restart this Mac, all 10 stop, and Crash on rotation works in /tmp, which a restart empties.">
 </picture>
 </p>
 
@@ -79,7 +79,7 @@ unfinished. [More about the overview](docs/guide.md#the-overview)
 <p>
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/readme/finished-light.webp">
-  <img src="docs/readme/finished-dark.webp" width="838" alt="Finished 2. 17:02 Dark mode contrast, Shop: All text now meets the 4.5:1 contrast target. I changed seven colors and left the layout alone. 16:45 Faster start of the app, Atlas: It starts in 1.7 seconds now. Most of the time went into fonts that no screen used.">
+  <img src="docs/readme/finished-dark.webp" width="838" alt="Left unfinished 1. 16:45 Faster start of the app, Atlas. 1 left: Test on Android. It starts in 1.7 seconds now. Finished 1. 17:02 Dark mode contrast, Shop: All text now meets the 4.5:1 contrast target. I changed seven colors and left the layout alone.">
 </picture>
 </p>
 
@@ -143,7 +143,7 @@ Use the name or address you type after `ssh`; it has to work without a password.
 <p>
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/readme/servers-light.webp">
-  <img src="docs/readme/servers-dark.webp" width="838" alt="A line for each computer: here, CPU 34%, memory 52%; studio, 58% and 39%; frankfurt, 9% and 63%; old-laptop, not reachable, trying again.">
+  <img src="docs/readme/servers-dark.webp" width="838" alt="A line for each computer: here, CPU 34%, memory 52%, 212 GB free; studio, 58%, 39% and 1480 GB; frankfurt, 9%, 63% and 61 GB; old-laptop, not reachable, trying again.">
 </picture>
 </p>
 
@@ -157,7 +157,7 @@ if the app passes taps on; if not, the arrows turn the pages, <kbd>Tab</kbd> goe
 <p>
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/readme/phones-light.webp">
-  <img src="docs/readme/phones-dark.webp" width="838" alt="whodo on two phones. On the left Release notes for 2.4 needs you: a cat in a lit window, git push origin release/2.4, and a button, Allow or deny. On the right all is dark, nobody needs you: a window with two eyes, nine agents working, one waiting, and a black cat asleep on top of the phone.">
+  <img src="docs/readme/phones-dark.webp" width="838" alt="whodo on two phones. On the left Release notes for 2.4 needs you: a cat in a lit window, git push origin release/2.4, and a button, Allow or deny. On the right all is dark, nobody needs you: a window with two eyes and a ball of yarn, one agent left unfinished, nine working, one waiting, and a black cat asleep on top of the phone.">
 </picture>
 </p>
 
