@@ -6,6 +6,7 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
+use super::ssh::For;
 use super::{Machine, helper, ssh};
 use crate::canvas::wide;
 use crate::config::{self, FILE, MachineRule, Rules, reason, rules};
@@ -76,7 +77,7 @@ pub fn add(address: &str, name: &str) -> i32 {
     };
     println!("{}", tf!("Connecting to %s…", address));
     // With the terminal, so that ssh can ask whether to trust a computer it does not know.
-    let mut first = ssh::command(address, false);
+    let mut first = ssh::command(address, For::Program);
     first.args(["exit 0"]).stdin(Stdio::inherit()).stdout(Stdio::null()).stderr(Stdio::piped());
     // Of these none is asked for a word each time.
     first.env("SSH_ASKPASS_REQUIRE", "never");
@@ -251,7 +252,7 @@ pub fn remove(name: &str) -> i32 {
         return 0; // the other one needs the helper
     }
     let errand = format!("exec sh -c {}", quoted(helper::CLEAN));
-    let done = run_for(40, ssh::silently(&rule.ssh, false).arg(&errand));
+    let done = run_for(40, ssh::silently(&rule.ssh, For::Program).arg(&errand));
     if done.is_ok_and(|done| done.well) {
         println!("✓ {}", tx("Nothing of whodo is left over there"));
     } else {

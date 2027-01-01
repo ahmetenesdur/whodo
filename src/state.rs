@@ -12,7 +12,7 @@ use crate::text::{shows, width_of};
 use crate::{json, paths};
 
 pub static FILE: LazyLock<PathBuf> = LazyLock::new(|| paths::base("XDG_STATE_HOME", ".local/state").join("state.json"));
-pub const SORTS: usize = 3;
+pub const SORTS: usize = 4;
 /// How many endings are remembered.
 const READ: usize = 200;
 /// How many columns a name for the cat can have, so that it fits into a sentence.

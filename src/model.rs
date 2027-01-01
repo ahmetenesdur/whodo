@@ -165,6 +165,9 @@ pub struct Agent {
     /// It runs in an SSH connection and ends with that.
     #[serde(default)]
     pub over_ssh: bool,
+    /// Its terminal can be shown at another computer: it is in tmux, or in such a connection.
+    #[serde(default)]
+    pub can_be_visited: bool,
     /// The app that it ends with once that is quit, if that is known; empty: it goes on without any.
     #[serde(default)]
     pub ends_with: Option<String>,

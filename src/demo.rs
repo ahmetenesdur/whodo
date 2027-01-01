@@ -65,7 +65,7 @@ impl World for Demo {
                 show(&self.latest, to, Ok(view(self.machines, &orders)));
                 let _ = to.send(Event::Acted(ask, Outcome::Done));
             }
-            Task::Open(..) | Task::GoTo(_) => {
+            Task::Open(..) | Task::GoTo(_) | Task::Visit(_) => {
                 let _ = to.send(Event::OnlyDemo);
             }
             Task::Leave => {
@@ -157,6 +157,7 @@ fn agent(number: i32, name: &str, project: &str, group: Group, doing: impl Into<
         may_ask: Some(group == Group::Needs),
         awake: Awake::No,
         over_ssh: false,
+        can_be_visited: false,
         ends_with: Some("Paseo".into()),
         in_tmp: false,
         machine: None,

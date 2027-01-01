@@ -101,7 +101,7 @@ impl Table {
             c.put(y, self.project(), tx("Project"), Color::Dim);
         }
         if self.machine_w > 0 {
-            c.put(y, self.machine(), tx("Machine"), Color::Dim);
+            c.put(y, self.machine(), if sort == 3 { tx("Machine ▴") } else { tx("Machine") }, Color::Dim);
         }
         c.put(y, self.doing(), tx("Doing"), Color::Dim);
         c.put_right(y, self.load + 15, if sort == 1 { tx("▾ Load") } else { tx("Load") }, Color::Dim);
@@ -175,8 +175,8 @@ impl Screen {
         let mut y = self.notes(c, view, start, w, start);
 
         let shown = self.agents(view);
-        let table = Table::new(view, &shown, w, self.kept.sort);
-        table.titles(c, y, self.kept.sort);
+        let table = Table::new(view, &shown, w, self.sort(view));
+        table.titles(c, y, self.sort(view));
         y += 1;
         let mut lines: Vec<Line> = vec![];
         for section in Section::ALL {
@@ -300,7 +300,7 @@ impl Screen {
         keys.extend(self.agent_keys(agent));
         // One in a terminal can only be answered there; for others that is one way of several.
         let (only, other) =
-            if agent.is_some_and(|a| a.takes_orders()) { (None, Self::visit_key(agent)) } else { (Self::visit_key(agent), None) };
+            if agent.is_some_and(|a| a.takes_orders()) { (None, self.visit_key(agent)) } else { (self.visit_key(agent), None) };
         keys.extend(only);
         let before = ("w", tx("before you go").to_owned());
         keys.extend([("o", tx("overview").into()), before, ("/", tx("search").into())]);

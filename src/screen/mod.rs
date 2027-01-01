@@ -11,7 +11,7 @@ use crate::act::Outcome;
 use crate::canvas::{Canvas, Color, Parts, part, wide};
 use crate::lang::{Lang, ago, tx};
 use crate::model::{Agent, Container, Cut, Group, Job, MachineLook, Off, Other, Request, Trouble, View, sum};
-use crate::state::State;
+use crate::state::{SORTS, State};
 use crate::text::{fold, shorten, wrap};
 use crate::{clock, tf, words};
 
@@ -222,6 +222,16 @@ impl Ask {
     }
 }
 
+/// An agent on another computer whose terminal the user wants to see.
+#[derive(Clone, Debug)]
+pub struct Visit {
+    pub id: String,
+    pub machine: String,
+    pub pid: i32,
+    /// He sits somewhere else than at this computer.
+    pub is_held: bool,
+}
+
 /// What reaches the world outside.
 #[derive(Clone, Debug)]
 pub enum Task {
@@ -229,6 +239,8 @@ pub enum Task {
     Act(Box<Ask>, Vec<String>),
     /// Bring the terminal of a process to the front, and tell `Screen::went`.
     GoTo(i32),
+    /// Show the terminal of an agent on another computer, and tell `Screen::visited`.
+    Visit(Box<Visit>),
     /// Open a link; the text is what was said about it.
     Open(String, String),
     Notify(String),
@@ -947,6 +959,17 @@ impl Screen {
         }
     }
 
+    /// The user was at the terminal of an agent on another computer, or sees it in a window here; or why he does not.
+    pub fn visited(&mut self, visit: &Visit, done: Result<String, String>) {
+        match done {
+            Ok(place) if place.is_empty() => self.said_until = 0.0,
+            Ok(place) => self.say(tf!("Switched to: %s", place), true, 5.0),
+            Err(why) => return self.say(why, false, 12.0),
+        }
+        let agent = self.view.iter().flat_map(|view| &view.now.agents).find(|a| a.id == visit.id);
+        self.learned(agent.into_iter().flat_map(Agent::endings).collect());
+    }
+
     /// The user knows this now, also in a whodo that is opened after this one.
     fn learned(&mut self, mut read: Vec<u64>) {
         read.retain(|one| self.read.insert(*one));
@@ -1065,17 +1088,30 @@ impl Screen {
         let found = view.now.agents.iter().filter(shown).filter(matches);
         let mut found: Vec<(Section, &Agent)> = found.map(|a| (self.section(a), a)).collect();
         found.sort_by(|(section, a), (other, b)| {
-            let order = match self.kept.sort {
-                // Sorted by name, idle ones still start with the latest to finish.
-                0 if a.group == Group::Idle && b.group == Group::Idle => last(a).cmp(&last(b)),
-                0 => (&a.project, &a.name).cmp(&(&b.project, &b.name)),
+            let place = |a: &Agent| view.machines.iter().position(|m| Some(&m.name) == a.machine.as_ref());
+            let order = match self.sort(view) {
                 1 => Row::Agent(b).load().total_cmp(&Row::Agent(a).load()),
-                _ => b.usd.unwrap_or(0.0).total_cmp(&a.usd.unwrap_or(0.0)),
+                2 => b.usd.unwrap_or(0.0).total_cmp(&a.usd.unwrap_or(0.0)),
+                3 if place(a) != place(b) => place(a).cmp(&place(b)),
+                // Sorted by name, idle ones still start with the latest to finish.
+                _ if a.group == Group::Idle && b.group == Group::Idle => last(a).cmp(&last(b)),
+                _ => (&a.project, &a.name).cmp(&(&b.project, &b.name)),
             };
             // Those on a lost machine cannot be helped now.
             section.cmp(other).then(a.lost.cmp(&b.lost)).then(order).then_with(|| a.id.cmp(&b.id))
         });
         found.into_iter().map(|(_, a)| a).collect()
+    }
+
+    /// What the list is sorted by; with one computer that is none to sort by.
+    fn sort(&self, view: &View) -> usize {
+        if view.machines.is_empty() { self.kept.sort % (SORTS - 1) } else { self.kept.sort }
+    }
+
+    /// The same in a word.
+    fn sorted(&self) -> &'static str {
+        let sort = self.view.as_ref().map_or(0, |view| self.sort(view));
+        [tx("name"), tx("load"), tx("cost"), tx("machine")][sort]
     }
 
     fn rows<'a>(&self, view: &'a View) -> Vec<Row<'a>> {
@@ -1448,13 +1484,19 @@ impl Screen {
 
     /// Whether there is something that `p` can bring to the front.
     fn has_place(a: &Agent) -> bool {
-        !a.alone || a.process().is_some() && a.machine.as_deref().is_none_or(|name| name == tx("here"))
+        !a.alone || if is_here(a) { a.process().is_some() } else { a.can_be_visited }
+    }
+
+    /// Whether `p` leads the user there from where he is. Whoever holds a phone sees no window of this computer, but what whodo
+    /// shows in its own place.
+    fn leads(&self, a: &Agent) -> bool {
+        near(a) && (!self.is_held() || a.alone && !is_here(a))
     }
 
     /// The hint for p, unless `agent_keys` has it already.
-    fn visit_key(a: Option<&Agent>) -> Option<(&'static str, String)> {
+    fn visit_key(&self, a: Option<&Agent>) -> Option<(&'static str, String)> {
         let a = a.filter(|a| !Self::asks_more(a) && Self::has_place(a))?;
-        near(a).then(|| ("p", if a.alone { go_there(a) } else { tx("open in Paseo").into() }))
+        self.leads(a).then(|| ("p", if a.alone { go_there(a) } else { tx("open in Paseo").into() }))
     }
 
     /// Hints for what can be done with an agent right now.
@@ -1465,7 +1507,7 @@ impl Screen {
         let mut keys = vec![];
         if a.takes_orders() && !self.requests(a).is_empty() {
             keys.push(("a", tx("allow or deny").into()));
-        } else if more && near(a) && Self::has_place(a) {
+        } else if more && self.leads(a) && Self::has_place(a) {
             let text = match () {
                 () if !a.alone => tx("answer in Paseo").into(),
                 () if has_failed(a) => go_there(a),
@@ -1551,13 +1593,17 @@ fn in_containers(all: &[Container]) -> impl Iterator<Item = &str> {
     docker.into_iter().chain(all.iter().flat_map(|c| [c.name.as_str(), &c.image, &c.project]))
 }
 
-/// Whether what `p` brings to the front can be seen from here: over SSH only what runs in tmux or Rex can.
+fn is_here(a: &Agent) -> bool {
+    a.machine.as_deref().is_none_or(|name| name == tx("here"))
+}
+
+/// Whether what `p` brings to the front can be seen from here: over SSH only what runs in tmux or Rex can, or on another computer.
 fn near(a: &Agent) -> bool {
     static PLACE: std::sync::LazyLock<(bool, bool)> = std::sync::LazyLock::new(|| {
         let set = |name: &str| std::env::var_os(name).is_some_and(|v| !v.is_empty());
         (!set("SSH_CONNECTION") && !set("SSH_TTY"), set("TMUX") || set("REX_BLOCK"))
     });
-    PLACE.0 || a.alone && PLACE.1
+    PLACE.0 || a.alone && (PLACE.1 || !is_here(a))
 }
 
 /// Where one without Paseo is answered, unless that is a terminal: its app, or OpenCode if no window of it is known.

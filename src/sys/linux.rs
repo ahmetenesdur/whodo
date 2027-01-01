@@ -86,6 +86,28 @@ pub fn arguments(pid: i32) -> Vec<String> {
     all.split(|b| *b == 0).map(|word| String::from_utf8_lossy(word).into_owned()).collect()
 }
 
+/// Each connection of an ssh of this user: its process, the port at this end, and the other end.
+pub fn connections_of_ssh() -> Vec<(i32, u16, String)> {
+    let is_ssh = |pid: &i32| text(format!("/proc/{pid}/comm")).is_some_and(|name| name.trim() == "ssh");
+    let pids: Vec<i32> =
+        entries(Path::new("/proc")).iter().filter_map(|path| path.file_name()?.to_str()?.parse().ok()).filter(is_ssh).collect();
+    let sockets: Vec<(u16, String, String)> = ["tcp", "tcp6"]
+        .iter()
+        .flat_map(|kind| text(format!("/proc/net/{kind}")).unwrap_or_default().lines().skip(1).filter_map(socket).collect::<Vec<_>>())
+        .collect();
+    let files = open_files(&pids).into_iter();
+    files
+        .filter_map(|(pid, file)| sockets.iter().find(|(.., name)| *name == file).map(|(port, there, _)| (pid, *port, there.clone())))
+        .collect()
+}
+
+/// A line of `/proc/net/tcp`, if it is a connection: the port at this end, the other end, and its name among the open files.
+fn socket(line: &str) -> Option<(u16, String, String)> {
+    let words: Vec<&str> = line.split_whitespace().collect();
+    let port = u16::from_str_radix(words.get(1)?.rsplit(':').next()?, 16).ok()?;
+    (words[3] == "01").then(|| (port, words[2].to_owned(), format!("socket:[{}]", words.get(9).unwrap_or(&""))))
+}
+
 /// The folder a process works in.
 pub fn folder(pid: i32) -> Option<String> {
     Some(fs::read_link(format!("/proc/{pid}/cwd")).ok()?.to_string_lossy().into_owned())

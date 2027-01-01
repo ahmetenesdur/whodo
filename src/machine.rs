@@ -8,19 +8,20 @@ use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::Shutdown;
 use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream;
-use std::process::ChildStdin;
+use std::process::{ChildStdin, Command};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, mpsc};
 use std::time::Duration;
 
 use indexmap::IndexMap;
 use serde_json::{Map, Value, json};
 
-use crate::act::Outcome;
+use crate::act::{Outcome, Place};
 use crate::config::{MachineRule, Rules, rules};
 use crate::lang::{lang, tx};
 use crate::model::{Agent, Cut, MachineLook, Other, Problem, Snapshot, View, sum};
 use crate::run::quoted;
 use crate::screen::EVERY;
+use crate::words::plainly;
 use crate::{clock, json as records, tf};
 
 mod gate;
@@ -29,6 +30,7 @@ pub mod setup;
 mod ssh;
 
 pub use helper::PROGRAM;
+use ssh::For;
 
 /// How far the far side has come in saying who it is.
 #[derive(Clone, Copy, Debug, Default, PartialEq, PartialOrd)]
@@ -63,7 +65,7 @@ struct State {
     /// What the thread that writes to ssh takes; it may wait for a slow line, nobody else does.
     pipe: Option<mpsc::SyncSender<Letter>>,
     /// Orders without an answer yet.
-    orders: HashMap<u64, mpsc::Sender<Outcome>>,
+    orders: HashMap<u64, mpsc::Sender<Value>>,
     count: u64,
     /// ssh, while it runs.
     process: Option<u32>,
@@ -148,7 +150,7 @@ impl Link {
         let alone = self.state().alone;
         let ((out, its_out), (err, its_err)) = (UnixStream::pair()?, UnixStream::pair()?);
         let ends = vec![out.try_clone()?, err.try_clone()?];
-        let mut command = ssh::silently(&self.ssh, alone);
+        let mut command = ssh::silently(&self.ssh, if alone { For::ProgramAlone } else { For::Program });
         let mut ssh = command.arg(Self::errand()).stdout(OwnedFd::from(its_out)).stderr(OwnedFd::from(its_err)).spawn()?;
         drop(command); // it has the other ends
         let errors = std::thread::spawn(move || last_words(err));
@@ -243,11 +245,7 @@ impl Link {
         let mut state = self.state();
         if let Some(number) = message["done"].as_u64() {
             if let Some(waiting) = state.orders.remove(&number) {
-                let _ = waiting.send(match message["well"].as_bool() {
-                    Some(true) => Outcome::Done,
-                    Some(false) => Outcome::Failed,
-                    None => Outcome::Unknown,
-                });
+                let _ = waiting.send(message);
             }
             return Ok(None);
         }
@@ -313,30 +311,61 @@ impl Link {
 
     /// Like `act::act`, on that machine.
     pub fn act(&self, command: &[String]) -> Outcome {
+        if self.only_watches {
+            return Outcome::Failed;
+        }
+        match self.ask(json!({"command": command})).map(|answer| answer["well"].as_bool()) {
+            Ok(Some(true)) => Outcome::Done,
+            Ok(Some(false)) => Outcome::Failed,
+            Ok(None) => Outcome::Unknown,
+            Err(outcome) => outcome,
+        }
+    }
+
+    /// Like `act::whereabouts`, on that machine.
+    pub fn whereabouts(&self, pid: i32) -> Option<Place> {
+        let mut answer = self.ask(json!({"where": pid})).ok()?;
+        let place: Place = serde_json::from_value(answer["place"].take()).ok()?;
+        Some(Place { pane: plainly(&place.pane), prefix: plainly(&place.prefix), ..place })
+    }
+
+    /// Send an order and wait for its answer, or tell what is known without one.
+    fn ask(&self, mut order: Value) -> Result<Value, Outcome> {
         let (to, from) = mpsc::channel();
         {
             let mut state = self.state();
-            if !state.ready || self.only_watches {
-                return Outcome::Failed; // the far end does not take orders yet, or never
+            if !state.ready {
+                return Err(Outcome::Failed); // the far end does not take orders yet
             }
             state.count += 1;
             let number = state.count;
-            let until = clock::now() as i64 + state.ahead + 15 + PATIENCE as i64; // by its clock, which is known that well
-            let mut order = json!({"id": number, "command": command, "until": until}).to_string();
-            order.push('\n');
-            if !state.write(order.into_bytes(), Some(clock::mono() + 10.0)) {
-                return Outcome::Failed;
+            order["id"] = number.into();
+            order["until"] = (clock::now() as i64 + state.ahead + 15 + PATIENCE as i64).into(); // by its clock, which is known that well
+            if !state.write(format!("{order}\n").into_bytes(), Some(clock::mono() + 10.0)) {
+                return Err(Outcome::Failed);
             }
             state.orders.insert(number, to);
         }
-        match from.recv_timeout(Duration::from_secs(PATIENCE)) {
-            Ok(outcome) => outcome,
-            Err(mpsc::RecvTimeoutError::Disconnected) => Outcome::Unknown, // the connection ended before the answer
-            Err(mpsc::RecvTimeoutError::Timeout) => {
+        from.recv_timeout(Duration::from_secs(PATIENCE)).map_err(|why| {
+            if why == mpsc::RecvTimeoutError::Timeout {
                 self.state().hang_up(); // nothing of it may arrive later
-                Outcome::Unknown
             }
-        }
+            Outcome::Unknown // it may have been carried out before the connection ended, too
+        })
+    }
+
+    /// The process of its ssh, if that runs.
+    pub fn process(&self) -> Option<u32> {
+        self.state().process
+    }
+
+    /// What shows the pane of a process over there in this terminal.
+    pub fn visit(&self, pid: i32) -> Command {
+        let pid = pid.to_string();
+        let words = ["sh", "-c", helper::VISIT, "whodo", &helper::BUILD, lang().code(), &pid, &helper::SUMS];
+        let mut ssh = ssh::command(&self.ssh, For::Eyes);
+        ssh.arg(format!("exec {}", words.iter().map(|word| quoted(word)).collect::<Vec<_>>().join(" ")));
+        ssh
     }
 }
 

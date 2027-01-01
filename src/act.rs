@@ -4,11 +4,13 @@ use std::collections::HashMap;
 use std::fs::File;
 use std::io::{self, ErrorKind, Seek, Write};
 use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::{LazyLock, OnceLock};
 
 use regex::Regex;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::json::{list, parse, str_of};
@@ -190,12 +192,66 @@ pub fn step_aside(pane: &str) {
     }
 }
 
-fn is_set(name: &str) -> bool {
+pub fn is_set(name: &str) -> bool {
     std::env::var_os(name).is_some_and(|value| !value.is_empty())
 }
 
-fn find(pid: i32, pane_there: &mut Option<String>) -> Option<(bool, String)> {
-    let mut rows: HashMap<i32, (i32, String, String)> = HashMap::new();
+/// What a variable of tmux says about its server: where that listens.
+fn socket_of(tmux: &str) -> Option<String> {
+    Some(tmux.split_once(',')?.0.to_owned()).filter(|socket| !socket.is_empty())
+}
+
+/// A pane of tmux.
+struct Pane {
+    /// Where its server listens; None for the usual one. `tmux -L` starts others, which only those in it know.
+    socket: Option<String>,
+    id: String,
+    session: String,
+    /// `SESSION:WINDOW`, as its user knows it.
+    name: String,
+}
+
+impl Pane {
+    /// That of a process with this terminal.
+    fn of(pid: i32, tty: &str) -> Option<Pane> {
+        which("tmux")?;
+        let socket = variable(pid, "TMUX").and_then(|tmux| socket_of(&tmux));
+        let mut pane = Pane { socket, id: String::new(), session: String::new(), name: String::new() };
+        let all = pane.ask(&["list-panes", "-a", "-F", "#{pane_tty} #{pane_id} #{session_id} #{session_name}:#{window_index}"]);
+        let found = all.lines().find_map(|line| line.strip_prefix("/dev/")?.strip_prefix(tty)?.strip_prefix(' '))?;
+        let mut words = found.splitn(3, ' ').map(str::to_owned);
+        (pane.id, pane.session, pane.name) = (words.next()?, words.next()?, words.next()?);
+        Some(pane)
+    }
+
+    fn command(&self) -> Command {
+        let mut tmux = Command::new("tmux");
+        tmux.args(self.socket.iter().flat_map(|socket| ["-S", socket]));
+        tmux
+    }
+
+    fn ask(&self, args: &[&str]) -> String {
+        run_for(40, self.command().args(args)).map(|done| String::from_utf8_lossy(&done.out).into_owned()).unwrap_or_default()
+    }
+
+    /// Make it the one that its session shows.
+    fn select(&self) {
+        self.ask(&["select-window", "-t", &self.id]);
+        self.ask(&["select-pane", "-t", &self.id]);
+    }
+
+    /// The processes in whose terminals its session is shown now.
+    fn clients(&self) -> Vec<i32> {
+        let clients = self.ask(&["list-clients", "-t", &self.session, "-F", "#{client_pid}"]);
+        clients.split_whitespace().filter_map(|pid| pid.parse().ok()).collect()
+    }
+}
+
+/// The parent, the terminal and the program of a process.
+type Row = (i32, String, String);
+
+fn rows() -> HashMap<i32, Row> {
+    let mut rows = HashMap::new();
     for line in output("ps", &["-Ao", "pid=,ppid=,tty=,comm="]).lines() {
         let mut words = line.split_whitespace();
         let (Some(pid), Some(parent), Some(tty)) = (words.next(), words.next(), words.next()) else { continue };
@@ -204,44 +260,103 @@ fn find(pid: i32, pane_there: &mut Option<String>) -> Option<(bool, String)> {
             rows.insert(pid, (parent, tty.into(), command));
         }
     }
-    // What ps calls the first terminal after a restart of a Mac is not its name.
-    let name_of = |pid: i32| rows.get(&pid).map(|row| crate::sys::terminal(pid).unwrap_or_else(|| row.1.clone()));
-    let tty = name_of(pid)?;
+    rows
+}
+
+/// What ps calls the first terminal after a restart of a Mac is not its name.
+fn terminal_of(pid: i32, rows: &HashMap<i32, Row>) -> Option<String> {
+    rows.get(&pid).map(|row| crate::sys::terminal(pid).unwrap_or_else(|| row.1.clone()))
+}
+
+fn above(pid: i32, rows: &HashMap<i32, Row>) -> impl Iterator<Item = i32> {
+    std::iter::successors(Some(pid), |pid| rows.get(pid).map(|row| row.0)).take(64)
+}
+
+/// Where somebody at another computer finds the terminal of a process here.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Place {
+    /// The ports that his own ends of the SSH connections have in which it is shown now.
+    pub ports: Vec<u16>,
+    /// Its pane in tmux, as its user knows it, and the keys before every command of that tmux; empty without tmux.
+    pub pane: String,
+    pub prefix: String,
+    /// The process has ended meanwhile.
+    pub is_over: bool,
+}
+
+pub fn whereabouts(pid: i32) -> Place {
+    let rows = rows();
+    let Some(tty) = terminal_of(pid, &rows) else { return Place { is_over: true, ..Place::default() } };
+    let pane = Pane::of(pid, &tty);
+    let shown_by = pane.as_ref().map_or_else(|| vec![pid], Pane::clients);
+    let port = |pid: &i32| {
+        // Started in such a connection, a program may go on without it.
+        above(*pid, &rows).find(|pid| rows.get(pid).is_some_and(|row| row.2.contains("sshd")))?;
+        variable(*pid, "SSH_CONNECTION")?.split(' ').nth(1)?.parse().ok()
+    };
+    Place {
+        ports: shown_by.iter().filter_map(port).collect(),
+        prefix: pane.as_ref().map_or(String::new(), |pane| pane.ask(&["show-options", "-gv", "prefix"]).trim().into()),
+        pane: pane.map_or(String::new(), |pane| pane.name),
+        is_over: false,
+    }
+}
+
+/// `whodo --visit`, started over SSH: show the pane of a process to whoever sits at the other end. Returns only if that cannot be.
+pub fn visit(pid: i32) -> i32 {
+    let rows = rows();
+    let Some(pane) = terminal_of(pid, &rows).and_then(|tty| Pane::of(pid, &tty)) else {
+        eprintln!("{}", tx("It is in no tmux any more"));
+        return 3;
+    };
+    pane.select();
+    let mut tmux = Command::new("tmux");
+    // The terminal at the other end shows every letter, whatever this computer says about that.
+    tmux.arg("-u").args(pane.socket.iter().flat_map(|socket| ["-S", socket]));
+    // The sessions there keep the variables they have: this connection brings neither keys nor a screen.
+    tmux.args(["attach-session", "-E", "-t", &pane.session]).env_remove("TMUX");
+    // This computer may not know the terminal at the other end.
+    let knows = |term: &str| run_for(5, Command::new("infocmp").arg(term)).is_ok_and(|done| done.well);
+    if std::env::var("TERM").is_ok_and(|term| !knows(&term)) {
+        tmux.env("TERM", "xterm-256color");
+    }
+    eprintln!("tmux: {}", tmux.exec());
+    1
+}
+
+/// The ssh here whose end has one of these ports, if it leads to where that of whodo does: a server can name any port.
+pub fn ssh_with(ports: &[u16], own: u32) -> Option<i32> {
+    let all = crate::sys::connections_of_ssh();
+    let (.., place) = all.iter().find(|(pid, ..)| *pid == own as i32)?;
+    all.iter().find(|(pid, port, there)| *pid != own as i32 && ports.contains(port) && there == place).map(|(pid, ..)| *pid)
+}
+
+fn find(pid: i32, pane_there: &mut Option<String>) -> Option<(bool, String)> {
+    let rows = rows();
+    let tty = terminal_of(pid, &rows)?;
     // Without a terminal it belongs to the app above it. That may have been started from a terminal and have its variables,
     // which then do not tell where this is.
-    let above = std::iter::successors(Some(pid), |pid| rows.get(pid).map(|row| row.0)).take(64);
-    let mut above = above.map_while(|pid| rows.get(&pid).filter(|row| row.1.contains('?')));
-    if MAC && let Some((path, app)) = above.find_map(|(_, _, command)| app_of(command)) {
+    let mut apps = above(pid, &rows).map_while(|pid| rows.get(&pid).filter(|row| row.1.contains('?')));
+    if MAC && let Some((path, app)) = apps.find_map(|(_, _, command)| app_of(command)) {
         return Some((run_for(10, Command::new("open").arg(path)).is_ok_and(|done| done.well), app.into()));
     }
     let mut place = if tty.contains('?') { tx("another program").into() } else { tf!("terminal %s", &tty) };
     let (mut inside, mut there) = (vec![pid], false);
-    if which("tmux").is_some() {
-        let panes = output("tmux", &["list-panes", "-a", "-F", "#{pane_tty} #{pane_id} #{session_id} #{session_name}:#{window_index}"]);
-        for line in panes.lines() {
-            let mut words = line.splitn(4, ' ');
-            let (Some(device), Some(pane), Some(session), Some(name)) = (words.next(), words.next(), words.next(), words.next()) else {
-                continue;
+    if let Some(pane) = Pane::of(pid, &tty) {
+        let own = std::env::var("TMUX").ok().and_then(|tmux| socket_of(&tmux));
+        // Another server of tmux shows its panes only in terminals of its own.
+        let in_tmux = own.is_some() && (pane.socket.is_none() || pane.socket == own);
+        if in_tmux {
+            let switch = |client: &[&str]| {
+                let done = run_for(10, Command::new("tmux").args(["switch-client", "-t", &pane.id]).args(client));
+                done.is_ok_and(|done| done.well)
             };
-            if device != format!("/dev/{tty}") {
-                continue;
-            }
-            let in_tmux = is_set("TMUX");
-            if in_tmux {
-                let switch = |client: &[&str]| {
-                    let done = run_for(10, Command::new("tmux").args(["switch-client", "-t", pane]).args(client));
-                    done.is_ok_and(|done| done.well)
-                };
-                let _ = CLIENT.get().is_some_and(|name| switch(&["-c", name])) || switch(&[]);
-            }
-            output("tmux", &["select-window", "-t", pane]);
-            output("tmux", &["select-pane", "-t", pane]);
-            *pane_there = Some(pane.into());
-            let clients = output("tmux", &["list-clients", "-t", session, "-F", "#{client_pid}"]);
-            inside = clients.split_whitespace().filter_map(|pid| pid.parse().ok()).collect();
-            (there, place) = (in_tmux || !inside.is_empty(), format!("tmux {name}"));
-            break;
+            let _ = CLIENT.get().is_some_and(|name| switch(&["-c", name])) || switch(&[]);
         }
+        pane.select();
+        inside = pane.clients();
+        (there, place) = (in_tmux || !inside.is_empty(), format!("tmux {}", pane.name));
+        *pane_there = in_tmux.then_some(pane.id);
     }
     for pid in &inside {
         // A terminal passes on what it was started with, so the pane of another may be there too.
@@ -262,24 +377,20 @@ fn find(pid: i32, pane_there: &mut Option<String>) -> Option<(bool, String)> {
         }
     }
     for pid in inside.into_iter().filter(|_| MAC) {
-        let device = name_of(pid).unwrap_or_default();
-        let (mut above, mut left) = (pid, 64);
-        while let Some((parent, _, command)) = rows.get(&above).filter(|_| left > 0) {
-            if let Some((path, app)) = app_of(command) {
-                let script = match app.trim_end_matches(|c: char| c.is_ascii_digit()) {
-                    "Terminal" => Some(TERMINAL),
-                    "iTerm" => Some(ITERM),
-                    _ => None,
-                };
-                if let Some(script) = script
-                    && output("osascript", &["-e", script, &format!("/dev/{device}")]).trim() == "found"
-                {
-                    return Some((true, format!("{app}, {place}")));
-                }
-                there = run_for(10, Command::new("open").arg(path)).is_ok_and(|done| done.well);
-                return Some((there, format!("{app}, {place}")));
+        let device = terminal_of(pid, &rows).unwrap_or_default();
+        if let Some((path, app)) = above(pid, &rows).find_map(|pid| app_of(&rows.get(&pid)?.2)) {
+            let script = match app.trim_end_matches(|c: char| c.is_ascii_digit()) {
+                "Terminal" => Some(TERMINAL),
+                "iTerm" => Some(ITERM),
+                _ => None,
+            };
+            if let Some(script) = script
+                && output("osascript", &["-e", script, &format!("/dev/{device}")]).trim() == "found"
+            {
+                return Some((true, format!("{app}, {place}")));
             }
-            (above, left) = (*parent, left - 1);
+            there = run_for(10, Command::new("open").arg(path)).is_ok_and(|done| done.well);
+            return Some((there, format!("{app}, {place}")));
         }
     }
     Some((there, place))

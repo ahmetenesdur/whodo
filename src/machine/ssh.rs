@@ -22,11 +22,22 @@ fn is_newer(said: &str) -> bool {
     (numbers.next().unwrap_or(0), numbers.next().unwrap_or(0)) >= (8, 7)
 }
 
-/// ssh to this address, still without what it runs there. `alone`: not over a connection that the user shares.
-pub fn command(address: &str, alone: bool) -> Command {
+/// What a connection is for.
+#[derive(Clone, Copy, PartialEq)]
+pub enum For {
+    /// A program. It may go over a connection that the user shares.
+    Program,
+    /// One that does not: such a connection hangs when its line is dead.
+    ProgramAlone,
+    /// The user himself, who wants to see a terminal over there.
+    Eyes,
+}
+
+/// ssh to this address, still without what it runs there.
+pub fn command(address: &str, whom: For) -> Command {
     let mut ssh = Command::new("ssh");
     // Neither the user's keys nor the screen are for the other side.
-    ssh.args(["-T", "-a", "-x"]);
+    ssh.args([if whom == For::Eyes { "-t" } else { "-T" }, "-a", "-x"]);
     let mut set = |option: &str| _ = ssh.args(["-o", option]);
     // Nor is this for the tunnels that they set up for this host: they would take the ports.
     set("ClearAllForwardings=yes");
@@ -35,7 +46,7 @@ pub fn command(address: &str, alone: bool) -> Command {
     set("PermitLocalCommand=no");
     // It may use a connection that the user shares, but the user's own must not hang on this one.
     set("ControlMaster=no");
-    if alone {
+    if whom == For::ProgramAlone {
         set("ControlPath=none");
     }
     // A connection that nobody has asked for changes nothing in ~/.ssh.
@@ -55,8 +66,8 @@ pub fn command(address: &str, alone: bool) -> Command {
 }
 
 /// The same for a program that nobody sits in front of: nothing below it can ask anything, neither in the terminal nor in a window.
-pub fn silently(address: &str, alone: bool) -> Command {
-    let mut ssh = command(address, alone);
+pub fn silently(address: &str, whom: For) -> Command {
+    let mut ssh = command(address, whom);
     // Not among the words above: the ssh of a jump host gets none of them.
     ssh.env("SSH_ASKPASS_REQUIRE", "never");
     // SAFETY: nothing but one call that is allowed there. It leads a group of its own then, too.
@@ -142,8 +153,9 @@ mod tests {
     #[test]
     fn what_ssh_is_started_with() {
         let words = |command: Command| command.get_args().map(|word| word.to_string_lossy().into_owned()).collect::<Vec<_>>();
-        let (shared, alone) = (words(command("box", false)), words(command("box", true)));
+        let [shared, alone, eyes] = [For::Program, For::ProgramAlone, For::Eyes].map(|whom| words(command("box", whom)));
         assert!(!shared.contains(&"ControlPath=none".into()) && alone.contains(&"ControlPath=none".into()));
+        assert_eq!([&shared[0], &alone[0], &eyes[0]], ["-T", "-T", "-t"]);
         // Whatever stands in the configuration, the address comes last and behind the end of the options.
         assert_eq!(shared[shared.len() - 2..], ["--", "box"]);
         // ssh takes the first value of an option, and a user's configuration comes after all of these.

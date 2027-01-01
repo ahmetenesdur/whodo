@@ -2223,6 +2223,8 @@ impl Collector {
             may_ask: self.may_ask(row, meta, s, pid.map_or("", |pid| &procs[&pid].args)),
             awake: awake.iter().map(|(_, hold)| *hold).max().unwrap_or_default(),
             over_ssh: above.iter().any(|pid| is_ssh(&procs[pid].args)) && !in_server,
+            can_be_visited: alone
+                && pid.is_some_and(|pid| above.iter().any(|pid| is_ssh(&procs[pid].args)) || self.world.variable(pid, "TMUX").is_some()),
             ends_with: match &row.alone {
                 None => round.paseo.clone(),
                 Some(_) if in_server => Some(String::new()),

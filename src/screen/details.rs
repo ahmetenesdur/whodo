@@ -40,7 +40,7 @@ impl Screen {
         let mut keys = vec![("Esc", tx("back").into())];
         keys.extend(self.agent_keys(row.agent()));
         keys.push(("↑↓", tx("previous / next").into()));
-        keys.extend(Self::visit_key(row.agent()));
+        keys.extend(self.visit_key(row.agent()));
         let seen = self.page(c, lines, &[], keys, w);
         self.saw(seen, row.agent().filter(|_| !asked.is_empty()).into_iter().flat_map(Agent::endings).map(|read| (asked.clone(), read)));
     }

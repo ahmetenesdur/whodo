@@ -529,7 +529,22 @@ fn an_agent_without_paseo_gets_no_orders() {
     d.screen.tasks.clear();
     d.look();
     d.letters("p");
-    assert!(d.screen.tasks.is_empty() && d.shows("It runs in a terminal on studio"));
+    assert!(d.screen.tasks.is_empty() && d.shows("It runs in a terminal on studio") && d.shows("if it runs in tmux there"));
+    // In tmux it can be shown here, also to somebody who holds a phone and sees no window of this computer.
+    (d.agents[1].can_be_visited, d.agents[1].group, d.agents[1].question) = (true, Group::Needs, "git push".into());
+    for (size, words) in [(FULL, "p answer in its terminal"), ((40, 50), "Answer in its terminal")] {
+        (d.size, d.screen.keys_only, d.screen.said_until) = (size, true, 0.0);
+        d.look();
+        assert!(d.shows(words), "{}", d.draw());
+        d.screen.tasks.clear();
+        d.letters("p");
+        let Some(Task::Visit(visit)) = d.screen.tasks.pop() else { panic!() };
+        assert_eq!((visit.id.as_str(), visit.machine.as_str(), visit.pid, visit.is_held), ("b", "studio", 5, size != FULL));
+        d.screen.visited(&visit, Err("No answer from studio".into()));
+        assert!(d.shows("No answer from studio"));
+        d.screen.visited(&visit, Ok(String::new()));
+        assert!(!d.shows("No answer from studio"));
+    }
 }
 
 /// A phone with one agent that asks for a permission, six at work and an idle one.
@@ -1623,6 +1638,9 @@ fn p_is_offered_only_where_it_leads_somewhere() {
     (d.agents[1].pid, d.agents[1].machine) = (Some(5), Some("studio".into()));
     d.look();
     assert!(!d.shows("p answer"));
+    (d.agents[1].can_be_visited, d.screen.said_until) = (true, 0.0);
+    d.look();
+    assert!(d.shows("p answer in its terminal"));
     let a = &mut d.agents[1];
     (a.alone, a.lost, a.machine) = (false, true, None);
     d.asks(&["touch one"]);
@@ -2538,7 +2556,7 @@ fn the_cat_is_with_the_latest_ball() {
             (d.agents[i].usd, d.agents[i].pid) = (Some(9.0 - i as f64), Some(i as i32));
         }
         // In whatever order the list is.
-        for sort in 0..3 {
+        for sort in 0..crate::state::SORTS {
             d.screen.kept.sort = sort;
             d.look();
             d.screen.before = None;
@@ -3788,6 +3806,38 @@ fn a_question_counts_as_read_in_a_wide_window_too() {
         d.keys([Key::Esc]);
         assert!(d.screen.section(&d.agents[2]) != Section::Maybe, "{keys:?} {size:?}");
     }
+}
+
+#[test]
+fn the_list_is_sorted_by_computer_where_there_are_several() {
+    let mut d = Desk::new();
+    let order = |d: &mut Desk| {
+        let page = d.draw();
+        let mut found: Vec<(usize, &str)> =
+            ["Agent a", "Agent b", "Agent d"].iter().filter_map(|name| Some((page.find(name)?, *name))).collect();
+        found.sort();
+        found.iter().map(|(_, name)| name.chars().last().unwrap()).collect::<String>()
+    };
+    d.agents = vec![agent("a", "working"), agent("b", "working"), agent("d", "working")];
+    d.look();
+    d.letters("sss"); // load, cost, and name again: with one computer there is nothing else
+    assert!(d.shows("Sorted by name") && d.screen.kept.sort == 0);
+    for (a, name) in d.agents.iter_mut().zip(["studio", "here", "studio"]) {
+        a.machine = Some(name.into());
+    }
+    let look = |d: &mut Desk| {
+        let machines = ["here", "studio"].map(|name| MachineLook::of(name, "", Some(Snapshot::default().into()))).into();
+        d.screen.looked(Ok(View { now: Snapshot { agents: d.agents.clone(), ..Snapshot::default() }, machines }));
+    };
+    look(&mut d);
+    assert_eq!(order(&mut d), "abd");
+    d.letters("sss");
+    assert!(d.shows("Sorted by machine") && d.shows("Machine ▴") && !d.shows("Agent ▴"), "{}", d.draw());
+    assert_eq!(order(&mut d), "bad");
+    // Kept from there, it is by name where only this computer is left.
+    d.agents.iter_mut().for_each(|a| a.machine = None);
+    d.look();
+    assert!(d.shows("Agent ▴") && order(&mut d) == "abd");
 }
 
 #[test]

@@ -179,6 +179,22 @@ pub fn arguments(pid: i32) -> Vec<String> {
     all.split(|b| *b == 0).take(count).map(|word| String::from_utf8_lossy(word).into_owned()).collect()
 }
 
+/// Each connection of an ssh of this user: its process, the port at this end, and the other end.
+pub fn connections_of_ssh() -> Vec<(i32, u16, String)> {
+    let said = run::output("/usr/sbin/lsof", &["-nP", "-a", "-c", "ssh", "-iTCP", "-sTCP:ESTABLISHED", "-Fpn"]);
+    let (mut all, mut pid) = (vec![], 0);
+    for line in said.lines() {
+        if let Some(number) = line.strip_prefix('p') {
+            pid = number.parse().unwrap_or(0);
+        } else if let Some((here, there)) = line.strip_prefix('n').and_then(|ends| ends.split_once("->"))
+            && let Some(port) = here.rsplit(':').next().and_then(|port| port.parse().ok())
+        {
+            all.push((pid, port, there.into()));
+        }
+    }
+    all
+}
+
 /// The folder a process works in.
 pub fn folder(pid: i32) -> Option<String> {
     const FOLDERS: c_int = 9; // PROC_PIDVNODEPATHINFO: the working folder, then the root

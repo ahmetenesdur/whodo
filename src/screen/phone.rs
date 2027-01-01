@@ -555,7 +555,7 @@ impl Screen {
 
     /// What a tap on an agent's one button does, and its words.
     fn main_action(&self, a: &Agent) -> Option<(Key, String)> {
-        let (key, text) = self.agent_keys(Some(a)).into_iter().find(|(key, _)| *key == "a" || *key == "p" && !self.is_held())?;
+        let (key, text) = self.agent_keys(Some(a)).into_iter().find(|(key, _)| ["a", "p"].contains(key))?;
         let text = if key == "a" { tx("Allow or deny").to_owned() } else { capital(&text) };
         Some((Key::Char(first_of(key)), text))
     }
@@ -740,8 +740,8 @@ impl Screen {
                     bar.others.push(message);
                 }
             }
-            if bar.main.is_none() && !self.is_held() {
-                bar.main = Self::visit_key(Some(a)).map(|(_, text)| (Key::Char('p'), capital(&text)));
+            if bar.main.is_none() {
+                bar.main = self.visit_key(Some(a)).map(|(_, text)| (Key::Char('p'), capital(&text)));
             }
         }
         self.bar(c, bar, left);
@@ -753,12 +753,11 @@ impl Screen {
     /// (key, name, how it is now, what it does)
     pub(super) fn choices(&self) -> Vec<(Key, &'static str, &str, &'static str)> {
         let on = |yes: bool| if yes { tx("on") } else { tx("off") };
-        let sorted = [tx("name"), tx("load"), tx("cost")][self.kept.sort];
         let cat = if self.cat().is_empty() { tx("none") } else { self.cat() };
         vec![
             (Key::Char('/'), tx("Search"), "", tx("By name, project or activity")),
             (Key::Char('w'), tx("Before you go"), "", tx("What could stop your agents meanwhile")),
-            (Key::Char('s'), tx("Sort by"), sorted, tx("By name, load or cost")),
+            (Key::Char('s'), tx("Sort by"), self.sorted(), tx("By name, load or cost")),
             (Key::Char('i'), tx("Show all idle agents"), on(self.kept.idle), tx("Older ones are hidden otherwise")),
             (Key::Char('n'), tx("Notifications"), on(self.kept.alerts), tx("On the computer whodo runs on")),
             (Key::Char('l'), tx("Language"), tx("English"), tx("Switch to Turkish / Türkçe")),

@@ -38,6 +38,14 @@ pub const START: &str = concat!(
     r#"echo "{\"far\":\"ready\"}"; WHODO_LANG="$2" TZ="$3" exec "$f" --far"#
 );
 
+/// Shows the terminal of an agent over there to the user, with the same program. It is there, for it has told of the agent.
+pub const VISIT: &str = concat!(
+    places!(),
+    r#"k=$(uname -sm | tr " " -); f="$d/far-$1-$k"; s=$([ -x "$f" ] && "#,
+    sum!(),
+    r#" < "$f"); case " $4 " in *" $k=${s%% *} "*) WHODO_LANG="$2" exec "$f" --visit "$3" ;; esac; exit 72"#
+);
+
 /// Takes all of it away again, and nothing else; tells what there was.
 pub const CLEAN: &str = concat!(places!(), r#"for p in "$d" "$o"; do ls "$p"/far-*; rm -f "$p"/far-*; rmdir "$p"; done 2>/dev/null; echo"#);
 

@@ -1,6 +1,6 @@
 //! What the keys do. Nothing here sends anything: a confirmed action becomes a `Task`.
 
-use super::{Agent, Ask, Choice, Flow, Hit, Key, Kind, Row, Screen, Task, app_of, whose};
+use super::{Agent, Ask, Choice, Flow, Hit, Key, Kind, Row, Screen, Task, Visit, app_of, whose};
 use crate::canvas::{Canvas, Color};
 use crate::lang::{Lang, lang, tx};
 use crate::state::{SORTS, name_in};
@@ -287,9 +287,10 @@ impl Screen {
             }
             (Key::Char('c' | 'C'), _) => self.naming = Some(self.cat().to_owned()),
             (Key::Char('s' | 'S'), _) => {
-                self.kept.sort = (self.kept.sort + 1) % SORTS;
+                let kinds = if self.view.as_ref().is_some_and(|view| view.machines.is_empty()) { SORTS - 1 } else { SORTS };
+                self.kept.sort = (self.kept.sort + 1) % kinds;
                 self.tasks.push(Task::Save(Choice::Sort(self.kept.sort)));
-                self.say(tx("Sorted by ").to_owned() + [tx("name"), tx("load"), tx("cost")][self.kept.sort], true, 1.5);
+                self.say(tx("Sorted by ").to_owned() + self.sorted(), true, 1.5);
             }
             (Key::Char('b' | 'B' | 'i' | 'I'), _) => self.show_idle(),
             _ => {}
@@ -545,7 +546,7 @@ impl Screen {
         // OpenCode's server takes a yes or no, but what a question is answered with is chosen in its window.
         let asks = |a: &Agent| kind == Kind::Permit && self.requests(a).is_empty() && Self::asks_more(a);
         if agent.alone && (!agent.takes_orders() || asks(&agent)) {
-            let there = super::near(&agent) && Self::has_place(&agent) && !self.is_held();
+            let there = self.leads(&agent) && Self::has_place(&agent);
             let text = match (app_of(&agent), kind) {
                 ("", Kind::Stop) => tx("Stop it in its own terminal").to_owned(),
                 ("", _) => tx("Reply in its own terminal").into(),
@@ -571,7 +572,7 @@ impl Screen {
                 let more = Self::asks_more(&agent);
                 return self.say(
                     match more {
-                        true if super::near(&agent) && !self.is_held() => tx("It has a question. Press p to answer it in Paseo"),
+                        true if self.leads(&agent) => tx("It has a question. Press p to answer it in Paseo"),
                         true => tx("It has a question. Answer it in the Paseo app"),
                         false => tx("It is not asking for permission"),
                     },
@@ -611,10 +612,17 @@ impl Screen {
         self.moved = true; // it stays the selected one, wherever it stands next
         if a.alone {
             match (&a.machine, a.process()) {
-                (Some(machine), _) if machine != tx("here") && !app_of(&a).is_empty() => {
+                (Some(machine), _) if !super::is_here(&a) && !app_of(&a).is_empty() => {
                     self.say(tf!("It runs in %s", &format!("{}, {machine}", app_of(&a))), false, 4.0)
                 }
-                (Some(machine), _) if machine != tx("here") => self.say(tf!("It runs in a terminal on %s", machine), false, 4.0),
+                (Some(machine), Some(pid)) if !super::is_here(&a) && a.can_be_visited => {
+                    self.say(tf!("Going to its terminal on %s…", machine), true, 30.0);
+                    let visit = Visit { id: a.id.clone(), machine: machine.clone(), pid, is_held: self.is_held() };
+                    self.tasks.push(Task::Visit(Box::new(visit)));
+                }
+                (Some(machine), _) if !super::is_here(&a) => {
+                    self.say(tf!("It runs in a terminal on %s. whodo can show it here if it runs in tmux there", machine), false, 6.0)
+                }
                 (_, Some(_)) if a.tool == "opencode" && !a.app.is_empty() => {
                     let text = tx("Opening in OpenCode: ").to_owned() + &a.name;
                     self.say(text.as_str(), true, 3.0);

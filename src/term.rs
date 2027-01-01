@@ -3,8 +3,8 @@
 use std::env;
 use std::io::{self, Read, Write};
 use std::os::fd::AsRawFd;
-use std::sync::LazyLock;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Condvar, LazyLock, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers, MouseButton, MouseEventKind};
@@ -158,6 +158,24 @@ static FULL: AtomicBool = AtomicBool::new(false);
 /// Whether an answer about the background may come among the keys.
 static ASKED: AtomicBool = AtomicBool::new(false);
 
+/// Whether another program has the terminal for a while, and whether whodo's own reader stands still for that: both would take
+/// keys from each other.
+#[derive(Default)]
+struct Loan {
+    lent: bool,
+    still: bool,
+}
+static LOAN: (Mutex<Loan>, Condvar) = (Mutex::new(Loan { lent: false, still: false }), Condvar::new());
+
+fn loan() -> MutexGuard<'static, Loan> {
+    LOAN.0.lock().unwrap_or_else(|broken| broken.into_inner())
+}
+
+/// Whether another program has the terminal now.
+pub fn is_lent() -> bool {
+    loan().lent
+}
+
 /// The full screen. Whatever happens, dropping it gives the terminal back as it was.
 pub struct Term {
     colors: Colors,
@@ -231,6 +249,27 @@ impl Term {
     pub fn renew(&mut self) -> io::Result<()> {
         restore();
         self.enter()
+    }
+
+    /// Give the terminal to another program until `take_back`.
+    pub fn lend(&mut self) {
+        restore();
+        let mut loan = loan();
+        loan.lent = true;
+        // The reader waits for a key. A sign for a new size wakes it, and it sees that it has to stand still.
+        // SAFETY: only sends a signal to this process, which listens to it.
+        unsafe { libc::kill(libc::getpid(), libc::SIGWINCH) };
+        let end = Instant::now() + Duration::from_secs(1);
+        while !loan.still && Instant::now() < end {
+            loan = LOAN.1.wait_timeout(loan, Duration::from_millis(100)).unwrap_or_else(|broken| broken.into_inner()).0;
+        }
+    }
+
+    pub fn take_back(&mut self) -> io::Result<()> {
+        self.renew()?;
+        loan().lent = false;
+        LOAN.1.notify_all();
+        Ok(())
     }
 
     /// Draw everything anew next time.
@@ -441,6 +480,14 @@ pub enum Input {
 /// Wait for the next key.
 pub fn read() -> io::Result<Input> {
     loop {
+        let mut loan = loan();
+        while loan.lent {
+            loan.still = true;
+            LOAN.1.notify_all();
+            loan = LOAN.1.wait(loan).unwrap_or_else(|broken| broken.into_inner());
+        }
+        loan.still = false;
+        drop(loan);
         let event = event::read()?;
         let input = if letter(&event) == Some((']', true)) && ASKED.swap(false, Ordering::AcqRel) {
             // The parts of an answer may come one after another over a slow line.

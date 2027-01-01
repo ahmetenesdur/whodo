@@ -51,6 +51,14 @@ pub fn say(line: String) {
     }
 }
 
+/// `--visit`: show the terminal of a process here to whoever sits at the other end.
+pub fn visit(pid: &str) -> i32 {
+    if run::which("tmux").is_none() {
+        find_programs();
+    }
+    act::visit(pid.parse().unwrap_or(0))
+}
+
 /// Run until the connection ends.
 pub fn serve() -> ! {
     let mut first = String::new();
@@ -73,6 +81,9 @@ pub fn serve() -> ! {
             let Some(order) = records::parse(line.as_bytes()).filter(|o| o["id"].is_u64()) else { continue };
             let (wake, look_again) = (wake.clone(), look_again.clone());
             std::thread::spawn(move || {
+                if let Some(pid) = order["where"].as_i64() {
+                    return send(&json!({"done": order["id"], "place": act::whereabouts(pid as i32)}));
+                }
                 let command: Vec<String> = records::list(&order["command"]).map(records::text).collect();
                 // Whoever is on the other side: only what whodo does to agents, and only while the user waits for it. What a line
                 // has held up is not done behind his back.
