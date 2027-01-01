@@ -324,8 +324,8 @@ whether the app you run whodo in may control Terminal or iTerm2. [Window sizes a
 - **It asks Docker,** if that runs, for its running containers and how busy they are. It starts, stops and changes none. On Linux it first asks `systemctl`
   whether Docker is just being stopped, for then a question would start it again.
 - **It reads** the session logs of omp, Claude Code and Codex, the notes that these programs, OpenCode and Paseo keep about their sessions, the to-do lists
-  of Claude Code, and omp's history of your prompts for a session that has no log yet. It reads the settings of omp, Claude Code and OpenCode for whether an agent may ask for
-  permission, OpenCode's also for whether its windows have tabs, and those of Docker for where its engine is.
+  of Claude Code, and omp's history of your prompts for a session that has no log yet. It reads the settings of omp, Claude Code and OpenCode for whether
+  an agent may ask for permission, OpenCode's also for whether its windows have tabs, and those of Docker for where its engine is.
 - **It reads the system's list of processes,** with their commands, folders, open files and environment, where it looks for a few variables that tell which
   agent each one belongs to and which Docker it uses.
 

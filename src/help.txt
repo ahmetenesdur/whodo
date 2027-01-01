@@ -30,8 +30,8 @@ Files, both optional:
     for you to edit: other machines, names for the jobs of your own projects
 ~/.local/state/whodo/state.json
     what whodo remembers: sort order, language, notifications, whether older
-    idle agents are shown, when you looked last, what you have read then (no
-    words of it, only numbers), the name of the cat Nochka
+    idle agents are shown, when you looked last, what you have read (as
+    numbers, no words of it), the name of the cat Nochka
 XDG_CONFIG_HOME and XDG_STATE_HOME change their location.
 
 Other machines need your agents, but not whodo: it copies a small helper to

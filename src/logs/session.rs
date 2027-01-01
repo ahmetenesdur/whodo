@@ -335,12 +335,14 @@ impl Session {
     /// This was written to it, `by_user` or by another agent or program.
     pub(super) fn told(&mut self, text: String, by_user: bool) {
         if by_user {
-            (self.on_list, self.wrote, self.open) = (false, self.when.clone(), None); // also with nothing but a picture
+            (self.on_list, self.wrote) = (false, self.when.clone());
+        }
+        if by_user || !text.is_empty() {
+            self.open = None; // a picture is an answer, too
         }
         if !text.is_empty() {
             self.asked = text;
             self.failed.clear(); // whoever writes knows about these
-            self.open = None;
         }
         if self.task.is_empty() {
             self.task.clone_from(&self.asked); // whodo may have known the session before its first message

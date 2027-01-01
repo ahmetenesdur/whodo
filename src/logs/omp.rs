@@ -199,8 +199,10 @@ pub fn add(s: &mut Session, d: &Value) {
             match why {
                 "stop" => s.ends_with(asked_in(&msg["content"])),
                 "error" => s.error = first(&joined(if said.is_empty() { "?" } else { &said }), 300).into(),
-                _ if said.starts_with("Previous OMP process exited") => s.cut_off(), // it notes that when the session is opened again
-                "aborted" if s.planned => s.stopped = true,                          // it stops itself to show the plan
+                // It notes that when the session is opened again.
+                _ if said.starts_with("Previous OMP process exited") => s.cut_off(),
+                // It stops itself to show the plan.
+                "aborted" if s.planned => s.stopped = true,
                 "aborted" => s.broken_off(),
                 _ => {}
             }

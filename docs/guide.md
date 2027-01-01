@@ -234,10 +234,10 @@ whodo --json | jq -r '.agents[] | select(.group == "needs") | .name'
 
 For a plugin or a status bar of your own, `whodo --watch` prints a line of JSON when something changes on your machines: who needs
 you (`needs`), who may (`maybe`, also one that ended with a question since you last looked at whodo), what the others are doing in a few fixed words, who has
-finished and which of them since then (`fresh`), how much one has left of its to-do list (`left`), and how busy each computer is. Of those that have finished
-it names at least the last 40 and counts the others (`older`). While somebody needs you it prints a line every few seconds, otherwise about one a minute. The lines
-have titles, projects and the names of busy programs, but no commands, questions or replies, and not what is left on a list. It ends when whoever started it
-closes the pipe to its input.
+finished and which of them since then (`fresh`), how much one has left of its to-do list (`left`), and how busy each computer is. Of those that have
+finished it names at least the last 40 and counts the others (`older`). While somebody needs you it prints a line every few seconds, otherwise about one a
+minute. The lines have titles, projects and the names of busy programs, but no commands, questions or replies, and not what is left on a list. It ends when
+whoever started it closes the pipe to its input.
 
 `whodo --json` tells more about each agent of this computer: also its task and its last reply, how far its to-do list is (`plan`: done, all, the step in work)
 and the first twelve steps of what it has left unfinished (`unfinished`).
