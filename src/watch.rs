@@ -466,6 +466,7 @@ pub fn serve() -> ! {
 
 /// Begin anew as the same process, so that nobody notices. `option`: what it was started with.
 fn begin_anew(option: &str) -> ! {
+    crate::machine::end_all();
     let failed = run::again().arg(option).env(run::AGAIN, "1").exec();
     eprintln!("whodo: {failed}");
     std::process::exit(1)
@@ -474,6 +475,7 @@ fn begin_anew(option: &str) -> ! {
 /// Look again and again until nobody reads this any more. `option`: what this was started with. `tell` gets how things are, and
 /// returns the seconds until the next look.
 fn follow(option: &str, mut tell: impl FnMut(&View, Line) -> f64) -> ! {
+    crate::machine::end_by_signal();
     let mut machines = machines();
     let mut collector = Collector::default();
     collector.frugal = true;

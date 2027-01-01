@@ -12,7 +12,7 @@ use crate::canvas::Canvas;
 use crate::collector::Collector;
 use crate::config::{self, rules};
 use crate::lang::tx;
-use crate::machine::{Link, Machine, merged};
+use crate::machine::{self, Link, Machine, merged};
 use crate::model::{MachineLook, Problem, Trouble, View};
 use crate::screen::{Arrival, Ask, Choice, EVERY, Flow, Key, PHONE, Screen, Task, Visit};
 use crate::term::{self, Input, Term};
@@ -177,7 +177,7 @@ impl World for Computers {
 
     fn leave(&mut self, last: f64, read: Vec<u64>) {
         state::save(last, |kept| kept.learned(read));
-        self.links.values().for_each(Link::end);
+        machine::end_all();
     }
 }
 

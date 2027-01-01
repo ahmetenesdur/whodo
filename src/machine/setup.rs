@@ -98,6 +98,7 @@ pub fn add(address: &str, name: &str) -> i32 {
     if !checks_keys(address) {
         println!("! {}", tx("Your ssh takes any computer for this one: StrictHostKeyChecking is off for it"));
     }
+    super::end_by_signal();
     let look = settled(&mut Machine::new(&MachineRule { name: name.clone(), ssh: address.clone(), ..MachineRule::default() }).start());
     match (&look.look, &look.problem) {
         (Some(s), _) => println!("✓ {}", tf!("Connected. Agents: %d", s.agents.len())),
@@ -209,6 +210,7 @@ pub fn list() -> i32 {
         println!("{}", tx("No other computer yet. Add one with: whodo --add-machine me@server"));
         return 0;
     }
+    super::end_by_signal();
     let mut machines: Vec<Machine> = rules.iter().map(|rule| Machine::new(rule).start()).collect();
     let room = rules.iter().map(|rule| wide(&rule.name)).max().unwrap_or(0);
     let mut is_well = true;
@@ -227,7 +229,6 @@ pub fn list() -> i32 {
         let gap = " ".repeat((room - wide(&rule.name)) as usize);
         println!("{mark} {}{gap}  {text}", rule.name);
     }
-    machines.iter().for_each(|machine| machine.link.end());
     i32::from(!is_well)
 }
 

@@ -110,6 +110,9 @@ impl Link {
     }
 
     fn start(self) {
+        static AT_EXIT: std::sync::Once = std::sync::Once::new();
+        // SAFETY: only notes down a function, which needs nothing that is gone by then.
+        AT_EXIT.call_once(|| _ = unsafe { libc::atexit(end_all) });
         std::thread::spawn(move || {
             let mut pause = EVERY;
             loop {
@@ -146,11 +149,6 @@ impl Link {
         self.state.1.notify_all();
     }
 
-    /// End ssh. Whoever is at the other end may ignore that nobody listens any more.
-    pub fn end(&self) {
-        self.state().hang_up();
-    }
-
     /// What runs over there.
     fn errand() -> String {
         let offset = -clock::offset(clock::now() as i64) / 60;
@@ -168,6 +166,7 @@ impl Link {
         let ends = vec![out.try_clone()?, err.try_clone()?];
         let mut command = ssh::silently(&self.ssh, alone);
         let mut ssh = command.arg(Self::errand()).stdout(OwnedFd::from(its_out)).stderr(OwnedFd::from(its_err)).spawn()?;
+        running().push(ssh.id());
         drop(command); // it has the other ends
         let errors = std::thread::spawn(move || last_words(err));
         {
@@ -215,6 +214,7 @@ impl Link {
             (state.pipe, state.process, state.ready) = (None, None, false);
             state.orders.clear(); // whoever waits for an answer hears that there is none
         }
+        running().retain(|known| *known != ssh.id());
         end(ssh.id(), libc::SIGKILL);
         let code = ssh.wait()?.code();
         // What it said last is there already. Whoever else has that end, like a master, may keep it for hours.
@@ -443,6 +443,30 @@ fn writer(mut to: ChildStdin) -> mpsc::SyncSender<Letter> {
 fn end(ssh: u32, signal: libc::c_int) {
     // SAFETY: only sends a signal. It leads a group of its own, and is waited for only later, so the number is its own.
     unsafe { libc::kill(-(ssh as i32), signal) };
+}
+
+/// The ssh of every connection that is there now.
+fn running() -> MutexGuard<'static, Vec<u32>> {
+    static RUNNING: Mutex<Vec<u32>> = Mutex::new(vec![]);
+    RUNNING.lock().unwrap_or_else(|broken| broken.into_inner())
+}
+
+/// End all of them, for whoever is at the other end may ignore that nobody listens any more. Called before whodo begins anew, and by
+/// itself when it ends.
+pub extern "C" fn end_all() {
+    running().drain(..).for_each(|ssh| end(ssh, libc::SIGKILL));
+}
+
+/// The same where a signal would end whodo, as Ctrl+C does outside of the screen, which has its own way.
+pub fn end_by_signal() {
+    use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
+    let Ok(mut signals) = signal_hook::iterator::Signals::new([SIGINT, SIGTERM, SIGHUP]) else { return };
+    std::thread::spawn(move || {
+        if let Some(signal) = signals.forever().next() {
+            end_all();
+            crate::term::abandon(128 + signal);
+        }
+    });
 }
 
 /// About how many bytes of memory it takes.
