@@ -32,7 +32,8 @@ The demo shows made-up agents and touches none of yours; <kbd>q</kbd> quits. The
 
 The first line tells you. At the bottom are the windows of your agents. A dark one means that whodo knows of nothing its agent needs from you. When nobody
 needs you, only two eyes look out. They belong to Nochka, the cat who keeps watch here. Her name is Russian for "little night". If an agent may be stuck,
-keeps failing or still waits for your answer, she looks out of its window.
+keeps failing or still waits for your answer, she looks out of its window. A ball of yarn is a loose end: an agent that has stopped with something left on
+its own to-do list. [Who keeps such a list](docs/guide.md#loose-ends)
 
 <p>
 <picture>

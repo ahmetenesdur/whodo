@@ -2,7 +2,7 @@
 
 The [README](../README.md) tells what whodo is for and how to install it. This is the rest.
 
-[Windows and terminals](#windows-and-terminals) · [What whodo knows](#what-whodo-knows) · [Docker](#docker) · [Before you go](#before-you-go) · [The overview](#the-overview) · [Servers](#servers) · [Phone](#phone) · [Scripts and settings](#scripts-and-settings)
+[Windows and terminals](#windows-and-terminals) · [What whodo knows](#what-whodo-knows) · [Loose ends](#loose-ends) · [Docker](#docker) · [Before you go](#before-you-go) · [The overview](#the-overview) · [Servers](#servers) · [Phone](#phone) · [Scripts and settings](#scripts-and-settings)
 
 ## Windows and terminals
 
@@ -10,6 +10,9 @@ The first line says who needs you. At the bottom are the windows of your agents,
 Where one may need you the light is faint: the cat sits there and wonders, or a `?` stands there if there are several. When all is dark, you see only the
 cat's eyes: in the window of an agent that may be stuck, keeps failing or still waits for your answer, or in any if all is well. They are gone while whodo
 does not know everything. Each agent keeps its place in the row, and a thin line lies over the window of the one that you have selected.
+
+A ball of yarn in a window is a [loose end](#loose-ends): that agent has stopped with something left on its own to-do list. If nobody needs you, the cat sits
+beside it and watches it.
 
 The cat is called Nochka. When you come back after a while and all is well, she blinks. `c` changes her name, in up to 16 columns: `Ctrl+U` empties the
 line, `Enter` keeps what is there, and an empty line leaves her without a name.
@@ -85,6 +88,24 @@ background of your terminal, dark or light, if the terminal tells it. `NO_COLOR=
 
 ![An agent in Paseo asks to run git push origin release/2.4, and its window is lit. After y its light is out, and the cat sits in another window, wondering: that agent has a question](permission.png)
 
+## Loose ends
+
+An agent that has stopped with something left on its own to-do list stands under *Unfinished*, and a ball of yarn lies in its window. Its details (`Enter`)
+and the overview (`o`) say what is left. A message gets it going again.
+
+whodo takes the list as it is: an agent that has forgotten to tick something off has yarn too, and one without a list has none, whatever it has left out.
+
+| | Does it keep a to-do list? |
+|---|---|
+| omp | yes, for larger tasks |
+| Claude Code | with Haiku 4.5, Sonnet 4.6, Opus 4.7 and older models, and in its background sessions; with the others if `CLAUDE_CODE_ENABLE_TODO_TOOLS=1` is set where you start it |
+| Codex | if its `config.toml` says `tools.update_plan.enabled = true` |
+| OpenCode 2 | if its `opencode.json` says `"experimental": { "todo": true }` |
+
+In omp you can clear the list yourself, with `/todo done` or `/todo drop`. After you have gone back in a session of omp, there is no yarn until omp tells its list
+again. What a subagent has left, or an agent that another one has started, is for that one to see; whodo leaves it out. So it does with a list that several
+sessions of Claude Code share.
+
 ## Docker
 
 Containers can go on when the agent that started them is done, or when its command was cut off. Select Docker's row below the agents and press `Enter` to
@@ -151,9 +172,9 @@ the system; only the gap is something it knows about Claude Code.
 ## The overview
 
 Press `o` for what happened since you last looked, if you were away for more than ten minutes, or else in the last hour. Whoever needs you, or
-ended with a question, comes first. *Finished* names the agents that have finished in that time and still are: one that got new work is at work
-again, one with a question that you have not read stands above, and one that you have closed is gone. With omp you also see what its sessions cost today, and your
-usage limits.
+ended with a question, comes first. *Unfinished* are those that stopped with something left on their own to-do list, whenever that was, with what is left.
+*Finished* names the agents that have finished in that time and still are: one that got new work is at work again, one with a question that you have not
+read stands above, and one that you have closed is gone. With omp you also see what its sessions cost today, and your usage limits.
 
 ![The overview: who needs you, who may be stuck, the cost of each hour, the limits of each account, and what has finished](overview.png)
 
@@ -200,8 +221,9 @@ whodo --json | jq -r '.agents[] | select(.group == "needs") | .name'
 For a plugin or a status bar of your own, `whodo --watch` prints a line of JSON when something changes on your machines: who needs
 you (`needs`), who may (`maybe`, also one that ended with a question since you last looked at whodo), what the others are doing in a few fixed words, who has
 finished and which of them since then (`fresh`), and how busy each computer is. Of those that have finished it names the last 40 and counts the others
-(`older`). While somebody needs you it prints a line every few seconds, otherwise about one a minute. The lines have titles, projects, and the names of busy
-programs, but no commands, questions or replies. It ends when whoever started it closes the pipe to its input.
+(`older`). While somebody needs you it prints a line every few seconds, otherwise about one a minute. The lines have titles, projects, the names of busy
+programs, and how much is left on a to-do list, but not what, and no commands, questions or replies. It ends when whoever started it closes the pipe to its
+input.
 
 `whodo --init-config` writes a commented example, or only shows it if you have a configuration file already. Use it to name the jobs of your own
 projects. A whodo that is open notices when the file changes, and begins anew. Run `whodo --help` for all other options.
