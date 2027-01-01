@@ -62,6 +62,8 @@ const use = (name, input) => ({ type: "tool_use", name, input });
 const DONE = [{ type: "text", text: "All done." }];
 /** The same with a question to whoever reads it. */
 const ENDS = [{ type: "text", text: "All done.\n\n**Shall I push it?** A yes is enough." }];
+/** A to-do list, by what each program calls a step: LIST makes it, TICK says that all of it is done. */
+const list = (name, done) => ["Find it", "Ask for the key"].map((step, i) => ({ [name]: step, status: done ? "completed" : i ? "pending" : "in_progress" }));
 const said = (asked) => (asked.messages ?? []).filter((m) => m.role === "user").map((m) => JSON.stringify(m));
 
 function claude(asked, response) {
@@ -79,6 +81,8 @@ function claude(asked, response) {
     SUB: [use(tools.includes("Agent") ? "Agent" : "Task", { description: "helper", prompt: "PLEASE RUN", subagent_type: "general-purpose" })],
     ASK: [use("AskUserQuestion", { questions: [{ question: "Which color?", header: "Color", multiSelect: false, options }] })],
     MCP: [use(mcp ?? "none", {})],
+    LIST: list("subject").map(({ subject }) => use("TaskCreate", { subject, description: "a step" })),
+    TICK: ["1", "2"].map((taskId) => use("TaskUpdate", { taskId, status: "completed" })),
     END: ENDS,
     WORKER: ENDS,
   }[wants];
@@ -100,6 +104,7 @@ function omp(asked, response) {
     DOCKER: [use("bash", { i: "Starting a container", command: container("omp") })],
     ASK: [use("ask", { i: "Asking", html: `<form><p>Which color?</p>${color}</form>` })],
     CODE: [use("eval", { i: "Running code", language: "js", code: `await tool.bash({ i: "x", command: "${COMMAND}" })` })],
+    LIST: [use("todo", { op: "init", items: list("item").map(({ item }) => item) })],
     END: ENDS,
     WORKER: ENDS,
   }[wants];
@@ -116,6 +121,8 @@ function opencode(asked, response) {
     DOCKER: [use("shell", { command: container("opencode") })],
     SUB: [use("subagent", { agent: "general", description: "helper", prompt: "PLEASE RUN" })],
     ASK: [use("question", { questions: [{ question: "Which color?", header: "Color", options }] })],
+    LIST: [use("todowrite", { todos: list("content") })],
+    TICK: [use("todowrite", { todos: list("content", true) })],
     END: ENDS,
   }[wants];
   answer(asked, response, content ?? DONE, SLOW.includes(wants));
@@ -144,6 +151,8 @@ function codex(asked, response) {
     SUB: () => [call("spawn_agent", { task_name: "helper", message: "PLEASE RUN", agent_type: "default" })],
     MCP: () => [call("make_thing", {})],
     ALLOW: () => [call("request_permissions", { reason: "write elsewhere", permissions: { network: { enabled: true } } })],
+    LIST: () => [call("update_plan", { plan: list("step") })],
+    TICK: () => [call("update_plan", { plan: list("step", true) })],
     END: () => [words(ENDS[0].text)],
   }[wants]?.() ?? [words(DONE[0].text)];
   const usage = { input_tokens: 10, output_tokens: 5, total_tokens: 15, input_tokens_details: { cached_tokens: 0 }, output_tokens_details: { reasoning_tokens: 0 } };

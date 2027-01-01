@@ -29,6 +29,9 @@ COLOR = ("needs", "Asking you a question", "Which color?")
 SEEN = ("idle", "Done, not viewed", "")
 # It ended with a question; a worker's is for the agent that started it.
 ENDED, ENDED_SEEN = (*DONE[:2], "Shall I push it?"), (*SEEN[:2], "Shall I push it?")
+# It has made a to-do list of two things and stops with that; then both are done.
+LEFT = ("idle", "2 left on its list", "")
+LIST = ("LIST", LEFT, "PLEASE TICK", DONE)
 # It is not there any more.
 GONE = ("", "gone", None)
 # Its window is closed as soon as it is seen at work.
@@ -37,17 +40,17 @@ CLOSED = ("CLOSE", THINKS, "", GONE)
 DOCKER = ("DOCKER", PERMISSION, "Enter", DONE)
 
 # What the model is asked to do; what whodo has to say then: group, words and question (None: any); the key the user
-# presses, and what it has to say after that.
+# presses or the words he writes, and what it has to say after that.
 SHARED = [("HELLO", DONE), ("SLOW", THINKS, "", DONE), ("END", ENDED)]
 TABLE = {
     "claude": SHARED + [
         ("RUN", RUN, "Escape", DONE), ("ASK", COLOR, "Escape", DONE), ("TWO", PERMISSION), ("SUB", SUBAGENT), ("MCP", PERMISSION, "Enter", DONE),
-        ("LIMIT", FAILED), ("CREDIT", FAILED), ("MENU", DONE), DOCKER, CLOSED,
+        ("LIMIT", FAILED), ("CREDIT", FAILED), ("MENU", DONE), LIST, DOCKER, CLOSED,
     ],
     "claude in an app": [("HELLO", DONE), ("END", ENDED), ("RUN", RUN), ("ASK", COLOR), ("LIMIT", FAILED)],
     "codex": SHARED + [
         ("RUN", RUN, "Escape", DONE), ("TWO", PERMISSION), ("SUB", SUBAGENT), ("MCP", PERMISSION, "Enter", DONE), ("ALLOW", PERMISSION),
-        ("LIMIT", FAILED), DOCKER, (*CLOSED[:3], DONE),  # it goes on in its server
+        ("LIMIT", FAILED), LIST, DOCKER, (*CLOSED[:3], DONE),  # it goes on in its server
     ],
     # One that keeps its session to itself: only its log tells.
     "codex --no-daemon": SHARED + [
@@ -56,18 +59,21 @@ TABLE = {
     "codex in an app": [("HELLO", DONE), ("END", ENDED), ("RUN", RUN), ("TWO", PERMISSION), ("SUB", SUBAGENT), ("MCP", MAYBE), ("ALLOW", PERMISSION), ("LIMIT", FAILED)],
     "omp": SHARED + [
         ("RUN", RUN, "Escape", DONE), ("ASK", COLOR), ("CODE", PERMISSION), ("PLAN", MAYBE, "Escape", None), ("LIMIT", FAILED), DOCKER, CLOSED,
+        ("LIST", LEFT, "/todo done", DONE),  # the user changes the list himself
     ],
     # `y` is a key of whodo's: it allows what whodo shows.
     "opencode": SHARED + [
-        ("RUN", RUN, "y", DONE), ("ASK", COLOR, "Escape", DONE), ("SUB", RUN, "y", DONE), ("LIMIT", FAILED), DOCKER,
+        ("RUN", RUN, "y", DONE), ("ASK", COLOR, "Escape", DONE), ("SUB", RUN, "y", DONE), ("LIMIT", FAILED), LIST, DOCKER,
         (*CLOSED[:3], SEEN),  # it goes on in its server, and nobody has looked at it there
     ],
     "claude in paseo": [
         ("HELLO", SEEN), ("SLOW", THINKS, "", SEEN), ("END", ENDED_SEEN), ("RUN", RUN, "y", SEEN), ("ASK", PERMISSION), ("SUB", PERMISSION), ("LIMIT", FAILED),
+        ("LIST", LEFT),
     ],
     "codex in paseo": [("HELLO", SEEN), ("SLOW", THINKS, "", SEEN), ("END", ENDED_SEEN), ("RUN", PERMISSION), ("LIMIT", FAILED)],
     "omp in paseo": [
         ("HELLO", SEEN), ("SLOW", BUSY, "", SEEN), ("END", ENDED_SEEN), ("WORKER", SEEN), ("RUN", RUN, "y", SEEN), ("ASK", COLOR), ("LIMIT", FAILED),
+        ("LIST", LEFT),
     ],
     # Listing all requests takes Paseo long then, and whodo asks in another way.
     "claude in old paseo": [("HELLO", SEEN), ("RUN", RUN, "y", SEEN), ("SUB", PERMISSION), ("ASK", PERMISSION)],
@@ -161,6 +167,8 @@ check_for_update_on_startup = false
 [features]
 multi_agent = true
 request_permissions_tool = true
+[tools.update_plan]
+enabled = true
 [analytics]
 enabled = false
 [model_providers.none]
@@ -175,7 +183,7 @@ args = {json.dumps(tool["args"])}
 {trust}
 """)
         (opencode / "opencode.json").write_text(json.dumps({
-            "model": "fake/fake-1", "permissions": [{"action": "shell", "resource": "*", "effect": "ask"}],
+            "model": "fake/fake-1", "permissions": [{"action": "shell", "resource": "*", "effect": "ask"}], "experimental": {"todo": True},
             "providers": {"fake": {
                 "package": "@opencode/ai/providers/anthropic-compatible",
                 "settings": {"baseURL": f"http://127.0.0.1:{PORT}/opencode/v1", "apiKey": "none"},
@@ -198,7 +206,8 @@ args = {json.dumps(tool["args"])}
         kept = ("PATH", "LANG", "LC_ALL", "TMPDIR", "USER", "LOGNAME", "SHELL")
         self.env = {name: os.environ[name] for name in kept if name in os.environ}
         self.env |= {"HOME": str(self.home), "TERM": "xterm-256color", "ANTHROPIC_BASE_URL": f"http://127.0.0.1:{PORT}", "ANTHROPIC_API_KEY": key,
-                     "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "DISABLE_AUTOUPDATER": "1", "ENABLE_TOOL_SEARCH": "false", "WHODO_LANG": "en"}
+                     "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "DISABLE_AUTOUPDATER": "1", "ENABLE_TOOL_SEARCH": "false",
+                     "CLAUDE_CODE_ENABLE_TODO_TOOLS": "1", "WHODO_LANG": "en"}
         if self.docker:
             self.env["DOCKER_HOST"] = self.docker.host
         self.failed, self.apps, self.more, self.old, self.rest, self.in_tmp = 0, [], {}, False, None, None
@@ -434,6 +443,8 @@ args = {json.dumps(tool["args"])}
             key = self.rows[name][1][2]
             if key == "y":
                 self.allow(name)
+            elif " " in key:
+                self.say(name, key)
             elif key:
                 self.press(name, key)
         then = {name: self.rows[name][1][3] for name in answered if self.rows[name][1][3]}
