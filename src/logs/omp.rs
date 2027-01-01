@@ -123,6 +123,8 @@ pub fn add(s: &mut Session, d: &Value) {
             s.planned = words_of(&msg["content"]).starts_with("Plan ready for review");
             s.turn(false);
         }
+        // What the user has done with /todo is only noted for the next turn.
+        "developer" if msg["attribution"] == "user" && !is_some(&msg["synthetic"]) => {}
         // omp itself tells it to go on, for example with what is left on its list.
         "developer" => s.turn(false),
         "user" => {

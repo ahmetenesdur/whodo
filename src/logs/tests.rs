@@ -421,6 +421,11 @@ fn omp_goes_on_by_itself() {
         let s = read(Kind::Omp, &[&stopped[..], &[goes_on]].concat());
         assert_eq!((s.turn_over, s.asked.as_str()), (false, "Fix the cart")); // the user has not said it
     }
+    // That the user has changed the list with /todo gives it nothing to do.
+    let note = "<system-reminder>\nThe user manually modified the todo list (/todo done (all)).";
+    let note = message("developer", 8, json!({"content": [{"type": "text", "text": note}], "attribution": "user"}));
+    let s = read(Kind::Omp, &[&stopped[..], &[note]].concat());
+    assert_eq!((s.turn_over, s.ended), (true, Some(at(9))));
 }
 
 #[test]
