@@ -110,7 +110,7 @@ set -g status-right "%H:%M "
                 outer.press("C-b")
                 outer.press("a")
                 time.sleep(4)
-                return outer.screen()
+                return outer.run("capture-pane", "-peN").rstrip("\n")  # the status line to its very end
             finally:
                 subprocess.run(outer.tmux + ["kill-server"], stderr=subprocess.DEVNULL)
         finally:

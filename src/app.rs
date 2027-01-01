@@ -25,7 +25,8 @@ pub enum Event {
     Acted(Box<Ask>, Outcome),
     /// Whether the user is there now, where that is, and its pane if it is in tmux.
     Went(i32, bool, String, Option<String>),
-    Opened,
+    /// What is said about it, as for one that could not be opened.
+    Opened(String),
     NotOpened(String),
     /// The demo opens nothing.
     OnlyDemo,
@@ -143,7 +144,7 @@ impl World for Computers {
                 });
             }
             Task::Open(link, text) => {
-                std::thread::spawn(move || to.send(if act::open(&link) { Event::Opened } else { Event::NotOpened(text) }));
+                std::thread::spawn(move || to.send(if act::open(&link) { Event::Opened(text) } else { Event::NotOpened(text) }));
             }
             Task::Notify(text) => sys::notify(&text),
             Task::Refresh | Task::Leave => {
@@ -220,8 +221,8 @@ pub fn run(term: &mut Term, screen: &mut Screen, world: &mut impl World, (to, fr
     let mut waiting: VecDeque<Event> = VecDeque::new();
     // The configuration is another one; and how many orders are on their way.
     let (mut anew, mut acting) = (false, 0);
-    // When a key was pressed last, and when the last one that leads somewhere was.
-    let (mut pressed, mut leads) = (0.0, 0.0);
+    // Where the last key is to lead the user; and once he is there, the pane if that is in tmux.
+    let (mut wish, mut led) = (None, None);
     loop {
         if anew && acting == 0 && waiting.is_empty() && screen.is_idle() {
             if config::is_changed() && config::read().is_ok() {
@@ -254,7 +255,6 @@ pub fn run(term: &mut Term, screen: &mut Screen, world: &mut impl World, (to, fr
                 Err(mpsc::RecvTimeoutError::Disconnected) => return Ok(End::Signal(libc::SIGHUP)),
             },
         };
-        let mut led = None;
         match event {
             Event::Input(Input::Quit, _) => return Ok(End::Flow(Flow::Quit)),
             Event::Input(Input::Suspend, _) => term.suspend()?,
@@ -263,7 +263,7 @@ pub fn run(term: &mut Term, screen: &mut Screen, world: &mut impl World, (to, fr
                 if matches!(key, Key::Look | Key::Resize) {
                     term.doubt();
                 } else {
-                    pressed = at;
+                    (wish, led) = (None, None);
                 }
                 if key == Key::Resize {
                     term.forget();
@@ -307,9 +307,9 @@ pub fn run(term: &mut Term, screen: &mut Screen, world: &mut impl World, (to, fr
             Event::Configured => anew = true,
             Event::Went(pid, there, place, pane) => {
                 screen.went(pid, there, &place);
-                led = there.then_some(pane);
+                led = (there && wish == Some(pid.to_string())).then_some(pane);
             }
-            Event::Opened => led = Some(None),
+            Event::Opened(text) => led = (wish == Some(text)).then_some(None),
             Event::NotOpened(text) => screen.not_opened(&text),
             Event::OnlyDemo => screen.say(tx("This is only the demo, so nothing was opened"), false, 4.0),
             Event::Signal(signal) => return Ok(End::Signal(signal)),
@@ -317,13 +317,19 @@ pub fn run(term: &mut Term, screen: &mut Screen, world: &mut impl World, (to, fr
         }
         for task in std::mem::take(&mut screen.tasks) {
             acting += i32::from(matches!(task, Task::Act(..)));
-            if matches!(task, Task::GoTo(_) | Task::Open(..)) {
-                leads = pressed;
+            match &task {
+                Task::GoTo(pid) => wish = Some(pid.to_string()),
+                Task::Open(_, text) => wish = Some(text.clone()),
+                _ => {}
             }
             world.carry_out(task, screen.last());
         }
-        // Not if he has gone on here meanwhile, or waits for what comes of an order.
-        if let Some(pane) = led.filter(|_| is_popup && leads == pressed && acting == 0) {
+        // Not before it is known what came of an order, and not if something would be lost.
+        if is_popup
+            && acting == 0
+            && screen.is_idle()
+            && let Some(pane) = led.take()
+        {
             return Ok(End::Led(pane));
         }
     }

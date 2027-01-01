@@ -48,7 +48,7 @@ impl Sight {
     fn leave(&mut self, mut line: Line, view: &View, now: i64, is_shown: impl Fn(i32) -> bool) -> Line {
         let agents: HashMap<String, &Agent> = view.now.agents.iter().map(|a| (id(a), a)).collect();
         // Which of its sessions a window of OpenCode shows, only that knows. Like Paseo it tells what has been opened.
-        let is_before_him = |a: &&Agent| machine(a).is_empty() && !a.is_watched() && a.process().is_some_and(&is_shown);
+        let is_before_him = |a: &&Agent| machine(a).is_empty() && !a.takes_orders() && a.process().is_some_and(&is_shown);
         for one in line.all() {
             let how = (one.state, one.since);
             if agents.get(&one.id).is_some_and(is_before_him) {
@@ -325,6 +325,7 @@ mod tests {
         // One of several windows is open, and it may be in another; or its window shows another session of it.
         assert_eq!(told(&in_terminal(|a| (a.pid, a.near) = (None, vec![7, 8]))), (1, 1));
         assert_eq!(told(&in_terminal(|a| (a.tool, a.new) = ("opencode".into(), true))), (1, 1));
+        assert_eq!(told(&in_terminal(|a| (a.tool, a.blind, a.pid, a.near) = ("opencode".into(), true, None, vec![7]))), (1, 1));
         assert_eq!(told(&in_terminal(|a| a.machine = Some("dev-01".into()))), (1, 1));
         // Paseo tells whether he has opened it there, at times a moment late.
         let in_paseo = |new| in_terminal(|a| (a.alone, a.group, a.new) = (false, Group::Idle, new));
