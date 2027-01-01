@@ -324,7 +324,8 @@ fn line(
         let ahead = || view.machines.iter().find(|m| Some(&m.name) == a.machine.as_ref())?.look.as_ref().map(|look| look.ahead);
         let finish = if state == "done" { ended + ahead().unwrap_or(0) } else { 0 };
         let knows = |what: u64| !a.is_unseen() || read.contains(&what);
-        let is_open = state == "done" && (a.new || a.asked_ago() < 86400);
+        // Also while a job of its own goes on: what it asks waits for an answer all the same.
+        let is_open = ended > 0 && (a.new || a.asked_ago() < 86400);
         let asked = a.question_id().filter(|question| is_open && !knows(*question)).map_or(0, |_| ended - a.went_on);
         let one = One { finish, asked, known: a.rest_id().is_some_and(knows), ..one(a, state, since, &variable) };
         if a.group == Group::Working {
@@ -535,12 +536,78 @@ mod tests {
         };
         assert_eq!([told(&[], 1), told(&[7], ended - 700)], [[-600], [-600]]);
         assert_eq!([told(&[read], 1), told(&[], ended - 300)], [[0; 0], [0; 0]]);
+        // Also while a job goes on that it has started, as on the screen.
+        let mut busy = later.clone();
+        let a = busy.now.agents.iter_mut().find(|a| !a.asks.is_empty()).unwrap();
+        (a.group, a.doing) = (Group::Waiting, "Waiting for its background job".into());
+        let told = |looked: i64| said(&busy).since(looked).maybe.into_iter().map(|one| (one.name, one.kind)).collect::<Vec<_>>();
+        assert_eq!((told(1), told(ended - 300)), (vec![("Tax rules for 2027".to_owned(), "question")], vec![]));
         // However many others have finished since.
         let done = view.now.agents.iter().find(|a| a.name == "Dark mode contrast").unwrap().clone();
         view.now.agents.extend((0..2 * FINISHED).map(|i| Agent { full: i.to_string(), ..done.clone() }));
         let a = view.now.agents.iter_mut().find(|a| !a.asks.is_empty()).unwrap();
         (a.quiet, a.ended) = (10_800, Some(clock::stamp_of(clock::now() as i64 - 10_800)));
         assert_eq!(said(&view).since(1).maybe.len(), 1);
+    }
+
+    #[test]
+    fn the_first_line_of_the_screen_says_the_same() {
+        // To a user who sits there and has read nothing yet.
+        let on_screen = |view: &View| {
+            let mut screen = Screen::new(state::State { last: clock::now(), ..Default::default() }, true);
+            screen.looked(Ok(view.clone()));
+            let mut c = crate::canvas::Canvas::new(40, 120);
+            screen.draw(&mut c);
+            let text = c.grid.text(0);
+            let says = text.trim_start().split("   ").next().unwrap();
+            let words = [
+                ("have a look at", "stuck"),
+                ("All dark", "nobody"),
+                ("has a question", "maybe"),
+                ("may need", "maybe"),
+                ("needs", "needs"),
+            ];
+            words.iter().find(|(words, _)| says.contains(words)).unwrap_or_else(|| panic!("{says}")).1
+        };
+        let in_line = |view: &View| {
+            let line = said(view).since(1);
+            match () {
+                () if !line.needs.is_empty() => "needs",
+                () if !line.maybe.is_empty() => "maybe",
+                () if line.rest.iter().any(|one| one.state == "stuck") => "stuck",
+                () => "nobody",
+            }
+        };
+        // Whether its turn is over, so that it may have asked something.
+        let doings = [
+            (Group::Needs, "Needs your permission", false),
+            (Group::Working, "Thinking", false),
+            (Group::Working, "Waiting for 1 subagent", true),
+            (Group::Working, "Its background job is running", true),
+            (Group::Waiting, "Waiting for its background job", true),
+            (Group::Waiting, "Between two steps", true),
+            (Group::Waiting, "May be waiting for your answer", false),
+            (Group::Idle, "Done, your turn", true),
+        ];
+        let mut view = demo::view(false, &Default::default());
+        view.now.agents.retain(|a| a.name == "Tax rules for 2027");
+        let mut heard = HashSet::new();
+        for (group, doing, ends) in doings {
+            for (alone, tool) in [(true, "claude"), (true, "opencode"), (false, "claude")] {
+                for bits in 0..32 {
+                    let is = |bit: i32| bits >> bit & 1 == 1;
+                    let a = &mut view.now.agents[0];
+                    (a.group, a.doing, a.alone, a.tool) = (group, doing.into(), alone, tool.into());
+                    a.asks = if ends && is(0) { "Shall I push it?" } else { "" }.into();
+                    (a.new, a.blind) = (ends && is(1), is(2));
+                    (a.stuck, a.failing) = (group == Group::Waiting && is(3), [Group::Working, Group::Waiting].contains(&group) && is(4));
+                    let says = on_screen(&view);
+                    assert_eq!(says, in_line(&view), "{:?}", view.now.agents[0]);
+                    heard.insert(says);
+                }
+            }
+        }
+        assert_eq!(heard.len(), 4);
     }
 
     #[test]
