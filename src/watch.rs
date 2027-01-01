@@ -347,15 +347,7 @@ fn line(
     let is_news = |one: &One| one.asked > 0 || one.left > 0;
     let is_late = |one: &One| ends[&one.machine].get(FINISHED - 1).is_none_or(|last| one.since >= *last);
     line.rest.retain(|one| one.state != "done" || is_news(one) || is_late(one));
-    let share = (MANY / view.machines.len().max(1)).max(20);
-    for list in [&mut line.needs, &mut line.maybe, &mut line.rest] {
-        let mut counts: HashMap<String, usize> = HashMap::new();
-        list.retain(|one| {
-            let count = counts.entry(one.machine.clone()).or_default();
-            *count += 1;
-            *count <= share
-        });
-    }
+    [&mut line.needs, &mut line.maybe, &mut line.rest].into_iter().for_each(shorten);
     line.older = all - line.rest.len();
     line.computers = computers(view, &config::rules().load);
     for (computer, name) in view.computers() {
@@ -371,6 +363,24 @@ fn line(
         }
     }
     line
+}
+
+/// Keep about MANY of them, and of each computer as many as of any other, as long as it has some.
+fn shorten(list: &mut Vec<One>) {
+    if list.len() <= MANY {
+        return;
+    }
+    let mut counts: HashMap<String, usize> = HashMap::new();
+    let mut turn = |one: &One| {
+        let count = counts.entry(one.machine.clone()).or_default();
+        *count += 1;
+        *count
+    };
+    let turns: Vec<usize> = list.iter().map(&mut turn).collect();
+    let mut sorted = turns.clone();
+    sorted.sort_unstable();
+    let mut turns = turns.into_iter();
+    list.retain(|_| turns.next() <= Some(sorted[MANY - 1]));
 }
 
 /// Whether two loads are the same to a person: less than 3 points or a fifth apart.
@@ -698,6 +708,20 @@ mod tests {
         let a = &mut view.now.agents[7];
         (a.ended, a.plan, a.unfinished) = (of(90_000), Some((1, 2, String::new())), vec!["Push it".into()]);
         assert!(said(&view).rest.iter().any(|one| one.left == 1));
+    }
+
+    #[test]
+    fn each_computer_has_its_share_of_a_line() {
+        let a = demo::view(false, &Default::default()).now.agents.swap_remove(0);
+        let left = |all: &[(&str, usize)]| {
+            let of = |(machine, count): &(&str, usize)| vec![Agent { machine: Some((*machine).into()), ..a.clone() }; *count];
+            let mut list: Vec<One> = all.iter().flat_map(of).map(|a| one(&a, "needs", 0, &nowhere)).collect();
+            shorten(&mut list);
+            ["a", "b", "c"].map(|name| list.iter().filter(|one| one.machine == name).count())
+        };
+        assert_eq!(left(&[("a", 190), ("b", 10)]), [190, 10, 0]); // all of them have room
+        assert_eq!(left(&[("a", 900), ("b", 30), ("c", 1)]), [169, 30, 1]);
+        assert_eq!(left(&[("a", 900), ("b", 900)]), [100, 100, 0]);
     }
 
     #[test]

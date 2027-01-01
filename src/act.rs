@@ -252,10 +252,10 @@ impl Pane {
         run_for(40, self.command().args(args)).map(|done| String::from_utf8_lossy(&done.out).into_owned()).unwrap_or_default()
     }
 
-    /// Make it the one that its session shows.
-    fn select(&self) {
-        self.ask(&["select-window", "-t", &self.id]);
-        self.ask(&["select-pane", "-t", &self.id]);
+    /// Make it the one that its session shows; whether it is that now.
+    fn select(&self) -> bool {
+        let does = |what: &str| run_for(40, self.command().args([what, "-t", &self.id])).is_ok_and(|done| done.well);
+        does("select-window") && does("select-pane")
     }
 
     /// The keys before every command in its session.
@@ -327,8 +327,7 @@ pub fn whereabouts(pid: i32) -> Place {
 
 /// Have the pane of a process shown wherever its tmux session is.
 pub fn select(pid: i32) -> bool {
-    let pane = terminal_of(pid, &rows()).and_then(|tty| Pane::of(pid, &tty));
-    pane.as_ref().inspect(|pane| pane.select()).is_some()
+    terminal_of(pid, &rows()).and_then(|tty| Pane::of(pid, &tty)).is_some_and(|pane| pane.select())
 }
 
 /// The same of the tmux that whodo runs in.

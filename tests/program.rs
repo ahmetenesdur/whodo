@@ -85,6 +85,22 @@ fn options() {
 }
 
 #[test]
+fn what_ssh_asks_gets_no_answer() {
+    let home = Home::new("asked");
+    let new = "The authenticity of host 'x (10.0.0.7)' can't be established.\nAre you sure you want to continue connecting (yes/no)? ";
+    // The words may be those of a server, and it would get whatever is printed.
+    for (question, expected) in
+        [("--json", "Permission denied"), ("--far", "Permission denied"), ("", "Permission denied"), (new, "Host key")]
+    {
+        let mut whodo = Command::new(env!("CARGO_BIN_EXE_whodo"));
+        whodo.arg(question).stdin(Stdio::null()).env_clear().env("HOME", &home.0).env("PATH", "/usr/bin:/bin").env("WHODO_ASKED", "1");
+        let done = whodo.output().unwrap();
+        assert_eq!((done.status.code(), text(&done.stdout).as_str()), (Some(1), ""), "{question}");
+        assert!(text(&done.stderr).contains(expected), "{question}: {}", text(&done.stderr));
+    }
+}
+
+#[test]
 fn a_reader_that_goes_away_ends_it_quietly() {
     let mut whodo = Command::new(env!("CARGO_BIN_EXE_whodo"));
     let mut child = whodo.args(["--demo", "--json"]).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();

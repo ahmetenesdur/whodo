@@ -946,12 +946,12 @@ fn only_the_user_opens_whodo() {
 fn nothing_written_is_nothing_to_lose() {
     let mut d = Desk::new();
     d.letters("m");
-    assert!(!d.screen.is_idle());
+    assert!(!d.screen.is_idle(|_| true));
     d.keys([Key::Esc]);
-    assert!(d.screen.is_idle());
+    assert!(d.screen.is_idle(|_| true));
     d.letters("mhi");
     d.keys([Key::Esc]);
-    assert!(!d.screen.is_idle());
+    assert!(!d.screen.is_idle(|_| true));
 }
 
 #[test]
@@ -2883,6 +2883,12 @@ fn many_that_end_at_once_are_one_message() {
     d.now.cut = vec![cut("Write the docs")];
     d.look();
     assert!(d.shows("! It failed") && d.shows("All dark, but Write the docs ended in the middle of its work."), "{}", d.draw());
+    // What ended on a computer that the user takes out now does not hold that up.
+    let mut d = Desk::new();
+    d.now.cut = vec![Cut { machine: Some("studio".into()), ..cut("Fix the cart") }];
+    d.look();
+    d.screen.tasks.clear();
+    assert!(!d.screen.is_idle(|_| true) && d.screen.is_idle(|name| name != "studio"));
     // Each computer has a message of its own, or a loud one would hide what another one tells.
     let mut d = Desk::new();
     d.screen.kept.alerts = true;
@@ -2964,6 +2970,32 @@ fn whoever_needed_the_user_is_not_lost_with_his_computer() {
             assert_eq!(houses(&mut d).iter().filter(|house| house.2).count(), 1, "{size:?}\n{page}");
         }
     }
+}
+
+#[test]
+fn a_question_on_a_lost_computer_is_told_once_and_rings_for_nobody() {
+    let mut d = Desk::new();
+    d.size = (40, 124);
+    d.screen.kept.alerts = true;
+    let (asks, ended) = ("Shall I push it?".to_owned(), Some(clock::stamp_of(clock::now() as i64 - 60)));
+    let asked = || Agent { asks: asks.clone(), ended: ended.clone(), quiet: 60, new: true, ..agent("a", "idle") };
+    let needs = || Agent { doing: "Needs your permission".into(), ..agent("b", "needs") };
+    let look = |d: &mut Desk, is_lost: bool, agents: Vec<Agent>| {
+        let mut studio = present("studio", agents.clone());
+        if is_lost {
+            studio = MachineLook { look: studio.look, ..away("studio", 300.0, agents) };
+        }
+        d.screen.looked(Ok(crate::machine::merged(vec![present("here-1", vec![]), studio])));
+        std::mem::take(&mut d.screen.tasks).iter().filter(|task| matches!(task, Task::Notify(_))).count()
+    };
+    assert_eq!([1, 2, 3].map(|_| look(&mut d, false, vec![asked()])), [0, 0, 0]);
+    // What a computer tells no more is no news, but it is once that is there again.
+    assert_eq!([true, true, false].map(|is_lost| look(&mut d, is_lost, vec![asked(), needs()])), [0, 0, 1]);
+    look(&mut d, true, vec![asked()]);
+    assert!(d.shows("Agent a may need you.") && d.shows("Asks: Shall I push it?"), "{}", d.draw());
+    d.letters("o");
+    let page = d.draw();
+    assert!(page.matches("Agent a").count() == 1 && page.contains(&asks) && !page.contains("FINISHED"), "{page}");
 }
 
 #[test]

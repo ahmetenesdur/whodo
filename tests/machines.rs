@@ -224,18 +224,33 @@ fn problems_are_told_apart() {
     }
 }
 
-/// (exit code, what it said, the configuration afterwards) of `whodo --add-machine`.
-fn add(args: &[&str]) -> (i32, String, Option<String>) {
-    let config = folder().join("config");
-    let done = Command::new(PROGRAM_HERE)
-        .arg("--add-machine")
-        .args(args)
-        .env("XDG_CONFIG_HOME", &config)
-        .env("WHODO_LANG", "en")
-        .output()
-        .unwrap();
+/// (exit code, what it said, the configuration afterwards) of whodo with a configuration of its own.
+fn whodo(config: &str, args: &[&str]) -> (i32, String, Option<String>) {
+    let config = folder().join(config);
+    let done = Command::new(PROGRAM_HERE).args(args).env("XDG_CONFIG_HOME", &config).env("WHODO_LANG", "en").output().unwrap();
     let said = String::from_utf8_lossy(&[done.stdout, done.stderr].concat()).into_owned();
     (done.status.code().unwrap(), said, fs::read_to_string(config.join("whodo/config.ini")).ok())
+}
+
+fn add(args: &[&str]) -> (i32, String, Option<String>) {
+    whodo("config", &[&["--add-machine"], args].concat())
+}
+
+#[test]
+fn of_a_machine_that_is_taken_out_nothing_stays() {
+    let of = |args: &[&str]| whodo("config-out", args);
+    let there = folder().join("home-gone/.local/share/whodo");
+    assert_eq!(of(&["--add-machine", "gone"]).0, 0);
+    assert_eq!(fs::read_dir(&there).unwrap().count(), 1);
+    // What cannot be deleted is not said to be gone.
+    fs::create_dir_all(there.join("far-held/x")).unwrap();
+    let (code, said, text) = of(&["--remove-machine", "gone"]);
+    assert!(!said.contains("Nothing of whodo is left") && said.contains("rm -rf ~/.local/share/whodo"), "{said}");
+    assert_eq!((code, text.as_deref()), (0, Some("")));
+    fs::remove_dir_all(there.join("far-held")).unwrap();
+    assert_eq!(of(&["--add-machine", "gone"]).0, 0);
+    let (_, said, _) = of(&["--remove-machine", "gone"]);
+    assert!(said.contains("Nothing of whodo is left over there") && !there.exists(), "{said}");
 }
 
 #[test]

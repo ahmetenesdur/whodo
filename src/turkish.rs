@@ -511,7 +511,7 @@ pub const TURKISH: &[(&str, &str)] = &[
     ("Removed '%s' from %s", "'%s' şuradan silindi: %s"),
     ("Nothing of whodo is left over there", "Orada whodo'dan hiçbir şey kalmadı"),
     ("'%s' is the same computer, so whodo's helper stays there", "'%s' aynı bilgisayar, bu yüzden whodo'nun yardımcı programı orada kalıyor"),
-    ("whodo cannot get there now. If its helper is still there, this deletes it:", "whodo şu an oraya ulaşamıyor. Yardımcı programı hâlâ oradaysa şu komut siler:"),
+    ("whodo could not delete its helper there. If it is still there, this does:", "whodo oradaki yardımcı programını silemedi. Hâlâ oradaysa şu komut siler:"),
     ("the name is missing, as in: whodo --remove-machine server", "makinenin adını yazmadın, örneğin: whodo --remove-machine sunucu"),
     ("[%s]: '%s' takes yes or no", "[%s]: '%s' için yes ya da no yaz"),
     ("cannot find a computer at this address: %s", "bu adreste bir bilgisayar bulunamadı: %s"),

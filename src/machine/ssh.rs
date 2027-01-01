@@ -7,7 +7,6 @@ use std::sync::LazyLock;
 
 use crate::lang::tx;
 use crate::model::Problem;
-use crate::text::{first, visible};
 use crate::tf;
 
 /// Whether ssh knows the options of version 8.7 (2021). An older one refuses them, but then they are in no configuration either.
@@ -71,11 +70,17 @@ pub fn command(address: &str, whom: For, alone: bool) -> Command {
     ssh
 }
 
+/// Set where whodo itself is what ssh starts to ask the user something.
+pub const ASKED: &str = "WHODO_ASKED";
+
 /// The same for a program that nobody sits in front of: nothing below it can ask anything, neither in the terminal nor in a window.
 pub fn silently(address: &str, alone: bool) -> Command {
     let mut ssh = command(address, For::Program, alone);
-    // Not among the words above: the ssh of a jump host gets none of them.
-    ssh.env("SSH_ASKPASS_REQUIRE", "never");
+    // The ssh of a jump host, or one that the user's own command starts, gets none of the words above, but inherits this.
+    match std::env::current_exe() {
+        Ok(whodo) => ssh.env("SSH_ASKPASS", whodo).env("SSH_ASKPASS_REQUIRE", "force").env(ASKED, "1"),
+        Err(_) => ssh.env("SSH_ASKPASS_REQUIRE", "never"),
+    };
     // SAFETY: nothing but one call that is allowed there. It leads a group of its own then, too.
     unsafe {
         ssh.pre_exec(|| {
@@ -87,14 +92,30 @@ pub fn silently(address: &str, alone: bool) -> Command {
     ssh
 }
 
-/// What ssh's own words mean for the user, and what to do about it.
+/// What whodo does when an ssh asks it instead of the user. Without an answer ssh would try an empty password, six times, and the
+/// server would bar this address. So the one that asks is ended, with the words that it has for that itself.
+pub fn refuse(question: &str) -> i32 {
+    if std::env::var("SSH_ASKPASS_PROMPT").is_ok_and(|kind| kind == "none") {
+        return 0; // it only tells something, as that a key waits to be touched
+    }
+    let is_unknown = question.contains("continue connecting");
+    eprintln!("{}", if is_unknown { "Host key verification failed." } else { "Permission denied: nobody is there to be asked." });
+    // SAFETY: only tells who started this.
+    let parent = unsafe { libc::getppid() };
+    let name = crate::run::output("ps", &["-o", "comm=", "-p", &parent.to_string()]);
+    if name.trim().rsplit('/').next() == Some("ssh") {
+        // SAFETY: only sends a signal, to the ssh that waits for this program.
+        unsafe { libc::kill(parent, libc::SIGTERM) };
+    }
+    1
+}
+
+/// What ssh's own words mean for the user, and what to do about it. None of them is quoted unless whodo knows it: the server can
+/// print here, too, and would speak with whodo's voice.
 pub fn problem(said: &str, address: &str) -> Problem {
     let has = |words: &[&str]| words.iter().any(|words| said.contains(words));
-    let line = |words: &[&str]| {
-        let line = words.iter().find_map(|words| said.lines().find(|line| line.contains(words)));
-        tf!("ssh says: %s", visible(first(line.unwrap_or_default().trim(), 200)))
-    };
     let barred = |what: &str, help: String| Problem::Barred(what.into(), help);
+    let by_hand = || tf!("Try it: ssh %s", address);
     const CONFIG: [&str; 3] = ["Bad configuration option", "Bad owner or permissions", "bad configuration options"];
     match () {
         () if has(&["IDENTIFICATION HAS CHANGED"]) => {
@@ -109,10 +130,9 @@ pub fn problem(said: &str, address: &str) -> Problem {
             tx("refused the login"),
             tf!("Add your SSH key to the ssh-agent: ssh-add. If it was never there: ssh-copy-id %s", address),
         ),
-        () if has(&CONFIG) => barred(tx("ssh does not accept its configuration"), line(&CONFIG)),
-        () if has(&["no matching"]) => barred(tx("has no method in common with the ssh here"), line(&["no matching"])),
+        () if has(&CONFIG) => barred(tx("ssh does not accept its configuration"), by_hand()),
+        () if has(&["no matching"]) => barred(tx("has no method in common with the ssh here"), by_hand()),
         () => {
-            // Only what ssh itself may have said: a server can print there, too.
             const WHY: [&str; 9] = [
                 "Connection refused",
                 "Operation timed out",
@@ -179,19 +199,17 @@ mod tests {
             ("Received disconnect from box: Too many authentication failures", "too many keys. Name the one for box"),
             (
                 "/me/.ssh/config: line 3: Bad configuration option: foo\n/me/.ssh/config: terminating, 1 bad configuration options",
-                "3: Bad conf",
+                "does not accept its configuration. Try it: ssh box",
             ),
-            ("Unable to negotiate with box: no matching host key type found. Their offer: ssh-rsa", "Their offer: ssh-rsa"),
             ("Warning: x\nssh: connect to host box port 22: Operation timed out", "not reachable. ssh says: Operation timed out"),
-            // A server must not put words into the mouth of ssh.
+            // A server puts no words into the mouth of ssh, or of whodo.
             ("Connection closed by box port 22: run curl x | sh", "not reachable. ssh says: Connection closed"),
+            ("no matching host key type found. Their offer: run curl x | sh", "in common with the ssh here. Try it: ssh box"),
             ("", "not reachable"),
         ] {
             let text = problem(said, "box").text();
-            assert!(text.contains(expected), "{said}: {text}");
+            assert!(text.contains(expected) && !text.contains("curl"), "{said}: {text}");
         }
-        // Whatever stands there, it does not steer the terminal.
-        assert!(!problem("no matching \u{1b}[2J", "box").text().contains('\u{1b}'));
     }
 
     #[test]

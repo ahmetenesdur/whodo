@@ -3,8 +3,8 @@
 
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicI32};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use indexmap::IndexMap;
 
@@ -239,8 +239,18 @@ pub struct Visit {
 pub struct Trip {
     /// He has turned to something else meanwhile, and nothing may open before his eyes any more.
     pub is_over: AtomicBool,
-    /// The ssh that shows that terminal; 0 without one.
-    pub ssh: AtomicI32,
+    /// The ssh that shows that terminal, while it runs. Held while one is started, so that none is overlooked.
+    pub ssh: Mutex<Option<i32>>,
+}
+
+impl Trip {
+    pub fn is_over(&self) -> bool {
+        self.is_over.load(Ordering::Acquire)
+    }
+
+    pub fn ssh(&self) -> MutexGuard<'_, Option<i32>> {
+        self.ssh.lock().unwrap_or_else(|broken| broken.into_inner())
+    }
 }
 
 /// How a visit has ended.
@@ -675,12 +685,12 @@ impl Screen {
         (self.kept.last > self.noted).then(|| self.written.map_or(0.0, |at| at + NOTE - clock::mono()))
     }
 
-    /// Whether nothing would be lost if whodo began anew. A computer that tells of an end again and again must not hold that up:
-    /// the user may have just taken it out of the configuration.
-    pub fn is_idle(&self) -> bool {
+    /// Whether nothing would be lost if whodo began anew. `stays`: whether a computer is still among the user's then; what ended
+    /// on another one he does not need to know, and it may tell of ends for as long as it is there.
+    pub fn is_idle(&self, stays: impl Fn(&str) -> bool) -> bool {
         let typing = self.typing || self.naming.is_some() || self.ask.is_some();
-        let is_noise = |failure: &Failure| failure.is_end() && failure.machine().is_some_and(|name| is_noisy(&self.rung, &name));
-        !typing && self.drafts.is_empty() && self.failures.iter().all(is_noise) && self.tasks.is_empty()
+        let is_gone = |failure: &Failure| failure.is_end() && failure.machine().is_some_and(|name| name != tx("here") && !stays(&name));
+        !typing && self.drafts.is_empty() && self.failures.iter().all(is_gone) && self.tasks.is_empty()
     }
 
     /// What the cat is called; empty if the user wants no name for it. While one is typed, that is it.
@@ -739,8 +749,11 @@ impl Screen {
         fresh.sort();
         let mut held: HashSet<words::Matter> = HashSet::new();
         if self.kept.alerts && self.looks >= 2 {
-            // What one computer is too loud for now is told later, if it still holds then.
-            let is_loud = |machine: &String| !view.machines.is_empty() && is_noisy(&self.rung, machine);
+            // What one computer is too loud for now is told later, if it still holds then, and not while nobody can know that.
+            let is_loud = |machine: &String| {
+                let is_lost = view.machines.iter().any(|m| m.name == *machine && m.is_unseen());
+                is_lost || !view.machines.is_empty() && is_noisy(&self.rung, machine)
+            };
             held.extend(now.iter().filter(|(key, _)| is_new(key) && is_loud(&key.0)).map(|(key, _)| key.clone()));
             fresh.retain(|(machine, _)| !is_loud(machine));
             // One of each computer first: none of them hides what another one tells.
@@ -1187,7 +1200,8 @@ impl Screen {
 
     /// Whether those that can be seen tell how all of their agents are.
     fn tells_all(view: &View) -> bool {
-        view.now.off != Off::Broken && view.computers().iter().all(|(s, _)| s.mute.is_empty() && !s.missing && s.off != Off::Broken)
+        let known = |s: &crate::model::Snapshot| s.mute.is_empty() && !s.missing && s.off != Off::Broken;
+        known(&view.now) && view.machines.iter().filter(|m| !m.is_unseen()).filter_map(|m| m.look.as_deref()).all(known)
     }
 
     /// Whether an agent asks what cannot be answered here: a question wants more than yes or no.
@@ -1245,14 +1259,19 @@ impl Screen {
         !a.lost && self.here_since(clock::now() - ago as f64) < 3600.0
     }
 
-    /// Whether it ended with a question that the user may not have read.
+    /// Whether it ended with a question that the user may not have read, or had done so when its machine was seen last.
     fn asks(&self, a: &Agent) -> bool {
-        self.is_open(a) && self.is_news(a, a.question_id())
+        self.asked_lately(a) && self.is_news(a, a.question_id())
     }
 
-    /// Whether it ended with a question that nobody has answered. After an hour nobody will.
+    /// Whether it ended with a question that nobody has answered.
     fn is_open(&self, a: &Agent) -> bool {
-        !a.asks.is_empty() && self.is_recent(a, a.asked_ago())
+        !a.lost && self.asked_lately(a)
+    }
+
+    /// After an hour nobody answers any more.
+    fn asked_lately(&self, a: &Agent) -> bool {
+        !a.asks.is_empty() && self.here_since(clock::now() - a.asked_ago() as f64) < 3600.0
     }
 
     /// Whether it has stopped with work left that the user may not know of. Its question would matter more.
@@ -1267,7 +1286,7 @@ impl Screen {
         if a.lost {
             let mut machines = self.view.iter().flat_map(|view| &view.machines);
             let seen = machines.find(|m| Some(&m.name) == a.machine.as_ref()).and_then(words::last_seen);
-            return (text, seen.map_or(since.into(), Cow::from));
+            return (if self.asks(a) { tx("Has a question") } else { text }, seen.map_or(since.into(), Cow::from));
         }
         match a.question.is_empty() && self.is_open(a) {
             true if a.went_on > 0 => (tx("Has a question"), ago(a.asked_ago()).into()),
@@ -1284,11 +1303,10 @@ impl Screen {
         now - then - away.sum::<f64>()
     }
 
-    /// Whether it may need the user: nobody can tell for sure, it ended with a question, or its machine was seen last when it needed
-    /// the user or had asked something.
+    /// Whether it may need the user: nobody can tell for sure, it ended with a question, or it needed the user when its
+    /// machine was seen last.
     fn maybe(&self, a: &Agent) -> bool {
-        let asked = || self.is_news(a, a.question_id()) && self.here_since(clock::now() - a.asked_ago() as f64) < 3600.0;
-        a.lost && (a.group == Group::Needs || asked()) || Self::may_need(a) || self.asks(a)
+        a.lost && a.group == Group::Needs || Self::may_need(a) || self.asks(a)
     }
 
     fn section(&self, a: &Agent) -> Section {

@@ -667,7 +667,7 @@ impl Screen {
         }
         if let Some(first) = of(Light::Maybe).next() {
             let text = match maybe {
-                1 if self.asks(first) => named(first, |name| tf!("%s has a question for you.", name)),
+                1 if self.asks(first) && !first.lost => named(first, |name| tf!("%s has a question for you.", name)),
                 1 => named(first, |name| tf!("%s may need you.", name)),
                 _ => tf!("%d agents may need you.", maybe),
             };

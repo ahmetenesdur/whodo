@@ -27,7 +27,7 @@ macro_rules! places {
 /// needs with a line of JSON; whatever a server prints at a login is no such line, and may have no end of its own. Which program
 /// it is tells its SHA-256, not its name. Nobody has used for 30 days what is that old.
 pub const START: &str = concat!(
-    "echo; ",
+    "echo; unset WHODO_ASKED; ", // whoever sends all of his variables would send `ssh::ASKED`, too
     places!(),
     r#"k=$(uname -sm | tr " " -); f="$d/far-$1-$k"; s=$([ -x "$f" ] && "#,
     sum!(),
@@ -49,7 +49,8 @@ pub const VISIT: &str = concat!(
 /// Takes all of it away again, and nothing else; ends well if nothing is left.
 pub const CLEAN: &str = concat!(
     places!(),
-    r#"for p in "$d" "$o"; do rm -f "$p"/far-*; rmdir "$p"; done 2>/dev/null; ! ls "$d"/far-* "$o"/far-* >/dev/null 2>&1"#
+    r#"for p in "$d" "$o"; do rm -f "$p"/far-*; rmdir "$p"; done 2>/dev/null; "#,
+    r#"for f in "$d"/far-* "$o"/far-*; do [ ! -e "$f" ] || exit 1; done"#
 );
 
 /// Where this program is, if the running one is another, as in tests.

@@ -3,7 +3,7 @@
 use std::fs;
 use std::io::{self, BufRead, IsTerminal, Write};
 use std::path::Path;
-use std::process::Stdio;
+use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use super::ssh::For;
@@ -77,10 +77,8 @@ pub fn add(address: &str, name: &str) -> i32 {
     };
     println!("{}", tf!("Connecting to %s…", address));
     // With the terminal, so that ssh can ask whether to trust a computer it does not know.
-    let mut first = ssh::command(address, For::Check, false);
+    let mut first = before_him(address);
     first.args(["exit 0"]).stdin(Stdio::inherit()).stdout(Stdio::null()).stderr(Stdio::piped());
-    // Of these none is asked for a word each time.
-    first.env("SSH_ASKPASS_REQUIRE", "never");
     match first.output() {
         Err(e) => return failed(&reason(&e)),
         Ok(done) if !done.status.success() => {
@@ -124,6 +122,16 @@ pub fn add(address: &str, name: &str) -> i32 {
     println!("✓ {}", tf!("Added as '%s' to %s", &name, place));
     println!("{}", tx("Open whodo to see it. One that is already open shows it in a moment."));
     0
+}
+
+/// ssh for somebody who sits in front of the terminal and can be asked there, if anybody does.
+fn before_him(address: &str) -> Command {
+    if !io::stdin().is_terminal() {
+        return ssh::silently(address, false);
+    }
+    let mut ssh = ssh::command(address, For::Check, false);
+    ssh.env("SSH_ASKPASS_REQUIRE", "never"); // no window for it
+    ssh
 }
 
 fn is_number(text: &str) -> bool {
@@ -253,11 +261,11 @@ pub fn remove(name: &str) -> i32 {
         return 0;
     }
     let errand = format!("exec sh -c {}", quoted(helper::CLEAN));
-    let done = run_for(40, ssh::silently(&rule.ssh, false).arg(&errand));
+    let done = run_for(40, before_him(&rule.ssh).arg(&errand));
     if done.is_ok_and(|done| done.well) {
         println!("✓ {}", tx("Nothing of whodo is left over there"));
     } else {
-        println!("○ {}", tx("whodo cannot get there now. If its helper is still there, this deletes it:"));
+        println!("○ {}", tx("whodo could not delete its helper there. If it is still there, this does:"));
         println!("  ssh {} 'rm -rf ~/.local/share/whodo ~/.cache/whodo'", quoted(&rule.ssh));
     }
     0

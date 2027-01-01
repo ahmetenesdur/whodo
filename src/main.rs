@@ -11,6 +11,10 @@ use whodo::term::{self, Colors, Term};
 use whodo::{act, config, demo, far, machine, run, state, tf, watch, words};
 
 fn main() {
+    // Nothing else may happen then: what it is asked may be the words of a server, and what it prints is the answer.
+    if std::env::var_os(machine::ASKED).is_some() {
+        exit(machine::refuse(&std::env::args_os().nth(1).unwrap_or_default().to_string_lossy()));
+    }
     let args: Vec<String> = std::env::args_os().skip(1).map(|arg| arg.to_string_lossy().into_owned()).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     exit(match args[..] {

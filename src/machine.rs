@@ -31,6 +31,7 @@ mod ssh;
 
 pub use helper::PROGRAM;
 use ssh::For;
+pub use ssh::{ASKED, refuse};
 
 /// How far the far side has come in saying who it is.
 #[derive(Clone, Copy, Debug, Default, PartialEq, PartialOrd)]
@@ -60,8 +61,9 @@ struct State {
     limits: Value,
     /// Who is at work there, in words that only the far end reads: it gets them back when it begins anew.
     going: Value,
-    /// `Snapshot::ahead` of what arrives.
+    /// `Snapshot::ahead` of what arrives, and the same to the second when the last look came.
     ahead: i64,
+    lead: i64,
     /// What the thread that writes to ssh takes; it may wait for a slow line, nobody else does.
     pipe: Option<mpsc::SyncSender<Letter>>,
     /// Orders without an answer yet.
@@ -165,8 +167,14 @@ impl Link {
         let ((out, its_out), (err, its_err)) = (UnixStream::pair()?, UnixStream::pair()?);
         let ends = vec![out.try_clone()?, err.try_clone()?];
         let mut command = ssh::silently(&self.ssh, alone);
-        let mut ssh = command.arg(Self::errand()).stdout(OwnedFd::from(its_out)).stderr(OwnedFd::from(its_err)).spawn()?;
-        running().push(ssh.id());
+        command.arg(Self::errand()).stdout(OwnedFd::from(its_out)).stderr(OwnedFd::from(its_err));
+        let mut ssh = {
+            let mut running = running();
+            let all = running.as_mut().ok_or(io::ErrorKind::Interrupted)?;
+            let ssh = command.spawn()?;
+            all.push(ssh.id());
+            ssh
+        };
         drop(command); // it has the other ends
         let errors = std::thread::spawn(move || last_words(err));
         {
@@ -191,7 +199,8 @@ impl Link {
                 _ => break,
             }
             let rest = match self.hear(&line) {
-                Ok(Heard::Little) => BRIEF,
+                Ok(Heard::Little) if line.len() < 1000 => BRIEF,
+                Ok(Heard::Little) => LEAST,
                 Ok(Heard::Look) => LEAST,
                 Ok(Heard::End(problem)) => {
                     why = Some(problem);
@@ -214,7 +223,7 @@ impl Link {
             (state.pipe, state.process, state.ready) = (None, None, false);
             state.orders.clear(); // whoever waits for an answer hears that there is none
         }
-        running().retain(|known| *known != ssh.id());
+        running().iter_mut().for_each(|all| all.retain(|known| *known != ssh.id()));
         end(ssh.id(), libc::SIGKILL);
         let code = ssh.wait()?.code();
         // What it said last is there already. Whoever else has that end, like a master, may keep it for hours.
@@ -275,6 +284,7 @@ impl Link {
             let look = std::mem::take(look);
             // A few seconds are the way from there. What was found stays until it is clearly another: times must not tremble.
             let ahead = there.map_or(0, |there| there - clock::now() as i64);
+            state.lead = ahead;
             if (ahead - state.ahead).abs() > 10 {
                 state.ahead = if ahead.abs() > 10 { ahead } else { 0 };
             }
@@ -316,7 +326,9 @@ impl Link {
             reply.extend(format!("{}\n", part.len()).bytes());
             reply.extend(part);
         } else {
-            let kind = crate::text::visible(crate::text::first(kind, 60));
+            // As `uname` says it, and no sentence that somebody else has made up.
+            let word = |word: &str| word.chars().filter(|c| c.is_ascii_alphanumeric() || "._-".contains(*c)).take(20).collect::<String>();
+            let kind = kind.split_whitespace().take(2).map(word).collect::<Vec<_>>().join(" ");
             return Ok(Heard::End(Problem::Barred(tf!("runs %s", kind), tx("This build of whodo has no helper for that").into())));
         }
         self.state().write(reply, None);
@@ -354,7 +366,9 @@ impl Link {
             state.count += 1;
             let number = state.count;
             order["id"] = number.into();
-            order["until"] = (clock::now() as i64 + state.ahead + 15 + patience as i64).into(); // by its clock, which is known that well
+            // By its clock. What opens a window there must not come late at all, and can be tried again.
+            let (ahead, slack) = if patience < PATIENCE { (state.lead, 1) } else { (state.ahead, 15) };
+            order["until"] = (clock::now() as i64 + ahead + slack + patience as i64).into();
             if !state.write(format!("{order}\n").into_bytes(), Some(clock::mono() + 10.0)) {
                 return Err(Outcome::Failed);
             }
@@ -445,16 +459,16 @@ fn end(ssh: u32, signal: libc::c_int) {
     unsafe { libc::kill(-(ssh as i32), signal) };
 }
 
-/// The ssh of every connection that is there now.
-fn running() -> MutexGuard<'static, Vec<u32>> {
-    static RUNNING: Mutex<Vec<u32>> = Mutex::new(vec![]);
+/// The ssh of every connection that is there now; None once whodo ends. Held while one is started, so that none is overlooked.
+fn running() -> MutexGuard<'static, Option<Vec<u32>>> {
+    static RUNNING: Mutex<Option<Vec<u32>>> = Mutex::new(Some(vec![]));
     RUNNING.lock().unwrap_or_else(|broken| broken.into_inner())
 }
 
 /// End all of them, for whoever is at the other end may ignore that nobody listens any more. Called before whodo begins anew, and by
 /// itself when it ends.
 pub extern "C" fn end_all() {
-    running().drain(..).for_each(|ssh| end(ssh, libc::SIGKILL));
+    running().take().into_iter().flatten().for_each(|ssh| end(ssh, libc::SIGKILL));
 }
 
 /// The same where a signal would end whodo, as Ctrl+C does outside of the screen, which has its own way.
