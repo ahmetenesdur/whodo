@@ -280,10 +280,24 @@ fn machine_lines(view: &View, x: i32, end: i32, most: i32) -> Vec<Parts> {
         hidden = machines.split_off((most - 1).max(0) as usize);
     }
     let name_w = machines.iter().map(|m| wide(&m.name)).max().unwrap_or(0).min(14);
-    let omp = machines.iter().any(|m| m.look.as_ref().is_some_and(|s| s.omp));
+    let at = x + name_w + 2;
+    let looks = || machines.iter().filter_map(|m| m.look.as_ref());
+    let memory_w = wide(tx("Memory")) + 5;
+    let disk_w = looks().map(|s| width_of(&disk(s))).max().unwrap_or(0);
+    let cost_w = if looks().any(|s| s.omp) { wide(tx("omp today")) + 8 } else { 0 };
+    // Behind the number each gets its columns as long as there is room, what matters most first. What omp has cost there comes
+    // last, for the sum of that stands below.
+    let mut left = end - at - 3;
+    let mut columns = |least: i32, most: i32| {
+        let w = most.min(left - 2);
+        let w = if most > 0 && w >= least { w } else { return 0 };
+        left -= w + 2;
+        w
+    };
+    let (memory_w, disk_w) = (columns(memory_w, memory_w), columns(disk_w, disk_w));
+    let (word_w, graph_w, cost_w) = (columns(9, 9), columns(4, 10), columns(cost_w, cost_w));
     let line = |m: &&MachineLook| {
         let mut parts = vec![bold(x, shorten(&m.name, name_w as usize), Color::Plain)];
-        let at = x + name_w + 2;
         let room = (end - at).max(1) as usize;
         match &m.look {
             _ if !m.problem.is_empty() => {
@@ -296,21 +310,20 @@ fn machine_lines(view: &View, x: i32, end: i32, most: i32) -> Vec<Parts> {
                 parts.push(bold(at + 4 - wide(&number), number, color));
                 let used = s.mem_free.map(|free| 100 - free);
                 let memory = used.map_or("?".into(), |used| percent(used as f64));
+                // It ends below the others, and begins where a short word leaves room.
+                let own = if graph_w > 0 { (graph_w + word_w - wide(word)).clamp(graph_w, 10) } else { 0 };
+                let graph: String = trail(&s.history, 100.0).chars().skip(10 - own as usize).collect();
                 let mut at = at + 5;
                 for (piece, width) in [
-                    (vec![part(0, word, color)], 9),
-                    (vec![part(0, trail(&s.history, 100.0), color)], 10),
-                    (
-                        piece(tx("Memory"), memory, used.map_or(Color::Plain, |used| memory_color(used, Color::Plain))),
-                        wide(tx("Memory")) + 5,
-                    ),
-                    // One without omp leaves its place empty beside others.
-                    (today(s, tx("omp today")), if omp { wide(tx("omp today")) + 8 } else { -2 }),
-                    (disk(s), width_of(&disk(s))),
-                ] {
-                    if at + width > end {
-                        break;
-                    }
+                    (vec![part(0, word, color)], word_w),
+                    (vec![part(graph_w - own, graph, color)], graph_w),
+                    (piece(tx("Memory"), memory, used.map_or(Color::Plain, |used| memory_color(used, Color::Plain))), memory_w),
+                    (today(s, tx("omp today")), cost_w), // one without omp leaves its place empty beside others
+                    (disk(s), disk_w),
+                ]
+                .into_iter()
+                .filter(|(_, width)| *width > 0)
+                {
                     parts.extend(moved(piece, at));
                     at += width + 2;
                 }
