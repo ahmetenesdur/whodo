@@ -23,6 +23,8 @@ fn main() {
             lang::set(Lang::En);
             configured_for(true, || watch::serve())
         }
+        ["--line"] => watch::tmux::serve(),
+        ["--tmux"] => watch::tmux::settings(),
         ["--add-machine", ssh] => configured(|| machine::add(ssh, "")),
         ["--add-machine", ssh, name] => configured(|| machine::add(ssh, name)),
         ["--init-config"] => config::write_example(),
@@ -34,6 +36,7 @@ fn main() {
             println!("{}", whodo::json::printed(&demo::view(false, &Default::default()).now, true));
             0
         }
+        ["--demo", "--line"] | ["--line", "--demo"] => watch::tmux::demo(),
         ["--far"] => far::serve(),
         ["--version" | "-V"] => {
             println!("whodo {}", env!("CARGO_PKG_VERSION"));
@@ -109,9 +112,6 @@ fn print(json: bool) -> i32 {
     0
 }
 
-/// Set where whodo began anew by itself: the user did not open it just now.
-const AGAIN: &str = "WHODO_AGAIN";
-
 /// Set where whodo began anew because the user pressed the key for another language, maybe by mistake.
 const SPOKE: &str = "WHODO_SPOKE";
 
@@ -142,7 +142,7 @@ fn show(mut world: impl World, kept: state::State) -> i32 {
         Ok(term) => term,
         Err(e) => return failed(&config::reason(&e)),
     };
-    let mut screen = Screen::new(kept, std::env::var_os(AGAIN).is_none());
+    let mut screen = Screen::new(kept, std::env::var_os(run::AGAIN).is_none());
     if std::env::var_os(SPOKE).is_some() {
         screen.spoke();
     }
@@ -155,8 +155,8 @@ fn show(mut world: impl World, kept: state::State) -> i32 {
             let mut me = run::again();
             me.args(std::env::args_os().skip(1));
             match flow {
-                Flow::Speak(lang) => me.env("WHODO_LANG", lang.code()).env(SPOKE, "1").env_remove(AGAIN),
-                _ => me.env(AGAIN, "1").env_remove(SPOKE),
+                Flow::Speak(lang) => me.env("WHODO_LANG", lang.code()).env(SPOKE, "1").env_remove(run::AGAIN),
+                _ => me.env(run::AGAIN, "1").env_remove(SPOKE),
             };
             eprintln!("whodo: {}", me.exec());
             1

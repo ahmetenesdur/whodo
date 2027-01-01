@@ -9,7 +9,7 @@ import re
 
 import drawing
 from drawing import ART, COLORS, face, filled, image, lay, part, picture, save, solid
-from program import still
+from program import over_work, still
 
 PAGE = 838    # as wide as GitHub shows a README
 CLOSE = 84    # columns of the parts: as few as still give the view of a computer, so that the letters stay large on a phone
@@ -176,6 +176,13 @@ class Parts:
         lay(whole, cat, (PAGE - outside / 2) * 2 + dx, (head + 1) * 2 + dy)
         return save(image(whole), self.file("phones-" + mode))
 
+    # In tmux: the light in the status line, and whodo above the work
+
+    def tmux(self, mode):
+        theme = drawing.S.DARK if mode == "dark" else drawing.S.LIGHT
+        size = (122, 36)  # from 120 on the line has room for a name
+        return self.bare("tmux", mode, over_work(self.binary, size, theme), theme, [(0, size[1])], (0, size[0]), above=14, below=14)
+
     # The plugins: cut out of the pictures in the repository
 
     def plugins(self, mode):
@@ -206,4 +213,4 @@ class Parts:
         return save(picture(html, PAGE, height, 2), self.file("plugins-" + mode))
 
 
-NAMES = ("nobody", "needs_you", "away", "finished", "busy", "docker", "trouble", "cost", "servers", "phones", "plugins")
+NAMES = ("nobody", "needs_you", "away", "finished", "busy", "docker", "trouble", "cost", "servers", "phones", "tmux", "plugins")

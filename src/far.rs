@@ -20,6 +20,9 @@ use crate::{act, clock, json as records, run, sys};
 /// Seconds without a word from the other side after which this ends.
 const SILENCE: f64 = 90.0;
 
+/// Seconds between two looks where nobody sits before the screen.
+pub const CALMLY: f64 = 5.0;
+
 /// SSH starts without the user's own PATH; ask an interactive shell for it.
 pub fn find_programs() {
     if ["paseo", "omp", "claude"].iter().all(|program| run::which(program).is_some()) {
@@ -37,8 +40,13 @@ pub fn find_programs() {
 }
 
 pub fn send(message: &Value) {
+    say(records::printed(message, false));
+}
+
+/// Print a line at once.
+pub fn say(line: String) {
     let mut out = std::io::stdout().lock();
-    if out.write_all((records::printed(message, false) + "\n").as_bytes()).and_then(|()| out.flush()).is_err() {
+    if out.write_all((line + "\n").as_bytes()).and_then(|()| out.flush()).is_err() {
         std::process::exit(0); // nobody listens any more
     }
 }
@@ -54,6 +62,7 @@ pub fn serve() -> ! {
     let mut collector = Collector::default();
     collector.remember(known); // who was at work here before the connection was lost
     collector.frugal = config::rules().frugal;
+    let least = if collector.frugal { CALMLY } else { EVERY };
     let heard = Arc::new(Mutex::new(clock::mono()));
     let (wake, woken) = mpsc::channel();
     let (heard_there, look_again) = (heard.clone(), collector.look_again.clone());
@@ -103,14 +112,13 @@ pub fn serve() -> ! {
             }
             Err(why) => send(&json!({"problem": word(why)})),
         }
-        let _ = woken.recv_timeout(Duration::from_secs_f64(pause(sys::children_time() - before)));
+        let _ = woken.recv_timeout(Duration::from_secs_f64(pause(sys::children_time() - before, least)));
     }
     std::process::exit(0)
 }
 
 /// Seconds to wait after a look that took so much time: looking may take a twentieth of a small server, not more.
-pub fn pause(used: f64) -> f64 {
-    let least = if config::rules().frugal { 5.0 } else { EVERY };
+pub fn pause(used: f64, least: f64) -> f64 {
     (20.0 * used / sys::cores()).clamp(least, 15.0)
 }
 

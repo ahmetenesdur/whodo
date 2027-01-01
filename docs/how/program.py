@@ -61,6 +61,86 @@ def still(binary, size, theme, keys=(), options=(), then=None):
         return whodo.screen()
 
 
+def over_work(binary, size, theme):
+    """whodo in the tmux of somebody who works: its light in the status line, and whodo itself above his work. tmux gets the lines that
+    whodo prints for it; what they start is whodo with its made-up agents."""
+    dark = theme[0] != "#ffffff"
+    bar, words, quiet, edge = ("#1c2330", "#c9d1d9", "#8b95a6", "#3d444d") if dark else ("#e9edf3", "#24292f", "#59636e", "#c9d1da")
+    with tempfile.TemporaryDirectory(prefix="whodo-how-") as home:
+        inner = ["tmux", "-L", "whodo-work-%d" % os.getpid()]
+        env = {name: value for name, value in os.environ.items() if name not in ("TMUX", "TMUX_PANE", "NO_COLOR")}
+        env.update(HOME=home, XDG_STATE_HOME=home + "/state", XDG_CONFIG_HOME=home + "/config", TERM="xterm-256color", COLORTERM="truecolor", WHODO_LANG="en",
+                   TZ=zone(CLOCK, 2), PATH=home + os.pathsep + os.environ["PATH"])
+        with open(home + "/whodo", "w") as f:
+            f.write('#!/bin/sh\nexec %s --demo "$@"\n' % shlex.quote(os.path.abspath(binary)))
+        os.chmod(home + "/whodo", 0o755)
+        with open(home + "/tmux.conf", "w") as f:
+            f.write("""set -g default-terminal tmux-256color
+set -as terminal-features ",*:RGB"
+set -g status-style "bg={bar},fg={words}"
+set -g status-left " "
+set -g window-status-separator "  "
+set -g window-status-format "#[fg={quiet}]#I #W"
+set -g window-status-current-format "#[bold]#I #W"
+set -g pane-border-style "fg={edge}"
+set -g pane-active-border-style "fg={edge}"
+set -g status-right "%H:%M "
+""".format(bar=bar, words=words, quiet=quiet, edge=edge))
+            f.write(subprocess.run([binary, "--tmux"], check=True, stdout=subprocess.PIPE).stdout.decode())
+        for name, text in WORK.items():
+            with open(os.path.join(home, name), "w") as f:
+                f.write(text)
+
+        def run(*arguments):
+            subprocess.run(inner + list(arguments), check=True, env=env)
+
+        try:
+            show = lambda name: "cat %s/%s; exec cat" % (home, name)
+            run("-f", home + "/tmux.conf", "new-session", "-d", "-n", "shop", "-x", str(size[0]), "-y", str(size[1]), show("tests"))
+            run("split-window", "-h", "-l", "46%", show("code"))
+            run("new-window", "-d", "-n", "server", "exec cat")
+            run("new-window", "-d", "-n", "notes", "exec cat")
+            outer = Program(binary, size, theme)
+            outer.home = home
+            try:
+                outer.run("new-session", "-d", "-x", str(size[0]), "-y", str(size[1]), shlex.join(["env", "-u", "TMUX", "TERM=xterm-256color", *inner, "attach"]))
+                outer.run("set", "-g", "status", "off")
+                outer.run("set", "-g", "window-style", "bg=%s,fg=%s" % theme[:2])
+                time.sleep(2)
+                outer.press("C-b")
+                outer.press("a")
+                time.sleep(4)
+                return outer.screen()
+            finally:
+                subprocess.run(outer.tmux + ["kill-server"], stderr=subprocess.DEVNULL)
+        finally:
+            subprocess.run(inner + ["kill-server"], stderr=subprocess.DEVNULL)
+
+
+# What he works on.
+WORK = {
+    "tests": """$ npm test
+
+ ✓ cart.test.ts (14)
+ ✓ login.test.ts (9)
+ ✓ search.test.ts (21)
+
+ Test Files  3 passed (3)
+      Tests  44 passed (44)
+
+$ """,
+    "code": """ 1  // What is in the cart, also without a network.
+ 2  export async function load(id: string) {
+ 3    const kept = await store.get(id);
+ 4    if (!navigator.onLine) return kept;
+ 5    const cart = await api.cart(id);
+ 6    await store.put(id, cart);
+ 7    return cart;
+ 8  }
+""",
+}
+
+
 def sitting(binary, size, theme, keys, seconds):
     """Every change of the screen while the keys are pressed at their seconds: [(second, screen), ...]."""
     seen, waiting = [], list(keys)

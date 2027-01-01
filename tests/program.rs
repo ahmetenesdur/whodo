@@ -2,7 +2,9 @@
 
 use std::fs;
 use std::io::{BufRead, BufReader};
+use std::os::fd::OwnedFd;
 use std::os::unix::fs::{PermissionsExt, symlink};
+use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
@@ -133,4 +135,37 @@ fn after_an_update_whodo_begins_anew_as_the_new_one() {
     fs::write(&config, "\n").unwrap();
     assert_eq!(lines.find(|line| !line.starts_with('{')).as_deref(), Some("the new one: --watch"));
     child.wait().unwrap();
+}
+
+#[test]
+fn the_line_for_tmux_lasts_and_follows_the_user() {
+    let home = Home::new("tmux");
+    let path = format!("{}:/usr/bin:/bin", home.0.display());
+    // What tmux gives a program: one connection for both, and nothing to read.
+    let (ours, theirs) = UnixStream::pair().unwrap();
+    ours.shutdown(std::net::Shutdown::Write).unwrap();
+    let mut whodo = Command::new(env!("CARGO_BIN_EXE_whodo"));
+    whodo.arg("--line").env_clear().env("HOME", &home.0).env("PATH", path).env("SHELL", "/bin/sh");
+    let mut child = whodo.stdin(OwnedFd::from(theirs.try_clone().unwrap())).stdout(OwnedFd::from(theirs)).spawn().unwrap();
+    let mut lines = BufReader::new(ours).lines().map(Result::unwrap);
+    assert_eq!(lines.next().unwrap(), "");
+    assert!(lines.next().unwrap().starts_with("#[range=user|whodo]=^.^="));
+    // Another language, by a key in another window: it begins anew, and nothing blank is seen meanwhile.
+    fs::create_dir_all(home.0.join(".local/state/whodo")).unwrap();
+    fs::write(home.0.join(".local/state/whodo/state.json"), r#"{"sort":0,"idle":false,"alerts":false,"lang":"tr"}"#).unwrap();
+    assert!(lines.next().unwrap().contains("=^.^="));
+    fs::create_dir_all(home.0.join(".config/whodo")).unwrap();
+    fs::write(home.0.join(".config/whodo/config.ini"), "[lod.x]").unwrap();
+    let line = lines.next().unwrap();
+    assert!(line.contains("=-.-=") && line.contains("  config.ini dosyasında sorun var"), "{line}");
+    assert_eq!(child.wait().unwrap().code(), Some(2));
+}
+
+#[test]
+fn nothing_but_settings_goes_into_the_settings_of_tmux() {
+    let done = Home::new("conf").run(&["--tmux"]);
+    let lines = text(&done.stdout);
+    assert!(done.status.success() && done.stderr.is_empty() && lines.starts_with("\n# ") && lines.contains("\nbind a "), "{lines}");
+    let demo = text(&Home::new("line").run(&["--demo", "--line"]).stdout);
+    assert!(demo.contains(" =o.o=") && demo.contains("  Release notes for 2.4 needs you") && demo.ends_with("#[norange]\n"), "{demo}");
 }

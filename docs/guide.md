@@ -2,7 +2,7 @@
 
 The [README](../README.md) tells what whodo is for and how to install it. This is the rest.
 
-[Windows and terminals](#windows-and-terminals) · [What whodo knows](#what-whodo-knows) · [Left unfinished](#left-unfinished) · [Docker](#docker) · [Before you go](#before-you-go) · [The overview](#the-overview) · [Servers](#servers) · [Phone](#phone) · [Scripts and settings](#scripts-and-settings)
+[Windows and terminals](#windows-and-terminals) · [What whodo knows](#what-whodo-knows) · [Left unfinished](#left-unfinished) · [Docker](#docker) · [Before you go](#before-you-go) · [The overview](#the-overview) · [Servers](#servers) · [Phone](#phone) · [In tmux](#in-tmux) · [Scripts and settings](#scripts-and-settings)
 
 ## Windows and terminals
 
@@ -228,6 +228,42 @@ whodo cannot find agents inside containers yet.
   as at your desk. Start them with `tmux`, and connect with `tmux attach`.
 - **Notifications** are off until you press `n`. They come while whodo is open, on the computer it runs on. A Linux computer without a desktop
   rings the terminal's bell instead. For your phone there is [the plugin for Paseo](../plugins/paseo/README.md).
+
+## In tmux
+
+`whodo --tmux` prints what belongs into `~/.tmux.conf`. This adds it there, and the second line makes a tmux that runs read it:
+
+```sh
+whodo --tmux >> ~/.tmux.conf
+tmux source ~/.tmux.conf
+```
+
+| In the status line | |
+|---|---|
+| `=^.^=` | Nobody needs you. |
+| `=o.o=  Release notes for 2.4 needs you` | On an amber ground, and the only thing there that is ever lit. Several are counted: `2 agents need you`. |
+| `=^.^=  Tax rules for 2027 has a question for you` | It ended with a question, or whodo cannot tell for sure: no light, it can wait. |
+| `=-.-=  cannot see dev-01` | whodo cannot see everyone now, as when a server is not reachable. |
+| `=^.^=  3 agents have finished` | Since you last looked at whodo. In the same way it tells who left work unfinished or may be stuck. |
+| nothing | whodo does not run. Is it on the `PATH` of your tmux? |
+
+- **What is before your eyes is not told.** An agent that asks for something in a pane on your screen gets 30 seconds of silence first, and one that ends there is no
+  news. Any agent you go to counts as seen.
+- **The prefix, then `a`,** opens whodo over your work. `p` goes to the agent and closes whodo, `q` only closes it. If your prefix is `Ctrl+A`, or you use `a` for
+  something else, put another letter into that line.
+- **In a narrow terminal** it says less. From 120 columns on there is room for a name, from 80 for `1 agent needs you`. Below that it shows the cat and a number;
+  `1?` means that one may need you.
+- **Somewhere else** in the line, write `#(whodo --line)` there yourself, and leave the first part of the added lines out. tmux cuts off what is longer than
+  `status-right-length` or `status-left-length`; whodo takes up to 53 columns.
+- **For a click on the cat,** with `mouse on` and tmux 3.4 or later:
+
+  ```tmux
+  bind -n MouseDown1Status if -F '#{==:#{mouse_status_range},whodo}' {
+    display-popup -E -w 90% -h 90% -b rounded -s bg=terminal,fg=terminal -S fg=#ffc45a whodo
+  } { switch-client -t = }
+  ```
+- **Each terminal** that is attached to tmux has a whodo of its own behind this line, for as long as it is attached.
+- **To remove it,** delete the lines and start tmux anew.
 
 ## Scripts and settings
 

@@ -161,6 +161,26 @@ if the app passes taps on; if not, the arrows turn the pages, <kbd>Tab</kbd> goe
 </picture>
 </p>
 
+### In tmux
+
+While nobody needs you, a small cat sits in the status line of [tmux](https://github.com/tmux/tmux): `=^.^=`. When an agent does, she opens her eyes, and a light
+goes on with its name. <kbd>Ctrl</kbd> <kbd>b</kbd>, then <kbd>a</kbd> opens whodo over your work, and there <kbd>p</kbd> takes you to the agent.
+
+<p>
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/readme/tmux-light.webp">
+  <img src="docs/readme/tmux-dark.webp" width="838" alt="tmux with somebody's work in it, and whodo open above that in an amber frame: Release notes for 2.4 needs you. In the status line below, a small cat with open eyes says the same on an amber ground.">
+</picture>
+</p>
+
+```sh
+whodo --tmux >> ~/.tmux.conf
+tmux source ~/.tmux.conf
+```
+
+This adds [a few lines](src/watch/tmux.conf) to your settings. What you have in your status line stays. It is for all your agents, also those outside tmux and on your
+servers, and needs tmux 3.2 or later. [What the cat says, and how to change it](docs/guide.md#in-tmux)
+
 ### In Paseo and in Tern
 
 Do you already look at [Paseo](https://paseo.sh) or [Tern](https://stencil.so/tern) all day? whodo has a small plugin for each: a light goes on
@@ -310,8 +330,8 @@ whether the app you run whodo in may control Terminal or iTerm2. [Window sizes a
 - **It keeps** only its settings and when you last looked at it, nothing of what your agents do. The plugin for Tern also keeps which finished agents
   you have seen, by ID and time. From your servers, it gets what your agents do there over SSH.
 - **It shows private information:** tasks, replies and commands. What looks like a password is masked in lists, but no such filter is
-  perfect. A permission request that you open is shown as it is, and `--json` and what comes over SSH have it in full too. Notifications and the title of
-  the tab name the session, not what it asks for. Check screenshots and the output of `--json` and `--watch` before you share them.
+  perfect. A permission request that you open is shown as it is, and `--json` and what comes over SSH have it in full too. Notifications, the title of
+  the tab and the status line of tmux name the session, not what it asks for. Check screenshots and the output of `--json` and `--watch` before you share them.
 
 <details>
 <summary>What it asks and what it reads</summary>
@@ -321,6 +341,7 @@ whether the app you run whodo in may control Terminal or iTerm2. [Window sizes a
   server wants a password, which OpenCode keeps in a file for its own windows; whodo reads it there and tells it only to that server.
 - **It asks the system** when the computer goes to sleep and what keeps it awake: with `pmset` and `ioreg` on a Mac, with `loginctl`, `systemd-inhibit`,
   `systemd-detect-virt` and `gsettings` on Linux. It changes none of that.
+- **It asks tmux,** where it runs in its status line, which panes are on your screen, so that it does not tell you what you see yourself.
 - **It asks Docker,** if that runs, for its running containers and how busy they are. It starts, stops and changes none. On Linux it first asks `systemctl`
   whether Docker is just being stopped, for then a question would start it again.
 - **It reads** the session logs of omp, Claude Code and Codex, the notes that these programs, OpenCode and Paseo keep about their sessions, the to-do lists

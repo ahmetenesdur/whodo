@@ -15,6 +15,8 @@ whodo --add-machine me@server [NAME]
 whodo --demo [--machines | --json]
                       the same with made-up agents; no real agent is read or
                       messaged
+whodo --tmux          print what to add to ~/.tmux.conf: then the status line of
+                      tmux says who needs you, and its prefix and a open whodo
 whodo --json          print a machine-readable snapshot of this computer,
                       always in English
 whodo --watch         for plugins: print what your agents do, who has finished,

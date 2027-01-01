@@ -27,6 +27,8 @@ impl Lang {
 }
 
 static LANG: OnceLock<Lang> = OnceLock::new();
+/// What the user had chosen with the l key when this program asked for it; nothing where something else decides.
+static KEPT: OnceLock<String> = OnceLock::new();
 
 /// WHODO_LANG, else the choice made with the l key, else the system's language.
 pub fn lang() -> Lang {
@@ -36,7 +38,8 @@ pub fn lang() -> Lang {
     }
     *LANG.get_or_init(|| {
         let set = |name: &str| env::var(name).ok().filter(|v| !v.is_empty());
-        let chosen = set("WHODO_LANG").or_else(|| Some(crate::state::load().lang).filter(|l| !l.is_empty()));
+        let kept = || KEPT.get_or_init(|| crate::state::load().lang).clone();
+        let chosen = set("WHODO_LANG").or_else(|| Some(kept()).filter(|l| !l.is_empty()));
         Lang::named(&chosen.or_else(crate::sys::language).unwrap_or_default())
     })
 }
@@ -46,6 +49,11 @@ pub fn set(lang: Lang) {
     #[cfg(test)]
     tests::SPOKEN.set(Some(lang));
     let _ = LANG.set(lang);
+}
+
+/// Whether the user has chosen another one meanwhile, in another window. `kept`: what whodo remembers of it now.
+pub fn is_changed(kept: &str) -> bool {
+    KEPT.get().is_some_and(|known| known != kept)
 }
 
 /// Interface text in the user's language; the English text is the key.

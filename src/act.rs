@@ -149,12 +149,28 @@ fn go_to_tern(pane: &str, socket: Option<String>) -> Option<(bool, String)> {
     run_for(8, &mut command).is_ok_and(|done| done.well).then(|| (true, "Tern".into()))
 }
 
-/// Bring the terminal of a process to the front: did it work, and where the process is, in words.
-pub fn go_to(pid: i32) -> (bool, String) {
-    find(pid).unwrap_or_else(|| (false, tx("a terminal that has since closed").into())) // it has just ended
+/// Bring the terminal of a process to the front: did it work, where the process is, in words, and its pane in tmux.
+pub fn go_to(pid: i32) -> (bool, String, Option<String>) {
+    let mut pane = None;
+    let found = find(pid, &mut pane);
+    let (there, place) = found.unwrap_or_else(|| (false, tx("a terminal that has since closed").into())); // it has just ended
+    (there, place, pane)
 }
 
-fn find(pid: i32) -> Option<(bool, String)> {
+/// Make way, if whodo is in a window that tmux has laid over the user's work: it was opened to lead somewhere, and now it has.
+/// True if it is to end. `pane`: where the user wants to be.
+pub fn make_way(pane: Option<&str>) -> bool {
+    let set = |name: &str| std::env::var(name).ok().filter(|value| !value.is_empty());
+    let Some(own) = set("TMUX_PANE") else { return set("TMUX").is_some() };
+    // From tmux 3.9 on it is a pane, and until it is gone no other one of that window can be selected.
+    let is_over = output("tmux", &["display-message", "-p", "-t", &own, "#{pane_modal_flag}"]).trim() == "1";
+    if let Some(pane) = pane.filter(|_| is_over) {
+        output("tmux", &["kill-pane", "-t", &own, ";", "select-pane", "-t", pane]);
+    }
+    is_over
+}
+
+fn find(pid: i32, pane_there: &mut Option<String>) -> Option<(bool, String)> {
     let mut rows: HashMap<i32, (i32, String, String)> = HashMap::new();
     for line in output("ps", &["-Ao", "pid=,ppid=,tty=,comm="]).lines() {
         let mut words = line.split_whitespace();
@@ -192,6 +208,7 @@ fn find(pid: i32) -> Option<(bool, String)> {
             }
             output("tmux", &["select-window", "-t", pane]);
             output("tmux", &["select-pane", "-t", pane]);
+            *pane_there = Some(pane.into());
             let clients = output("tmux", &["list-clients", "-t", session, "-F", "#{client_pid}"]);
             inside = clients.split_whitespace().filter_map(|pid| pid.parse().ok()).collect();
             (there, place) = (in_tmux || !inside.is_empty(), format!("tmux {name}"));

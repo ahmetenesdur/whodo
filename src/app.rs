@@ -25,6 +25,8 @@ pub enum Event {
     Acted(Box<Ask>, Outcome),
     Went(i32, bool, String),
     NotOpened(String),
+    /// The user is where whodo was to lead, and whodo is in his way there.
+    InTheWay,
     /// The demo opens nothing.
     OnlyDemo,
     /// The configuration was changed.
@@ -136,12 +138,21 @@ impl World for Computers {
             }
             Task::GoTo(pid) => {
                 std::thread::spawn(move || {
-                    let (there, place) = act::go_to(pid);
-                    to.send(Event::Went(pid, there, place))
+                    let (there, place, pane) = act::go_to(pid);
+                    let _ = to.send(Event::Went(pid, there, place));
+                    if there && act::make_way(pane.as_deref()) {
+                        let _ = to.send(Event::InTheWay);
+                    }
                 });
             }
             Task::Open(link, text) => {
-                std::thread::spawn(move || act::open(&link) || to.send(Event::NotOpened(text)).is_err());
+                std::thread::spawn(move || {
+                    if !act::open(&link) {
+                        let _ = to.send(Event::NotOpened(text));
+                    } else if act::make_way(None) {
+                        let _ = to.send(Event::InTheWay);
+                    }
+                });
             }
             Task::Notify(text) => sys::notify(&text),
             Task::Refresh | Task::Leave => {
@@ -249,7 +260,7 @@ pub fn run(term: &mut Term, screen: &mut Screen, world: &mut impl World, (to, fr
             },
         };
         match event {
-            Event::Input(Input::Quit, _) => return Ok(End::Flow(Flow::Quit)),
+            Event::Input(Input::Quit, _) | Event::InTheWay => return Ok(End::Flow(Flow::Quit)),
             Event::Input(Input::Suspend, _) => term.suspend()?,
             Event::Input(Input::Light(light), _) => term.set_light(light),
             Event::Input(Input::Key(mut key), at) => {

@@ -56,6 +56,7 @@ In the demo the page before leaving says at first that nothing keeps the Mac awa
 | `docker` | 84 × 30 | `/docker` `Enter` `End` `Enter` | from CONTAINERS to the last one |
 | `servers` | 84 × 46, `--machines` | | the list to the end of WORKING, and the computers below it |
 | `phones` | 44 × 36 | none; the answers | the whole screen, twice |
+| `tmux` | 122 × 36 | prefix, `a` | the whole screen of a tmux with a few lines of work in it, set up with what `whodo --tmux` prints |
 | `plugins` | | | cut out of `docs/paseo-dark.png`, `paseo-light.png` and `docs/tern-dark.png`, `tern-light.png` |
 
 - **The answers:** `a` `y` allows what the first agent asks for, and `m` `Once.` `Enter` `y` answers the question of the other one. A small window takes no keys:

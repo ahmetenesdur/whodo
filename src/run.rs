@@ -96,6 +96,9 @@ pub fn start(program: &str, args: &[&str]) -> io::Result<()> {
     Ok(())
 }
 
+/// Set where whodo began anew by itself: nobody started it just now.
+pub const AGAIN: &str = "WHODO_AGAIN";
+
 /// whodo itself once more. After an update Linux still names the file that ran, which Homebrew has removed; the name that
 /// whodo was started with leads to the new one. That name stays, for the next time.
 pub fn again() -> Command {
