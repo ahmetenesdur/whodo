@@ -240,11 +240,12 @@ fn what_is_left_is_about_what_the_user_has_asked_for() {
 #[test]
 fn a_question_is_open_until_somebody_answers() {
     let question = "Shall I merge it?";
-    let open = (question.to_owned(), Some(at(50)));
+    // What it asks, and how many seconds ago it did, to the next five.
+    let open = (question.to_owned(), Some(50));
     let none = (String::new(), None);
     let asks = |kind: Kind, log: &[&[Value]]| {
         let s = read(kind, &log.concat());
-        (s.asks, s.asks_at)
+        (s.asks, s.asks_at.map(|at| (clock::seconds_since(Some(&at)) + 2) / 5 * 5))
     };
     // omp reminds it of its list, or tells it that a job has ended. Then it has nothing to ask, but nobody has answered.
     let begun = [task(), said(50, "stop", "It is green. Shall I merge it?")];
@@ -257,7 +258,7 @@ fn a_question_is_open_until_somebody_answers() {
         assert_eq!(of_omp(&[by_itself.clone(), over.clone()]), open);
         assert_eq!(of_omp(&[by_itself.clone(), over.clone(), by_itself.clone(), over.clone()]), open);
     }
-    assert_eq!(of_omp(&[reminder.clone(), said(5, "stop", "Shall I merge it?")]), (question.into(), Some(at(5))));
+    assert_eq!(of_omp(&[reminder.clone(), said(5, "stop", "Shall I merge it?")]), (question.into(), Some(5)));
     // Whoever breaks it off is there.
     assert_eq!(of_omp(&[reminder.clone(), said(8, "aborted", ""), ended.clone(), over.clone()]), none);
     // The user has written, or another agent, or he has answered another question.

@@ -524,6 +524,17 @@ mod tests {
         };
         let question = vec!["Has a question".to_owned()];
         assert_eq!([after(3, true), after(30, true), after(30, false)], [question.clone(), vec![], question]);
+        // It has gone on by itself since it asked: then a look at whodo in between was after the question, and so was reading it.
+        let mut later = view.clone();
+        let a = later.now.agents.iter_mut().find(|a| !a.asks.is_empty()).unwrap();
+        (a.quiet, a.ended, a.went_on) = (60, Some(clock::stamp_of(clock::now() as i64 - 60)), 600);
+        let (ended, read) = (clock::moment(a.ended.as_ref().unwrap()), a.question_id().unwrap());
+        let told = |read: &[u64], looked: i64| {
+            let line = super::line(&later, clock::now() as i64, &mut HashMap::new(), &read.iter().copied().collect(), nowhere);
+            line.since(looked).maybe.into_iter().map(|one| one.since - ended).collect::<Vec<_>>()
+        };
+        assert_eq!([told(&[], 1), told(&[7], ended - 700)], [[-600], [-600]]);
+        assert_eq!([told(&[read], 1), told(&[], ended - 300)], [[0; 0], [0; 0]]);
         // However many others have finished since.
         let done = view.now.agents.iter().find(|a| a.name == "Dark mode contrast").unwrap().clone();
         view.now.agents.extend((0..2 * FINISHED).map(|i| Agent { full: i.to_string(), ..done.clone() }));
@@ -551,9 +562,12 @@ mod tests {
         assert_eq!((early.state, early.doing.as_str(), early.left), ("done", "1 left to do", 1));
         assert!(all.rest.iter().filter(|one| one.left > 0).count() == 1, "{all:?}");
         // Once it was looked at in Paseo it is no news, like in the window of whodo.
-        for is_new in [true, false] {
-            view.now.agents.iter_mut().find(|a| a.left() > 0).unwrap().new = is_new;
-            assert!(said(&view).since(0).rest.iter().any(|one| one.left > 0 && one.fresh) == is_new);
+        for (is_new, is_read) in [(true, false), (true, true), (false, false)] {
+            let a = view.now.agents.iter_mut().find(|a| a.left() > 0).unwrap();
+            a.new = is_new;
+            let read = a.rest_id().into_iter().filter(|_| is_read).collect();
+            let line = super::line(&view, clock::now() as i64, &mut HashMap::new(), &read, nowhere).since(0);
+            assert_eq!(line.rest.iter().any(|one| one.left > 0 && one.fresh), is_new && !is_read);
         }
         assert!(of("Map tile cache").agent.is_empty()); // it runs without Paseo
         assert_eq!(all.needs.len() + all.maybe.len() + all.rest.len(), view.now.agents.len());

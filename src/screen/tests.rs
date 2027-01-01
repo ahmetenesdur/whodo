@@ -1781,15 +1781,16 @@ fn a_question_counts_until_it_was_read() {
     (d.agents[2].alone, d.agents[2].new) = (false, true);
     d.agents[2].asks_at = Some("2026-02-02T00:00:00Z".into());
     d.look();
-    for (new, asked_at, news) in [(true, 0, true), (false, 0, false), (true, 0, false), (true, 5, true)] {
+    let asked_at = clock::now() as i64 - 180;
+    for (new, later, news) in [(true, 0, true), (false, 0, false), (true, 0, false), (true, 5, true)] {
         d.agents[2].new = new;
-        d.agents[2].asks_at = Some(clock::stamp_of(clock::now() as i64 - 180 + asked_at));
-        assert_eq!(may_need(&mut d), news, "{new} {asked_at}");
+        d.agents[2].asks_at = Some(clock::stamp_of(asked_at + later));
+        assert_eq!(may_need(&mut d), news, "{new} {later}");
         d.look();
     }
     // That it is new may be told a moment later.
     d.agents[2].new = false;
-    d.agents[2].asks_at = Some(clock::stamp_of(clock::now() as i64 - 90));
+    d.agents[2].asks_at = Some(clock::stamp_of(asked_at + 90));
     assert!(!may_need(&mut d));
     d.agents[2].new = true;
     assert!(may_need(&mut d));
@@ -1804,7 +1805,8 @@ fn a_question_is_open_until_somebody_writes() {
     d.agents[2].doing = "Done, your turn (1 min ago)".into();
     d.look();
     d.letters("o");
-    assert!(d.draw().contains(&clock::hour_minute(clock::moment(&since(30).unwrap()))), "{}", d.draw());
+    let when = clock::moment(d.agents[2].ended.as_ref().unwrap()) - 29 * 60;
+    assert!(d.draw().contains(&clock::hour_minute(when)), "{}", d.draw());
     d.letters("o");
     d.keys([Key::Enter]);
     assert!(d.shows("Has a question  30 min ago"), "{}", d.draw());
@@ -2190,10 +2192,51 @@ fn several_that_have_left_something() {
     let lines: Vec<&str> = screen.lines().skip(row).take(2).collect();
     assert!(!lines[0].contains('✓') && lines[0].contains("1 left, a job is still running"), "{screen}");
     assert!(lines[1].contains("Look at the build"), "{screen}");
+    // The same is left by both: who has looked at one of them does not know the other one.
+    d.agents[3].unfinished = d.agents[7].unfinished.clone();
+    (d.agents[3].plan, d.agents[3].doing) = (d.agents[7].plan.clone(), "2 left to do (5 s ago)".into());
+    d.look();
+    d.screen.selected = Some("7".into());
+    d.keys([Key::Enter, Key::Esc]);
+    assert!(has_yarn(&mut d) && d.shows("◕ LEFT UNFINISHED 1"), "{}", d.draw());
+    for i in [3, 7] {
+        (d.agents[i].asks, d.agents[i].asks_at) = ("Shall I push it?".into(), Some("2026-02-02T00:00:00Z".into()));
+    }
+    d.look();
+    assert!(d.shows("? MAY NEED YOU 2"));
+    d.keys([Key::Enter, Key::Esc]);
+    assert!(d.shows("? MAY NEED YOU 1"), "{}", d.draw());
+    for i in [3, 7] {
+        d.agents[i].asks.clear();
+    }
+    d.look();
     // In the overview the latest comes first.
     d.letters("o");
     let screen = d.draw();
     assert!(screen.find("Agent 3").unwrap() < screen.find("Agent 7").unwrap(), "{screen}");
+}
+
+#[test]
+fn what_was_left_at_night_is_there_in_the_morning() {
+    let hour = 3600;
+    let mut d = with_yarn(FULL);
+    stops_early(&mut d.agents[3], 5 * hour, &["Mend the cart"]);
+    stops_early(&mut d.agents[7], 3 * hour, &["Ask for the key"]);
+    // Others have finished since, and the user comes back.
+    let results = (10..16).map(|i| Agent { quiet: hour, new: true, ..agent(&i.to_string(), "idle") });
+    d.agents.extend(results);
+    let now = clock::now();
+    (d.screen.absences, d.screen.away) = (vec![(now - 8.0 * 3600.0, now - 60.0)], Some(now - 8.0 * 3600.0));
+    assert!(has_yarn(&mut d) && d.shows("◕ LEFT UNFINISHED 2"));
+    // He looks at all of it, and once more: the yarn is gone, but what is left is not.
+    for _ in 0..2 {
+        d.letters("o");
+        let screen = d.draw();
+        assert!(screen.contains("◕ LEFT UNFINISHED 2"), "{screen}");
+        assert!(screen.find("Agent 7").unwrap() < screen.find("Agent 3").unwrap(), "{screen}"); // the latest first
+        d.letters("o");
+        assert!(!has_yarn(&mut d) && d.shows("Mend the cart") && d.shows("Ask for the key"), "{}", d.draw());
+    }
 }
 
 #[test]
@@ -2234,14 +2277,8 @@ fn yarn_lies_there_until_the_user_knows() {
         d.keys([Key::Esc]);
         looks(&mut d);
         assert!(!has_yarn(&mut d));
-        // Now it is one of the idle ones. Later ones do not push it out of sight, and the list and the overview still tell what is left.
-        let results = (10..16).map(|i| Agent { quiet: 60, ended: Some(clock::stamp_of(0)), new: true, ..agent(&i.to_string(), "idle") });
-        let before = std::mem::replace(&mut d.agents, results.collect());
-        d.agents.extend(before);
-        d.look();
-        assert!(d.shows("○ IDLE 15") && d.shows("2 left: Ask for the key"), "{}", d.draw());
-        sees_all(&mut d);
-        d.agents.drain(..6);
+        // Now it is one of the idle ones, and the list still tells what is left.
+        assert!(d.shows("○ IDLE 9") && d.shows("2 left: Ask for the key"), "{}", d.draw());
         // It has worked again, and the same is left: by itself, or after the user has told it to go on.
         let stopped = d.agents[7].clone();
         (d.agents[7].group, d.agents[7].unfinished) = (Group::Working, vec![]);
@@ -2298,6 +2335,12 @@ fn yarn_lies_there_until_the_user_knows() {
         d.look();
         let is_read = |task: &Task| matches!(task, Task::Save(Choice::Read(read)) if *read == d.agents[7].endings().collect::<Vec<_>>());
         assert_eq!(d.screen.tasks.iter().filter(|task| is_read(task)).count(), usize::from(!new));
+        // But not what was viewed long ago: that is no news anywhere.
+        let mut old = with_yarn(FULL);
+        (old.agents[7].alone, old.agents[7].pid, old.agents[7].quiet) = (false, None, 7200);
+        old.agents[7].asks = "Shall I push it?".into();
+        (0..3).for_each(|_| old.look());
+        assert!(!old.screen.tasks.iter().any(|task| matches!(task, Task::Save(Choice::Read(_)))));
     }
 }
 
