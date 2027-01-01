@@ -176,6 +176,153 @@ fn plan_files_and_name() {
     assert_eq!(s.edits.keys().collect::<Vec<_>>(), ["/w/shop/src/a.ts", "/w/shop/b.ts"]); // b failed, c is no file
 }
 
+/// A record of omp as it writes them: it follows another one.
+fn after(id: &str, before: &str, mut record: Value) -> Value {
+    (record["id"], record["parentId"]) = (json!(id), json!(before));
+    record
+}
+
+fn list_of_omp(tasks: Value) -> Value {
+    message(
+        "toolResult",
+        20,
+        json!({"toolCallId": "d", "toolName": "todo", "details": {"op": "done", "phases": [{"name": "Shop", "tasks": tasks}]}}),
+    )
+}
+
+fn step(name: &str, status: &str) -> Value {
+    json!({"content": name, "status": status})
+}
+
+#[test]
+fn the_user_changes_the_list_of_omp() {
+    let mut log = vec![task(), list_of_omp(json!([step("Find it", "completed"), step("Mend it", "pending"), step("Push it", "pending")]))];
+    assert_eq!(read(Kind::Omp, &log).undone, ["Mend it", "Push it"]);
+    // As /todo done writes it, and then /todo rm.
+    let edit = |tasks: Value| event("user_todo_edit", 9, json!({"phases": [{"name": "Shop", "tasks": tasks}]}));
+    log.push(edit(json!([step("Find it", "completed"), step("Mend it", "completed"), step("Push it", "in_progress")])));
+    let s = read(Kind::Omp, &log);
+    assert_eq!((s.plan, &s.undone[..]), (Some((2, 3, "Push it".into())), &["Push it".to_owned()][..]));
+    log.push(event("user_todo_edit", 8, json!({"phases": []})));
+    assert_eq!(read(Kind::Omp, &log).plan, None);
+    // What failed has changed nothing.
+    let mut wrong = list_of_omp(json!([step("Something else", "pending")]));
+    wrong["message"]["isError"] = json!(true);
+    log.push(wrong);
+    assert_eq!(read(Kind::Omp, &log).plan, None);
+}
+
+#[test]
+fn a_list_from_before_the_end_that_is_read() {
+    let long = || (0..30).map(|_| said(9, "toolUse", &"y".repeat(100)));
+    let list = || list_of_omp(json!([step("Find it", "completed"), step("Mend it", "pending")]));
+    let old = list_of_omp(json!([step("Before", "pending")]));
+    let folder = Folder::new();
+    let known = |log: Vec<Value>| {
+        let mut s = Session::with_tail(Kind::Omp, 1500);
+        Tail::new(folder.write("s.jsonl", &log)).update(&mut s).unwrap();
+        s
+    };
+    let asks = started("d", "todo", 20, json!({"op": "done"})); // this one names the tool, too
+    let s = known([task(), old, list(), asks].into_iter().chain(long()).collect());
+    assert_eq!((s.plan, &s.undone[..]), (Some((1, 2, String::new())), &["Mend it".to_owned()][..]));
+    // What is told after that counts more, and one that is very far away is not looked for.
+    let emptied = event("user_todo_edit", 5, json!({"phases": []}));
+    assert_eq!(known([task(), list()].into_iter().chain(long()).chain([emptied]).collect()).plan, None);
+    assert_eq!(known([task(), list()].into_iter().chain((0..4).flat_map(|_| long())).collect()).plan, None);
+}
+
+#[test]
+fn back_to_before_the_list_was_made() {
+    let say = |id: &str, before: &str, text: &str| after(id, before, message("user", 9, json!({"content": text})));
+    let done = |id: &str, before: &str| after(id, before, said(5, "stop", "Done."));
+    let list = after("0000000b", "0000000a", list_of_omp(json!([step("Mend it", "pending")])));
+    let log = [say("0000000a", "", "Go"), list, done("0000000c", "0000000b")];
+    assert_eq!(read(Kind::Omp, &log).undone, ["Mend it"]);
+    // Notes at the side, like what an answer has used, follow an older record. They change nothing.
+    let aside = after("0000000d", "0000000a", json!({"type": "model_usage"}));
+    let goes_on = [&log[..], &[aside.clone(), say("0000000e", "0000000c", "And?"), done("0000000f", "0000000e")]].concat();
+    assert_eq!(read(Kind::Omp, &goes_on).undone, ["Mend it"]);
+    // The user has gone back to the first message and begins again from there.
+    let other_way = [&log[..], &[aside, say("00000010", "0000000a", "Or so"), done("00000011", "00000010")]].concat();
+    assert_eq!((read(Kind::Omp, &other_way).plan, read(Kind::Omp, &other_way).undone.len()), (None, 0));
+}
+
+#[test]
+fn claude_code_keeps_its_list_in_files() {
+    let folder = Folder::new();
+    let log = folder.write("projects/-w-shop/1f35.jsonl", &[claude("user", 60, json!("Fix the cart"), json!({}))]);
+    // As 2.1.352 writes them, each file anew with every change.
+    let write = |id: &str, name: &str, status: &str| {
+        let task = json!({"id": id, "subject": name, "description": "x", "status": status, "blocks": [], "blockedBy": []});
+        fs::write(folder.0.join("new"), task.to_string()).unwrap();
+        fs::rename(folder.0.join("new"), folder.0.join(format!("tasks/1f35/{id}.json"))).unwrap();
+    };
+    let mut s = Session::new(Kind::Claude);
+    let look = |s: &mut Session| {
+        claude_tasks(s, &log);
+        (s.plan.clone(), s.undone.join(", "))
+    };
+    assert_eq!(look(&mut s), (None, String::new()));
+    fs::create_dir_all(folder.0.join("tasks/1f35")).unwrap();
+    write("1", "Find it", "completed");
+    write("9", "Mend it", "in_progress");
+    write("10", "Push it", "pending");
+    fs::write(folder.0.join("tasks/1f35/.highwatermark"), "12").unwrap();
+    fs::write(folder.0.join("tasks/1f35/11.json"), "{half").unwrap();
+    assert_eq!(look(&mut s), (Some((1, 3, "Mend it".into())), "Mend it, Push it".into()));
+    // Two changes within a moment are both seen, and so is one after a long time.
+    write("9", "Mend it", "completed");
+    assert_eq!(look(&mut s).1, "Push it");
+    write("10", "Push it to the shop", "pending");
+    assert_eq!(look(&mut s).1, "Push it to the shop");
+    let long_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(600);
+    File::open(folder.0.join("tasks/1f35")).unwrap().set_modified(long_ago).unwrap();
+    assert_eq!((look(&mut s).1, s.listed.is_some()), ("Push it to the shop".into(), true));
+    write("10", "Push it", "completed");
+    assert_eq!(look(&mut s), (Some((3, 3, String::new())), String::new()));
+    // A talk that was copied from this one has the same words in its log, and a list of its own.
+    let copy = folder.write("projects/-w-shop/f35c.jsonl", &[claude("user", 60, json!("Fix the cart"), json!({}))]);
+    let mut s = Session::new(Kind::Claude);
+    claude_tasks(&mut s, &copy);
+    assert_eq!(s.plan, None);
+}
+
+#[test]
+fn a_list_that_was_refused_is_none() {
+    // The older tool of Claude Code.
+    let todos = |todos: Value, wrong: bool| {
+        let mut d = claude("user", 9, json!([{"type": "tool_result", "tool_use_id": "a", "is_error": wrong}]), json!({}));
+        if !wrong {
+            d["toolUseResult"] = json!({"oldTodos": [], "newTodos": todos});
+        }
+        let call = json!([{"type": "tool_use", "id": "a", "name": "TodoWrite", "input": {"todos": todos}}]);
+        [claude("assistant", 10, call, json!({"stop_reason": "tool_use"})), d]
+    };
+    let mut log = todos(json!([step("Find it", "completed"), step("Mend it", "pending")]), false).to_vec();
+    log.extend(todos(json!([]), true));
+    assert_eq!(read(Kind::Claude, &log).undone, ["Mend it"]);
+    log.extend(todos(json!([]), false));
+    assert_eq!(read(Kind::Claude, &log).plan, None);
+    // Codex makes one for each turn. Its steps may have anything in them, and it refuses what it does not understand.
+    let plan = |id: &str, steps: Value, says: &str| {
+        let args = json!({"plan": steps}).to_string();
+        [
+            codex("response_item", 9, json!({"type": "function_call", "call_id": id, "name": "update_plan", "arguments": args})),
+            codex("response_item", 8, json!({"type": "function_call_output", "call_id": id, "output": says})),
+        ]
+    };
+    let steps = json!([{"step": "Fix this command:", "status": "pending"}, {"step": "Look for *** Begin Patch", "status": "in_progress"}]);
+    let mut log = plan("a", steps, "Plan updated").to_vec();
+    let s = read(Kind::Codex, &log[..1]);
+    assert_eq!((s.running["a"].1.as_str(), s.plan), ("todo", None));
+    log.extend(plan("b", json!([{"step": "x", "status": "done"}]), "failed to parse function arguments: unknown variant `done`"));
+    let s = read(Kind::Codex, &log);
+    assert_eq!((s.undone.len(), s.plan, s.commands.len()), (2, Some((0, 2, "Look for *** Begin Patch".into())), 0));
+    log.push(codex("event_msg", 3, json!({"type": "task_started"})));
+    assert_eq!(read(Kind::Codex, &log).plan, None);
+}
+
 #[test]
 fn claude_code() {
     let tool = |id: &str, name: &str, input: Value| json!({"type": "tool_use", "id": id, "name": name, "input": input});

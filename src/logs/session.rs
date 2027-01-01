@@ -1,11 +1,12 @@
 //! What a session is doing now, from the end of its log. omp.rs, claude.rs and codex.rs know the three kinds of logs; what
 //! opencode.rs knows comes from a server.
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::fs::File;
-use std::io::{self, BufRead, BufReader, Read};
+use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::Path;
 use std::sync::LazyLock;
+use std::time::SystemTime;
 
 use indexmap::{IndexMap, IndexSet};
 use regex::Regex;
@@ -15,7 +16,7 @@ use serde_json::Value;
 use super::{LINE_LIMIT, Reader, TAIL, claude, codex, omp, tail_start};
 use crate::clock;
 use crate::docker::{Named, named};
-use crate::json::{self, is_some, list, str_of};
+use crate::json::{self, list, str_of};
 use crate::lang::tx;
 use crate::model::{Provider, Step};
 use crate::text::{first, joined};
@@ -94,8 +95,15 @@ pub struct Session {
     pub escalated: IndexSet<String>,
     /// Codex: calls of other tools that the user may have to allow first.
     pub gated: IndexSet<String>,
-    /// (done, all, the one in work) of its to-do list.
+    /// (done, all, the one in work) of its to-do list, and what of that is not done.
     pub plan: Option<(i64, i64, String)>,
+    pub undone: Vec<String>,
+    /// omp: the records that have followed on that list, by their ids.
+    pub(super) since: HashSet<u32>,
+    /// Claude Code: when the folder with that list was changed.
+    pub(super) listed: Option<SystemTime>,
+    /// Codex: tool call -> the plan that it brings, if that is accepted.
+    pub(super) planning: IndexMap<String, Value>,
     /// File -> when it was changed; tool call -> the files it is about to change.
     pub edits: IndexMap<String, Option<String>>,
     pub(super) touching: IndexMap<String, Vec<String>>,
@@ -250,6 +258,45 @@ impl Session {
         self.edits.insert(path, self.when.clone());
     }
 
+    /// Its to-do list is this one now. What was given up does not count.
+    pub(super) fn plans<'a>(&mut self, tasks: impl IntoIterator<Item = &'a Value>) {
+        let (mut done, mut now) = (0, "");
+        self.undone.clear();
+        for task in tasks {
+            let status = str_of(task, "status");
+            match status {
+                "completed" | "done" => done += 1,
+                "in_progress" | "pending" | "blocked" => {
+                    let name = ["content", "step", "subject"].map(|key| str_of(task, key)).into_iter().find(|name| !name.is_empty());
+                    let name = name.unwrap_or_default();
+                    now = if now.is_empty() && status == "in_progress" { name } else { now };
+                    self.undone.push(name.into());
+                }
+                _ => {}
+            }
+        }
+        let all = done + self.undone.len() as i64;
+        self.plan = (all > 0).then(|| (done, all, now.into()));
+    }
+
+    /// omp may have told its list last in what stands before the end that is read, `until`. Far before it, nobody looks.
+    fn look_back(&mut self, log: &mut File, mut until: u64) -> io::Result<()> {
+        let mut pieces = 8;
+        while until > 0 && pieces > 0 {
+            let from = tail_start(log, until, self.tail.unwrap_or(TAIL))?;
+            let mut piece = vec![];
+            log.seek(SeekFrom::Start(from))?;
+            log.take(until - from).read_to_end(&mut piece)?;
+            let mut lists = piece.rsplit(|byte| *byte == b'\n').filter(|line| omp::may_have_list(line)).filter_map(json::parse);
+            if let Some(d) = lists.find(|d| omp::list_of(d).is_some()) {
+                self.plans(omp::list_of(&d).into_iter().flatten());
+                break;
+            }
+            (until, pieces) = (from, pieces - 1);
+        }
+        Ok(())
+    }
+
     /// The latest record ends the turn, or goes on with it.
     pub(super) fn turn(&mut self, over: bool) {
         (self.turn_over, self.stopped) = (over, false);
@@ -310,7 +357,12 @@ impl Reader for Session {
             }
             self.task = self.opening(&line).unwrap_or_default();
         }
-        tail_start(&mut file.into_inner(), size, self.tail.unwrap_or(TAIL))
+        let mut file = file.into_inner();
+        let start = tail_start(&mut file, size, self.tail.unwrap_or(TAIL))?;
+        if self.kind == Kind::Omp {
+            self.look_back(&mut file, start)?;
+        }
+        Ok(start)
     }
 
     fn add(&mut self, line: &[u8]) {
@@ -586,19 +638,4 @@ pub(super) fn besides(args: &Value, known: &[&str]) -> String {
 pub(super) fn edited_in(patch: &str) -> Vec<String> {
     static EDITED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^(?:@@\W*:open|\*\*\* (?:Update|Add) File:) (.+)$").unwrap());
     EDITED.captures_iter(patch).map(|m| m[1].trim().to_owned()).collect()
-}
-
-/// (done, all, the one in work) of a to-do list; what was given up does not count.
-pub(super) fn plan_of<'a>(tasks: impl Iterator<Item = &'a Value>) -> Option<(i64, i64, String)> {
-    let (mut done, mut all, mut now) = (0, 0, None);
-    for task in tasks {
-        match str_of(task, "status") {
-            "completed" | "done" => done += 1,
-            "in_progress" if now.is_none() => now = Some(if is_some(&task["content"]) { &task["content"] } else { &task["step"] }),
-            "in_progress" | "pending" => {}
-            _ => continue,
-        }
-        all += 1;
-    }
-    (all > 0).then(|| (done, all, now.map(json::text).unwrap_or_default()))
 }

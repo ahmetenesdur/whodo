@@ -29,6 +29,11 @@ pub enum Color {
     Dusk,
     Glow,
     Glint,
+    /// A ball of yarn in a dark window, a strand on it or at its edge, and words about it.
+    Yarn,
+    Strand,
+    Fringe,
+    Thread,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

@@ -1,6 +1,7 @@
 //! Every agent has a window, and at the bottom of the screen they stand side by side like the houses of a street. A light is
 //! on, with a cat in it, where one needs the user. Where one may, the light is faint and the cat wonders. Where all are dark, only
-//! its eyes are seen. Every agent keeps its place in the row.
+//! its eyes are seen. A ball of yarn lies where an agent has stopped and its own list is not done. Every agent keeps its place in
+//! the row.
 
 use super::{Failure, Hit, Screen, Section, TALL, wrapped};
 use crate::canvas::{Canvas, Color, Parts, part, wide};
@@ -15,8 +16,8 @@ pub const LOW: i32 = HEAD.len() as i32 / 2;
 /// The width of a window with the cat in it, and of the one on a phone.
 pub const WIDTH: i32 = CAT[0].len() as i32;
 
-/// Two pixels are one character: `#` is the cat, `o` its eyes and `?` a question mark. Behind them is the light (` `), a faint
-/// one (`.`) or a dark wall (`:`) with its upper edge (`-`).
+/// Two pixels are one character: `#` is the cat, `o` its eyes, `?` a question mark and `y` yarn, with a strand on it (`s`). Behind
+/// them is the light (` `), a faint one (`.`) or a dark wall (`:`) with its upper edge (`-`).
 pub(super) type Drawing<'a> = &'a [&'a str];
 
 const CAT: [&str; 12] = [
@@ -78,6 +79,32 @@ const EYES: [&str; 12] = [
     "::::::::::::::",
     "::::::::::::::",
     "::::::::::::::",
+];
+
+/// The ball of yarn with its loose end, and the cat beside it.
+const YARN: [&str; 12] = [
+    "--------------",
+    "::::::::::::::",
+    "::::::::::::::",
+    ":o::o::yyyy:::",
+    "::::::yyyssy::",
+    ":::::yyssyyys:",
+    ":::::ssyyyssy:",
+    ":::::yyyssyyy:",
+    ":::::yssyyyss:",
+    ":yy:::yyyssy::",
+    "y::y:::yyyy:::",
+    ":::yyyyy::::::",
+];
+/// With the thread below its eyes it would be a snail.
+const LOW_YARN: [&str; 6] = ["------------", "::::::::::::", ":::::::yyy::", ":o::o:yyssy:", "::::::ssyyy:", ":::::::yyy::"];
+/// The ball alone, the largest first.
+const BALLS: [&[&str]; 5] = [
+    &["::yyy::", ":yyssy:", "yssyyys", "syyyssy", "yyssyyy", ":syyys:", "::yyy::"],
+    &[":yyyy:", "yyssyy", "ssyyys", "yyyssy", "yssyyy", ":yyyy:"],
+    &[":yyy:", "yyysy", "yysyy", "ysyyy", ":yyy:"],
+    &[":yy:", "yysy", "ysyy", ":yy:"],
+    &["yy", "sy"],
 ];
 
 /// A closed laptop with the cat asleep on it, or awake behind it.
@@ -182,6 +209,8 @@ pub enum Light {
     Off,
     /// Dark, but the eyes of the cat are seen: where one deserves a look, or anywhere if all is well.
     Eyes,
+    /// Dark, with a ball of yarn: its agent has stopped, but not everything on its own list is done.
+    Yarn,
 }
 
 /// How far the cat has its eyes open.
@@ -208,11 +237,19 @@ impl Lids {
     }
 }
 
-/// The dark window with the eyes of the cat, line by line, from column x.
-pub(super) fn watching(x: i32, lids: Lids) -> Vec<Parts> {
-    let mut lines = painted(x, &EYES);
+/// The dark window with the eyes of the cat, line by line, from column x. `yarn`: it watches that.
+pub(super) fn watching(x: i32, lids: Lids, yarn: bool) -> Vec<Parts> {
+    with_eyes(x, if yarn { &YARN } else { &EYES }, Some(lids))
+}
+
+/// A dark window in which the eyes of the cat stand in the lower half of their line, or are not there.
+fn with_eyes(x: i32, drawing: Drawing, lids: Option<Lids>) -> Vec<Parts> {
+    let mut lines = painted(x, drawing);
     for eye in lines.iter_mut().flatten().filter(|part| part.color == Color::Eyes) {
-        eye.text = lids.eye(false).into();
+        match lids {
+            Some(lids) => eye.text = lids.eye(false).into(),
+            None => (eye.text, eye.color) = ("█".into(), Color::Window),
+        }
     }
     lines
 }
@@ -222,7 +259,7 @@ pub(super) fn window(light: Light) -> Drawing<'static> {
     match light {
         Light::On => &CAT,
         Light::Maybe => &WONDERS,
-        Light::Off => &DARK,
+        Light::Off | Light::Yarn => &DARK,
         Light::Eyes => &EYES,
     }
 }
@@ -243,6 +280,8 @@ pub(super) fn painted(x: i32, drawing: Drawing) -> Vec<Parts> {
         let (front, color) = match () {
             () if has('?') => ('?', Color::Glow),
             () if has('o') => ('o', if has(':') { Color::Eyes } else { Color::Glint }),
+            () if has('s') => ('s', if has('y') { Color::Strand } else { Color::Fringe }),
+            () if has('y') => ('y', Color::Yarn),
             () if has('-') => ('-', Color::Edge),
             () if has(':') => (':', Color::Window),
             () if has('.') => ('#', Color::Dusk),
@@ -276,8 +315,9 @@ pub(super) struct Window<'a> {
     /// Whose it is; an empty street has windows too.
     pub id: &'a str,
     pub light: Light,
-    /// The cat is in it.
-    pub cat: bool,
+    /// It is a large one, for the cat or the first ball of yarn.
+    pub large: bool,
+    pub yarn: bool,
     pub x: i32,
     pub w: i32,
     /// How many lines it has, from the ground.
@@ -314,10 +354,10 @@ pub(super) fn places<'a>(agents: &[(&'a str, &str, Light)], end: i32, high: i32,
     for (i, (id, full, light)) in agents.iter().enumerate() {
         let place = place_of(full);
         let kind = kind_of(place);
-        // Where no light is on, it is with the first who may need the user.
-        let cat = *light == Light::On || *light == Light::Maybe && i == 0;
+        // Where no light is on, the cat is with the first who may need the user, or beside the first ball of yarn.
+        let is_large = *light == Light::On || i == 0 && matches!(light, Light::Maybe | Light::Yarn);
         let w = match () {
-            () if cat => large,
+            () if is_large => large,
             () if wider.contains(&(place, *id)) => size + 1,
             () => size.min(natural_of(place)),
         };
@@ -326,18 +366,18 @@ pub(super) fn places<'a>(agents: &[(&'a str, &str, Light)], end: i32, high: i32,
         }
         left -= w + gap;
         let h = match () {
-            () if cat || !tall && *light == Light::Maybe => high,
+            () if is_large || !tall && matches!(light, Light::Maybe | Light::Yarn) => high,
             () if !tall => 2 + kind / 3 % 2,
             () if w > 8 => 4 + kind / 3 % 2,
             () => 3 + kind / 3 % 3,
         };
-        windows.push((place, Window { id, light: *light, cat, x: 0, w, h }));
+        windows.push((place, Window { id, light: *light, large: is_large, yarn: *light == Light::Yarn, x: 0, w, h }));
     }
     windows.sort_by_key(|(place, window)| (*place, window.id));
     if calm {
-        // It looks out of a high house near the middle.
+        // It looks out of a high house near the middle, unless there is yarn.
         let middle = windows.len() / 2;
-        let far = |i: usize| i.abs_diff(middle) as i32 - 2 * windows[i].1.h;
+        let far = |i: usize| (!windows[i].1.large, windows[i].1.yarn, i.abs_diff(middle) as i32 - 2 * windows[i].1.h);
         if let Some(i) = (0..windows.len()).min_by_key(|i| far(*i)) {
             windows[i].1.light = Light::Eyes;
         }
@@ -362,14 +402,16 @@ impl Window<'_> {
     /// `ground`: the line below it.
     fn draw(&self, c: &mut Canvas, ground: i32, high: i32, lids: Lids) {
         let Window { light, x, w, h, .. } = *self;
-        if self.cat {
+        if self.large {
             let drawing: Drawing = match (light, high == TALLEST) {
                 (Light::On, true) => &CAT,
                 (Light::On, false) => &HEAD,
-                (_, true) => &WONDERS,
-                (_, false) => &HEAD_WONDERS,
+                (Light::Maybe, true) => &WONDERS,
+                (Light::Maybe, false) => &HEAD_WONDERS,
+                (_, true) => &YARN,
+                (_, false) => &LOW_YARN,
             };
-            for (y, parts) in (ground - high..).zip(painted(x, drawing)) {
+            for (y, parts) in (ground - high..).zip(with_eyes(x, drawing, (light == Light::Eyes).then_some(lids))) {
                 c.parts(y, &parts);
             }
             return;
@@ -387,6 +429,11 @@ impl Window<'_> {
         for y in top + 1..ground {
             c.put(y, x, &"█".repeat(w as usize), Color::Window);
         }
+        if self.yarn {
+            let rows = with_ball(w as usize, 2 * h as usize);
+            let rows: Vec<&str> = rows.iter().map(String::as_str).collect();
+            (top..).zip(painted(x, &rows)).for_each(|(y, parts)| c.parts(y, &parts));
+        }
         match light {
             Light::Eyes => {
                 let apart = if w > 8 { 4 } else { 2 } + (w + 1) % 2; // in the middle
@@ -394,9 +441,23 @@ impl Window<'_> {
                 [0, apart].iter().for_each(|eye| c.put(top + 1, x + (w - apart - 1) / 2 + eye, sign, Color::Eyes));
             }
             Light::Maybe => c.put_bold(top + h / 2, x + (w - 1) / 2, "?", Color::Eyes), // too small for a drawn one
-            Light::On | Light::Off => {}
+            Light::On | Light::Off | Light::Yarn => {}
         }
     }
+}
+
+/// A dark window of `w` by `high` pixels with the largest ball of yarn that has room on its floor.
+fn with_ball(w: usize, high: usize) -> Vec<String> {
+    let fits = |ball: &&&[&str]| ball[0].len() <= w && ball.len() + 2 <= high;
+    let ball = BALLS.iter().find(fits).unwrap_or(&BALLS[BALLS.len() - 1]);
+    let beside = w - ball[0].len();
+    let right = usize::from(beside > 1);
+    let row = |y: usize| match (y + ball.len()).checked_sub(high) {
+        _ if y == 0 => "-".repeat(w),
+        None => ":".repeat(w),
+        Some(at) => ":".repeat(beside - right) + ball[at] + &":".repeat(right),
+    };
+    (0..high).map(row).collect()
 }
 
 /// A window of `w` by `high` pixels with a question mark, if it has room for one.
@@ -428,6 +489,7 @@ impl Screen {
             _ if self.stale() => Light::Off, // nobody knows how it is now
             Section::Needs => Light::On,
             Section::Maybe => Light::Maybe,
+            Section::Unfinished => Light::Yarn,
             _ => Light::Off,
         }
     }
@@ -447,7 +509,8 @@ impl Screen {
         let odd = self.odd(&agents).filter(|_| about == Some(About::Stuck)).map(|a| &a.id);
         let light = |a: &Agent| if odd == Some(&a.id) { Light::Eyes } else { self.light(a) };
         let mut lights: Vec<_> = agents.iter().map(|a| (a.id.as_str(), a.full.as_str(), light(a))).collect();
-        lights.sort_by_key(|(.., light)| [Light::On, Light::Maybe, Light::Eyes].iter().position(|first| first == light).unwrap_or(3));
+        let first = [Light::On, Light::Maybe, Light::Eyes, Light::Yarn];
+        lights.sort_by_key(|(.., light)| first.iter().position(|first| first == light).unwrap_or(first.len()));
         if lights.is_empty() {
             lights = ["one", "two", "three", "four", "five", "six"].map(|name| ("", name, Light::Off)).into();
         }
@@ -461,7 +524,7 @@ impl Screen {
                 c.put(ground - window.h - 1, window.x, &"▁".repeat(window.w as usize), Color::Head);
             }
             let hit = match window.light {
-                Light::Eyes if calm => Hit::Cat, // it only looks out there, that agent is like any other
+                Light::Eyes if calm && !window.yarn => Hit::Cat, // it only looks out there, that agent is like any other
                 _ if window.id.is_empty() => continue,
                 _ => Hit::Row(window.id.into()),
             };

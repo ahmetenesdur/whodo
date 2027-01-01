@@ -114,6 +114,7 @@ impl Screen {
         let count = |section| view.now.agents.iter().filter(|a| self.section(a) == section).count();
         let (needs, maybe, stuck) = (count(Section::Needs), count(Section::Maybe), self.stuck(view).len());
         let (working, waiting, idle) = (count(Section::Working), count(Section::Waiting), count(Section::Idle));
+        let (unfinished, yarn) = (count(Section::Unfinished), Section::Unfinished);
         let all = [
             (
                 if said == About::Needs { 0 } else { needs },
@@ -123,6 +124,7 @@ impl Screen {
             ),
             (if said == About::Maybe { 0 } else { maybe }, tf!("%d may need you", maybe), Section::Maybe.mark(), Color::Wait),
             (if said == About::Stuck && stuck == 1 { 0 } else { stuck }, tf!("%d may be stuck", stuck), "!", Color::Wait),
+            (unfinished, tf!("%d unfinished", unfinished), yarn.mark(), yarn.color()),
             (working, tf!("%d working", working), "", Color::Ok),
             (waiting, tf!("%d waiting", waiting), "", Color::Plain),
             (idle, tf!("%d idle", idle), "", Color::Dim),

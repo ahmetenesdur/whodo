@@ -1,13 +1,16 @@
 //! Logs of Claude Code.
 
+use std::fs;
+use std::path::Path;
 use std::sync::LazyLock;
 
 use memchr::memmem::find;
 use regex::Regex;
 use serde_json::Value;
 
-use super::session::{Command, Session, asked_in, files_of, keep, plan_of, reply_in, words_of};
+use super::session::{Command, Session, asked_in, files_of, keep, reply_in, words_of};
 use crate::json::{is_some, list, parse, stamp, str_of, text};
+use crate::paths::{entries, settings};
 
 /// Claude Code's tools by omp's names, which `words::action` knows; others keep their own.
 pub fn tool(name: &str) -> &str {
@@ -20,7 +23,7 @@ pub fn tool(name: &str) -> &str {
         "Glob" => "glob",
         "Task" | "Agent" => "task",
         "WebSearch" | "WebFetch" => "web_search",
-        "TodoWrite" => "todo",
+        "TodoWrite" | "TaskCreate" | "TaskUpdate" => "todo",
         "AskUserQuestion" | "ExitPlanMode" => "ask",
         other => other,
     }
@@ -45,6 +48,23 @@ fn question(args: &Value) -> Option<String> {
     let asked = list(&args["questions"]).map(|q| str_of(q, "question")).chain([str_of(args, "plan")]);
     let asked: Vec<&str> = asked.filter(|text| !text.is_empty()).collect();
     (!asked.is_empty()).then(|| asked.join(" "))
+}
+
+/// Its to-do list, which it keeps beside its logs: a file for each task in a folder with the name of the session. One that
+/// several sessions share has another name, which no log tells.
+pub fn tasks(s: &mut Session, log: &Path) {
+    let folder = log.ancestors().nth(3).zip(log.file_stem()).map(|(home, id)| home.join("tasks").join(id)).unwrap_or_default();
+    let changed = fs::metadata(&folder).and_then(|about| about.modified()).ok(); // it writes every file anew
+    if changed == s.listed {
+        return;
+    }
+    // Right after a change there may be another one that is not seen by the time.
+    s.listed = changed.filter(|at| at.elapsed().is_ok_and(|age| age.as_secs() >= 2));
+    let number = |path: &Path| path.file_name()?.to_str()?.strip_suffix(".json")?.parse::<u64>().ok();
+    let files = entries(folder).into_iter().filter_map(|path| Some((number(&path)?, parse(settings(path)?.as_bytes())?)));
+    let mut tasks: Vec<(u64, Value)> = files.collect();
+    tasks.sort_by_key(|(number, _)| *number);
+    s.plans(tasks.iter().map(|(_, task)| task));
 }
 
 pub fn opening(s: &mut Session, line: &[u8]) -> Option<String> {
@@ -98,6 +118,10 @@ pub fn add(s: &mut Session, d: &Value) {
                 }
                 if !failed {
                     s.changed(&call);
+                    // The list as older versions keep it, and newer ones if they are told to.
+                    if let Some(todos) = d["toolUseResult"]["newTodos"].as_array() {
+                        s.plans(todos);
+                    }
                 }
                 s.running.shift_remove(&call);
                 s.commands.shift_remove(&call);
@@ -151,7 +175,6 @@ pub fn add(s: &mut Session, d: &Value) {
                     "edit" | "write" => {
                         s.touching.insert(call, files_of(args));
                     }
-                    "todo" => s.plan = plan_of(list(&args["todos"])),
                     _ => {}
                 }
             }

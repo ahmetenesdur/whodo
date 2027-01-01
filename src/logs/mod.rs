@@ -14,7 +14,7 @@ mod omp;
 pub mod opencode;
 mod session;
 
-pub use claude::{asks as claude_asks, tool as claude_tool};
+pub use claude::{asks as claude_asks, tasks as claude_tasks, tool as claude_tool};
 pub use omp::begun;
 pub use session::{BACKGROUND, Command, Kind, Session, plain};
 

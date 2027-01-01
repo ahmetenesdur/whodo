@@ -107,8 +107,17 @@ impl Screen {
             lines.extend(text_lines(2, wrapped_in(2, &a.asks, usize::MAX, w), Color::Plain));
             asked = first..lines.len();
         }
+        // Both above what may not fit beside the list.
+        if a.left() > 0 {
+            let all = a.plan.as_ref().map_or(0, |(_, all, _)| *all);
+            let steps: Vec<String> = a.unfinished.iter().take(if pane { 5 } else { usize::MAX }).map(|name| format!("· {name}")).collect();
+            lines.extend(head(tx("LEFT ON ITS LIST"), &tf!("%d of %d", a.left(), all)));
+            lines.extend(text_lines(2, told(2, &steps.join("\n"), usize::MAX, w), Color::Plain));
+            if a.left() > steps.len() {
+                lines.push(vec![part(2, format!("+{}", a.left() - steps.len()), Color::Dim)]);
+            }
+        }
         if !a.subagents.is_empty() {
-            // Above what may not fit beside the list.
             const SHOWN: usize = 5;
             lines.extend(head(tx("SUBAGENTS"), &tf!("%d working, %d in total", a.subagents.len(), a.subs_total)));
             let shown = if a.subagents.len() == SHOWN + 1 { SHOWN + 1 } else { SHOWN };
@@ -189,11 +198,15 @@ impl Screen {
             lines.extend(more.into_iter().take(4));
             return lines;
         };
+        let (left, count) = (a.unfinished.join(" · "), lines.len());
         let said = [(tx("Asks for"), &a.question), (tx("Asks you"), &a.asks), (tx("Reply"), &a.note), (tx("Task"), &a.task)];
-        if let Some((label, text)) = said.into_iter().find(|(_, text)| !text.is_empty()) {
-            for (i, text) in wrapped(12, text, 3, w).into_iter().enumerate() {
+        let said = said.into_iter().find(|(_, text)| !text.is_empty());
+        for (label, text, most) in [(tx("Left"), &left, 2)].into_iter().chain(said.map(|(label, text)| (label, text, 3))) {
+            for (i, text) in wrapped(12, text, most, w).into_iter().enumerate().filter(|(_, text)| !text.is_empty()) {
                 lines.push(vec![part(2, if i == 0 { label } else { "" }, Color::Dim), part(12, text, Color::Plain)]);
             }
+        }
+        if lines.len() > count {
             lines.push(vec![]);
         }
         lines.extend(step_lines(a, w).into_iter().take(4));
@@ -418,7 +431,8 @@ fn facts(a: &Agent) -> Vec<(&'static str, String, Color)> {
     let when = |yes: bool, text: String| if yes { text } else { String::new() };
     let and = tx(" and ");
     let shared: Vec<String> = a.shared.iter().map(|(path, names)| tf!("%s, also changed by %s", path, names.join(and))).collect();
-    let plan = a.plan.as_ref().map_or(String::new(), |(done, all, now)| {
+    // What is left of it stands above, with how much that is.
+    let plan = a.plan.as_ref().filter(|_| a.left() == 0).map_or(String::new(), |(done, all, now)| {
         tf!("%d of %d done", *done, *all) + &if now.is_empty() { String::new() } else { tf!(", now: %s", now) }
     });
     let cost = match a.today {

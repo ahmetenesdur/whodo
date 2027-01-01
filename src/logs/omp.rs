@@ -6,7 +6,7 @@ use memchr::memmem::find;
 use regex::Regex;
 use serde_json::Value;
 
-use super::session::{Command, Session, asked_in, besides, files_of, keep, plan_of, reply_in, words_of};
+use super::session::{Command, Session, asked_in, besides, files_of, keep, reply_in, words_of};
 use crate::json::{is_some, list, parse, stamp, str_of, text};
 use crate::text::{first, joined};
 
@@ -65,11 +65,42 @@ fn about(s: &mut Session, d: &Value) {
     }
 }
 
+/// Whether a line is worth a look for a list, without reading it.
+pub fn may_have_list(line: &[u8]) -> bool {
+    [&br#""toolName":"todo""#[..], br#""user_todo_edit""#].iter().any(|sign| find(line, sign).is_some())
+}
+
+/// The tasks of its to-do list, if this record tells that: what its tool has made of it, or the user with /todo.
+pub fn list_of(d: &Value) -> Option<impl Iterator<Item = &Value>> {
+    let msg = &d["message"];
+    let phases = match str_of(d, "customType") {
+        "user_todo_edit" => &d["data"]["phases"],
+        _ if msg["role"] == "toolResult" && msg["toolName"] == "todo" && !is_some(&msg["isError"]) => &msg["details"]["phases"],
+        _ => return None,
+    };
+    phases.is_array().then(|| list(phases).flat_map(|phase| list(&phase["tasks"])))
+}
+
+/// Its log is a tree: the user may go back and begin another branch, where the list is what it was there.
+fn follow(s: &mut Session, d: &Value) {
+    let id = |key| u32::from_str_radix(str_of(d, key), 16).ok();
+    if let Some(tasks) = list_of(d) {
+        s.plans(tasks);
+        s.since = id("id").into_iter().collect();
+    } else if id("parentId").is_some_and(|before| s.since.contains(&before)) {
+        s.since.extend(id("id"));
+    } else if !s.since.is_empty() && d["type"] == "message" {
+        s.plans([]); // nobody knows it until it is told again
+        s.since.clear();
+    }
+}
+
 pub fn add(s: &mut Session, d: &Value) {
     if let Some(at) = stamp(d, "timestamp") {
         s.when = Some(at.into());
     }
     about(s, d);
+    follow(s, d);
     let data = &d["data"];
     let call = text(&data["toolCallId"]);
     match str_of(d, "customType") {
@@ -112,9 +143,6 @@ pub fn add(s: &mut Session, d: &Value) {
             s.attempt(failed);
             if !failed {
                 s.changed(&call);
-                if msg["toolName"] == "todo" {
-                    s.plan = plan_of(list(&msg["details"]["phases"]).flat_map(|phase| list(&phase["tasks"])));
-                }
             }
             s.running.shift_remove(&call);
             s.commands.shift_remove(&call);

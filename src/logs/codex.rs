@@ -6,7 +6,7 @@ use regex::Regex;
 use serde_json::Value;
 
 use super::TAIL;
-use super::session::{Command, Session, edited_in, keep, last_question, outline, plain, plan_of};
+use super::session::{Command, Session, edited_in, keep, last_question, outline, plain};
 use crate::docker::named;
 use crate::json::{is_some, list, parse, stamp, str_of, text};
 use crate::model::{Account, Provider, Window};
@@ -65,6 +65,8 @@ pub fn add(s: &mut Session, d: &Value) {
             s.escalated.clear();
             s.gated.clear();
             s.error.clear();
+            s.planning.clear();
+            s.plans([]); // it makes one for each turn, if at all
             s.asks_user = false; // until this turn says who is asked
             s.turn(false);
         }
@@ -100,6 +102,9 @@ pub fn add(s: &mut Session, d: &Value) {
             }
             s.escalated.shift_remove(&id);
             s.gated.shift_remove(&id);
+            if let Some(args) = s.planning.shift_remove(&id).filter(|_| text(&p["output"]).contains("Plan updated")) {
+                s.plans(list(&args["plan"]));
+            }
             if well {
                 s.changed(&id);
             }
@@ -140,7 +145,11 @@ fn call(s: &mut Session, p: &Value) {
     let id = text(&p["call_id"]);
     let has = |sign: &str| name.contains(sign) || whole.contains(sign);
     let mut detail = String::new();
-    let tool = if let Some(found) = COMMAND.captures(&whole) {
+    let tool = if name == "update_plan" {
+        // First of all, for its steps may have anything in them.
+        s.planning.insert(id.clone(), parse(whole.as_bytes()).unwrap_or_default());
+        "todo"
+    } else if let Some(found) = COMMAND.captures(&whole) {
         detail = parse(format!("\"{}\"", &found[1]).as_bytes()).map_or_else(|| found[1].to_owned(), |v| text(&v));
         // Plain JSON holds one whole command; what a script runs is only known in part.
         if is_some(&p["arguments"]) {
@@ -165,10 +174,6 @@ fn call(s: &mut Session, p: &Value) {
         detail = files.join(" ");
         s.touching.insert(id.clone(), files);
         "edit"
-    } else if name == "update_plan" {
-        let Some(args) = parse(whole.as_bytes()) else { return };
-        s.plan = plan_of(list(&args["plan"]));
-        "todo"
     } else if has("request_user_input") && !has("_async") {
         "ask"
     } else if name.contains("web") || whole.contains("web__") {

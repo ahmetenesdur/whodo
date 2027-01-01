@@ -106,6 +106,10 @@ pub struct Agent {
     pub ended: Option<String>,
     pub failing: bool,
     pub plan: Option<(i64, i64, String)>,
+    /// What is not done of that list though its turn is over, the first of it. What one that another agent has started has not
+    /// done is for that one to see.
+    #[serde(default)]
+    pub unfinished: Vec<String>,
     /// Whether its cost can be known.
     pub priced: bool,
     pub jobs: Vec<Job>,
@@ -361,6 +365,11 @@ impl View {
 }
 
 impl Agent {
+    /// How much of its own list is not done though its turn is over.
+    pub fn left(&self) -> usize {
+        self.plan.as_ref().filter(|_| !self.unfinished.is_empty()).map_or(0, |(done, all, _)| (all - done) as usize)
+    }
+
     /// ` · server` behind a name when there are several machines.
     pub fn at_machine(&self) -> String {
         self.machine.as_ref().map(|m| format!(" · {m}")).unwrap_or_default()

@@ -72,7 +72,7 @@ impl Screen {
         // With two columns the agents are on the left, and on the right is what they cost.
         let left = two.map_or(w, |(left, _)| left);
         let of = |section| -> Vec<&Agent> { view.now.agents.iter().filter(|a| self.section(a) == section).collect() };
-        let (needs, maybe) = (of(Section::Needs), of(Section::Maybe));
+        let (needs, maybe, unfinished) = (of(Section::Needs), of(Section::Maybe), of(Section::Unfinished));
         let (ended, stuck) = (self.ended(view, since), self.stuck(view));
         let time = tf!("since %s (%s)", clock::hour_minute(since as i64), lasted((clock::now() - since) as i64));
         let title = tx("OVERVIEW");
@@ -89,7 +89,7 @@ impl Screen {
         for m in view.machines.iter().filter(|m| !m.problem.is_empty() && m.problem != tx("connecting…")) {
             warn(&mut news.lines, format!("{}: {}", m.name, m.problem), Color::Wait);
         }
-        let nothing = maybe.is_empty() && needs.is_empty() && stuck.is_empty() && ended.is_empty();
+        let nothing = [&maybe, &needs, &stuck, &unfinished, &ended].iter().all(|some| some.is_empty());
         let wants = |a: &Agent| if a.question.is_empty() { a.doing.clone() } else { a.question.clone() };
         let odd = |a: &Agent| if a.failing { tx("Failing repeatedly").into() } else { a.doing.clone() };
         let last_words = |a: &Agent| if a.note.is_empty() { tx("No final message").into() } else { a.note.clone() };
@@ -97,6 +97,7 @@ impl Screen {
         news.agents(&Section::Needs.title(), Section::Needs.color(), &needs, &wants, 2, left);
         news.agents(&Section::Maybe.title(), Section::Maybe.color(), &maybe, &maybe_wants, 2, left);
         news.agents(tx("! MAY BE STUCK"), Color::Wait, &stuck, &odd, 2, left);
+        news.agents(&Section::Unfinished.title(), Section::Unfinished.color(), &unfinished, &last_words, 2, left);
         news.agents(tx("○ FINISHED"), Color::Ok, &ended, &last_words, said, left);
         if nothing {
             news.lines.extend([vec![], vec![part(2, tx("No agent has finished, and none seems stuck."), Color::Plain)]]);
@@ -243,7 +244,7 @@ impl Screen {
                 lines.push(if key.is_empty() { vec![] } else { heading(key, Color::Head, "", w) });
                 continue;
             }
-            let words = [tx("Needs you"), tx("May need you"), tx("Working"), tx("Waiting"), tx("Idle")];
+            let words = [tx("Needs you"), tx("May need you"), tx("Working"), tx("Waiting"), tx("Unfinished"), tx("Idle")];
             let section = Section::ALL.into_iter().zip(words).find(|(_, word)| *word == key).map(|(section, _)| section);
             let word = section.map_or(key.to_owned(), |section| format!("{} {key}", section.mark()));
             let color = if key == "▁" { Color::Head } else { section.map_or(Color::Plain, Section::color) };
@@ -291,6 +292,10 @@ impl News {
             let project = if left < 4 { "".into() } else { clip(&a.project, left as usize) };
             let from = part(11 + wide(&name), format!("{project}{machine}"), Color::Dim);
             lines.push(vec![part(2, at, Color::Dim), bold(9, name, Color::Plain), from]);
+            if title == Section::Unfinished.title() {
+                // What it has not done matters more than what it says of the rest.
+                lines.extend(text_lines(9, wrapped(9, &a.unfinished.join(" · "), 2, w), Color::Plain));
+            }
             let says = says(a);
             // A question is shown whole, for then it counts as read.
             let whole = !a.asks.is_empty() && says == a.asks;
@@ -352,6 +357,7 @@ fn help() -> Vec<(&'static str, &'static str)> {
         ("?", tx("A faint light: this agent may need you")),
         (tx("Dark"), tx("whodo knows of nothing that this agent needs from you")),
         (tx("Eyes"), tx("The cat looks out where a look is worth it. If nobody needs you, it just looks out.")),
+        (tx("Yarn"), tx("A loose end: this agent stopped with something left on its own to-do list")),
         ("▁", tx("A line above a window: it is that of the selected agent. There are as many windows as fit.")),
         ("", ""),
         (tx("NAVIGATION"), ""),
@@ -389,6 +395,7 @@ fn help() -> Vec<(&'static str, &'static str)> {
         ),
         (tx("Working"), tx("Doing something right now")),
         (tx("Waiting"), tx("Has a task, but is waiting for its turn, an update or another job")),
+        (tx("Unfinished"), tx("Stopped with something left on its to-do list. A message gets it going again.")),
         (
             tx("Idle"),
             tx(

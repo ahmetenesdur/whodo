@@ -4,7 +4,7 @@ use std::path::{Component, Path, PathBuf};
 
 use serde_json::{Value, json};
 
-use super::session::{Command, Kind, Session, asked_in, besides, files_of, keep, plan_of, reply_in, words_of};
+use super::session::{Command, Kind, Session, asked_in, besides, files_of, keep, reply_in, words_of};
 use crate::clock;
 use crate::direct::OLD;
 use crate::json::{self, is_some, list, str_of};
@@ -404,7 +404,7 @@ pub fn told(d: &Value) -> Told {
     list(&d["messages"]).for_each(|m| add(&mut s, m));
     keep(&mut s.model, str_of(&info["model"], "id"));
     keep(&mut s.provider, str_of(&info["model"], "providerID"));
-    s.plan = plan_of(list(&d["todos"]));
+    s.plans(list(&d["todos"]));
     // A rule of its own; those of the settings are not told.
     s.may_ask = list(&info["permissions"]).any(|rule| rule["effect"] == "ask").then_some(true);
 

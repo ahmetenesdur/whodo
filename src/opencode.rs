@@ -549,10 +549,11 @@ impl Server<'_> {
         about["first"] = if is_undone && first["id"] == undone { Value::Null } else { first };
         let is_plan = |part: &&Value| part["name"] == "todowrite" && part["state"]["status"] == "completed";
         let plan = messages.iter().rev().flat_map(|m| list(&m["content"]).rev()).find(is_plan);
+        let goes_on = messages.iter().any(|m| list(&known["messages"]).any(|before| before["id"] == m["id"]));
         about["todos"] = match plan {
             Some(plan) => plan["state"]["input"]["todos"].clone(),
-            None if is_undone => Value::Null,
-            None => known["todos"].clone(),
+            None if goes_on && !is_undone => known["todos"].clone(),
+            None => Value::Null, // what was said in between may have changed it
         };
         about["messages"] = messages.into();
         Ok(())

@@ -407,7 +407,8 @@ impl Screen {
             let mut lines: Vec<Line> = vec![];
             if tall && self.query.is_empty() {
                 let calm = about == About::Nobody;
-                let window = if calm { street::watching(2, self.lids()) } else { street::painted(2, street::window(Light::Off)) };
+                let dark = || street::painted(2, street::window(Light::Off));
+                let window = if calm { street::watching(2, self.lids(), false) } else { dark() };
                 lines.extend(window.into_iter().map(|parts| line(calm.then_some(Hit::Cat), parts)));
                 lines.push(Line::default());
             }
@@ -433,12 +434,17 @@ impl Screen {
         }
         let mut side: Vec<Parts> = if tall && texts.len() < 6 { vec![vec![]] } else { vec![] };
         side.extend(texts.into_iter().map(|text| vec![bold(x, text, says.color)]));
+        // The one whose ball of yarn the cat watches.
+        let yarn = shown.iter().find(|a| nobody && self.light(a) == Light::Yarn);
         if tall && nobody {
             let count = |section| shown.iter().filter(|a| self.section(a) == section).count();
-            let (working, waiting) = (count(Section::Working), count(Section::Waiting));
+            let (working, waiting, unfinished) = (count(Section::Working), count(Section::Waiting), count(Section::Unfinished));
             let counts = [(working, tf!("%d working", working)), (waiting, tf!("%d waiting", waiting))];
             let counts: Vec<String> = counts.into_iter().filter(|(count, _)| *count > 0).map(|(_, text)| text).collect();
-            side.extend([vec![], vec![part(x, clip(&counts.join(", "), room), Color::Dim)]]);
+            // What the yarn means stands beside it.
+            let (text, color) =
+                if yarn.is_some() { (tf!("%d unfinished", unfinished), Color::Thread) } else { (counts.join(", "), Color::Dim) };
+            side.extend([vec![], vec![part(x, clip(&text, room), color)]]);
         }
         let odd = self.odd(shown).filter(|_| says.about == About::Stuck);
         let hit = odd.map(|a| Hit::Row(a.id.clone()));
@@ -449,10 +455,13 @@ impl Screen {
         let beside = side.into_iter().chain(std::iter::repeat(vec![]));
         let window = match says.about {
             About::Nothing | About::Ended => street::painted(2, street::window(Light::Off)),
-            _ => street::watching(2, if nobody { self.lids() } else { street::Lids::Open }),
+            _ => street::watching(2, if nobody { self.lids() } else { street::Lids::Open }, yarn.is_some()),
         };
-        let lines = window.into_iter().zip(beside);
-        lines.map(|(window, beside)| line(hit.clone(), window.into_iter().chain(beside).collect())).chain([Line::default()]).collect()
+        let lines = window.into_iter().zip(beside).enumerate().map(|(y, (window, beside))| {
+            let below = yarn.filter(|_| y as i32 >= street::TALLEST / 2).map(|a| Hit::Row(a.id.clone()));
+            line(below.or(hit.clone()), window.into_iter().chain(beside).collect())
+        });
+        lines.chain([Line::default()]).collect()
     }
 
     /// A section in one line: whoever deserves a look, else the names.
@@ -488,6 +497,7 @@ impl Screen {
             1 if a.found => (percent(Row::Agent(a).load()), Color::Dim),
             2 => (if a.priced { money(a.usd) } else { "–".into() }, Color::Dim),
             _ if open => (tx("Has a question").into(), Color::Plain),
+            _ if a.left() > 0 => (tf!("%d left", a.left()), Color::Plain),
             _ if a.group == Group::Idle && !since.is_empty() => (since.to_owned(), Color::Dim),
             // The section says already that it waits.
             _ => (
@@ -500,7 +510,7 @@ impl Screen {
         let name_w = wide(&a.name).min((room - wide(&says)).max(room * 11 / 20));
         let name = shorten(&a.name, name_w.max(1) as usize);
         let says = clip(&says, (room - wide(&name)).max(1) as usize).into_owned();
-        let name = part(4, name, if a.group == Group::Idle && !open { Color::Dim } else { Color::Plain });
+        let name = part(4, name, if self.section(a) == Section::Idle && !open { Color::Dim } else { Color::Plain });
         let mut parts = vec![name, part(w - 2 - wide(&says), says, color)];
         parts.extend(self.sign(a).map(|(sign, color)| bold(2, sign, color)));
         parts

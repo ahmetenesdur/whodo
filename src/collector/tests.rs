@@ -1865,6 +1865,42 @@ fn what_omp_asks_and_the_plan_it_shows() {
 }
 
 #[test]
+fn what_is_left_on_its_list() {
+    let list =
+        |tasks: Value| message("toolResult", 20, json!({"toolCallId": "d", "toolName": "todo", "details": {"phases": [{"tasks": tasks}]}}));
+    let step = |name: &str, status: &str| json!({"content": name, "status": status});
+    let open = json!([step("Find it", "completed"), step("Mend\nit", "in_progress"), step("TOKEN=hunter2hunter2 ./push", "pending")]);
+    let over = said(9, "stop", "Done so far.");
+    let a = home(&[task(), list(open.clone()), over.clone()]).agent();
+    assert_eq!((a.group, a.doing.as_str(), a.left()), (Group::Idle, "2 left on its list (just now)", 2));
+    assert!(a.unfinished[0] == "Mend it" && !a.unfinished[1].contains("hunter2"), "{:?}", a.unfinished);
+    // While it is at work, that is no news.
+    let a = home(&[task(), list(open.clone()), over.clone(), message("user", 5, json!({"content": "Go on"}))]).agent();
+    assert_eq!((a.doing.as_str(), a.left(), a.plan.map(|plan| plan.1)), ("Thinking", 0, Some(3)));
+    let a = home(&[task(), list(json!([step("Find it", "completed")])), over.clone()]).agent();
+    assert_eq!((a.doing.as_str(), a.left()), ("Done, your turn (just now)", 0));
+    // A job that it has left behind is told too, and still counts as one.
+    let mut home = home(&[task(), list(open), over]);
+    home.facts().procs.push((11, Proc { ppid: 10, cpu: 90.0, ..proc("node build.js", 400.0) }));
+    (0..3).for_each(|_| drop(home.look()));
+    let a = home.agent();
+    assert_eq!((a.doing.as_str(), a.left()), ("2 left on its list, a job is still running", 2));
+    assert!(words::job_goes_on(&a));
+}
+
+#[test]
+fn claude_code_has_its_list_beside_its_logs() {
+    let over = claude("assistant", 5, json!([{"type": "text", "text": "That is all I can do."}]), json!({"stop_reason": "end_turn"}));
+    let mut home = only_claude(json!({"status": "idle"}), &[over]);
+    let task = |status: &str| [json!({"id": "1", "subject": "Ask for the key", "status": status})];
+    home.folder.write(&format!(".claude/tasks/{CLAUDE}/1.json"), &task("pending"));
+    let a = home.agent();
+    assert_eq!((a.doing.as_str(), &a.unfinished[..]), ("1 left on its list (just now)", &["Ask for the key".to_owned()][..]));
+    home.folder.write(&format!(".claude/tasks/{CLAUDE}/1.json"), &task("completed"));
+    assert_eq!(home.agent().left(), 0);
+}
+
+#[test]
 fn several_chats_of_omp_in_one_editor() {
     let mut home = home(&[task(), said(9, "stop", "Done")]);
     let first = home.folder.0.join(session_file()).to_str().unwrap().to_owned();

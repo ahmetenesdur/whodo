@@ -62,7 +62,7 @@ struct One {
     dated: bool,
     /// `needs`, `maybe`, `working`, `waiting`, `stuck` or `done`.
     state: &'static str,
-    /// One of `DOINGS`, or for how many subagents it waits.
+    /// One of `DOINGS`, for how many subagents it waits, or how much is left on its own list.
     doing: String,
     /// It finished since the user looked at whodo last, in whatever window; where whodo itself was never opened, since this
     /// began to watch.
@@ -144,9 +144,14 @@ fn doing(a: &Agent) -> String {
         a if asks(a) && a.quiet < 3600 => tx("Has a question"),
         a => words::split_time(&a.doing).0,
     };
-    let others = text.strip_prefix("Waiting for ").and_then(|rest| rest.split_once(' '));
-    let known = ["subagent", "subagents", "agent or job", "agents or jobs"];
-    if DOINGS.contains(&text) || others.is_some_and(|(count, whom)| count.parse::<usize>().is_ok() && known.contains(&whom)) {
+    let counts = |text: &str, known: &[&str]| {
+        text.split_once(' ').is_some_and(|(count, what)| count.parse::<usize>().is_ok() && known.contains(&what))
+    };
+    let others = ["subagent", "subagents", "agent or job", "agents or jobs"];
+    if DOINGS.contains(&text)
+        || counts(text, &["left on its list", "left on its list, a job is still running"])
+        || text.strip_prefix("Waiting for ").is_some_and(|rest| counts(rest, &others))
+    {
         return text.into();
     }
     let unknown = match a.group {
@@ -534,6 +539,7 @@ mod tests {
         a.asked = "SECRET words".into();
         a.note = "SECRET reply".into();
         a.plan = Some((3, 5, "SECRET step".into()));
+        a.unfinished = vec!["SECRET step".into()];
         a.steps = vec![(None, "SECRET tool".into(), "SECRET command".into())];
         a.jobs = vec![("SECRET job".into(), 40.0, 1.0, 60.0)];
         let with = |group, doing: &str| Agent { group, doing: doing.into(), ..a.clone() };
@@ -551,13 +557,16 @@ mod tests {
             with(Group::Waiting, "Waiting for SECRET subagents"),
             with(Group::Waiting, "Status: SECRET"),
             with(Group::Idle, "SECRET end"),
+            with(Group::Idle, "2 left on its list (3 min ago)"),
+            with(Group::Idle, "2 left on its SECRET list"),
             Agent { question: "SECRET question".into(), requests: vec![asks("SECRET tool")], ..with(Group::Needs, "SECRET need") },
             Agent { question: "SECRET question".into(), ..with(Group::Waiting, "May be waiting for your answer") },
         ];
         view.now.others[0].name = "SECRET load".into();
         let mut all = said(&view);
         let doings: Vec<&str> = all.needs.iter().chain(&all.maybe).chain(&all.rest).map(|one| one.doing.as_str()).collect();
-        assert_eq!(doings, ["Waiting for you", "May be waiting for your answer", "Working", "Waiting", "Waiting", "Waiting", "Finished"]);
+        let (needs, rest) = (["Waiting for you", "May be waiting for your answer"], ["Working", "Waiting", "Waiting", "Waiting"]);
+        assert_eq!(doings, [&needs[..], &rest, &["Finished", "2 left on its list", "Finished"]].concat());
         let rule = |name: &str| config::Rule { signs: vec![], name: name.into(), about: "SECRET why".into() };
         // The collector masks what looks like a password, in the names of loads too.
         view.now.others[1].name = "SECRET token=•••".into();

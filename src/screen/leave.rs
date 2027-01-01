@@ -367,7 +367,7 @@ impl Screen {
         let agents = || view.now.agents.iter().filter(|a| !a.lost);
         let of = |section| -> Vec<&Agent> { agents().filter(|a| self.section(a) == section).collect() };
         // One that is done may have left something at work, which asks for nothing.
-        let is_busy = |a: &Agent| a.group != Group::Idle || !a.subagents.is_empty() || a.doing == tx("Done, but a job is still running");
+        let is_busy = |a: &Agent| a.group != Group::Idle || !a.subagents.is_empty() || crate::words::job_goes_on(a);
         let goes_on = |a: &&Agent| is_busy(a) && !a.closed; // that one has stopped already
         let all: Vec<&Agent> = agents().filter(goes_on).collect();
         let at_work: Vec<&Agent> = all.iter().copied().filter(|a| self.section(a) > Section::Maybe && !a.stuck).collect();
@@ -604,6 +604,12 @@ impl Screen {
             () if notes.is_empty() => Light::Eyes,
             () => Light::Maybe,
         };
+        // This holds up nobody, but a message before the user goes would get it going again.
+        let unfinished: Vec<&Agent> = view.now.agents.iter().filter(|a| self.section(a) == Section::Unfinished).collect();
+        if !unfinished.is_empty() {
+            let (mark, color) = (Section::Unfinished.mark(), Section::Unfinished.color());
+            notes.push(Note::of(mark, color, names(of(&unfinished), 60), tx("stopped, with something left on its own list")));
+        }
         // What was looked at and is well, and what cannot be looked at.
         if !crew.all.is_empty() && sure {
             let mut well = |is_well: bool, what: String| {

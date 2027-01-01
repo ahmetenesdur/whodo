@@ -2047,6 +2047,97 @@ fn whoever_may_need_the_user_has_a_window_first() {
     assert!(mark, "{}", d.draw());
 }
 
+/// Agent 7 of nine has stopped with two things left on its list.
+fn with_yarn(size: (i32, i32)) -> Desk {
+    let mut d = Desk::new();
+    (d.size, d.screen.kept.idle) = (size, false);
+    // Too long ago for an idle one to be listed, if everything was done.
+    d.agents = (0..9).map(|i| Agent { quiet: 90_000, ..agent(&format!("{i}"), "idle") }).collect();
+    let a = &mut d.agents[7];
+    (a.plan, a.unfinished) = (Some((3, 5, String::new())), vec!["Ask for the key".into(), "Push it".into()]);
+    a.doing = "2 left on its list (1 d ago)".into();
+    d.look();
+    d.screen.before = None; // it was there for a while
+    d
+}
+
+fn is_yarn(cell: &crate::canvas::Cell) -> bool {
+    matches!(cell.style.color, Color::Yarn | Color::Strand | Color::Fringe)
+}
+
+#[test]
+fn yarn_lies_where_something_is_left() {
+    for size in [(60, 220), (40, 120), (24, 80), (14, 100), (36, 44)] {
+        let mut d = with_yarn(size);
+        let at = d.grid().cells.iter().rposition(is_yarn).unwrap_or_else(|| panic!("{size:?}\n{}", d.draw())) as i32;
+        assert!(d.shows("Nobody needs you") || d.shows("nobody needs you") || d.shows("needs you."), "{size:?}\n{}", d.draw());
+        assert!(d.shows("1 unfinished") && d.shows("2 left"), "{size:?}\n{}", d.draw());
+        // The cat watches it, and its eyes are in no other window.
+        let grid = d.grid();
+        let (y, x) = (at / size.1, at % size.1);
+        let eyes: Vec<i32> = (0..).zip(&grid.cells).filter(|(_, cell)| cell.style.color == Color::Eyes).map(|(at, _)| at).collect();
+        assert!(eyes.len() == 2 && eyes.iter().all(|at| at / size.1 < y && (x - 12..x).contains(&(at % size.1))), "{size:?} {eyes:?}");
+        d.keys([Key::Tap(x, y)]);
+        assert_eq!(d.screen.detail.as_ref().map(|open| open.row().name().to_owned()), Some("Agent 7".into()), "{size:?}");
+        assert!(d.shows("LEFT ON ITS LIST") && d.shows("2 of 5") && d.shows("Ask for the key"), "{size:?}\n{}", d.draw());
+        // Everything is done, or it goes on with it, or nobody knows how it is now.
+        for change in [|a: &mut Agent| a.unfinished.clear(), |a: &mut Agent| a.lost = true] {
+            let mut d = with_yarn(size);
+            change(&mut d.agents[7]);
+            d.look();
+            assert!(!d.grid().cells.iter().any(is_yarn) && !d.shows("unfinished"), "{size:?}\n{}", d.draw());
+        }
+    }
+}
+
+#[test]
+fn what_is_left_can_be_read_in_full() {
+    for size in [(40, 120), (48, 220), (36, 44), (12, 32)] {
+        let mut d = with_yarn(size);
+        let steps =
+            (0..20).map(|i| format!("Step {i:02} with so many words in it that they need more than one line of a phone, end{i:02}"));
+        (d.agents[7].plan, d.agents[7].unfinished) = (Some((5, 25, String::new())), steps.take(12).collect());
+        d.look();
+        d.letters("/7");
+        d.keys([Key::Enter, Key::Enter]);
+        assert!(d.shows("20 of 25"), "{size:?}\n{}", d.draw());
+        let mut read = d.draw();
+        for _ in 0..30 {
+            d.keys([Key::PageDown]);
+            read += &d.draw();
+        }
+        assert!((0..12).all(|i| read.contains(&format!("· Step {i:02}")) && read.contains(&format!("end{i:02}"))), "{size:?}\n{read}");
+        assert!(read.contains("+8"), "{size:?}\n{read}");
+    }
+}
+
+#[test]
+fn what_is_left_is_no_finished_work() {
+    let mut d = with_yarn(FULL);
+    for i in [6, 7] {
+        d.agents[i].ended = Some(clock::stamp_of(clock::now() as i64 - 1200) + ".000Z");
+        d.agents[i].quiet = 1200;
+    }
+    d.agents[7].note = "It is half done. I have no key.".into();
+    d.screen.kept.last = clock::now() - 3600.0;
+    d.look();
+    assert!(d.shows("1 finished since you last looked"), "{}", d.draw());
+    // In the overview it stands by itself, with what is left before what it has said.
+    d.letters("o");
+    let text = d.draw();
+    let line = |words: &str| text.lines().position(|line| line.contains(words)).unwrap_or_else(|| panic!("{words}\n{text}"));
+    assert!(line("UNFINISHED 1") < line("Ask for the key · Push it") && line("Push it") < line("I have no key"), "{text}");
+    assert!(line("I have no key") < line("○ FINISHED 1") && line("○ FINISHED 1") < line("Agent 6"), "{text}");
+    // A question counts more, until it is read.
+    d.letters("o");
+    (d.agents[7].new, d.agents[7].asks) = (true, "Shall I ask for it?".into());
+    d.look();
+    assert!(d.shows("Agent 7 has a question for you.") && !d.shows("unfinished"), "{}", d.draw());
+    d.screen.read.insert(super::whose(&d.agents[7]), d.agents[7].asks.clone());
+    d.look();
+    assert!(d.shows("Agent 7 still waits for your answer.") && d.shows("1 unfinished"), "{}", d.draw());
+}
+
 #[test]
 fn only_the_light_moves() {
     use super::street::{LOW, Light, TALLEST, places};
@@ -2075,7 +2166,7 @@ fn only_the_light_moves() {
                     assert!(marks == marked.min(count - lit) || lit + marks == windows.len(), "{place}");
                     // The cat is behind every light, or with the first of those who may need the user, or its eyes are seen.
                     let cats = if on > 0 { lit } else { usize::from(marked > 0) };
-                    assert_eq!(windows.iter().filter(|a| a.cat).count(), cats, "{place}");
+                    assert_eq!(windows.iter().filter(|a| a.large).count(), cats, "{place}");
                     assert_eq!(count_of(Light::Eyes), usize::from(calm), "{place}");
                     windows.into_iter().map(|a| (a.id.to_owned(), a.w, a.h)).collect::<Vec<_>>()
                 };
@@ -2088,6 +2179,19 @@ fn only_the_light_moves() {
                     let others = |windows: &[(String, i32, i32)]| windows.iter().filter(|a| a.0 != name).cloned().collect::<Vec<_>>();
                     if [&dark, &lit].iter().all(|windows| windows.len() == count) {
                         assert_eq!(others(&dark), others(&lit), "{high} {count} {end} {first}");
+                    }
+                    // A ball of yarn moves none of them either, and the cat watches it if all is well.
+                    let yarn = |id: &str| if id == name { Light::Yarn } else { Light::Off };
+                    let ids: Vec<String> =
+                        std::iter::once(first).chain((0..count).filter(|i| *i != first)).map(|i| format!("agent-{i}")).collect();
+                    let agents: Vec<_> = ids.iter().map(|id| (id.as_str(), id.as_str(), yarn(id))).collect();
+                    for calm in [false, true] {
+                        let windows = places(&agents, end, high, calm);
+                        let eyes: Vec<&str> = windows.iter().filter(|a| a.light == Light::Eyes).map(|a| a.id).collect();
+                        assert_eq!(eyes, if calm { vec![name.as_str()] } else { vec![] }, "{high} {count} {end}");
+                        assert!(windows.iter().all(|a| a.yarn == (a.id == name) && a.large == a.yarn), "{high} {count} {end} {first}");
+                        let windows: Vec<_> = windows.iter().map(|a| (a.id.to_owned(), a.w, a.h)).collect();
+                        assert_eq!(windows, lit, "{high} {count} {end} {first}");
                     }
                 }
                 street(0, 0, 0, true);
@@ -2121,8 +2225,9 @@ fn the_street_fits_every_window() {
     for count in [1, 2, 7, 20, 45, 90] {
         d.agents = (0..count)
             .map(|i| {
-                let mut a = agent(&format!("agent-{i}"), if i % 5 == 0 { "needs" } else { "working" });
+                let mut a = agent(&format!("agent-{i}"), ["needs", "working", "idle"][i % 3]);
                 a.name = "名前 with wide letters ".repeat(1 + i % 4);
+                (a.plan, a.unfinished) = (Some((0, 1, String::new())), if i % 3 == 2 { vec!["名前 ".repeat(40)] } else { vec![] });
                 a
             })
             .collect();

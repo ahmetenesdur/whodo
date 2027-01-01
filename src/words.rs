@@ -326,6 +326,8 @@ pub struct Facts<'a> {
     pub subagents: usize,
     /// A process it started is still at work.
     pub busy: bool,
+    /// How much of its own to-do list is not done, if that is the user's concern.
+    pub left: usize,
 }
 
 /// What kind of answer an agent waits for, in the words of the Program Status Protocol.
@@ -338,6 +340,12 @@ pub fn call(a: &Agent) -> &'static str {
         a if !a.question.is_empty() || a.doing == tx("Asking you a question") => "question",
         _ => "",
     }
+}
+
+/// Whether one that is done has left a job at work.
+pub fn job_goes_on(a: &Agent) -> bool {
+    let unfinished = || tf!("%d left on its list, a job is still running", a.left());
+    a.group == Group::Idle && (a.doing == tx("Done, but a job is still running") || a.doing == unfinished())
 }
 
 /// What an agent asks for first, without how many more there are.
@@ -380,7 +388,9 @@ pub fn doing(f: &Facts) -> (Group, String, bool) {
     if f.status == "idle" {
         let since = ago(f.quiet);
         return match f.attention {
+            _ if loaded && f.left > 0 => (Group::Idle, tf!("%d left on its list, a job is still running", f.left), false),
             _ if loaded => told(Group::Idle, tx("Done, but a job is still running")),
+            _ if f.left > 0 => (Group::Idle, tf!("%d left on its list (%s)", f.left, since), false),
             Some("finished") => (Group::Idle, tf!("Done, not viewed (%s)", since), false),
             Some("reply") => (Group::Idle, tf!("Done, your turn (%s)", since), false),
             _ => (Group::Idle, tf!("Idle (%s)", since), false),
@@ -681,6 +691,7 @@ mod tests {
             awaits: 0,
             subagents: 0,
             busy: false,
+            left: 0,
         };
         change(&mut facts);
         doing(&facts)

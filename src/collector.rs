@@ -19,7 +19,7 @@ use crate::direct::{self, Source, Told};
 use crate::docker::{self, Engine};
 use crate::json::{self, is_some, list, str_of};
 use crate::lang::tx;
-use crate::logs::{self, BACKGROUND, Kind, Namings, Session, Tail, child_logs, claude_asks, claude_tool, is_open};
+use crate::logs::{self, BACKGROUND, Kind, Namings, Session, Tail, child_logs, claude_asks, claude_tasks, claude_tool, is_open};
 use crate::model::{Agent, Awake, Container, Cut, Group, Health, Nap, Off, Other, Provider, Request, Rest, Snapshot, Trouble, sum};
 use crate::opencode::{self, Part, Window, Wish, part_of};
 use crate::paths::{Folders, base_name, is_repository, settings};
@@ -851,7 +851,12 @@ impl Collector {
         }
         let (mut tail, mut session) = self.sessions.remove(&path).unwrap_or_else(|| (Tail::new(path), Session::new(kind)));
         match tail.update(&mut session) {
-            Ok(()) => Some((tail, session)),
+            Ok(()) => {
+                if kind == Kind::Claude {
+                    claude_tasks(&mut session, &tail.path);
+                }
+                Some((tail, session))
+            }
             Err(e) if kind == Kind::Omp && e.kind() == std::io::ErrorKind::NotFound => {
                 let (words, at) = first_words(&self.folders, &tail.path)?;
                 Some((tail, crate::logs::begun(&words, at)))
@@ -2065,6 +2070,7 @@ impl Collector {
             None => (quiet, ended),
         };
         let recent = &history[history.len().saturating_sub(3)..];
+        let undone = s.filter(|_| !row.worker).map_or(&[][..], |s| &s.undone);
         let (group, text, stuck) = doing(&words::Facts {
             told: state,
             silent,
@@ -2078,7 +2084,11 @@ impl Collector {
             awaits: row.awaits,
             subagents: subs.len() + below,
             busy: started.iter().any(is_job),
+            left: undone.len(),
         });
+        // More nobody reads.
+        let most = if group == Group::Idle { 12 } else { 0 };
+        let unfinished = undone.iter().take(most).map(|text| discreet(&joined(text)).into_owned()).collect();
 
         let (mut usd, mut today, mut subs_usd) = (None, None, None);
         if !prices {
@@ -2224,6 +2234,7 @@ impl Collector {
             ended,
             failing: status == "running" && s.is_some_and(Session::failing),
             plan: s.and_then(|s| s.plan.clone()).map(|(done, all, now)| (done, all, discreet(&now).into_owned())),
+            unfinished,
             priced: usd.is_some() || prices,
             jobs: jobs(&own, procs),
             task: of(|s| &s.task),

@@ -48,11 +48,13 @@ enum Section {
     Maybe,
     Working,
     Waiting,
+    /// It has stopped, but not everything on its own list is done.
+    Unfinished,
     Idle,
 }
 
 impl Section {
-    const ALL: [Section; 5] = [Section::Needs, Section::Maybe, Section::Working, Section::Waiting, Section::Idle];
+    const ALL: [Section; 6] = [Section::Needs, Section::Maybe, Section::Working, Section::Waiting, Section::Unfinished, Section::Idle];
 
     fn label(self) -> &'static str {
         match self {
@@ -60,6 +62,7 @@ impl Section {
             Section::Maybe => tx("MAY NEED YOU"),
             Section::Working => tx("WORKING"),
             Section::Waiting => tx("WAITING"),
+            Section::Unfinished => tx("UNFINISHED"),
             Section::Idle => tx("IDLE"),
         }
     }
@@ -69,6 +72,7 @@ impl Section {
             Section::Needs => Color::Bad,
             Section::Maybe | Section::Waiting => Color::Wait,
             Section::Working => Color::Ok,
+            Section::Unfinished => Color::Thread,
             Section::Idle => Color::Dim,
         }
     }
@@ -79,6 +83,7 @@ impl Section {
             Section::Maybe => "?",
             Section::Working => "●",
             Section::Waiting => "◐",
+            Section::Unfinished => "◕",
             Section::Idle => "○",
         }
     }
@@ -943,6 +948,7 @@ impl Screen {
         let shown = |a: &&Agent| {
             a.group != Group::Idle
                 || self.kept.idle
+                || a.left() > 0
                 || !query.trim().is_empty()
                 || a.cpu >= 2.0
                 || results.contains(a.id.as_str())
@@ -1022,10 +1028,11 @@ impl Screen {
         if clock::now() - self.kept.last > AWAY { Some(self.kept.last) } else { self.away }
     }
 
-    /// The agents that finished since then, latest first; not those with a question that is still to be read.
+    /// The agents that finished since then, latest first; not those with a question that is still to be read, or with something
+    /// left on their list.
     fn ended<'a>(&self, view: &'a View, since: f64) -> Vec<&'a Agent> {
-        let since_then =
-            |a: &&Agent| a.group == Group::Idle && !self.asks(a) && a.ended.as_ref().is_some_and(|at| clock::moment(at) as f64 >= since);
+        let is_done = |a: &Agent| a.group == Group::Idle && !self.asks(a) && a.left() == 0;
+        let since_then = |a: &&Agent| is_done(a) && a.ended.as_ref().is_some_and(|at| clock::moment(at) as f64 >= since);
         let mut ended: Vec<&Agent> = view.now.agents.iter().filter(since_then).collect();
         ended.sort_by(|a, b| b.ended.cmp(&a.ended));
         ended
@@ -1081,6 +1088,7 @@ impl Screen {
             Group::Needs => Section::Needs,
             Group::Working => Section::Working,
             Group::Waiting => Section::Waiting,
+            Group::Idle if a.left() > 0 && !a.lost => Section::Unfinished,
             Group::Idle => Section::Idle,
         }
     }
