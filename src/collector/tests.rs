@@ -1225,7 +1225,9 @@ fn a_result_that_nobody_has_seen_stays_for_three_days() {
         meta[key] = value;
         meta
     };
-    let done = |ago: i64| vec![task(), said(ago, "stop", "Shall I push it?")];
+    // It had a job of its own, whose end stands nowhere.
+    let job = json!({"toolCallId": "b", "toolName": "bash", "details": {"async": {"state": "running", "jobId": "x", "type": "bash"}}});
+    let done = |ago: i64| vec![task(), message("toolResult", ago + 9, job.clone()), said(ago, "stop", "Shall I push it?")];
     let mut p = WithPaseo::new();
     p.set("new", "closed", news("finished", 7 * hour), &done(7 * hour));
     p.set("failed", "closed", news("error", 7 * hour), &done(7 * hour));
@@ -1369,6 +1371,17 @@ fn an_agent_that_only_watches_its_pull_request_is_done() {
     p.0.folder.write(".paseo/change-request-watches.json", &[json!([watched("done"), watched("waits")])]);
     let listed = [("done", "Done, not viewed (just now)"), ("waits", "Waiting for 1 agent or job")];
     assert_eq!(p.listed(), listed.map(|(id, doing)| (id.to_owned(), doing.to_owned())));
+    // That is none of its jobs: a server that it had started has ended, and it waits for an agent.
+    let started = message(
+        "toolResult",
+        9,
+        json!({"toolCallId": "b", "toolName": "bash", "details": {"backgroundJobs": [{"id": "x", "observeOnly": true}]}}),
+    );
+    p.set("waits", "idle", unread, &[at_work(), vec![started, said(5, "stop", "The pull request is open.")]].concat());
+    if let Some(Ok(rows)) = &mut p.0.facts().listing {
+        (rows[1]["waitingOn"], rows[1]["backgroundWork"]) = (json!(2), json!({"count": 1}));
+    }
+    assert_eq!(p.listed(), listed.map(|(id, doing)| (id.to_owned(), doing.to_owned())));
     // It is quit, and goes on watching once it is back.
     p.runs(92);
     assert_eq!(p.cut(0.0), [("waits".to_owned(), true)]);
@@ -1467,6 +1480,10 @@ fn a_question_at_the_end_is_for_whoever_reads_the_reply() {
     let mut home = home(&[task(), said(5, "stop", "Done. Shall I push it?")]);
     let a = home.agent();
     assert!(a.alone && a.group == Group::Idle && a.asks == "Shall I push it?" && a.question.is_empty());
+    // It has gone on by itself, and nobody has answered.
+    let went_on = [said(95, "stop", "Done. Shall I push it?"), message("developer", 20, json!({"content": "<system-reminder>"}))];
+    let a = self::home(&[&[task()][..], &went_on, &[said(5, "stop", "Nothing has changed.")]].concat()).agent();
+    assert_eq!((a.asks.as_str(), a.went_on, a.asked_ago(), a.asks_at), ("Shall I push it?", 90, 95, Some(at(95))));
     let list = to_do(json!([{"content": "Push it", "status": "pending"}]));
     let log = home.folder.write("log.jsonl", &[task(), list, said(5, "stop", "Done. Which one?")]);
     let meta =
@@ -1881,6 +1898,7 @@ fn what_is_left_on_its_list() {
     let over = said(9, "stop", "Done so far.");
     let a = ends(std::slice::from_ref(&over));
     assert_eq!((a.group, a.doing.as_str(), a.left()), (Group::Idle, "2 left to do (just now)", 2));
+    assert_eq!(a.wrote.as_deref().map(clock::moment), task()["timestamp"].as_str().map(clock::moment));
     assert!(a.unfinished[0] == "Mend it" && !a.unfinished[1].contains("hunter2"), "{:?}", a.unfinished);
     // While it is at work, that is no news, and neither is what the user has broken off himself, or what was left before he asked
     // for something else. How far it is can be seen all the same.
@@ -1964,6 +1982,7 @@ fn omp_waits_for_its_own_job() {
         ("idle", &server, 1, &none, &agents), // the server has ended, and it waits for an agent
         ("idle", &server, 1, &reminded, &done),
         ("idle", &server, 2, &reminded, &agents),
+        ("idle", &server, 1, &json!({"count": 2, "runningCount": 0, "heartbeatCount": 2}), &agents),
     ] {
         let mut home = home(&[]);
         let log = home.folder.write("log.jsonl", &[&begun[..], log].concat());

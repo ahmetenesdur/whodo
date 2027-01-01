@@ -66,7 +66,7 @@ pub struct Session {
     pub asks: String,
     pub asks_at: Option<String>,
     /// The same, also while it goes on.
-    open: Option<(String, Option<String>)>,
+    pub(super) open: Option<(String, Option<String>)>,
     pub title: String,
     pub cwd: String,
     /// Codex: another session started this one, and which.
@@ -104,7 +104,7 @@ pub struct Session {
     /// Whether it has done something about that list since the user wrote to it last. What was left before that is no news.
     pub on_list: bool,
     /// When that was.
-    pub(super) wrote: Option<String>,
+    pub wrote: Option<String>,
     /// omp: its own jobs in the background, and whether it goes on by itself once they end: not with a server that it has started.
     pub jobs: IndexMap<String, bool>,
     /// Claude Code: when the folder with that list was changed.
@@ -320,9 +320,14 @@ impl Session {
         (self.asks, self.asks_at) = self.open.clone().unwrap_or_default();
     }
 
-    /// This call of a tool has a result. Whoever has answered a question there knows what was asked before.
-    pub(super) fn is_over(&mut self, call: &str) {
-        if self.running.shift_remove(call).is_some_and(|(_, tool, _)| tool == "ask") {
+    /// The user has broken it off, so he was there and knows what it has asked.
+    pub(super) fn broken_off(&mut self) {
+        (self.stopped, self.open) = (true, None);
+    }
+
+    /// This call of a tool is over, `well` or not. Whoever has answered a question there knows what was asked before.
+    pub(super) fn is_over(&mut self, call: &str, well: bool) {
+        if self.running.shift_remove(call).is_some_and(|(_, tool, _)| tool == "ask" && well) {
             self.open = None;
         }
     }

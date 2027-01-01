@@ -116,6 +116,8 @@ fn agent(number: i32, name: &str, project: &str, group: Group, doing: impl Into<
         question: String::new(),
         asks: String::new(),
         asks_at: None,
+        went_on: 0,
+        wrote: None,
         requests: vec![],
         ended: Some(at(quiet)),
         failing: false,

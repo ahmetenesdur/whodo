@@ -78,6 +78,9 @@ fn name_of(info: &Value) -> &str {
 
 fn add(s: &mut Session, m: &Value) {
     let time = &m["time"];
+    if m["gap"] == true {
+        s.open = None; // somebody may have answered in between
+    }
     let at = |s: &mut Session, ms: &Value| s.when = stamp(ms).max(s.when.take());
     at(s, &time["created"]);
     match str_of(m, "type") {
@@ -120,7 +123,7 @@ fn add(s: &mut Session, m: &Value) {
             match str_of(m, "outcome") {
                 "failed" => s.error = Some(str_of(&m["error"], "message")).filter(|why| !why.is_empty()).unwrap_or("?").into(),
                 "succeeded" => s.ends_with(asks),
-                _ => s.stopped = true,
+                _ => s.broken_off(),
             }
         }
         _ => {}
@@ -150,6 +153,9 @@ fn call(s: &mut Session, part: &Value) {
     }
     s.when = stamp(&time["completed"]).max(s.when.take());
     s.ran(&id, is_some(&state["metadata"]["shellID"]));
+    if name == "ask" && status == "completed" {
+        s.open = None; // he has answered there, and knows what was asked before
+    }
     // The user's own no is no failure.
     let refused = matches!(str_of(&state["error"], "type"), "aborted" | "permission.rejected");
     if !refused {
@@ -406,6 +412,7 @@ pub fn told(d: &Value) -> Told {
     keep(&mut s.provider, str_of(&info["model"], "providerID"));
     s.plans(list(&d["todos"])); // which may be from before these messages
     s.on_list = d["listed"] == true;
+    s.wrote = stamp(&d["wrote"]);
     // A rule of its own; those of the settings are not told.
     s.may_ask = list(&info["permissions"]).any(|rule| rule["effect"] == "ask").then_some(true);
 

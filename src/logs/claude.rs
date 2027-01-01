@@ -112,6 +112,11 @@ pub fn add(s: &mut Session, d: &Value) {
     let msg = &d["message"];
     let parts = |kind: &'static str| list(&msg["content"]).filter(move |c| c["type"] == kind);
     match str_of(d, "type") {
+        // Written while it is at work. What has ended in the background stands there too.
+        "attachment" if d["attachment"]["commandMode"] == "prompt" => {
+            let prompt = &d["attachment"]["prompt"];
+            s.told(words_of(prompt), is_from_user(prompt));
+        }
         "user" => {
             if is_note(&msg["content"]) {
                 return;
@@ -135,7 +140,7 @@ pub fn add(s: &mut Session, d: &Value) {
                         s.plans(todos);
                     }
                 }
-                s.is_over(&call);
+                s.is_over(&call, !failed);
                 s.commands.shift_remove(&call);
                 s.ran(&call, is_some(&d["toolUseResult"]["backgroundTaskId"]));
             }
@@ -143,7 +148,7 @@ pub fn add(s: &mut Session, d: &Value) {
             if words.starts_with("[Request interrupted") {
                 s.running.clear();
                 s.turn(true);
-                s.stopped = true;
+                s.broken_off();
             } else if results {
                 s.turn(false);
                 s.told(String::new(), false);

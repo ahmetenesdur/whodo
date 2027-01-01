@@ -325,7 +325,7 @@ fn line(
         let finish = if state == "done" { ended + ahead().unwrap_or(0) } else { 0 };
         let knows = |what: u64| !a.is_unseen() || read.contains(&what);
         let is_open = state == "done" && (a.new || a.asked_ago() < 86400);
-        let asked = a.question_id().filter(|question| is_open && !knows(*question)).map_or(0, |_| ended - (a.asked_ago() - a.quiet));
+        let asked = a.question_id().filter(|question| is_open && !knows(*question)).map_or(0, |_| ended - a.went_on);
         let one = One { finish, asked, known: a.rest_id().is_some_and(knows), ..one(a, state, since, &variable) };
         if a.group == Group::Working {
             *line.working.entry(one.place.clone()).or_default() += 1;
@@ -441,7 +441,7 @@ pub fn serve() -> ! {
     let mut machines = machines();
     let mut collector = Collector::default();
     collector.frugal = true;
-    let (mut last, mut waits, mut read, mut looks) = (Last::default(), HashMap::new(), HashSet::new(), 0);
+    let (mut last, mut waits, mut read, mut viewed, mut looks) = (Last::default(), HashMap::new(), HashSet::new(), vec![], 0);
     let began = clock::now();
     loop {
         if !sys::is_read(1) {
@@ -462,9 +462,11 @@ pub fn serve() -> ! {
         });
         let kept = state::load();
         let looked = Some(kept.last).filter(|last| *last > 0.0).unwrap_or(began);
-        // In whodo, or there where the agent runs: also once it has gone on by itself and ends with the same.
-        read.extend(kept.read);
-        read.extend(view.now.agents.iter().filter(|a| !a.is_unseen()).flat_map(Agent::endings));
+        // In whodo, or there where the agent runs: also once it has gone on by itself and ends with the same. Not at the first
+        // look: Paseo may tell a moment later that it is new.
+        let now: Vec<u64> = view.now.agents.iter().filter(|a| !a.is_unseen()).flat_map(Agent::endings).collect();
+        read.extend(kept.read.into_iter().chain(now.iter().copied().filter(|one| viewed.contains(one))));
+        viewed = now;
         let line = line(&view, clock::now() as i64, &mut waits, &read, sys::variable).since(looked as i64);
         // The first look may come before the programs have answered.
         looks += 1;

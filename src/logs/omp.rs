@@ -150,7 +150,7 @@ pub fn add(s: &mut Session, d: &Value) {
             if !failed {
                 s.changed(&call);
             }
-            s.is_over(&call);
+            s.is_over(&call, !failed);
             s.commands.shift_remove(&call);
             s.ran(&call, msg["details"]["async"]["state"] == "running");
             jobs(s, &msg["details"]);
@@ -194,18 +194,17 @@ pub fn add(s: &mut Session, d: &Value) {
                 .collect();
             let why = str_of(msg, "stopReason");
             s.turn(matches!(why, "stop" | "aborted"));
-            s.stopped = why == "aborted";
-            if why == "stop" {
-                s.ends_with(asked_in(&msg["content"]));
-            }
-            s.planned &= why == "aborted"; // it stops itself to show the plan
             s.error.clear();
             let said = text(&msg["errorMessage"]);
-            if why == "error" {
-                s.error = first(&joined(if said.is_empty() { "?" } else { &said }), 300).into();
-            } else if said.starts_with("Previous OMP process exited") {
-                s.cut_off(); // it notes that when the session is opened again
+            match why {
+                "stop" => s.ends_with(asked_in(&msg["content"])),
+                "error" => s.error = first(&joined(if said.is_empty() { "?" } else { &said }), 300).into(),
+                _ if said.starts_with("Previous OMP process exited") => s.cut_off(), // it notes that when the session is opened again
+                "aborted" if s.planned => s.stopped = true,                          // it stops itself to show the plan
+                "aborted" => s.broken_off(),
+                _ => {}
             }
+            s.planned &= why == "aborted";
             s.context = msg["usage"]["totalTokens"].as_i64().filter(|n| *n != 0).unwrap_or(s.context);
             keep(&mut s.model, str_of(msg, "model"));
             keep(&mut s.provider, str_of(msg, "provider"));

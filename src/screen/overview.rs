@@ -282,9 +282,10 @@ impl News {
         for a in agents {
             let says = says(a);
             let whole = !a.asks.is_empty() && says == a.asks;
-            let (at, ago) = if whole { (a.asks_at.as_ref().or(a.ended.as_ref()), a.asked_ago()) } else { (a.ended.as_ref(), a.quiet) };
-            let is_old = ago >= 86_400; // then the hour alone would look like one of today
-            let at = at.map(|at| if is_old { lasted(ago) } else { clock::hour_minute(clock::moment(at)) });
+            let earlier = if whole { a.went_on } else { 0 };
+            let is_old = a.quiet + earlier >= 86_400; // then the hour alone would look like one of today
+            let hour = |at: &String| clock::hour_minute(clock::moment(at) - earlier);
+            let at = a.ended.as_ref().map(|at| if is_old { lasted(a.quiet + earlier) } else { hour(at) });
             let at = at.unwrap_or_default();
             let first = lines.len();
             // A long name leaves room for the computer, and in a wide window for the project.

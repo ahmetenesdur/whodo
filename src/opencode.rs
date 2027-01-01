@@ -553,6 +553,7 @@ impl Server<'_> {
         let plan_in = |m: &Value| Some(list(&m["content"]).rfind(is_plan)?["state"]["input"]["todos"].clone());
         let plan = messages.iter().enumerate().rev().find_map(|(i, m)| Some((i, plan_in(m)?)));
         let wrote = messages.iter().rposition(|m| m["type"] == "user" && is_from_user(&m["text"]));
+        about["wrote"] = wrote.map_or_else(|| known["wrote"].clone(), |at| messages[at]["time"]["created"].clone());
         let goes_on = messages.iter().any(|m| list(&known["messages"]).any(|before| before["id"] == m["id"]));
         (about["todos"], about["listed"]) = match plan {
             Some((i, todos)) => (todos, wrote.is_none_or(|wrote| wrote < i).into()),
@@ -568,9 +569,16 @@ fn time(info: &Value, key: &str) -> f64 {
     info["time"][key].as_f64().unwrap_or(0.0)
 }
 
-/// The latest messages of those that were there and those that are `new`; one that is among both is there once.
-fn joined(before: &[Value], new: Vec<Value>) -> Vec<Value> {
-    let at = new.first().and_then(|first| before.iter().position(|m| m["id"] == first["id"])).unwrap_or(before.len());
+/// The latest messages of those that were there and those that are `new`; one that is among both is there once. The first after a
+/// `gap` is marked: more may have been said before it.
+fn joined(before: &[Value], mut new: Vec<Value>) -> Vec<Value> {
+    let known = new.first().and_then(|first| before.iter().position(|m| m["id"] == first["id"]));
+    if let Some(first) = new.first_mut()
+        && known.map_or(!before.is_empty(), |at| before[at]["gap"] == true)
+    {
+        first["gap"] = true.into();
+    }
+    let at = known.unwrap_or(before.len());
     let kept = (at + new.len()).saturating_sub(LATEST).min(at);
     before[kept..at].iter().cloned().chain(new).collect()
 }
@@ -1340,11 +1348,26 @@ mod tests {
         ] {
             let from = home.facts().messages["ses_a"].len();
             let steps = (from..until).map(|id| json!({"id": format!("m{id}"), "type": "assistant"}));
-            let asks = by.map(|text| json!({"id": format!("u{until}"), "type": "user", "text": text}));
+            let asks = by.map(|text| json!({"id": format!("u{until}"), "type": "user", "text": text, "time": {"created": until}}));
             home.facts().messages.get_mut("ses_a").unwrap().extend(steps.chain(asks));
             known = home.ask(Wish::default(), &known);
             assert_eq!((&known[0]["todos"], &known[0]["listed"]), (todos, &json!(listed)), "{until}");
+            assert_eq!(known[0]["wrote"], if until < 95 { Value::Null } else { json!(95) }, "{until}"); // also once that is long ago
         }
+    }
+
+    #[test]
+    fn what_was_said_in_between_is_not_known() {
+        let says = |ids: std::ops::Range<i32>| ids.map(|id| json!({"id": format!("m{id}")})).collect::<Vec<_>>();
+        let gaps = |all: &[Value]| all.iter().filter(|m| m["gap"] == true).map(|m| str_of(m, "id").to_owned()).collect::<Vec<_>>();
+        let first = joined(&[], says(1..4));
+        let next = joined(&first, says(3..6));
+        assert_eq!((next.len(), gaps(&first).len(), gaps(&next).len()), (5, 0, 0));
+        // Two more may have come before these, and that is known also later.
+        let later = joined(&next, says(8..10));
+        assert_eq!((later.len(), gaps(&later)), (7, vec!["m8".to_owned()]));
+        assert_eq!(gaps(&joined(&later, says(8..11))), ["m8"]);
+        assert_eq!(gaps(&joined(&later, says(9..12))), ["m8"]);
     }
 
     #[test]

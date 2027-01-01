@@ -423,11 +423,13 @@ impl Window<'_> {
         for y in top + 1..ground {
             c.put(y, x, &"█".repeat(w as usize), Color::Window);
         }
-        if let Some(rows) = with_ball(w as usize, 2 * h as usize).filter(|_| self.yarn) {
-            let rows: Vec<&str> = rows.iter().map(String::as_str).collect();
-            (top..).zip(painted(x, &rows)).for_each(|(y, parts)| c.parts(y, &parts));
-        } else if self.yarn {
-            c.put(ground - 1, x + (w - 1) / 2, Section::Unfinished.mark(), Color::Yarn); // the mark that the list has for it
+        match self.yarn.then(|| with_ball(w as usize, 2 * h as usize)) {
+            Some(Some(rows)) => {
+                let rows: Vec<&str> = rows.iter().map(String::as_str).collect();
+                (top..).zip(painted(x, &rows)).for_each(|(y, parts)| c.parts(y, &parts));
+            }
+            Some(None) => c.put(ground - 1, x + (w - 1) / 2, Section::Unfinished.mark(), Color::Yarn), // that of the list
+            None => {}
         }
         match light {
             Light::Eyes => {

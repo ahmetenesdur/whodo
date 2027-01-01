@@ -1785,7 +1785,14 @@ fn a_question_counts_until_it_was_read() {
         d.agents[2].new = new;
         d.agents[2].asks_at = Some(clock::stamp_of(clock::now() as i64 - 180 + asked_at));
         assert_eq!(may_need(&mut d), news, "{new} {asked_at}");
+        d.look();
     }
+    // That it is new may be told a moment later.
+    d.agents[2].new = false;
+    d.agents[2].asks_at = Some(clock::stamp_of(clock::now() as i64 - 90));
+    assert!(!may_need(&mut d));
+    d.agents[2].new = true;
+    assert!(may_need(&mut d));
 }
 
 #[test]
@@ -1793,7 +1800,7 @@ fn a_question_is_open_until_somebody_writes() {
     // It has asked half an hour ago, and has gone on by itself since.
     let mut d = asked(1);
     let since = |minutes: i64| Some(clock::stamp_of(clock::now() as i64 - 60 * minutes) + ".000Z");
-    d.agents[2].asks_at = since(30);
+    (d.agents[2].asks_at, d.agents[2].went_on) = (since(30), 29 * 60);
     d.agents[2].doing = "Done, your turn (1 min ago)".into();
     d.look();
     d.letters("o");
@@ -1804,17 +1811,22 @@ fn a_question_is_open_until_somebody_writes() {
     // For an hour, however often it goes on.
     let mut d = asked(1);
     for (minutes, asks) in [(59, true), (61, false)] {
-        d.agents[2].asks_at = since(minutes);
+        (d.agents[2].asks_at, d.agents[2].went_on) = (since(minutes), 60 * (minutes - 1));
         d.look();
         assert_eq!(d.shows("? MAY NEED YOU 1"), asks, "{minutes}");
     }
-    // Once it was read, only what it has left is news; but not while the question is open.
+    // Once it was read, only what it has left is news; but not while the question is open. The overview tells both.
     let mut d = with_yarn(FULL);
     (d.agents[7].asks, d.agents[7].asks_at) = ("Shall I push it?".into(), since(20));
     d.look();
+    d.letters("o");
+    assert!(d.shows("? MAY NEED YOU 1") && !d.shows("LEFT UNFINISHED"), "{}", d.draw());
     d.letters("oo");
+    assert!(!d.shows("MAY NEED YOU") && d.shows("◕ LEFT UNFINISHED 1"), "{}", d.draw());
+    d.letters("o");
     for minutes in [20, 70] {
-        (d.agents[7].quiet, d.agents[7].ended, d.agents[7].asks_at) = (60, since(1), since(minutes));
+        (d.agents[7].quiet, d.agents[7].ended) = (60, since(1));
+        (d.agents[7].asks_at, d.agents[7].went_on) = (since(minutes), 60 * (minutes - 1));
         d.agents[7].unfinished.pop();
         d.look();
         assert!(!d.shows("MAY NEED YOU") || minutes == 20);
@@ -2230,11 +2242,15 @@ fn yarn_lies_there_until_the_user_knows() {
         assert!(d.shows("○ IDLE 15") && d.shows("2 left: Ask for the key"), "{}", d.draw());
         sees_all(&mut d);
         d.agents.drain(..6);
-        // It has worked again, and the same is left.
+        // It has worked again, and the same is left: by itself, or after the user has told it to go on.
         let stopped = d.agents[7].clone();
         (d.agents[7].group, d.agents[7].unfinished) = (Group::Working, vec![]);
         d.look();
         d.agents[7] = stopped;
+        assert!(!has_yarn(&mut d));
+        d.agents[7].wrote = Some(clock::stamp_of(clock::now() as i64 - 30));
+        assert!(has_yarn(&mut d));
+        looks(&mut d);
         assert!(!has_yarn(&mut d));
         // Something else is left.
         d.agents[7].unfinished.remove(0);
@@ -2276,7 +2292,12 @@ fn yarn_lies_there_until_the_user_knows() {
     for (new, steps, yarn) in [(true, 2, true), (false, 2, false), (true, 2, false), (true, 1, true)] {
         d.agents[7].new = new;
         d.agents[7].unfinished.truncate(steps);
+        d.screen.tasks.clear();
         assert_eq!(has_yarn(&mut d), yarn, "{new} {steps}");
+        // It is written down once, for a whodo that is opened later.
+        d.look();
+        let is_read = |task: &Task| matches!(task, Task::Save(Choice::Read(read)) if *read == d.agents[7].endings().collect::<Vec<_>>());
+        assert_eq!(d.screen.tasks.iter().filter(|task| is_read(task)).count(), usize::from(!new));
     }
 }
 

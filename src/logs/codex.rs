@@ -30,7 +30,7 @@ fn words(item: &Value) -> String {
     let texts = list(&item["content"]).map(|c| str_of(c, "text"));
     let Some((raw, said)) = texts.map(|raw| (raw, plain(raw))).rfind(|(_, said)| !said.is_empty()) else {
         // Only pictures.
-        let pictures = item["type"] == "UserMessage" && list(&item["content"]).next().is_some();
+        let pictures = list(&item["content"]).any(|c| item["type"] == "UserMessage" || c["type"] == "input_image");
         return if pictures { "[image]".into() } else { String::new() };
     };
     // What Codex tells itself in the user's name.
@@ -74,10 +74,12 @@ pub fn add(s: &mut Session, d: &Value) {
             s.escalated.clear();
             s.gated.clear();
             s.turn(true);
-            s.stopped = str_of(p, "type") == "turn_aborted" && p["reason"] != "budget_limited";
+            if str_of(p, "type") == "turn_aborted" && p["reason"] != "budget_limited" {
+                s.broken_off();
+            }
             s.error = plain(str_of(&p["error"], "message"));
             keep(&mut s.note, outline(str_of(p, "last_agent_message")));
-            if s.error.is_empty() && !s.stopped {
+            if s.error.is_empty() {
                 s.ends_with(last_question(str_of(p, "last_agent_message")));
             }
         }
@@ -92,7 +94,7 @@ pub fn add(s: &mut Session, d: &Value) {
             static WELL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#""exit_code\\?":\s*0\b|\bSuccess\b"#).unwrap());
             let id = text(&p["call_id"]);
             let well = !s.itemized && WELL.is_match(&text(&p["output"])); // later logs list what was done as items
-            s.running.shift_remove(&id);
+            s.is_over(&id, text(&p["output"]).contains("\"answers\"")); // in most modes it can ask nothing
             s.commands.shift_remove(&id);
             if s.itemized || text(&p["output"]).contains("rejected by user") {
                 s.naming.shift_remove(&id); // its item tells whether it ran at all; before there were items, this does

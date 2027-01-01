@@ -258,36 +258,70 @@ fn a_question_is_open_until_somebody_answers() {
         assert_eq!(of_omp(&[by_itself.clone(), over.clone(), by_itself.clone(), over.clone()]), open);
     }
     assert_eq!(of_omp(&[reminder.clone(), said(5, "stop", "Shall I merge it?")]), (question.into(), Some(at(5))));
-    assert_eq!(of_omp(&[reminder.clone(), said(5, "aborted", "")]), none);
+    // Whoever breaks it off is there.
+    assert_eq!(of_omp(&[reminder.clone(), said(8, "aborted", ""), ended.clone(), over.clone()]), none);
     // The user has written, or another agent, or he has answered another question.
     let picture = json!({"content": [{"type": "image", "data": "", "mimeType": "image/png"}]});
     for content in [json!({"content": "Not yet"}), json!({"content": of_paseo("agent-message", "Do it.")}), picture] {
         assert_eq!(of_omp(&[message("user", 9, content.clone()), over.clone()]), none, "{content}");
     }
+    // One that failed has no answer.
     let asked = event("tool_execution_start", 8, json!({"toolCallId": "a", "toolName": "ask", "args": {}}));
-    let answered = message("toolResult", 7, json!({"toolCallId": "a", "toolName": "ask", "content": []}));
-    assert_eq!(of_omp(&[reminder, asked, answered, over]), none);
+    for (failed, is) in [(false, &none), (true, &open)] {
+        let answered = message("toolResult", 7, json!({"toolCallId": "a", "toolName": "ask", "content": [], "isError": failed}));
+        assert_eq!(of_omp(&[reminder.clone(), asked.clone(), answered, over.clone()]), *is, "{failed}");
+    }
     // The same in the others.
     let of_claude =
         |ago: i64, text: &str| claude("assistant", ago, json!([{"type": "text", "text": text}]), json!({"stop_reason": "end_turn"}));
     let prompt = |ago: i64, text: &str| claude("user", ago, json!(text), json!({}));
     let mut note = prompt(9, "<task-notification>");
     note["origin"] = json!({"kind": "task-notification"});
-    for (then, is) in [(note, &open), (prompt(9, "Not yet"), &none)] {
+    // Written while it was at work.
+    let queued = json!({"type": "attachment", "timestamp": at(9), "attachment":
+        {"type": "queued_command", "commandMode": "prompt", "prompt": [{"type": "text", "text": "Not yet"}]}});
+    let stop = claude("user", 9, json!([{"type": "text", "text": "[Request interrupted by user]"}]), json!({}));
+    assert_eq!(read(Kind::Claude, std::slice::from_ref(&queued)).asked, "Not yet");
+    for (then, is) in [(note, &open), (prompt(9, "Not yet"), &none), (queued, &none), (stop, &none)] {
         let log = [prompt(60, "Fix the cart"), of_claude(50, "It is green. Shall I merge it?"), then, of_claude(5, "Good.")];
         assert_eq!(asks(Kind::Claude, &[&log]), *is);
     }
     let of_codex = |ago: i64, text: &str| codex("event_msg", ago, json!({"type": "task_complete", "last_agent_message": text}));
-    let writes =
-        codex("response_item", 9, json!({"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Not yet"}]}));
-    for (then, is) in [(codex("event_msg", 9, json!({"type": "task_started"})), &open), (writes, &none)] {
-        assert_eq!(asks(Kind::Codex, &[&[of_codex(50, "It is green. Shall I merge it?"), then, of_codex(5, "Good.")]]), *is);
+    let writes = |part: Value| vec![codex("response_item", 9, json!({"type": "message", "role": "user", "content": [part]}))];
+    let asks_there = |output: &str| {
+        let call = json!({"type": "function_call", "call_id": "a", "name": "request_user_input", "arguments": "{}"});
+        vec![
+            codex("response_item", 9, call),
+            codex("response_item", 8, json!({"type": "function_call_output", "call_id": "a", "output": output})),
+        ]
+    };
+    for (then, is) in [
+        (vec![codex("event_msg", 9, json!({"type": "task_started"}))], &open),
+        (writes(json!({"type": "input_text", "text": "Not yet"})), &none),
+        (writes(json!({"type": "input_image", "image_url": "data:"})), &none),
+        (writes(json!({"type": "input_text", "text": "<environment_context>\n  <cwd>/w/shop</cwd>\n</environment_context>"})), &open),
+        (asks_there(r#"{"answers":{"color":{"answers":["Red"]}}}"#), &none),
+        (asks_there("request_user_input is unavailable in Default mode"), &open),
+        (vec![codex("event_msg", 9, json!({"type": "turn_aborted", "reason": "interrupted"}))], &none),
+    ] {
+        let log = [vec![of_codex(50, "It is green. Shall I merge it?")], then, vec![of_codex(5, "Good.")]].concat();
+        assert_eq!(asks(Kind::Codex, &[&log]), *is, "{log:?}");
     }
     let says = |text: &str| json!({"type": "assistant", "content": [{"type": "text", "text": text}]});
     let done = json!({"type": "idle", "outcome": "succeeded"});
-    for (then, is) in [(vec![], question), (vec![json!({"type": "user", "text": "Not yet"})], "")] {
+    let calls = |status: &str| json!({"type": "assistant", "content": [{"type": "tool", "id": "a", "name": "question", "state": {"status": status}}]});
+    let mut later = says("All is well.");
+    later["gap"] = true.into(); // what was said before that is not known
+    for (then, is) in [
+        (vec![], question),
+        (vec![json!({"type": "user", "text": "Not yet"})], ""),
+        (vec![calls("completed")], ""),
+        (vec![calls("error")], question),
+        (vec![json!({"type": "idle", "outcome": "interrupted"})], ""),
+        (vec![later], ""),
+    ] {
         let log = [vec![says("It is green. Shall I merge it?"), done.clone()], then, vec![says("Good."), done.clone()]].concat();
-        assert_eq!(opencode::told(&opencode(json!({}), &log)).session.asks, is);
+        assert_eq!(opencode::told(&opencode(json!({}), &log)).session.asks, is, "{log:?}");
     }
 }
 

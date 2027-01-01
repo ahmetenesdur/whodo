@@ -1,6 +1,5 @@
 //! What one look at a computer finds. `--json` prints it, and machines send it to each other.
 
-use crate::clock;
 use crate::lang::tx;
 use crate::paths::base_name;
 use std::collections::hash_map::DefaultHasher;
@@ -105,9 +104,14 @@ pub struct Agent {
     /// empty too: a server tells only what has changed.
     #[serde(default)]
     pub asks: String,
-    /// When it asked that. It may have gone on by itself since.
+    /// When it asked that, by the clock of its computer, and for how many seconds it has gone on by itself since.
     #[serde(default)]
     pub asks_at: Option<String>,
+    #[serde(default)]
+    pub went_on: i64,
+    /// When the user wrote to it last, by the same clock, if that is known.
+    #[serde(default)]
+    pub wrote: Option<String>,
     pub requests: Vec<Request>,
     pub ended: Option<String>,
     pub failing: bool,
@@ -421,10 +425,9 @@ impl Agent {
         self.new || !self.is_watched() || !self.alone && self.group != Group::Idle
     }
 
-    /// How many seconds ago it asked what it asks; its computer has a clock of its own.
+    /// How many seconds ago it asked what it asks.
     pub fn asked_ago(&self) -> i64 {
-        let times = self.ended.as_deref().zip(self.asks_at.as_deref());
-        self.quiet + times.map_or(0, |(ended, asked)| (clock::moment(ended) - clock::moment(asked)).max(0))
+        self.quiet + self.went_on
     }
 
     /// A number that stands for its question, another one each time that it asks: with that, not with its words, is noted what the
@@ -433,9 +436,9 @@ impl Agent {
         (!self.asks.is_empty()).then(|| number((&self.full, &self.asks, &self.asks_at)))
     }
 
-    /// The same for what it has left undone.
+    /// The same for what it has left undone since the user wrote to it.
     pub fn rest_id(&self) -> Option<u64> {
-        (self.left() > 0).then(|| number((&self.full, self.left(), &self.unfinished)))
+        (self.left() > 0).then(|| number((&self.full, self.left(), &self.unfinished, &self.wrote)))
     }
 
     /// What it leaves the user with: its question, and what is left on its list.

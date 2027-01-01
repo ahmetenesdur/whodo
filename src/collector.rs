@@ -2179,6 +2179,7 @@ impl Collector {
         let of = |field: fn(&Session) -> &String| s.map(|s| discreet(field(s)).into_owned()).unwrap_or_default();
         // Its turn is over, even where its subagents or jobs go on. What it asks then holds up nobody but itself.
         let ends = !row.worker && (group == Group::Idle || group != Group::Needs && matches!(state, None | Some(State::Between)));
+        let asks_at = s.filter(|_| ends).and_then(|s| s.asks_at.as_ref());
         // A session that the server of Codex or OpenCode tells about goes on there without its window.
         let in_server =
             served.is_some() || row.alone.as_ref().is_some_and(|a| a.kind == Kind::Codex && a.state.is_some() && a.app.is_empty());
@@ -2249,7 +2250,9 @@ impl Collector {
             blind: served.is_some_and(|served| served.blind),
             question,
             asks: if ends { of(|s| &s.asks) } else { String::new() },
-            asks_at: s.filter(|_| ends).and_then(|s| s.asks_at.clone()),
+            went_on: asks_at.zip(ended.as_ref()).map_or(0, |(asked, ended)| (clock::moment(ended) - clock::moment(asked)).max(0)),
+            asks_at: asks_at.cloned(),
+            wrote: s.and_then(|s| s.wrote.clone()),
             requests: asks,
             ended,
             failing: status == "running" && s.is_some_and(Session::failing),

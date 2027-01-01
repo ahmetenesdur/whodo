@@ -688,8 +688,16 @@ impl Screen {
         self.urgent.extend(now.into_iter().map(|(key, _)| key));
         self.met.extend(view.machines.iter().filter(|m| m.look.is_some()).map(|m| m.name.clone()));
         self.looks = self.looks.saturating_add(1);
-        // What he has opened in Paseo or OpenCode he knows, also once it has gone on by itself and ends with the same.
-        self.read.extend(view.now.agents.iter().filter(|a| !a.is_unseen()).flat_map(Agent::endings));
+        // What he has opened in Paseo or OpenCode he knows, also once it has gone on by itself and ends with the same. Not at the
+        // first look: Paseo may tell a moment later that it is new.
+        let viewed = |view: &View| -> Vec<u64> {
+            let viewed = || view.now.agents.iter().filter(|a| !a.is_unseen());
+            let questions = viewed().filter(|a| self.is_recent(a, a.asked_ago())).filter_map(Agent::question_id);
+            questions.chain(viewed().filter(|a| self.is_recent(a, a.quiet)).filter_map(Agent::rest_id)).collect()
+        };
+        let before = self.view.as_deref().map(viewed).unwrap_or_default();
+        let read = viewed(&view).into_iter().filter(|one| before.contains(one)).collect();
+        self.learned(read);
         self.finished(&view);
         self.find_ends(&view);
         self.check_request(&view);
@@ -1063,7 +1071,7 @@ impl Screen {
     /// Those with something left on their list that stopped since then or not long ago, latest first.
     fn unfinished<'a>(&self, view: &'a View, since: f64) -> Vec<&'a Agent> {
         let is_late = |a: &Agent| self.is_recent(a, a.quiet) || !a.lost && ended_since(a, since);
-        let has_left = |a: &&Agent| a.group == Group::Idle && a.left() > 0 && !self.is_open(a) && is_late(a);
+        let has_left = |a: &&Agent| a.group == Group::Idle && a.left() > 0 && !self.asks(a) && is_late(a);
         let mut found: Vec<&Agent> = view.now.agents.iter().filter(has_left).collect();
         found.sort_by_key(|a| a.quiet);
         found
@@ -1110,7 +1118,7 @@ impl Screen {
     fn doing<'a>(&self, a: &'a Agent) -> (&'a str, Cow<'a, str>) {
         let (text, since) = words::split_time(&a.doing);
         match a.question.is_empty() && self.is_open(a) {
-            true if a.asked_ago() > a.quiet => (tx("Has a question"), ago(a.asked_ago()).into()),
+            true if a.went_on > 0 => (tx("Has a question"), ago(a.asked_ago()).into()),
             true => (tx("Has a question"), since.into()),
             false => (text, since.into()),
         }
