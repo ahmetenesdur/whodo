@@ -224,6 +224,8 @@ fn what_is_left_is_about_what_the_user_has_asked_for() {
     // It answers a question and leaves the list alone; then it takes it up again.
     let other = [user("What time is it?", "user"), said(4, "stop", "Noon.")];
     assert!(!on_list(&other) && on_list(&[&other[..], &[list()]].concat()));
+    let picture = message("user", 5, json!({"content": [{"type": "image", "data": "", "mimeType": "image/png"}], "attribution": "user"}));
+    assert!(!on_list(&[picture, said(4, "stop", "A cart.")]));
     // The user has changed it with /todo.
     let note = message("developer", 5, json!({"content": "<system-reminder>\nThe user manually modified", "attribution": "user"}));
     assert!(!on_list(&[event("user_todo_edit", 5, list()["message"]["details"].clone()), note]));
@@ -236,6 +238,60 @@ fn what_is_left_is_about_what_the_user_has_asked_for() {
 }
 
 #[test]
+fn a_question_is_open_until_somebody_answers() {
+    let question = "Shall I merge it?";
+    let open = (question.to_owned(), Some(at(50)));
+    let none = (String::new(), None);
+    let asks = |kind: Kind, log: &[&[Value]]| {
+        let s = read(kind, &log.concat());
+        (s.asks, s.asks_at)
+    };
+    // omp reminds it of its list, or tells it that a job has ended. Then it has nothing to ask, but nobody has answered.
+    let begun = [task(), said(50, "stop", "It is green. Shall I merge it?")];
+    let (reminder, over) = (message("developer", 9, json!({"content": "<system-reminder>"})), said(5, "stop", "Nothing has changed."));
+    let ended = json!({"type": "custom_message", "customType": "async-result", "timestamp": at(9), "content": "<system-notice>"});
+    let of_omp = |more: &[Value]| asks(Kind::Omp, &[&begun, more]);
+    assert_eq!(of_omp(&[]), open);
+    for by_itself in [&reminder, &ended] {
+        assert_eq!(of_omp(std::slice::from_ref(by_itself)).0, ""); // it is at work
+        assert_eq!(of_omp(&[by_itself.clone(), over.clone()]), open);
+        assert_eq!(of_omp(&[by_itself.clone(), over.clone(), by_itself.clone(), over.clone()]), open);
+    }
+    assert_eq!(of_omp(&[reminder.clone(), said(5, "stop", "Shall I merge it?")]), (question.into(), Some(at(5))));
+    assert_eq!(of_omp(&[reminder.clone(), said(5, "aborted", "")]), none);
+    // The user has written, or another agent, or he has answered another question.
+    let picture = json!({"content": [{"type": "image", "data": "", "mimeType": "image/png"}]});
+    for content in [json!({"content": "Not yet"}), json!({"content": of_paseo("agent-message", "Do it.")}), picture] {
+        assert_eq!(of_omp(&[message("user", 9, content.clone()), over.clone()]), none, "{content}");
+    }
+    let asked = event("tool_execution_start", 8, json!({"toolCallId": "a", "toolName": "ask", "args": {}}));
+    let answered = message("toolResult", 7, json!({"toolCallId": "a", "toolName": "ask", "content": []}));
+    assert_eq!(of_omp(&[reminder, asked, answered, over]), none);
+    // The same in the others.
+    let of_claude =
+        |ago: i64, text: &str| claude("assistant", ago, json!([{"type": "text", "text": text}]), json!({"stop_reason": "end_turn"}));
+    let prompt = |ago: i64, text: &str| claude("user", ago, json!(text), json!({}));
+    let mut note = prompt(9, "<task-notification>");
+    note["origin"] = json!({"kind": "task-notification"});
+    for (then, is) in [(note, &open), (prompt(9, "Not yet"), &none)] {
+        let log = [prompt(60, "Fix the cart"), of_claude(50, "It is green. Shall I merge it?"), then, of_claude(5, "Good.")];
+        assert_eq!(asks(Kind::Claude, &[&log]), *is);
+    }
+    let of_codex = |ago: i64, text: &str| codex("event_msg", ago, json!({"type": "task_complete", "last_agent_message": text}));
+    let writes =
+        codex("response_item", 9, json!({"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Not yet"}]}));
+    for (then, is) in [(codex("event_msg", 9, json!({"type": "task_started"})), &open), (writes, &none)] {
+        assert_eq!(asks(Kind::Codex, &[&[of_codex(50, "It is green. Shall I merge it?"), then, of_codex(5, "Good.")]]), *is);
+    }
+    let says = |text: &str| json!({"type": "assistant", "content": [{"type": "text", "text": text}]});
+    let done = json!({"type": "idle", "outcome": "succeeded"});
+    for (then, is) in [(vec![], question), (vec![json!({"type": "user", "text": "Not yet"})], "")] {
+        let log = [vec![says("It is green. Shall I merge it?"), done.clone()], then, vec![says("Good."), done.clone()]].concat();
+        assert_eq!(opencode::told(&opencode(json!({}), &log)).session.asks, is);
+    }
+}
+
+#[test]
 fn what_omp_does_not_wait_for() {
     let begins = |kind: &str| {
         let details = json!({"async": {"state": "running", "jobId": "build", "type": kind}});
@@ -245,9 +301,13 @@ fn what_omp_does_not_wait_for() {
     let waits = |log: &[Value]| read(Kind::Omp, &[&[task()], log].concat()).jobs.values().any(|goes_on| *goes_on);
     // A subagent has a log of its own.
     assert!(waits(&[begins("bash"), over.clone()]) && !waits(&[begins("task"), over.clone()]));
-    // What has run for long while the user goes on with something else, like a server, and what has ended with its program.
-    assert!(!waits(&[begins("bash"), message("user", 5, json!({"content": "And now?"})), said(4, "stop", "Done.")]));
-    assert!(!waits(&[begins("bash"), over, event("session_activation", 5, json!(null))]));
+    // What has run for long while the user goes on with something else. What another agent writes changes nothing.
+    let writes = |words: String| [begins("bash"), message("user", 5, json!({"content": words})), said(4, "stop", "Good.")];
+    assert!(!waits(&writes("And now?".into())) && waits(&writes(of_paseo("agent-message", "I am done."))));
+    // What has ended with its program.
+    for end in ["session_activation", "session_exit"] {
+        assert!(!waits(&[begins("bash"), over.clone(), event(end, 5, json!({"kind": "normal"}))]), "{end}");
+    }
 }
 
 #[test]
@@ -333,7 +393,13 @@ fn claude_code_and_the_user_since_then() {
     assert_eq!(on_list(&[first.clone(), note(ended, "origin", json!({"kind": "task-notification"}))]), (true, fix()));
     assert_eq!(on_list(&[first.clone(), note("This session is being continued", "isCompactSummary", json!(true))]), (true, fix()));
     assert_eq!(on_list(&[first.clone(), note("Look at it", "origin", json!({"kind": "peer"}))]), (true, "Look at it".into()));
-    assert_eq!(on_list(&[first, note("Go on", "origin", json!({"kind": "human"}))]), (false, "Go on".into()));
+    assert_eq!(on_list(&[first.clone(), note("Go on", "origin", json!({"kind": "human"}))]), (false, "Go on".into()));
+    // His last words are too far above what is read of a long log.
+    let long = |ago: i64| claude("assistant", ago, json!([{"type": "text", "text": "x".repeat(3 << 20)}]), json!({}));
+    let over = |ago: i64| claude("assistant", ago, json!([{"type": "text", "text": "Done."}]), json!({"stop_reason": "end_turn"}));
+    let asked = claude("user", 500, json!("What time is it?"), json!({}));
+    assert!(!on_list(&[first.clone(), asked.clone(), long(400), over(300), over(290)]).0);
+    assert!(on_list(&[first, asked, long(650), over(640), over(300)]).0); // the list was changed after that
 }
 
 #[test]
@@ -374,6 +440,13 @@ fn a_list_that_was_refused_is_none() {
     }
     let s = read(Kind::Codex, &log);
     assert_eq!((s.undone.len(), s.plan, s.commands.len()), (2, Some((0, 2, "Look for *** Begin Patch".into())), 0));
+    // Arguments that are no plan at all.
+    for args in ["[]", "3", "{}", "null", r#"{"plan": 5}"#, "{half"] {
+        let call = json!({"type": "function_call", "call_id": "b", "name": "update_plan", "arguments": args});
+        let output = json!({"type": "function_call_output", "call_id": "b", "output": "failed to parse function arguments"});
+        let odd = [codex("response_item", 5, call), codex("response_item", 4, output)];
+        assert_eq!(read(Kind::Codex, &[&log[..], &odd].concat()).undone.len(), 2, "{args}");
+    }
     log.push(codex("event_msg", 3, json!({"type": "task_started"})));
     assert_eq!(read(Kind::Codex, &log).plan, None);
 }
@@ -397,7 +470,27 @@ fn a_plan_of_codex_in_a_script() {
     let both = format!("await tools.exec_command({{cmd: \"make\"}}); {plan}");
     assert_eq!(run(&both, "Script completed"), ("bash".into(), vec!["Mend it".to_owned(), "Push it".into()]));
     // What does not stand there word by word is not known.
-    assert_eq!(run("await tools.update_plan({plan: steps.map((step) => ({step, status: \"pending\"}))})", "Script completed").1.len(), 0);
+    for odd in [
+        "steps.map((step) => ({step, status: \"pending\"}))",
+        "[{step: \"Find it\", status: now}, {step: \"Mend it\", status: \"pending\"}]",
+    ] {
+        assert_eq!(run(&format!("await tools.update_plan({{plan: {odd}}})"), "Script completed").1.len(), 0, "{odd}");
+    }
+}
+
+#[test]
+fn who_has_broken_it_off() {
+    let of_codex = |kind: &str, reason: &str| read(Kind::Codex, &[codex("event_msg", 3, json!({"type": kind, "reason": reason}))]).stopped;
+    assert!(of_codex("turn_aborted", "interrupted") && !of_codex("turn_aborted", "budget_limited") && !of_codex("task_complete", ""));
+    let of_opencode = |outcomes: &[&str], listed: bool| {
+        let turn = |outcome: &&str| [json!({"type": "user", "text": "Go on"}), json!({"type": "idle", "outcome": outcome})];
+        let turns: Vec<Value> = outcomes.iter().flat_map(turn).collect();
+        let s = opencode::told(&opencode(json!({"todos": [step("Mend it", "pending")], "listed": listed}), &turns)).session;
+        assert!(s.on_list == listed && s.undone == ["Mend it"]);
+        s.stopped
+    };
+    assert!(of_opencode(&["interrupted"], true) && !of_opencode(&["succeeded"], false) && !of_opencode(&["failed"], true));
+    assert!(!of_opencode(&["interrupted", "succeeded"], true));
 }
 
 #[test]

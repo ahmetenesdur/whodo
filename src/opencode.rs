@@ -20,6 +20,7 @@ use crate::collector::{NEWS, bundle};
 use crate::direct::OLD;
 use crate::http::{Talk, is_late, is_yes, odd};
 use crate::json::{self, is_some, list, str_of};
+use crate::logs::is_from_user;
 use crate::paths::{Folders, entries};
 use crate::words::program_name;
 use crate::{clock, sys};
@@ -547,13 +548,16 @@ impl Server<'_> {
         };
         let first = if known["first"].is_null() { self.wrote(id, "asc")? } else { known["first"].clone() };
         about["first"] = if is_undone && first["id"] == undone { Value::Null } else { first };
+        // Its plan, and whether it has done something about it since the user wrote to it.
         let is_plan = |part: &&Value| part["name"] == "todowrite" && part["state"]["status"] == "completed";
-        let plan = messages.iter().rev().flat_map(|m| list(&m["content"]).rev()).find(is_plan);
+        let plan_in = |m: &Value| Some(list(&m["content"]).rfind(is_plan)?["state"]["input"]["todos"].clone());
+        let plan = messages.iter().enumerate().rev().find_map(|(i, m)| Some((i, plan_in(m)?)));
+        let wrote = messages.iter().rposition(|m| m["type"] == "user" && is_from_user(&m["text"]));
         let goes_on = messages.iter().any(|m| list(&known["messages"]).any(|before| before["id"] == m["id"]));
-        about["todos"] = match plan {
-            Some(plan) => plan["state"]["input"]["todos"].clone(),
-            None if goes_on && !is_undone => known["todos"].clone(),
-            None => Value::Null, // what was said in between may have changed it
+        (about["todos"], about["listed"]) = match plan {
+            Some((i, todos)) => (todos, wrote.is_none_or(|wrote| wrote < i).into()),
+            None if goes_on && !is_undone => (known["todos"].clone(), (wrote.is_none() && known["listed"] == true).into()),
+            None => (Value::Null, false.into()), // what was said in between may have changed it
         };
         about["messages"] = messages.into();
         Ok(())
@@ -1285,23 +1289,27 @@ mod tests {
             let mut all = home.ask(Wish::default(), known);
             let d = all.remove(0);
             let ids: Vec<String> = list(&d["messages"]).map(|m| str_of(m, "id").to_owned()).collect();
-            (ids.join(" "), d["asked"].clone(), d["todos"].clone(), d)
+            (ids.join(" "), d["asked"].clone(), json!([d["todos"], d["listed"]]), d)
         };
         let (ids, asked, todos, d) = told(&[]);
-        assert_eq!((ids.as_str(), &asked, &todos), ("m1 m2 m3 m4", &json!("Oh"), &json!(["one"])));
+        assert_eq!((ids.as_str(), &asked, &todos), ("m1 m2 m3 m4", &json!("Oh"), &json!([["one"], false])));
         home.facts().sessions[0]["revert"] = json!({"messageID": "m3"});
         let (ids, asked, todos, d) = told(&[d]);
-        assert_eq!((ids.as_str(), &asked, &todos), ("m1 m2", &json!("Go"), &json!(["one"])));
+        assert_eq!((ids.as_str(), &asked, &todos), ("m1 m2", &json!("Go"), &json!([["one"], true])));
+        // The plan itself.
+        home.facts().sessions[0]["revert"] = json!({"messageID": "m2"});
+        let (ids, asked, todos, d) = told(&[d]);
+        assert_eq!((ids.as_str(), &asked, &todos), ("m1", &json!("Go"), &json!([null, false])));
         // The very first thing, too.
         home.facts().sessions[0]["revert"] = json!({"messageID": "m1"});
         let (ids, asked, todos, d) = told(&[d]);
-        assert_eq!((ids.as_str(), &asked, &todos, &d["first"]), ("", &Value::Null, &Value::Null, &Value::Null));
+        assert_eq!((ids.as_str(), &asked, &todos, &d["first"]), ("", &Value::Null, &json!([null, false]), &Value::Null));
         // All of it is done.
         all.push(plan("m5", "completed", json!([])));
         home.facts().messages.insert("ses_a".into(), all);
         home.facts().sessions[0]["revert"] = Value::Null;
         let (_, asked, todos, d) = told(&[d]);
-        assert_eq!((&asked, &todos, &d["first"]["text"]), (&json!("Oh"), &json!([]), &json!("Go")));
+        assert_eq!((&asked, &todos, &d["first"]["text"]), (&json!("Oh"), &json!([[], true]), &json!("Go")));
         // Of a turn so long that its beginning is not told any more: then the first task is still there.
         let steps = (6..60).map(|id| json!({"id": format!("m{id}"), "type": "assistant"}));
         home.facts().messages.get_mut("ses_a").unwrap().extend(steps);
@@ -1319,12 +1327,23 @@ mod tests {
         let plan = json!({"id": "m0", "type": "assistant", "content": [{"name": "todowrite", "state": {"status": "completed", "input": {"todos": ["one"]}}}]});
         home.facts().messages.insert("ses_a".into(), vec![plan]);
         let mut known = home.ask(Wish::default(), &[]);
-        for (until, todos) in [(30, json!(["one"])), (60, json!(["one"])), (200, Value::Null)] {
+        // In a long turn the plan goes on to count, also where it is no longer among the latest messages. What another agent writes
+        // does not make it an old one, what the user writes does, and then the same plan once more does not.
+        let (agent, one) = ("Done.\n\n<paseo-message kind=\"agent-message\" message-id=\"m\"/>", json!(["one"]));
+        for (until, by, todos, listed) in [
+            (30, None, &one, true),
+            (60, None, &one, true),
+            (80, Some(agent), &one, true),
+            (95, Some("What time is it?"), &one, false),
+            (125, None, &one, false),
+            (300, None, &Value::Null, false),
+        ] {
             let from = home.facts().messages["ses_a"].len();
             let steps = (from..until).map(|id| json!({"id": format!("m{id}"), "type": "assistant"}));
-            home.facts().messages.get_mut("ses_a").unwrap().extend(steps);
+            let asks = by.map(|text| json!({"id": format!("u{until}"), "type": "user", "text": text}));
+            home.facts().messages.get_mut("ses_a").unwrap().extend(steps.chain(asks));
             known = home.ask(Wish::default(), &known);
-            assert_eq!(known[0]["todos"], todos, "{until}");
+            assert_eq!((&known[0]["todos"], &known[0]["listed"]), (todos, &json!(listed)), "{until}");
         }
     }
 

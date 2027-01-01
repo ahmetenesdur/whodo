@@ -77,7 +77,7 @@ impl World for Demo {
         }
     }
 
-    fn leave(&mut self, _: f64) {}
+    fn leave(&mut self, _: f64, _: Vec<u64>) {}
 }
 
 /// This long before the demo began: what is over does not move.
@@ -115,6 +115,7 @@ fn agent(number: i32, name: &str, project: &str, group: Group, doing: impl Into<
         blind: false,
         question: String::new(),
         asks: String::new(),
+        asks_at: None,
         requests: vec![],
         ended: Some(at(quiet)),
         failing: false,
@@ -336,7 +337,7 @@ fn agents() -> Vec<Agent> {
             tool: "omp".into(),
             plan: Some((4, 5, String::new())),
             unfinished: vec!["Add a test that keeps it this fast".into()],
-            ..agent(13, "Faster start of the app", "Atlas", Group::Idle, tf!("%d left on its list (%s)", 1, ago(2100)), 2100)
+            ..agent(13, "Faster start of the app", "Atlas", Group::Idle, tf!("%d left to do (%s)", 1, ago(2100)), 2100)
         }
         .cost(3.37)
         .task("The app takes four seconds to start. Make it two.")

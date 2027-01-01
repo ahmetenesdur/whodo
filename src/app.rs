@@ -53,8 +53,8 @@ pub trait World {
     /// Look at the computers from now on, and send what is found.
     fn start(&mut self, to: mpsc::Sender<Event>);
     fn carry_out(&mut self, task: Task, last: f64);
-    /// The screen was closed; a key was pressed last then.
-    fn leave(&mut self, last: f64);
+    /// The screen was closed; a key was pressed last then, and this was read on the page that was open.
+    fn leave(&mut self, last: f64, read: Vec<u64>);
 }
 
 /// The real one.
@@ -158,12 +158,13 @@ impl World for Computers {
                 Choice::Alerts(alerts) => kept.alerts = alerts,
                 Choice::Lang(lang) => kept.lang = lang.code().into(),
                 Choice::Cat(name) => kept.cat = Some(name),
+                Choice::Read(read) => kept.learned(read),
             }),
         }
     }
 
-    fn leave(&mut self, last: f64) {
-        state::save(last, |_| {});
+    fn leave(&mut self, last: f64, read: Vec<u64>) {
+        state::save(last, |kept| kept.learned(read));
     }
 }
 

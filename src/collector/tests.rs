@@ -1880,7 +1880,7 @@ fn what_is_left_on_its_list() {
     let ends = |more: &[Value]| home(&[&begun[..], more].concat()).agent();
     let over = said(9, "stop", "Done so far.");
     let a = ends(std::slice::from_ref(&over));
-    assert_eq!((a.group, a.doing.as_str(), a.left()), (Group::Idle, "2 left on its list (just now)", 2));
+    assert_eq!((a.group, a.doing.as_str(), a.left()), (Group::Idle, "2 left to do (just now)", 2));
     assert!(a.unfinished[0] == "Mend it" && !a.unfinished[1].contains("hunter2"), "{:?}", a.unfinished);
     // While it is at work, that is no news, and neither is what the user has broken off himself, or what was left before he asked
     // for something else. How far it is can be seen all the same.
@@ -1894,6 +1894,10 @@ fn what_is_left_on_its_list() {
     }
     let a = home(&[task(), to_do(json!([step("Find it", "completed")])), over.clone()]).agent();
     assert_eq!((a.doing.as_str(), a.left()), ("Done, your turn (just now)", 0));
+    // After three days that is no news any more.
+    for (ago, left) in [(3 * 86_400 - 60, 2), (3 * 86_400 + 60, 0)] {
+        assert_eq!(ends(&[said(ago, "stop", "Done so far.")]).left(), left, "{ago}");
+    }
     // A job that it has left behind is told too, however quiet it is, and still counts as one.
     for cpu in [0.0, 90.0] {
         let mut home = home(&[&begun[..], std::slice::from_ref(&over)].concat());
@@ -1928,7 +1932,7 @@ fn omp_waits_for_its_own_job() {
         assert_eq!(see(&[result(details), said(9, "aborted", "")]), (Group::Idle, "Done, your turn (just now)".into(), 0));
     }
     // A server that it has only started, and a job whose end it knows.
-    let left = (Group::Idle, "1 left on its list (just now)".to_owned(), 1);
+    let left = (Group::Idle, "1 left to do (just now)".to_owned(), 1);
     assert_eq!(see(&[result(beside(true)), over.clone()]), left);
     let ended = json!({"type": "custom", "customType": "job_result", "timestamp": at(12),
         "data": {"toolCallId": "b", "result": {"details": moved("bash", "completed")}}});
@@ -1948,24 +1952,29 @@ fn omp_waits_for_its_own_job() {
     let agents = (Group::Waiting, "Waiting for 1 agent or job".to_owned(), 0);
     let done = (Group::Idle, "Idle (just now)".to_owned(), 0);
     let job = [job, over.clone()];
-    for (status, log, awaits, jobs, is) in [
-        ("idle", &job[..], 0, 0, &waits),
-        ("running", &job, 0, 0, &waits),
-        ("idle", &server, 1, 1, &left),
-        ("idle", &later, 1, 1, &done),
-        ("idle", &server, 2, 1, &agents),
-        ("idle", &server, 1, 0, &agents), // the server has ended, and it waits for an agent
+    let (none, one) = (json!({"count": 0}), json!({"count": 1}));
+    // Its reminders count as well, but it does not wait for them. They start it again, so what is left is no news.
+    let reminded = json!({"count": 3, "runningCount": 1, "heartbeatCount": 2});
+    for (status, log, awaits, work, is) in [
+        ("idle", &job[..], 0, &none, &waits),
+        ("running", &job, 0, &none, &waits),
+        ("idle", &server, 1, &one, &left),
+        ("idle", &later, 1, &one, &done),
+        ("idle", &server, 2, &one, &agents),
+        ("idle", &server, 1, &none, &agents), // the server has ended, and it waits for an agent
+        ("idle", &server, 1, &reminded, &done),
+        ("idle", &server, 2, &reminded, &agents),
     ] {
         let mut home = home(&[]);
         let log = home.folder.write("log.jsonl", &[&begun[..], log].concat());
         home.facts().procs.clear();
         home.paseo("one", "omp", json!({"lastStatus": status, "persistence": {"nativeHandle": log}}));
         if let Some(Ok(rows)) = &mut home.facts().listing {
-            (rows[0]["status"], rows[0]["waitingOn"], rows[0]["backgroundWork"]) = (json!(status), json!(awaits), json!({"count": jobs}));
+            (rows[0]["status"], rows[0]["waitingOn"], rows[0]["backgroundWork"]) = (json!(status), json!(awaits), work.clone());
         }
         home.collector.paseo.at = None;
         let a = home.agent();
-        assert_eq!((a.group, a.doing, a.unfinished.len()), *is, "{status} {awaits} {jobs}");
+        assert_eq!((a.group, a.doing, a.unfinished.len()), *is, "{status} {awaits} {work}");
     }
 }
 
@@ -1976,7 +1985,7 @@ fn claude_code_has_its_list_beside_its_logs() {
     let task = |status: &str| [json!({"id": "1", "subject": "Ask for the key", "status": status})];
     home.folder.write(&format!(".claude/tasks/{CLAUDE}/1.json"), &task("pending"));
     let a = home.agent();
-    assert_eq!((a.doing.as_str(), &a.unfinished[..]), ("1 left on its list (just now)", &["Ask for the key".to_owned()][..]));
+    assert_eq!((a.doing.as_str(), &a.unfinished[..]), ("1 left to do (just now)", &["Ask for the key".to_owned()][..]));
     home.folder.write(&format!(".claude/tasks/{CLAUDE}/1.json"), &task("completed"));
     assert_eq!(home.agent().left(), 0);
 }

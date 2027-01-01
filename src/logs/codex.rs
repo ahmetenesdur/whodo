@@ -77,8 +77,8 @@ pub fn add(s: &mut Session, d: &Value) {
             s.stopped = str_of(p, "type") == "turn_aborted" && p["reason"] != "budget_limited";
             s.error = plain(str_of(&p["error"], "message"));
             keep(&mut s.note, outline(str_of(p, "last_agent_message")));
-            if s.error.is_empty() {
-                s.asks = last_question(str_of(p, "last_agent_message"));
+            if s.error.is_empty() && !s.stopped {
+                s.ends_with(last_question(str_of(p, "last_agent_message")));
             }
         }
         "token_count" => {
@@ -113,7 +113,11 @@ pub fn add(s: &mut Session, d: &Value) {
             }
             s.touching.shift_remove(&id);
         }
-        "message" if !s.itemized && p["role"] == "user" => s.told(words(p), is_from_user(&p["content"])),
+        "message" if !s.itemized && p["role"] == "user" => {
+            let words = words(p); // none where it only says where it runs
+            let by_user = !words.is_empty() && is_from_user(&p["content"]);
+            s.told(words, by_user);
+        }
         "message" if !s.itemized && p["role"] == "assistant" => keep(&mut s.note, reply(p)),
         _ => {}
     }
@@ -149,7 +153,11 @@ fn call(s: &mut Session, p: &Value) {
     let has = |sign: &str| name.contains(sign) || whole.contains(sign);
     let mut detail = String::new();
     // Newer models call every tool from a script.
-    let plan = if name == "update_plan" { parse(whole.as_bytes()).map(|mut args| args["plan"].take()) } else { planned(&whole) };
+    let plan = if name == "update_plan" {
+        parse(whole.as_bytes()).and_then(|mut args| Some(args.get_mut("plan")?.take()))
+    } else {
+        planned(&whole)
+    };
     let has_plan = plan.is_some();
     s.planning.extend(plan.map(|plan| (id.clone(), plan)));
     let tool = if name == "update_plan" {

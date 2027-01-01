@@ -323,6 +323,8 @@ struct Row {
     /// How many agents and jobs it has started and still waits for, as Paseo counts them, and how many of them are jobs.
     awaits: i64,
     jobs: i64,
+    /// It has set itself a reminder: then Paseo starts it again.
+    wakes: bool,
     /// Paseo has closed it, and it still has news.
     closed: bool,
     alone: Option<Alone>,
@@ -751,6 +753,7 @@ impl Collector {
                     let work = &a["backgroundWork"];
                     (work["runningCount"].as_i64().or(work["count"].as_i64()).unwrap_or(0) - watches(a)).max(0)
                 },
+                wakes: is_some(&a["backgroundWork"]["heartbeatCount"]),
                 closed: false,
                 alone: None,
             }
@@ -930,6 +933,7 @@ impl Collector {
             worker: s.child,
             awaits: 0,
             jobs: 0,
+            wakes: false,
             closed: false,
             alone: Some(alone),
         }
@@ -2076,9 +2080,11 @@ impl Collector {
             None => (quiet, ended),
         };
         let recent = &history[history.len().saturating_sub(3)..];
-        // What it has left is news if it was about that list since the user wrote to it, and he has not broken it off himself. What
-        // one that another agent has started has left is for that one to see.
-        let undone = s.filter(|s| !row.worker && s.on_list && !s.stopped).map_or(&[][..], |s| &s.undone);
+        // What it has left is news if it was about that list since the user wrote to it, and he has not broken it off himself, but
+        // not for weeks, and not if it goes on with that at a time of its own. What one that another agent has started has left is
+        // for that one to see.
+        let is_news = |s: &&Session| !row.worker && !row.wakes && s.on_list && !s.stopped && (quiet as f64) < NEWS;
+        let undone = s.filter(is_news).map_or(&[][..], |s| &s.undone);
         // Paseo does not know that omp does not go on by itself once a server ends that it has started. The log may not tell its
         // end, but Paseo then counts one less.
         let aside = s.map_or(0, |s| s.jobs.values().filter(|goes_on| !**goes_on).count() as i64).min(row.jobs);
@@ -2096,7 +2102,7 @@ impl Collector {
             subagents: subs.len() + below,
             busy: started.iter().any(is_job),
             // With what the user has broken off it does not.
-            resumes: s.is_some_and(|s| !s.stopped && s.jobs.values().any(|goes_on| *goes_on)),
+            resumes: s.is_some_and(|s| !s.stopped && !row.closed && s.jobs.values().any(|goes_on| *goes_on)),
             left: undone.len(),
         });
         // More nobody reads.
@@ -2243,6 +2249,7 @@ impl Collector {
             blind: served.is_some_and(|served| served.blind),
             question,
             asks: if ends { of(|s| &s.asks) } else { String::new() },
+            asks_at: s.filter(|_| ends).and_then(|s| s.asks_at.clone()),
             requests: asks,
             ended,
             failing: status == "running" && s.is_some_and(Session::failing),

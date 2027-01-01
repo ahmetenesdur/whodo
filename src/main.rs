@@ -148,7 +148,7 @@ fn show(mut world: impl World, kept: state::State) -> i32 {
     }
     let end = app::run(&mut term, &mut screen, &mut world, events);
     drop(term);
-    world.leave(screen.last());
+    world.leave(screen.last(), screen.closed());
     match end {
         Ok(End::Flow(flow @ (Flow::Speak(_) | Flow::Again))) => {
             // Every text was chosen at the start, and so were the machines: the program starts itself again.

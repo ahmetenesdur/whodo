@@ -1,7 +1,10 @@
 //! What one look at a computer finds. `--json` prints it, and machines send it to each other.
 
+use crate::clock;
 use crate::lang::tx;
 use crate::paths::base_name;
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
@@ -102,6 +105,9 @@ pub struct Agent {
     /// empty too: a server tells only what has changed.
     #[serde(default)]
     pub asks: String,
+    /// When it asked that. It may have gone on by itself since.
+    #[serde(default)]
+    pub asks_at: Option<String>,
     pub requests: Vec<Request>,
     pub ended: Option<String>,
     pub failing: bool,
@@ -409,12 +415,46 @@ impl Agent {
         self.takes_orders() && !self.blind
     }
 
+    /// Whether the user may not have seen how it ended, there where it runs: OpenCode tells whether a result was opened, and Paseo
+    /// once nothing goes on any more.
+    pub fn is_unseen(&self) -> bool {
+        self.new || !self.is_watched() || !self.alone && self.group != Group::Idle
+    }
+
+    /// How many seconds ago it asked what it asks; its computer has a clock of its own.
+    pub fn asked_ago(&self) -> i64 {
+        let times = self.ended.as_deref().zip(self.asks_at.as_deref());
+        self.quiet + times.map_or(0, |(ended, asked)| (clock::moment(ended) - clock::moment(asked)).max(0))
+    }
+
+    /// A number that stands for its question, another one each time that it asks: with that, not with its words, is noted what the
+    /// user knows.
+    pub fn question_id(&self) -> Option<u64> {
+        (!self.asks.is_empty()).then(|| number((&self.full, &self.asks, &self.asks_at)))
+    }
+
+    /// The same for what it has left undone.
+    pub fn rest_id(&self) -> Option<u64> {
+        (self.left() > 0).then(|| number((&self.full, self.left(), &self.unfinished)))
+    }
+
+    /// What it leaves the user with: its question, and what is left on its list.
+    pub fn endings(&self) -> impl Iterator<Item = u64> {
+        self.question_id().into_iter().chain(self.rest_id())
+    }
+
     /// The process on this computer that leads to where it is answered.
     pub fn process(&self) -> Option<i32> {
         // OpenCode tells which window has a tab of it.
         let known = |near: &[i32]| !self.app.is_empty() || self.tool == "opencode" && near.len() == 1;
         self.pid.or_else(|| self.near.first().copied().filter(|_| known(&self.near)))
     }
+}
+
+fn number(what: impl Hash) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    what.hash(&mut hasher);
+    hasher.finish()
 }
 
 impl Other {
@@ -426,4 +466,26 @@ impl Other {
 /// A sum that is 0 without anything to add; Rust's own is -0, which prints as `-0`.
 pub fn sum(values: impl IntoIterator<Item = f64>) -> f64 {
     values.into_iter().fold(0.0, |all, v| all + v)
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::demo;
+
+    #[test]
+    fn how_much_is_left() {
+        let mut a = demo::view(false, &Default::default()).now.agents.remove(0);
+        // Another computer may tell any numbers.
+        for (plan, steps, left) in [
+            (Some((3, 5)), 2, 2),
+            (Some((3, 5)), 0, 0),
+            (Some((0, 40)), 12, 40),
+            (Some((5, 3)), 1, 0),
+            (Some((i64::MIN, i64::MAX)), 1, i64::MAX as usize),
+            (None, 1, 0),
+        ] {
+            (a.plan, a.unfinished) = (plan.map(|(done, all)| (done, all, String::new())), vec!["x".into(); steps]);
+            assert_eq!((a.left(), a.rest_id().is_some()), (left, left > 0), "{plan:?} {steps}");
+        }
+    }
 }

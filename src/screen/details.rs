@@ -1,6 +1,8 @@
 //! All about one row: what it says before what it uses.
 
-use super::{EVERY, PHONE, Row, Screen, beside, colored, ending_of, lately, text_lines, told, whose, wrapped, wrapped_in};
+use std::borrow::Cow;
+
+use super::{EVERY, PHONE, Row, Screen, beside, colored, lately, text_lines, told, wrapped, wrapped_in};
 use crate::canvas::{Canvas, Color, Part, Parts, bold, curve, heading, load, part, wide};
 use crate::lang::{ago, gigabytes, lasted, money, percent, tx};
 use crate::model::{Agent, Container, Health, View};
@@ -40,7 +42,7 @@ impl Screen {
         keys.push(("↑↓", tx("previous / next").into()));
         keys.extend(Self::visit_key(row.agent()));
         let seen = self.page(c, lines, &[], keys, w);
-        self.saw(seen, row.agent().filter(|_| !asked.is_empty()).map(|a| (asked, whose(a), ending_of(a))));
+        self.saw(seen, row.agent().filter(|_| !asked.is_empty()).into_iter().flat_map(Agent::endings).map(|read| (asked.clone(), read)));
     }
 
     /// `w` columns wide, on a screen of `h` lines, and which of the lines are what it left the user with. In the pane, beside
@@ -258,14 +260,14 @@ impl Screen {
                 lines.push(vec![]);
             }
             let (name, (more, since)) = match users {
-                [] => (tx("No known agent").to_owned(), ("", tx("yours, or left behind"))),
+                [] => (tx("No known agent").to_owned(), ("", tx("yours, or left behind").into())),
                 // Whether it is done tells whether it still needs them.
                 [name] => (name.clone(), self.does(view, row, name)),
-                _ => (users.join(tx(" and ")), ("", "")),
+                _ => (users.join(tx(" and ")), ("", "".into())),
             };
             let name = clip(&name, (w - 4).max(1) as usize).into_owned();
             let (x, room) = (4 + wide(&name), w - 6 - wide(&name));
-            let all = [more, since].into_iter().filter(|text| !text.is_empty()).collect::<Vec<_>>().join(", ");
+            let all = [more, &since].into_iter().filter(|text| !text.is_empty()).collect::<Vec<_>>().join(", ");
             let more = if wide(&all) <= room { all } else { clip(if room < 6 { "" } else { more }, room as usize).into_owned() };
             lines.push(vec![bold(2, name, Color::Plain), part(x, more, Color::Dim)]);
             lines.extend(container_lines(some.into_iter(), users.is_empty(), beside, 4, w));
@@ -274,9 +276,9 @@ impl Screen {
     }
 
     /// What the agent of this name does, on the computer of this row, and since when.
-    fn does<'a>(&self, view: &'a View, row: Row, name: &str) -> (&'a str, &'a str) {
+    fn does<'a>(&self, view: &'a View, row: Row, name: &str) -> (&'a str, Cow<'a, str>) {
         let is_it = |a: &&Agent| Row::Agent(a).machine() == row.machine() && a.called(&view.now.agents) == name;
-        view.now.agents.iter().find(is_it).map_or(("", ""), |a| self.doing(a))
+        view.now.agents.iter().find(is_it).map_or(("", "".into()), |a| self.doing(a))
     }
 }
 

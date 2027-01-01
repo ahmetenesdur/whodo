@@ -605,7 +605,7 @@ impl Screen {
             () => Light::Maybe,
         };
         // This holds up nobody, but a message before the user goes would get it going again, also one that he has looked at.
-        let has_left = |a: &&Agent| a.group == Group::Idle && a.left() > 0 && self.is_recent(a) && !self.is_open(a);
+        let has_left = |a: &&Agent| a.group == Group::Idle && a.left() > 0 && self.is_recent(a, a.quiet) && !self.is_open(a);
         let stopped: Vec<&Agent> = view.now.agents.iter().filter(has_left).collect();
         if let Some(first) = stopped.first() {
             let (mark, color) = (Section::Unfinished.mark(), Section::Unfinished.color());

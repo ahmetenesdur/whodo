@@ -1,9 +1,6 @@
 //! The overview, the help, and the question before anything is sent.
 
-use super::{
-    Ask, Ending, Kind, PHONE, Screen, Section, Who, beside, colored, ending_of, header, left_of, text_lines, told, whole, whose, wrapped,
-    wrapped_in, written,
-};
+use super::{Ask, Kind, PHONE, Screen, Section, beside, colored, header, left_of, text_lines, told, whole, wrapped, wrapped_in, written};
 use crate::canvas::{Canvas, Color, Part, Parts, bold, columns, heading, part, wide};
 use crate::lang::{lasted, money, tx};
 use crate::model::{Agent, View};
@@ -271,7 +268,7 @@ impl Screen {
 struct News {
     lines: Vec<Parts>,
     links: Vec<(usize, String)>,
-    asked: Vec<(std::ops::Range<usize>, Who, Ending)>,
+    asked: Vec<(std::ops::Range<usize>, u64)>,
 }
 
 impl News {
@@ -283,8 +280,11 @@ impl News {
         let lines = &mut self.lines;
         lines.extend([vec![], heading(title, color, &agents.len().to_string(), w)]);
         for a in agents {
-            let is_old = a.quiet >= 86_400; // then the hour alone would look like one of today
-            let at = a.ended.as_deref().map(|at| if is_old { lasted(a.quiet) } else { clock::hour_minute(clock::moment(at)) });
+            let says = says(a);
+            let whole = !a.asks.is_empty() && says == a.asks;
+            let (at, ago) = if whole { (a.asks_at.as_ref().or(a.ended.as_ref()), a.asked_ago()) } else { (a.ended.as_ref(), a.quiet) };
+            let is_old = ago >= 86_400; // then the hour alone would look like one of today
+            let at = at.map(|at| if is_old { lasted(ago) } else { clock::hour_minute(clock::moment(at)) });
             let at = at.unwrap_or_default();
             let first = lines.len();
             // A long name leaves room for the computer, and in a wide window for the project.
@@ -297,14 +297,12 @@ impl News {
             lines.push(vec![part(2, at, Color::Dim), bold(9, name, Color::Plain), from]);
             if title == Section::Unfinished.title() {
                 lines.extend(text_lines(9, wrapped(9, &left_of(a), 2, w), Color::Dim));
-                self.asked.push((first..first + 2, whose(a), ending_of(a)));
+                self.asked.extend(a.rest_id().map(|rest| (first..first + 2, rest)));
             }
-            let says = says(a);
             // A question is shown whole, for then it counts as read.
-            let whole = !a.asks.is_empty() && says == a.asks;
             lines.extend(text_lines(9, told(9, &says, if whole { usize::MAX } else { most }, w), Color::Dim));
             if whole {
-                self.asked.push((first..lines.len(), whose(a), ending_of(a)));
+                self.asked.extend(a.question_id().map(|question| (first..lines.len(), question)));
             }
             if w < PHONE {
                 lines.push(vec![]); // room for a finger
@@ -360,7 +358,7 @@ fn help() -> Vec<(&'static str, &'static str)> {
         ("?", tx("A faint light: this agent may need you")),
         (tx("Dark"), tx("whodo knows of nothing that this agent needs from you")),
         (tx("Eyes"), tx("The cat looks out where a look is worth it. If nobody needs you, it watches the yarn or just looks out.")),
-        (tx("Ball of yarn"), tx("This agent has just stopped with something left on its own to-do list")),
+        (tx("Ball of yarn"), tx("This agent has stopped with something left on its own to-do list")),
         ("▁", tx("A line above a window: it is that of the selected agent. There are as many windows as fit.")),
         ("", ""),
         (tx("NAVIGATION"), ""),
@@ -406,7 +404,7 @@ fn help() -> Vec<(&'static str, &'static str)> {
         (
             tx("Left unfinished"),
             tx(
-                "Stopped with something left on its own to-do list. It asks nothing, but goes on only after a message. Once you have looked at it, it counts as idle.",
+                "Stopped with something left on its own to-do list. It asks nothing, but usually goes on only after a message. Once you have looked at it, it counts as idle.",
             ),
         ),
         (

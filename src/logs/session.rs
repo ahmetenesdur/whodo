@@ -62,8 +62,11 @@ pub struct Session {
     pub asked: String,
     /// The agent's latest words.
     pub note: String,
-    /// The question that its last reply ended with, until somebody writes to it.
+    /// The question that it has ended with, and when it asked that: then it may have gone on by itself, and nobody has answered.
     pub asks: String,
+    pub asks_at: Option<String>,
+    /// The same, also while it goes on.
+    open: Option<(String, Option<String>)>,
     pub title: String,
     pub cwd: String,
     /// Codex: another session started this one, and which.
@@ -288,7 +291,7 @@ impl Session {
     pub(super) fn turn(&mut self, over: bool) {
         (self.turn_over, self.stopped) = (over, false);
         self.ended = self.when.clone().filter(|_| over);
-        self.asks.clear();
+        (self.asks, self.asks_at) = Default::default();
     }
 
     /// Its program is gone: what was going on has ended in the middle.
@@ -309,14 +312,30 @@ impl Session {
         }
     }
 
+    /// Its reply ends the turn, with this question or with none: then the last one is still open.
+    pub(super) fn ends_with(&mut self, question: String) {
+        if !question.is_empty() {
+            self.open = Some((question, self.when.clone()));
+        }
+        (self.asks, self.asks_at) = self.open.clone().unwrap_or_default();
+    }
+
+    /// This call of a tool has a result. Whoever has answered a question there knows what was asked before.
+    pub(super) fn is_over(&mut self, call: &str) {
+        if self.running.shift_remove(call).is_some_and(|(_, tool, _)| tool == "ask") {
+            self.open = None;
+        }
+    }
+
     /// This was written to it, `by_user` or by another agent or program.
     pub(super) fn told(&mut self, text: String, by_user: bool) {
+        if by_user {
+            (self.on_list, self.wrote, self.open) = (false, self.when.clone(), None); // also with nothing but a picture
+        }
         if !text.is_empty() {
             self.asked = text;
             self.failed.clear(); // whoever writes knows about these
-            if by_user {
-                (self.on_list, self.wrote) = (false, self.when.clone());
-            }
+            self.open = None;
         }
         if self.task.is_empty() {
             self.task.clone_from(&self.asked); // whodo may have known the session before its first message
@@ -475,7 +494,7 @@ pub(super) fn last_question(reply: &str) -> String {
 }
 
 /// Whether the user has written this: Paseo marks what it sends for another agent, a schedule or a pull request.
-pub(super) fn is_from_user(content: &Value) -> bool {
+pub fn is_from_user(content: &Value) -> bool {
     let others = |text: &str| text.rsplit_once("<paseo-message kind=\"").is_some_and(|(_, kind)| !kind.starts_with("user-message\""));
     !content.as_str().into_iter().chain(list(content).map(|part| str_of(part, "text"))).any(others)
 }

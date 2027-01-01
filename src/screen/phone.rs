@@ -165,14 +165,14 @@ impl Screen {
     pub(super) fn home_lines(&self, view: &View, w: i32, room: i32) -> Vec<Line> {
         let shown = self.agents(view);
         let mut lines: Vec<Line> = vec![];
-        let warn = |lines: &mut Vec<Line>, what: &str, text: &str, color| {
-            let text = wrapped(4, &format!("{what}: {text}"), 2, w);
+        let warn = |lines: &mut Vec<Line>, what: &str, text: &str, color, most| {
+            let text = wrapped(4, &format!("{what}: {text}"), most, w);
             lines.extend(text.into_iter().enumerate().map(|(i, text)| {
                 line(Some(Hit::Key(Key::Char('o'))), vec![bold(2, if i == 0 { "!" } else { "" }, color), part(4, text, color)])
             }));
         };
         for note in alarms(view).iter().filter(|note| note.urgent).take(1) {
-            warn(&mut lines, &note.what, &note.text, Color::Bad);
+            warn(&mut lines, &note.what, &note.text, Color::Bad, 2);
             lines.push(Line::default());
         }
         if !self.query.is_empty() {
@@ -202,10 +202,12 @@ impl Screen {
         lines.extend(front);
 
         let mut free = room - lines.len() as i32 - folded;
-        let mut notes: Vec<Vec<Line>> = vec![];
+        // Each of them in two lines, or in one.
+        let mut notes: Vec<[Vec<Line>; 2]> = vec![];
         let mut tell = |what: &str, text: &str| {
-            notes.push(vec![]);
-            notes.last_mut().into_iter().for_each(|note| warn(note, what, text, Color::Wait));
+            let mut note = [vec![], vec![]];
+            note.iter_mut().zip([2, 1]).for_each(|(lines, most)| warn(lines, what, text, Color::Wait, most));
+            notes.push(note);
         };
         alarms(view).iter().filter(|note| !note.urgent).take(2).for_each(|note| tell(&note.what, &note.text));
         // The one that the title names is known.
@@ -213,12 +215,12 @@ impl Screen {
         ill.take(2).filter(|m| ill_one(view, w).is_none_or(|(one, _)| one != m.name)).for_each(|m| tell(&m.name, &m.problem));
         if let Some(ended) = self.absent().map(|since| self.ended(view, since).len()).filter(|ended| *ended > 0) {
             let parts = vec![bold(2, "✓", Color::Ok), part(4, tf!("%d finished", ended), Color::Plain)];
-            notes.push(vec![line(Some(Hit::Key(Key::Char('o'))), parts)]);
+            notes.push([vec![line(Some(Hit::Key(Key::Char('o'))), parts)], vec![]]);
         }
         // As many as have room; what the sections say in short comes before them.
         let (mut told, least) = (0, 1 + 2 * i32::from(!sections.is_empty()));
-        for mut note in notes.into_iter().filter(|_| self.query.is_empty()) {
-            if told + note.len() as i32 + least <= free {
+        for note in notes.into_iter().filter(|_| self.query.is_empty()) {
+            if let Some(mut note) = note.into_iter().find(|note| told + note.len() as i32 + least <= free) {
                 told += note.len() as i32;
                 lines.append(&mut note);
             }
@@ -320,7 +322,7 @@ impl Screen {
         let color_of = |a: &Agent| if a.lost { Color::Dim } else { self.section(a).color() };
         let color = color_of(a);
         let (doing, since) = self.doing(a);
-        let since = if since.is_empty() { ago(a.quiet) } else { since.to_owned() };
+        let since = if since.is_empty() { ago(a.quiet) } else { since.into_owned() };
         let title = section.title();
         let title = title.as_str();
         let count = waits.iter().filter(|a| self.section(a) == section).count();
@@ -436,7 +438,7 @@ impl Screen {
         side.extend(texts.into_iter().map(|text| vec![bold(x, text, says.color)]));
         // The one whose ball of yarn the cat watches: the latest.
         let yarn = shown.iter().filter(|a| nobody && self.light(a) == Light::Yarn).min_by_key(|a| a.quiet);
-        if tall && nobody {
+        if nobody && (tall || yarn.is_some()) {
             let count = |section| shown.iter().filter(|a| self.section(a) == section).count();
             let (working, waiting, unfinished) = (count(Section::Working), count(Section::Waiting), count(Section::Unfinished));
             let counts = [(working, tf!("%d working", working)), (waiting, tf!("%d waiting", waiting))];
@@ -444,12 +446,14 @@ impl Screen {
             // What the yarn means stands beside it.
             let (text, color) =
                 if yarn.is_some() { (tf!("%d left unfinished", unfinished), Color::Thread) } else { (counts.join(", "), Color::Dim) };
-            side.extend([vec![], vec![part(x, clip(&text, room), color)]]);
+            side.extend(tall.then(Vec::new).into_iter().chain([vec![part(x, clip(&text, room), color)]]));
         }
         let odd = self.odd(shown).filter(|_| says.about == About::Stuck);
         let hit = odd.map(|a| Hit::Row(a.id.clone()));
         if !tall {
-            return side.into_iter().map(|parts| line(hit.clone(), parts)).chain([Line::default()]).collect();
+            let last = side.len() - 1;
+            let hit = |i: usize| yarn.filter(|_| i == last).map(|a| Hit::Row(a.id.clone())).or(hit.clone());
+            return side.into_iter().enumerate().map(|(i, parts)| line(hit(i), parts)).chain([Line::default()]).collect();
         }
         let hit = hit.or(nobody.then_some(Hit::Cat));
         let beside = side.into_iter().chain(std::iter::repeat(vec![]));
@@ -527,7 +531,7 @@ impl Screen {
                     let kind = program(&a.tool);
                     let place = a.machine.clone().unwrap_or_else(|| a.project.clone());
                     let (doing, since) = self.doing(a);
-                    let says = [doing, since, &kind].map(str::to_owned);
+                    let says = [doing, &since, &kind].map(str::to_owned);
                     let says = says.into_iter().filter(|text| !text.is_empty()).collect::<Vec<_>>().join(" · ");
                     (place, says, if a.stuck { Color::Wait } else { Color::Dim })
                 }

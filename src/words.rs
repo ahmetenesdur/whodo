@@ -399,7 +399,7 @@ pub fn doing(f: &Facts) -> (Group, String, bool) {
             // That may be what it waits for, however quiet it is.
             _ if (loaded || f.busy) && f.left > 0 => (Group::Idle, tf!("%d left, a job is still running", f.left), false),
             _ if loaded => told(Group::Idle, tx("Done, but a job is still running")),
-            _ if f.left > 0 => (Group::Idle, tf!("%d left on its list (%s)", f.left, since), false),
+            _ if f.left > 0 => (Group::Idle, tf!("%d left to do (%s)", f.left, since), false),
             Some("finished") => (Group::Idle, tf!("Done, not viewed (%s)", since), false),
             Some("reply") => (Group::Idle, tf!("Done, your turn (%s)", since), false),
             _ => (Group::Idle, tf!("Idle (%s)", since), false),

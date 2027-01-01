@@ -119,7 +119,7 @@ fn add(s: &mut Session, m: &Value) {
             s.turn(true);
             match str_of(m, "outcome") {
                 "failed" => s.error = Some(str_of(&m["error"], "message")).filter(|why| !why.is_empty()).unwrap_or("?").into(),
-                "succeeded" => s.asks = asks,
+                "succeeded" => s.ends_with(asks),
                 _ => s.stopped = true,
             }
         }
@@ -158,7 +158,6 @@ fn call(s: &mut Session, part: &Value) {
     if status == "completed" && matches!(name, "edit" | "write") {
         files_of_patch(input).iter().for_each(|path| s.edited(path));
     }
-    s.on_list |= status == "completed" && name == "todo";
 }
 
 /// The tools of OpenCode itself with all that they take. It drops whatever else a model writes, so nobody may count on that; only
@@ -405,9 +404,8 @@ pub fn told(d: &Value) -> Told {
     list(&d["messages"]).for_each(|m| add(&mut s, m));
     keep(&mut s.model, str_of(&info["model"], "id"));
     keep(&mut s.provider, str_of(&info["model"], "providerID"));
-    let on_list = s.on_list;
     s.plans(list(&d["todos"])); // which may be from before these messages
-    s.on_list = on_list;
+    s.on_list = d["listed"] == true;
     // A rule of its own; those of the settings are not told.
     s.may_ask = list(&info["permissions"]).any(|rule| rule["effect"] == "ask").then_some(true);
 

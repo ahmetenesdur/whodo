@@ -65,7 +65,7 @@ impl Colors {
             Colors::Many(light) => light == Some(true),
             Colors::Few => {
                 const CODES: [&str; 13] =
-                    ["34", "34;44", "33", "30;43", "33;44", "36", "30;46", "30;44", "33;44", "33;40", "35;44", "30;45", "35"];
+                    ["34", "34;44", "33", "30;43", "33;44", "36", "30;46", "30;44", "33;44", "33;40", "95;44", "30;105", "35"];
                 return format!(";{}", CODES[color as usize - Color::Window as usize]);
             }
             Colors::None => {

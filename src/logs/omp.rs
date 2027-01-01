@@ -128,10 +128,13 @@ pub fn add(s: &mut Session, d: &Value) {
             jobs(s, &d["details"]);
             s.turn(false);
         }
-        "session_exit" => s.closed = data["kind"] == "normal",
+        "session_exit" => {
+            s.closed = data["kind"] == "normal";
+            s.jobs.clear();
+        }
         "session_activation" => {
             s.closed = false;
-            s.jobs.clear(); // they have ended with its program
+            s.jobs.clear(); // its program may have ended without a word
             if !s.turn_over && !s.task.is_empty() && s.error.is_empty() {
                 s.cut_off(); // it was opened again, and goes on with nothing by itself
             }
@@ -147,7 +150,7 @@ pub fn add(s: &mut Session, d: &Value) {
             if !failed {
                 s.changed(&call);
             }
-            s.running.shift_remove(&call);
+            s.is_over(&call);
             s.commands.shift_remove(&call);
             s.ran(&call, msg["details"]["async"]["state"] == "running");
             jobs(s, &msg["details"]);
@@ -160,11 +163,14 @@ pub fn add(s: &mut Session, d: &Value) {
         // omp itself tells it to go on, for example with what is left on its list.
         "developer" => s.turn(false),
         "user" => {
-            s.told(words_of(&msg["content"]), msg["attribution"] != "agent" && is_from_user(&msg["content"]));
+            let by_user = msg["attribution"] != "agent" && is_from_user(&msg["content"]);
+            s.told(words_of(&msg["content"]), by_user);
             s.turn(false);
             s.error.clear();
             s.planned = false;
-            s.jobs.retain(|_, goes_on| !*goes_on); // it is about something else now
+            if by_user {
+                s.jobs.retain(|_, goes_on| !*goes_on); // it is about something else now
+            }
         }
         "assistant" => {
             s.running.clear();
@@ -190,7 +196,7 @@ pub fn add(s: &mut Session, d: &Value) {
             s.turn(matches!(why, "stop" | "aborted"));
             s.stopped = why == "aborted";
             if why == "stop" {
-                s.asks = asked_in(&msg["content"]);
+                s.ends_with(asked_in(&msg["content"]));
             }
             s.planned &= why == "aborted"; // it stops itself to show the plan
             s.error.clear();

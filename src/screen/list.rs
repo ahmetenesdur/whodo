@@ -4,7 +4,7 @@ use super::details::in_docker;
 use super::{Group, Key, Row, SPLIT, Screen, Section, TALL, header, lately, left_of, street, wrapped};
 use crate::canvas::{Canvas, Color, Parts, Style, heading, load, part, wide};
 use crate::lang::{ago, gigabytes, money, tx};
-use crate::model::View;
+use crate::model::{Agent, View};
 use crate::text::{clip, first, fold, shorten};
 use crate::words::{alarms, job_goes_on, split_time};
 use crate::{clock, tf};
@@ -83,13 +83,15 @@ impl Table {
         self.machine() + self.machine_w
     }
 
-    /// What an agent asks, if its line has no room for all of it.
-    fn cut<'a>(&self, a: &'a crate::model::Agent) -> Option<&'a str> {
-        let (before, asked) = match a.group {
-            Group::Needs => (wide(split_time(&a.doing).0) + 2, &a.question),
-            _ => (wide(tx("Asks: %s")) - 2, &a.asks),
+    /// What an agent asks or has left, if its line has no room for all of it.
+    fn cut(&self, a: &Agent) -> Option<String> {
+        let (text, since) = split_time(&a.doing);
+        let (line, rest) = match a.group {
+            Group::Needs => (wide(text) + 2 + wide(&a.question), a.question.clone()),
+            _ if a.left() > 0 && a.asks.is_empty() => (wide(&left_of(a)) + 2 + wide(since), a.unfinished.join(" · ")),
+            _ => (wide(tx("Asks: %s")) - 2 + wide(&a.asks), a.asks.clone()),
         };
-        (!asked.is_empty() && before + wide(asked) > self.until - self.doing() - 1).then_some(asked)
+        (!rest.is_empty() && (job_goes_on(a) || line > self.until - self.doing() - 1)).then_some(rest)
     }
 
     fn titles(&self, c: &mut Canvas, y: i32, sort: usize) {
@@ -162,11 +164,12 @@ impl Screen {
                     let most = match section {
                         _ if selected => 3 * usize::from(!split),
                         Section::Maybe => 2 * usize::from(h >= 20),
+                        Section::Unfinished => usize::from(h >= 20),
                         _ => 0,
                     };
                     let asked = table.cut(a).filter(|_| most > 0);
                     lines.push(Line::Row(Row::Agent(a), asked.is_some()));
-                    let asked = asked.map(|asked| wrapped(table.doing(), asked, most, w)).unwrap_or_default();
+                    let asked = asked.map(|asked| wrapped(table.doing(), &asked, most, w)).unwrap_or_default();
                     lines.extend(asked.into_iter().map(|text| Line::More(text, selected)));
                 }
                 lines.push(Line::Parts(vec![]));
@@ -393,8 +396,8 @@ impl Screen {
             let text = match a.question.as_str() {
                 _ if apart => text.to_owned(),
                 "" if !a.asks.is_empty() => tf!("Asks: %s", &a.asks),
-                // What is left says more than how much, but not without since when.
-                "" if a.left() > 0 && !job_goes_on(a) => clip(&left_of(a), (room - 2 - wide(since)).max(1) as usize).into_owned(),
+                // Only how much would say little.
+                "" if a.left() > 0 && !job_goes_on(a) => clip(&left_of(a), (room - 2 - wide(&since)).max(1) as usize).into_owned(),
                 "" => text.to_owned(),
                 question => format!("{text}: {question}"),
             };
@@ -408,7 +411,7 @@ impl Screen {
                 _ => Color::Plain,
             };
             c.draw(y, t.doing(), &text, strongly(color), Some(room));
-            let mut since = since.to_owned();
+            let mut since = since.into_owned();
             if let Some((done, all, _)) = a.plan.as_ref().filter(|(done, all, _)| a.group != Group::Idle && done < all) {
                 // How far it is on its own list.
                 since += if since.is_empty() { "" } else { "  " };

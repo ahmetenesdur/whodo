@@ -13,6 +13,8 @@ use crate::{json, paths};
 
 pub static FILE: LazyLock<PathBuf> = LazyLock::new(|| paths::base("XDG_STATE_HOME", ".local/state").join("state.json"));
 pub const SORTS: usize = 3;
+/// How many endings are remembered.
+const READ: usize = 200;
 /// How many columns a name for the cat can have, so that it fits into a sentence.
 const LONGEST: usize = 16;
 
@@ -26,6 +28,15 @@ pub struct State {
     pub lang: String,
     /// The name that the user has given to the cat; empty: it is to have none.
     pub cat: Option<String>,
+    /// What he has read of how agents ended, the latest last: numbers that stand for it, for no words of an agent are kept.
+    pub read: Vec<u64>,
+}
+
+impl State {
+    pub fn learned(&mut self, read: Vec<u64>) {
+        self.read.extend(read);
+        self.read.drain(..self.read.len().saturating_sub(READ));
+    }
 }
 
 /// What of a text can be a name for the cat: the beginning, without anything that would not be seen.
@@ -60,6 +71,7 @@ fn read(path: &std::path::Path) -> Option<State> {
         last: kept["last"].as_f64().filter(|at| at.is_finite()).unwrap_or(0.0),
         lang: json::str_of(&kept, "lang").into(),
         cat: kept["cat"].as_str().map(name_in),
+        read: json::list(&kept["read"]).filter_map(|number| number.as_u64()).collect(),
     })
 }
 
@@ -98,7 +110,10 @@ mod tests {
         save_to(&path, 9e9, |kept| kept.sort = 2);
         save_to(&path, 8e9, |kept| kept.alerts = true);
         save_to(&path, 7e9, |kept| kept.cat = Some("Luna".into()));
-        let kept = State { sort: 2, idle: false, alerts: true, last: 9e9, lang: String::new(), cat: Some("Luna".into()) };
+        save_to(&path, 7e9, |kept| kept.learned((0..READ as u64).collect()));
+        save_to(&path, 7e9, |kept| kept.learned(vec![u64::MAX]));
+        let numbers = (1..READ as u64).chain([u64::MAX]).collect();
+        let kept = State { sort: 2, idle: false, alerts: true, last: 9e9, lang: String::new(), cat: Some("Luna".into()), read: numbers };
         assert_eq!(read(&path).unwrap(), kept);
         assert_eq!(std::os::unix::fs::MetadataExt::mode(&fs::metadata(&path).unwrap()) & 0o777, 0o600); // nobody else's business
         for broken in ["", "[]", "{\"sort\": \"x\"}", "{\"sort\": -1, \"idle\": 0, \"alerts\": 0}"] {

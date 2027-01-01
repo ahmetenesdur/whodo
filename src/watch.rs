@@ -69,9 +69,12 @@ struct One {
     /// It finished since the user looked at whodo last, in whatever window; where whodo itself was never opened, since this
     /// began to watch.
     fresh: bool,
-    /// It ended with a question within the last day, and nobody is known to have read that.
+    /// When it asked the question that it ended with, if nobody is known to have read that; 0 after a day.
     #[serde(skip)]
-    asks: bool,
+    asked: i64,
+    /// The user knows what it has left undone.
+    #[serde(skip)]
+    known: bool,
     /// How many steps its own plan has, and how many of them it calls done: 0 without a plan.
     steps: i64,
     steps_done: i64,
@@ -143,7 +146,7 @@ const DOINGS: [&str; 41] = [
 fn doing(a: &Agent) -> String {
     let text = match a {
         a if a.failing => tx("Failing repeatedly"),
-        a if asks(a) && a.quiet < 3600 => tx("Has a question"),
+        a if asks(a) && a.asked_ago() < 3600 => tx("Has a question"),
         a => words::split_time(&a.doing).0,
     };
     let counts = |text: &str, known: &[&str]| {
@@ -151,7 +154,7 @@ fn doing(a: &Agent) -> String {
     };
     let others = ["subagent", "subagents", "agent or job", "agents or jobs"];
     if DOINGS.contains(&text)
-        || counts(text, &["left on its list", "left, a job is still running"])
+        || counts(text, &["left to do", "left, a job is still running"])
         || text.strip_prefix("Waiting for ").is_some_and(|rest| counts(rest, &others))
     {
         return text.into();
@@ -165,9 +168,9 @@ fn doing(a: &Agent) -> String {
     unknown.into()
 }
 
-/// Whether it ended with a question. If the user has read that, only Paseo and OpenCode can tell.
+/// Whether it ended with a question that the user has not seen, as far as Paseo or OpenCode tells that.
 fn asks(a: &Agent) -> bool {
-    a.group == Group::Idle && !a.asks.is_empty() && (a.new || !a.is_watched())
+    a.group == Group::Idle && !a.asks.is_empty() && a.is_unseen()
 }
 
 /// Where an agent is answered.
@@ -245,7 +248,8 @@ fn one(a: &Agent, state: &'static str, since: i64, variable: &impl Fn(i32, &str)
         doing: doing(a),
         left: a.left(),
         fresh: false,
-        asks: asks(a) && (a.new || a.quiet < 86400),
+        asked: 0,
+        known: false,
         steps,
         steps_done,
         cpu: a.cpu.round() as i64,
@@ -276,8 +280,14 @@ fn computers(view: &View, named: &[config::Rule]) -> Vec<Computer> {
     there.filter_map(|m| Some(of(&m.name, m.look.as_ref()?))).collect()
 }
 
-/// `waits`: what each agent asked for in the last line.
-fn line(view: &View, now: i64, waits: &mut HashMap<String, Wait>, variable: impl Fn(i32, &str) -> Option<String>) -> Line {
+/// `waits`: what each agent asked for in the last line. `read`: what the user knows of how they ended.
+fn line(
+    view: &View,
+    now: i64,
+    waits: &mut HashMap<String, Wait>,
+    read: &HashSet<u64>,
+    variable: impl Fn(i32, &str) -> Option<String>,
+) -> Line {
     let mut line = Line { v: 1, ..Line::default() };
     let agents = || view.now.agents.iter().filter(|a| !a.lost);
     let asks = |a: &Agent| a.group == Group::Needs || Screen::may_need(a);
@@ -313,7 +323,10 @@ fn line(view: &View, now: i64, waits: &mut HashMap<String, Wait>, variable: impl
         };
         let ahead = || view.machines.iter().find(|m| Some(&m.name) == a.machine.as_ref())?.look.as_ref().map(|look| look.ahead);
         let finish = if state == "done" { ended + ahead().unwrap_or(0) } else { 0 };
-        let one = One { finish, ..one(a, state, since, &variable) };
+        let knows = |what: u64| !a.is_unseen() || read.contains(&what);
+        let is_open = state == "done" && (a.new || a.asked_ago() < 86400);
+        let asked = a.question_id().filter(|question| is_open && !knows(*question)).map_or(0, |_| ended - (a.asked_ago() - a.quiet));
+        let one = One { finish, asked, known: a.rest_id().is_some_and(knows), ..one(a, state, since, &variable) };
         if a.group == Group::Working {
             *line.working.entry(one.place.clone()).or_default() += 1;
         }
@@ -323,7 +336,7 @@ fn line(view: &View, now: i64, waits: &mut HashMap<String, Wait>, variable: impl
     if ends.len() > FINISHED {
         ends.sort_unstable_by(|a, b| b.cmp(a));
         let all = line.rest.len();
-        let is_news = |one: &One| one.asks || one.left > 0 && now - one.since < 86400;
+        let is_news = |one: &One| one.asked > 0 || one.left > 0;
         line.rest.retain(|one| one.state != "done" || is_news(one) || one.since >= ends[FINISHED - 1]);
         line.older = all - line.rest.len();
     }
@@ -356,11 +369,11 @@ impl Line {
     /// With who finished since the user looked at whodo last. Whoever ended with a question since then may need the user.
     fn since(mut self, looked: i64) -> Line {
         for one in &mut self.rest {
-            one.fresh = one.state == "done" && one.since > looked;
+            one.fresh = one.state == "done" && one.since > looked && !one.known;
         }
         let doing = || tx("Has a question").to_owned();
-        let asking = self.rest.extract_if(.., |one| one.fresh && one.asks);
-        let asking = asking.map(|one| One { state: "maybe", kind: "question", fresh: false, doing: doing(), ..one });
+        let asking = self.rest.extract_if(.., |one| one.asked > looked);
+        let asking = asking.map(|one| One { state: "maybe", kind: "question", fresh: false, doing: doing(), since: one.asked, ..one });
         self.maybe.extend(asking);
         self
     }
@@ -428,7 +441,7 @@ pub fn serve() -> ! {
     let mut machines = machines();
     let mut collector = Collector::default();
     collector.frugal = true;
-    let (mut last, mut waits, mut looks) = (Last::default(), HashMap::new(), 0);
+    let (mut last, mut waits, mut read, mut looks) = (Last::default(), HashMap::new(), HashSet::new(), 0);
     let began = clock::now();
     loop {
         if !sys::is_read(1) {
@@ -447,8 +460,12 @@ pub fn serve() -> ! {
             view.now.off = if why == crate::model::Trouble::Broken { Off::Broken } else { Off::No };
             view
         });
-        let looked = Some(state::load().last).filter(|last| *last > 0.0).unwrap_or(began);
-        let line = line(&view, clock::now() as i64, &mut waits, sys::variable).since(looked as i64);
+        let kept = state::load();
+        let looked = Some(kept.last).filter(|last| *last > 0.0).unwrap_or(began);
+        // In whodo, or there where the agent runs: also once it has gone on by itself and ends with the same.
+        read.extend(kept.read);
+        read.extend(view.now.agents.iter().filter(|a| !a.is_unseen()).flat_map(Agent::endings));
+        let line = line(&view, clock::now() as i64, &mut waits, &read, sys::variable).since(looked as i64);
         // The first look may come before the programs have answered.
         looks += 1;
         if looks > 1
@@ -468,6 +485,11 @@ mod tests {
 
     fn nowhere(_: i32, _: &str) -> Option<String> {
         None
+    }
+
+    /// For a user who has read nothing yet.
+    fn line(view: &View, now: i64, waits: &mut HashMap<String, Wait>, variable: impl Fn(i32, &str) -> Option<String>) -> Line {
+        super::line(view, now, waits, &HashSet::new(), variable)
     }
 
     fn said(view: &View) -> Line {
@@ -524,8 +546,13 @@ mod tests {
             "{done:?}"
         );
         let early = of("Faster start of the app");
-        assert_eq!((early.state, early.doing.as_str(), early.left), ("done", "1 left on its list", 1));
+        assert_eq!((early.state, early.doing.as_str(), early.left), ("done", "1 left to do", 1));
         assert!(all.rest.iter().filter(|one| one.left > 0).count() == 1, "{all:?}");
+        // Once it was looked at in Paseo it is no news, like in the window of whodo.
+        for is_new in [true, false] {
+            view.now.agents.iter_mut().find(|a| a.left() > 0).unwrap().new = is_new;
+            assert!(said(&view).since(0).rest.iter().any(|one| one.left > 0 && one.fresh) == is_new);
+        }
         assert!(of("Map tile cache").agent.is_empty()); // it runs without Paseo
         assert_eq!(all.needs.len() + all.maybe.len() + all.rest.len(), view.now.agents.len());
         // The last ones that finished, however long ago; how many more there are is told.
@@ -535,14 +562,12 @@ mod tests {
         let many = said(&view);
         assert_eq!((many.rest.len(), many.older), (FINISHED, 10));
         assert!(many.rest.iter().all(|one| one.name == first.name && one.id != "/9"), "{many:?}");
-        // One that has left something undone is not among those that are only counted, for a day.
-        for (hours, is_told) in [(5, true), (25, false)] {
-            let of = |ago: i64| Some(clock::stamp_of(clock::now() as i64 - ago));
-            view.now.agents.iter_mut().for_each(|a| a.ended = of(60));
-            let a = &mut view.now.agents[7];
-            (a.ended, a.plan, a.unfinished) = (of(3600 * hours), Some((1, 2, String::new())), vec!["Push it".into()]);
-            assert_eq!(said(&view).rest.iter().any(|one| one.left == 1), is_told, "{hours}");
-        }
+        // One that has left something undone is not among those that are only counted.
+        let of = |ago: i64| Some(clock::stamp_of(clock::now() as i64 - ago));
+        view.now.agents.iter_mut().for_each(|a| a.ended = of(60));
+        let a = &mut view.now.agents[7];
+        (a.ended, a.plan, a.unfinished) = (of(90_000), Some((1, 2, String::new())), vec!["Push it".into()]);
+        assert!(said(&view).rest.iter().any(|one| one.left == 1));
     }
 
     #[test]
@@ -572,8 +597,8 @@ mod tests {
             with(Group::Waiting, "Waiting for SECRET subagents"),
             with(Group::Waiting, "Status: SECRET"),
             with(Group::Idle, "SECRET end"),
-            with(Group::Idle, "2 left on its list (3 min ago)"),
-            with(Group::Idle, "2 left on its SECRET list"),
+            with(Group::Idle, "2 left to do (3 min ago)"),
+            with(Group::Idle, "2 left to SECRET do"),
             Agent { question: "SECRET question".into(), requests: vec![asks("SECRET tool")], ..with(Group::Needs, "SECRET need") },
             Agent { question: "SECRET question".into(), ..with(Group::Waiting, "May be waiting for your answer") },
         ];
@@ -581,7 +606,7 @@ mod tests {
         let mut all = said(&view);
         let doings: Vec<&str> = all.needs.iter().chain(&all.maybe).chain(&all.rest).map(|one| one.doing.as_str()).collect();
         let (needs, rest) = (["Waiting for you", "May be waiting for your answer"], ["Working", "Waiting", "Waiting", "Waiting"]);
-        assert_eq!(doings, [&needs[..], &rest, &["Finished", "2 left on its list", "Finished"]].concat());
+        assert_eq!(doings, [&needs[..], &rest, &["Finished", "2 left to do", "Finished"]].concat());
         let rule = |name: &str| config::Rule { signs: vec![], name: name.into(), about: "SECRET why".into() };
         // The collector masks what looks like a password, in the names of loads too.
         view.now.others[1].name = "SECRET token=•••".into();

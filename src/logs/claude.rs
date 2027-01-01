@@ -100,6 +100,7 @@ pub fn add(s: &mut Session, d: &Value) {
     }
     if let Some(at) = stamp(d, "timestamp") {
         s.when = Some(at.into());
+        s.wrote.get_or_insert_with(|| at.into()); // or before that, if he stands above what is read of the log
     }
     keep(&mut s.cwd, str_of(d, "cwd"));
     keep(&mut s.title, str_of(d, "aiTitle"));
@@ -134,7 +135,7 @@ pub fn add(s: &mut Session, d: &Value) {
                         s.plans(todos);
                     }
                 }
-                s.running.shift_remove(&call);
+                s.is_over(&call);
                 s.commands.shift_remove(&call);
                 s.ran(&call, is_some(&d["toolUseResult"]["backgroundTaskId"]));
             }
@@ -156,7 +157,7 @@ pub fn add(s: &mut Session, d: &Value) {
                 // That a command in the background has ended, and what is kept of a long talk, it tells itself.
                 let origin = str_of(&d["origin"], "kind");
                 let is_note = is_some(&d["isCompactSummary"]) || origin == "task-notification";
-                let by_user = matches!(origin, "" | "human") && is_from_user(&msg["content"]);
+                let by_user = !is_note && matches!(origin, "" | "human") && is_from_user(&msg["content"]);
                 s.told(if is_note { String::new() } else { words }, by_user);
             }
         }
@@ -204,7 +205,7 @@ pub fn add(s: &mut Session, d: &Value) {
             keep(&mut s.note, reply_in(&msg["content"]));
             s.turn(matches!(str_of(msg, "stop_reason"), "end_turn" | "stop_sequence"));
             if s.turn_over && s.error.is_empty() {
-                s.asks = asked_in(&msg["content"]);
+                s.ends_with(asked_in(&msg["content"]));
             }
         }
         _ => {}

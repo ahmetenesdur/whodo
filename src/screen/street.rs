@@ -81,25 +81,25 @@ const EYES: [&str; 12] = [
     "::::::::::::::",
 ];
 
-/// The ball of yarn with its loose end, and the cat beside it.
+/// The ball of yarn with its loose end, and the cat behind it. With the thread below its eyes it would be a snail.
 const YARN: [&str; 12] = [
     "--------------",
     "::::::::::::::",
     "::::::::::::::",
     ":o::o:::::::::",
-    ":::::::yyyy:::",
-    "::::::yyssyy::",
-    ":::::yyssyysy:",
-    ":::::yssyyssy:",
-    ":::::ysyyssyy:",
-    ":yy:::yyssyy::",
-    "y::y:::yyyy:::",
-    ":::yyyyy::::::",
+    "::::::yyyy::::",
+    ":::::yyssyy:::",
+    "::::yyssyysy::",
+    "::::yssyyssy::",
+    "::::ysyyssyy::",
+    ":::::yyssyy:::",
+    "::::::yyyy::yy",
+    "::::::::yyyyy:",
 ];
-/// With the thread below its eyes it would be a snail.
+/// A thread would make a paw of so small a ball.
 const LOW_YARN: [&str; 6] = ["------------", "::::::::::::", ":::::::yyy::", ":o:o::yyssy:", "::::::yssyy:", ":::::::yyy::"];
 /// The ball alone. It has the same size wherever there is room: a larger one would look as if more was left.
-const BALLS: [&[&str]; 3] = [&["::yyy::", ":yyssy:", ":yssyy:", "::yyy::"], &[":yy:", "yysy", "ysyy", ":yy:"], &["yy", "sy"]];
+const BALLS: [&[&str]; 2] = [&["::yyy::", ":yyssy:", ":yssyy:", "::yyy::"], &[":yy:", "yysy", "ysyy", ":yy:"]];
 
 /// A closed laptop with the cat asleep on it, or awake behind it.
 pub(super) const ASLEEP: [&str; 12] = [
@@ -423,10 +423,11 @@ impl Window<'_> {
         for y in top + 1..ground {
             c.put(y, x, &"█".repeat(w as usize), Color::Window);
         }
-        if self.yarn {
-            let rows = with_ball(w as usize, 2 * h as usize);
+        if let Some(rows) = with_ball(w as usize, 2 * h as usize).filter(|_| self.yarn) {
             let rows: Vec<&str> = rows.iter().map(String::as_str).collect();
             (top..).zip(painted(x, &rows)).for_each(|(y, parts)| c.parts(y, &parts));
+        } else if self.yarn {
+            c.put(ground - 1, x + (w - 1) / 2, Section::Unfinished.mark(), Color::Yarn); // the mark that the list has for it
         }
         match light {
             Light::Eyes => {
@@ -440,10 +441,9 @@ impl Window<'_> {
     }
 }
 
-/// A dark window of `w` by `high` pixels with the largest ball of yarn that has room on its floor.
-fn with_ball(w: usize, high: usize) -> Vec<String> {
-    let fits = |ball: &&&[&str]| ball[0].len() <= w && ball.len() + 2 <= high;
-    let ball = BALLS.iter().find(fits).unwrap_or(&BALLS[BALLS.len() - 1]);
+/// A dark window of `w` by `high` pixels with a ball of yarn on its floor, if it has room for one.
+fn with_ball(w: usize, high: usize) -> Option<Vec<String>> {
+    let ball = BALLS.iter().find(|ball| ball[0].len() <= w && ball.len() + 2 <= high)?;
     let beside = w - ball[0].len();
     let right = usize::from(beside > 1);
     let row = |y: usize| match (y + ball.len()).checked_sub(high) {
@@ -451,7 +451,7 @@ fn with_ball(w: usize, high: usize) -> Vec<String> {
         None => ":".repeat(w),
         Some(at) => ":".repeat(beside - right) + ball[at] + &":".repeat(right),
     };
-    (0..high).map(row).collect()
+    Some((0..high).map(row).collect())
 }
 
 /// A window of `w` by `high` pixels with a question mark, if it has room for one.

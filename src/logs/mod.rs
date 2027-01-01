@@ -16,7 +16,7 @@ mod session;
 
 pub use claude::{asks as claude_asks, tasks as claude_tasks, tool as claude_tool};
 pub use omp::begun;
-pub use session::{BACKGROUND, Command, Kind, Session, plain};
+pub use session::{BACKGROUND, Command, Kind, Session, is_from_user, plain};
 
 /// Bytes at the end of a session that tell what it is doing now: a few results with pictures in them must not hide the
 /// request before them.
