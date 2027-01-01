@@ -3023,6 +3023,22 @@ fn one_that_may_be_off_worries_nobody() {
 }
 
 #[test]
+fn how_much_follows_hides_no_roof() {
+    // The window of each of these stands at the right end of that street.
+    for id in ["e38", "f26", "f34"] {
+        let mut d = Desk::new();
+        d.size = (36, 100);
+        d.agents = (0..30).map(|i| agent(&format!("w{i}"), "idle")).chain([agent(id, "needs")]).collect();
+        d.look();
+        d.screen.selected = Some(id.into());
+        let grid = d.grid();
+        let is_roof = |cell: &&crate::canvas::Cell| cell.sign[0] == '▄' && cell.style.color == Color::Head;
+        let roof = (0..grid.h).map(|y| grid.row(y).iter().filter(is_roof).count()).max().unwrap();
+        assert!(d.shows("↓ ") && roof as i32 == super::street::WIDTH, "{id}: {roof}\n{}", d.draw());
+    }
+}
+
+#[test]
 fn signs_say_all_of_it_and_move_no_house() {
     let studio = || away("studio", 7200.0, vec![agent("a", "working")]);
     for (lang, needed, worked) in [(Lang::En, "1 needed you then", "1 at work then"), (Lang::Tr, "seni bekleyen: 1", "1 agent çalışıyordu")]

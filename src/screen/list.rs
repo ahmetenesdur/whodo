@@ -275,7 +275,13 @@ impl Screen {
             y += 1;
         }
         let below = if count > room { super::below(after) } else { String::new() };
-        c.put_right(floor, w - 2, &below, Color::Dim);
+        // The roof of a high window reaches up there.
+        let is_free = |end: i32| {
+            let row = c.grid.row(floor);
+            (end - wide(&below) - 1..end + 1).all(|x| row.get(x as usize).is_none_or(|cell| cell.sign[0] == ' '))
+        };
+        let end = (wide(&below) + 2..w - 1).rev().find(|end| is_free(*end)).unwrap_or(w - 2);
+        c.put_right(floor, end, &below, Color::Dim);
         // A low window has a line for the notes below the first one, a very low one only there.
         let (y, end) = if h >= 20 { (1, w - 2) } else { (floor, w - 2 - wide(&below)) };
         self.last_note(c, view, y, end, w);
