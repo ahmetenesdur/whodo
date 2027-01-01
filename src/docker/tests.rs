@@ -198,7 +198,7 @@ fn an_engine_that_does_not_run_is_left_alone() {
     if !MAC {
         // Without Docker Desktop that folder may be the one of the user's own engine.
         let own = socket(".docker/run/docker.sock");
-        assert_eq!(runs(&own, &procs(&[(me, "dockerd-rootless.sh"), (me + 1, "dockerd")])), None);
+        assert_eq!(runs(&own, &procs(&[(me, "dockerd-rootless.sh"), (i32::MAX, "dockerd")])), None); // the second has ended
         assert_eq!(runs(&own, &procs(&[(me, "dockerd")])), Some(me as u64));
     }
 }
