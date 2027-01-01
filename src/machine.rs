@@ -218,13 +218,14 @@ impl Link {
             std::thread::sleep(Duration::from_secs_f64((next - clock::mono()).max(0.0)));
             next = clock::mono() + rest;
         }
-        {
+        let was_ready = {
             let mut state = self.state();
-            (state.pipe, state.process, state.ready) = (None, None, false);
+            (state.pipe, state.process) = (None, None);
             state.orders.clear(); // whoever waits for an answer hears that there is none
-        }
-        running().iter_mut().for_each(|all| all.retain(|known| *known != ssh.id()));
+            std::mem::take(&mut state.ready)
+        };
         end(ssh.id(), libc::SIGKILL);
+        running().iter_mut().for_each(|all| all.retain(|known| *known != ssh.id()));
         let code = ssh.wait()?.code();
         // What it said last is there already. Whoever else has that end, like a master, may keep it for hours.
         let end = clock::mono() + 0.2;
@@ -238,6 +239,8 @@ impl Link {
                 tx("does not let whodo install or run its helper").into(),
                 tf!("Look at the space and the rights of ~/.local/share there: ssh %s", &self.ssh),
             ),
+            // What was printed at the login tells nothing about an end long after it.
+            _ if was_ready => Problem::Gone(tx("not reachable").into(), String::new()),
             _ => ssh::problem(&said, &self.ssh),
         });
         let mut state = self.state();

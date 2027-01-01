@@ -85,13 +85,13 @@ pub fn serve() -> ! {
                     return send(&json!({"done": order["id"], "place": act::whereabouts(pid as i32)}));
                 }
                 // Only while the user waits for it: what a line has held up is not done behind his back.
-                let is_late = order["until"].as_i64().is_none_or(|until| clock::now() as i64 > until);
+                let is_late = || order["until"].as_i64().is_none_or(|until| clock::now() as i64 > until);
                 if let Some(pid) = order["select"].as_i64() {
-                    return send(&json!({"done": order["id"], "well": !is_late && act::select(pid as i32)}));
+                    return send(&json!({"done": order["id"], "well": act::select(pid as i32, is_late)}));
                 }
                 let command: Vec<String> = records::list(&order["command"]).map(records::text).collect();
                 // Whoever is on the other side: only what whodo does to agents.
-                let well = match if !is_late && act::is_order(&command) { act::act(&command) } else { Outcome::Failed } {
+                let well = match if !is_late() && act::is_order(&command) { act::act(&command) } else { Outcome::Failed } {
                     Outcome::Done => Some(true),
                     Outcome::Failed => Some(false),
                     Outcome::Unknown => None,

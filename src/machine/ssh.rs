@@ -76,11 +76,12 @@ pub const ASKED: &str = "WHODO_ASKED";
 /// The same for a program that nobody sits in front of: nothing below it can ask anything, neither in the terminal nor in a window.
 pub fn silently(address: &str, alone: bool) -> Command {
     let mut ssh = command(address, For::Program, alone);
-    // The ssh of a jump host, or one that the user's own command starts, gets none of the words above, but inherits this.
-    match std::env::current_exe() {
-        Ok(whodo) => ssh.env("SSH_ASKPASS", whodo).env("SSH_ASKPASS_REQUIRE", "force").env(ASKED, "1"),
-        Err(_) => ssh.env("SSH_ASKPASS_REQUIRE", "never"),
-    };
+    // The ssh of a jump host, or one that the user's own command starts, gets none of the words above, but inherits this: without a
+    // terminal to ask in, it asks whodo.
+    ssh.env("SSH_ASKPASS", crate::run::again().get_program()).env(ASKED, "1").env_remove("SSH_ASKPASS_REQUIRE");
+    if std::env::var_os("DISPLAY").is_none_or(|display| display.is_empty()) {
+        ssh.env("DISPLAY", ":none"); // it does so only where it believes that there are windows
+    }
     // SAFETY: nothing but one call that is allowed there. It leads a group of its own then, too.
     unsafe {
         ssh.pre_exec(|| {
@@ -92,14 +93,16 @@ pub fn silently(address: &str, alone: bool) -> Command {
     ssh
 }
 
-/// What whodo does when an ssh asks it instead of the user. Without an answer ssh would try an empty password, six times, and the
-/// server would bar this address. So the one that asks is ended, with the words that it has for that itself.
+/// What whodo does when an ssh asks it instead of the user: it gives no answer. For a password ssh would then try an empty one, six
+/// times, and the server would bar this address, so there the one that asks is ended.
 pub fn refuse(question: &str) -> i32 {
-    if std::env::var("SSH_ASKPASS_PROMPT").is_ok_and(|kind| kind == "none") {
-        return 0; // it only tells something, as that a key waits to be touched
+    // For ssh no answer means no to these, and it goes on or ends by itself. A note, as that a key waits to be touched, needs none.
+    let is_note = std::env::var("SSH_ASKPASS_PROMPT").is_ok_and(|kind| ["none", "confirm"].contains(&kind.as_str()));
+    let starts = ["Enter passphrase for ", "Accept updated hostkeys"].iter().any(|start| question.starts_with(start));
+    if is_note || starts || question.contains("continue connecting") {
+        return 1;
     }
-    let is_unknown = question.contains("continue connecting");
-    eprintln!("{}", if is_unknown { "Host key verification failed." } else { "Permission denied: nobody is there to be asked." });
+    eprintln!("Permission denied: nobody is there to be asked.");
     // SAFETY: only tells who started this.
     let parent = unsafe { libc::getppid() };
     let name = crate::run::output("ps", &["-o", "comm=", "-p", &parent.to_string()]);

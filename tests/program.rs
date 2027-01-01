@@ -88,15 +88,15 @@ fn options() {
 fn what_ssh_asks_gets_no_answer() {
     let home = Home::new("asked");
     let new = "The authenticity of host 'x (10.0.0.7)' can't be established.\nAre you sure you want to continue connecting (yes/no)? ";
-    // The words may be those of a server, and it would get whatever is printed.
-    for (question, expected) in
-        [("--json", "Permission denied"), ("--far", "Permission denied"), ("", "Permission denied"), (new, "Host key")]
+    let refused = "Permission denied: nobody is there to be asked.\n";
+    // The words may be those of a server, and it would get whatever is printed. Where no answer means no, ssh may go on.
+    for (question, said) in
+        [("--json", refused), ("--far", refused), ("", refused), (new, ""), ("Enter passphrase for key '/me/.ssh/id': ", "")]
     {
         let mut whodo = Command::new(env!("CARGO_BIN_EXE_whodo"));
         whodo.arg(question).stdin(Stdio::null()).env_clear().env("HOME", &home.0).env("PATH", "/usr/bin:/bin").env("WHODO_ASKED", "1");
         let done = whodo.output().unwrap();
-        assert_eq!((done.status.code(), text(&done.stdout).as_str()), (Some(1), ""), "{question}");
-        assert!(text(&done.stderr).contains(expected), "{question}: {}", text(&done.stderr));
+        assert_eq!((done.status.code(), text(&done.stdout).as_str(), text(&done.stderr).as_str()), (Some(1), "", said), "{question}");
     }
 }
 

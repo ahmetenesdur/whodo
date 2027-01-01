@@ -244,10 +244,10 @@ fn show_over_there(command: &mut Command, visit: &Visit) -> Arrival {
         }
     };
     let (said, last) = mpsc::channel();
-    let complaints = BufReader::new(child.stderr.take().expect("piped"));
+    let (complaints, trip) = (BufReader::new(child.stderr.take().expect("piped")), visit.trip.clone());
     std::thread::spawn(move || {
         for line in complaints.lines().map_while(Result::ok).filter(|line| !line.trim().is_empty()) {
-            if term::is_lent() {
+            if trip.ssh().is_some() {
                 eprintln!("{line}\r");
             }
             let _ = said.send(line);

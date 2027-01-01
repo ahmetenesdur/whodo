@@ -325,9 +325,9 @@ pub fn whereabouts(pid: i32) -> Place {
     }
 }
 
-/// Have the pane of a process shown wherever its tmux session is.
-pub fn select(pid: i32) -> bool {
-    terminal_of(pid, &rows()).and_then(|tty| Pane::of(pid, &tty)).is_some_and(|pane| pane.select())
+/// Have the pane of a process shown wherever its tmux session is, unless finding it has taken too long.
+pub fn select(pid: i32, is_late: impl Fn() -> bool) -> bool {
+    terminal_of(pid, &rows()).and_then(|tty| Pane::of(pid, &tty)).is_some_and(|pane| !is_late() && pane.select())
 }
 
 /// The same of the tmux that whodo runs in.
@@ -356,7 +356,10 @@ pub fn visit(pid: i32, outer: &str) -> i32 {
         eprintln!("{}", tx("It is in no tmux any more"));
         return 3;
     };
-    pane.select();
+    if !pane.select() {
+        eprintln!("{}", tx("It is in no tmux any more"));
+        return 3;
+    }
     let mut tmux = Command::new("tmux");
     // The terminal at the other end shows every letter, whatever this computer says about that.
     tmux.arg("-u").args(&pane.server);
@@ -404,7 +407,9 @@ fn find(pid: i32, pane_there: &mut Option<String>) -> Option<(bool, String)> {
             };
             let _ = CLIENT.get().is_some_and(|name| switch(&["-c", name])) || switch(&[]);
         }
-        pane.select();
+        if !pane.select() {
+            return None; // it was closed just now, and another one is in its place
+        }
         inside = pane.clients();
         (there, place) = (in_tmux || !inside.is_empty(), format!("tmux {}", pane.name));
         *pane_there = in_tmux.then_some(pane.id);

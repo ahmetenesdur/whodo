@@ -160,12 +160,13 @@ static ASKED: AtomicBool = AtomicBool::new(false);
 
 /// Whether another program has the terminal for a while, and whether whodo's own reader stands still for that: both would take
 /// keys from each other.
-#[derive(Default)]
 struct Loan {
     lent: bool,
     still: bool,
+    /// How the terminal read keys before. An ssh that was killed does not put that back.
+    modes: Option<libc::termios>,
 }
-static LOAN: (Mutex<Loan>, Condvar) = (Mutex::new(Loan { lent: false, still: false }), Condvar::new());
+static LOAN: (Mutex<Loan>, Condvar) = (Mutex::new(Loan { lent: false, still: false, modes: None }), Condvar::new());
 
 fn loan() -> MutexGuard<'static, Loan> {
     LOAN.0.lock().unwrap_or_else(|broken| broken.into_inner())
@@ -174,6 +175,15 @@ fn loan() -> MutexGuard<'static, Loan> {
 /// Whether another program has the terminal now.
 pub fn is_lent() -> bool {
     loan().lent
+}
+
+/// Put the terminal in order after another program had it, however that has ended.
+fn tidy(then: &str) -> io::Result<()> {
+    if let Some(modes) = &loan().modes {
+        // SAFETY: the settings are those that were read from the same terminal.
+        unsafe { libc::tcsetattr(libc::STDIN_FILENO, libc::TCSANOW, modes) };
+    }
+    write(&format!("{TIDY}{then}"))
 }
 
 /// The full screen. Whatever happens, dropping it gives the terminal back as it was.
@@ -212,7 +222,7 @@ pub fn restore() {
 /// The same while another program has it, once that has ended.
 pub fn restore_lent() {
     if is_lent() {
-        let _ = write(&format!("{TIDY}{LEAVE}"));
+        let _ = tidy(LEAVE);
     }
 }
 
@@ -267,6 +277,11 @@ impl Term {
         restore();
         let mut loan = loan();
         loan.lent = true;
+        // SAFETY: filled by the call before it is read.
+        loan.modes = unsafe {
+            let mut modes = std::mem::zeroed();
+            (libc::tcgetattr(libc::STDIN_FILENO, &mut modes) == 0).then_some(modes)
+        };
         // The reader waits for a key. A sign for a new size wakes it, and it sees that it has to stand still.
         // SAFETY: only sends a signal to this process, which listens to it.
         unsafe { libc::kill(libc::getpid(), libc::SIGWINCH) };
@@ -278,7 +293,7 @@ impl Term {
     }
 
     pub fn take_back(&mut self) -> io::Result<()> {
-        write(TIDY)?;
+        tidy("")?;
         self.renew()?;
         // SAFETY: forgets what was typed before whodo had it back, which was not meant for whodo.
         unsafe { libc::tcflush(libc::STDIN_FILENO, libc::TCIFLUSH) };

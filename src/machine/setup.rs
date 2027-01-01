@@ -261,7 +261,7 @@ pub fn remove(name: &str) -> i32 {
         return 0;
     }
     let errand = format!("exec sh -c {}", quoted(helper::CLEAN));
-    let done = run_for(40, before_him(&rule.ssh).arg(&errand));
+    let done = run_for(40, ssh::silently(&rule.ssh, false).arg(&errand));
     if done.is_ok_and(|done| done.well) {
         println!("✓ {}", tx("Nothing of whodo is left over there"));
     } else {
