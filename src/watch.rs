@@ -98,6 +98,8 @@ struct Computer {
 
 /// How many finished agents are told, the last ones first of all.
 const FINISHED: usize = 40;
+/// Agents in one list, of each computer.
+const MANY: usize = 200;
 
 /// All that is ever said about what an agent does. The names of tools and jobs come from others, and may tell too much.
 const DOINGS: [&str; 41] = [
@@ -335,14 +337,25 @@ fn line(
         }
         line.rest.push(one);
     }
-    let mut ends: Vec<i64> = line.rest.iter().filter(|one| one.state == "done").map(|one| one.since).collect();
-    if ends.len() > FINISHED {
-        ends.sort_unstable_by(|a, b| b.cmp(a));
-        let all = line.rest.len();
-        let is_news = |one: &One| one.asked > 0 || one.left > 0;
-        line.rest.retain(|one| one.state != "done" || is_news(one) || one.since >= ends[FINISHED - 1]);
-        line.older = all - line.rest.len();
+    // Of each computer by itself: none of them may hide what the others tell, or make this too long for whoever reads it.
+    let all = line.rest.len();
+    let mut ends: HashMap<String, Vec<i64>> = HashMap::new();
+    for one in line.rest.iter().filter(|one| one.state == "done") {
+        ends.entry(one.machine.clone()).or_default().push(one.since);
     }
+    ends.values_mut().for_each(|ends| ends.sort_unstable_by(|a, b| b.cmp(a)));
+    let is_news = |one: &One| one.asked > 0 || one.left > 0;
+    let is_late = |one: &One| ends[&one.machine].get(FINISHED - 1).is_none_or(|last| one.since >= *last);
+    line.rest.retain(|one| one.state != "done" || is_news(one) || is_late(one));
+    for list in [&mut line.needs, &mut line.maybe, &mut line.rest] {
+        let mut counts: HashMap<String, usize> = HashMap::new();
+        list.retain(|one| {
+            let count = counts.entry(one.machine.clone()).or_default();
+            *count += 1;
+            *count <= MANY
+        });
+    }
+    line.older = all - line.rest.len();
     line.computers = computers(view, &config::rules().load);
     for (computer, name) in view.computers() {
         let paseo = (computer.off == Off::Broken).then(|| "Paseo".to_owned());
@@ -472,7 +485,7 @@ fn follow(option: &str, mut tell: impl FnMut(&View, Line) -> f64) -> ! {
         if config::is_changed() {
             begin_anew(option); // other machines, perhaps
         }
-        let used = sys::children_time();
+        let used = sys::time_used();
         // No agents anywhere is an answer too.
         let view = look(&mut collector, &mut machines).unwrap_or_else(|why| {
             let mut view = View::default();
@@ -493,7 +506,7 @@ fn follow(option: &str, mut tell: impl FnMut(&View, Line) -> f64) -> ! {
         // The first look may come before the programs have answered.
         looks += 1;
         let least = if looks > 1 { tell(&view, line) } else { 1.0 };
-        std::thread::sleep(Duration::from_secs_f64(if looks < 3 { 1.0 } else { pause(sys::children_time() - used, least) }));
+        std::thread::sleep(Duration::from_secs_f64(if looks < 3 { 1.0 } else { pause(sys::time_used() - used, least) }));
     }
 }
 
@@ -661,6 +674,19 @@ mod tests {
         view.now.agents = (0..50).map(|n| Agent { full: n.to_string(), asks: String::new(), ended: ended(n), ..first.clone() }).collect();
         let many = said(&view);
         assert_eq!((many.rest.len(), many.older), (FINISHED, 10));
+        // Another computer hides none of them, however many it tells of, and the line stays short enough to be read.
+        let mut flood = view.clone();
+        let loud = |n: usize| Agent {
+            full: format!("{n}{}", "x".repeat(190)),
+            machine: Some("loud".into()),
+            ended: Some(clock::stamp_of(clock::now() as i64)),
+            group: if n < 2000 { Group::Needs } else { Group::Idle },
+            ..first.clone()
+        };
+        flood.now.agents.extend((0..4000).map(loud));
+        let told = said(&flood);
+        assert_eq!(told.rest.iter().filter(|one| one.machine.is_empty()).count(), FINISHED);
+        assert!(serde_json::to_string(&told).unwrap().len() < 300_000);
         assert!(many.rest.iter().all(|one| one.name == first.name && one.id != "/9"), "{many:?}");
         // One that has left something undone is not among those that are only counted.
         let of = |ago: i64| Some(clock::stamp_of(clock::now() as i64 - ago));

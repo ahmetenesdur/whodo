@@ -74,9 +74,10 @@ pub fn serve() -> ! {
             let (wake, look_again) = (wake.clone(), look_again.clone());
             std::thread::spawn(move || {
                 let command: Vec<String> = records::list(&order["command"]).map(records::text).collect();
-                // Whoever is on the other side: only what whodo does to agents.
-                let known = command.first().is_some_and(|program| ["paseo", "opencode"].contains(&program.as_str()));
-                let well = match if known { act::act(&command) } else { Outcome::Failed } {
+                // Whoever is on the other side: only what whodo does to agents, and only while the user waits for it. What a line
+                // has held up is not done behind his back.
+                let is_late = order["until"].as_i64().is_none_or(|until| clock::now() as i64 > until);
+                let well = match if !is_late && act::is_order(&command) { act::act(&command) } else { Outcome::Failed } {
                     Outcome::Done => Some(true),
                     Outcome::Failed => Some(false),
                     Outcome::Unknown => None,
@@ -94,7 +95,7 @@ pub fn serve() -> ! {
     let (mut sent, mut limits, mut going) = (HashMap::new(), Value::Null, Value::Null);
     while clock::mono() - *heard.lock().unwrap() < SILENCE {
         while woken.try_recv().is_ok() {}
-        let before = sys::children_time();
+        let before = sys::time_used();
         match collector.snapshot().map(|s| serde_json::to_value(s).unwrap_or_default()) {
             Ok(mut look) => {
                 shorten(&mut look, &mut sent, &mut limits);
@@ -112,7 +113,7 @@ pub fn serve() -> ! {
             }
             Err(why) => send(&json!({"problem": word(why)})),
         }
-        let _ = woken.recv_timeout(Duration::from_secs_f64(pause(sys::children_time() - before, least)));
+        let _ = woken.recv_timeout(Duration::from_secs_f64(pause(sys::time_used() - before, least)));
     }
     std::process::exit(0)
 }
@@ -169,5 +170,23 @@ mod tests {
         let mut second = look(2.0);
         shorten(&mut second, &mut sent, &mut limits);
         assert_eq!(second, json!({"others": [{"id": "o"}], "agents": [{"id": "a", "cpu": 2.0}]}));
+    }
+
+    #[test]
+    fn whatever_ends_is_told() {
+        // Paseo puts an agent to sleep and wakes it: what is left out when it is not so would be so for good on the other side.
+        let agent = || crate::demo::view(false, &Default::default()).now.agents.swap_remove(0);
+        let mut full = agent();
+        (full.closed, full.stuck, full.failing, full.new, full.blind) = (true, true, true, true, true);
+        let fields = |a| serde_json::to_value(a).unwrap().as_object().unwrap().keys().cloned().collect::<Vec<_>>();
+        assert_eq!(fields(full), fields(agent()));
+        let (mut sent, mut limits) = (HashMap::new(), Value::Null);
+        let mut told = |closed: bool| {
+            let a = crate::model::Agent { closed, ..agent() };
+            let mut look = json!({"limits": [], "others": [], "agents": [a]});
+            shorten(&mut look, &mut sent, &mut limits);
+            look["agents"][0]["closed"].as_bool()
+        };
+        assert_eq!([true, true, false, false].map(&mut told), [Some(true), None, Some(false), None]);
     }
 }

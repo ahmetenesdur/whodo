@@ -54,7 +54,7 @@ fn a_far_end_gets_back_what_it_knew() {
     let one = machine();
     let (pipe, sent) = mpsc::sync_channel(9);
     let hello = || {
-        one.link.state().pipe = Some(pipe.clone());
+        (one.link.state().pipe, one.link.state().greeting) = (Some(pipe.clone()), Greeting::None);
         one.link.hear(br#"{"far":"ready"}"#).unwrap();
         let first = sent.try_iter().last().unwrap().bytes;
         assert_eq!(first.iter().position(|b| *b == b'\n'), Some(first.len() - 1)); // all in one line
@@ -113,7 +113,8 @@ fn what_is_kept_of_a_machine_has_an_end() {
     let one = machine();
     let long = |id: usize| {
         let mut a = agent();
-        (a["id"], a["note"]) = (json!(id.to_string()), json!("a".repeat(MOST as usize / 5)));
+        let request = json!({"id": "", "tool": "", "text": "a".repeat(MOST as usize / 20), "complete": true});
+        (a["id"], a["requests"]) = (json!(id.to_string()), json!(vec![request; 4]));
         a
     };
     // Each line is short enough, but it tells of one more every time.
@@ -138,13 +139,13 @@ fn a_clock_that_is_wrong_over_there_is_no_news() {
         one.link.hear(look.to_string().as_bytes()).unwrap();
         let view = merged(vec![one.look()]);
         let a = &view.now.agents[0];
-        [a.ended.as_deref(), a.steps[0].0.as_deref()].map(|at| clock::moment(at.unwrap()) - now)
+        [a.ended.as_deref(), a.steps[0].0.as_deref()].map(|at| at.map(|at| clock::moment(at) - now))
     };
-    let near = |found: [i64; 2]| (found[0] + 60).abs() <= 1 && (found[1] + 90).abs() <= 1;
     let first = hear(7200);
-    assert!(near(first), "{first:?}");
+    assert!(matches!(first, [Some(-61..=-59), Some(-91..=-89)]), "{first:?}");
     assert_eq!(hear(7195), first); // the way took longer this time
-    assert_eq!(hear(3), [7140, 7110]); // its clock is right now: times are what they say
+    // Its clock is right now: times are what they say, and nobody has ended tomorrow.
+    assert_eq!(hear(3), [None, Some(7110)]);
 }
 
 #[test]
@@ -188,4 +189,96 @@ fn machines_come_together() {
     let seen: Vec<(&str, &str, bool)> = view.now.agents.iter().map(|a| (a.id.as_str(), a.machine.as_deref().unwrap(), a.lost)).collect();
     assert_eq!(seen, [("one/a", "one", false), ("two/a", "two", true)]);
     assert_eq!((view.machines.len(), view.now.today), (3, None));
+}
+
+/// Lines as somebody would send them who has taken a server over. An honest helper stays far below all of this.
+mod hostile {
+    use super::*;
+
+    fn seen(one: &mut Machine) -> Snapshot {
+        (*one.look().look.expect("it is still seen")).clone()
+    }
+
+    #[test]
+    fn names_of_fields_take_memory_too() {
+        let one = machine();
+        one.link.hear(&look(json!([agent()]))).unwrap();
+        for i in 0..40 {
+            let mut more = json!({"id": "a"});
+            more[format!("{i}{}", "x".repeat(900_000))] = json!(0);
+            let _ = one.link.hear(&look(json!([more])));
+        }
+        let kept: usize = one.link.state().rows.values().flat_map(|row| row.keys()).map(String::len).sum();
+        assert!(kept < 10_000, "{kept}");
+    }
+
+    #[test]
+    fn a_text_of_marks_does_not_hold_up_the_screen() {
+        let mut one = machine();
+        let mut a = agent();
+        (a["group"], a["asks"]) = (json!("idle"), json!(format!("a{}", "\u{301}".repeat(6000)).repeat(100)));
+        one.link.hear(&look(json!([a]))).unwrap();
+        let asks = &seen(&mut one).agents[0].asks;
+        assert!(asks.len() < 20_000, "{}", asks.len());
+        // Nor does one on this computer.
+        let began = clock::mono();
+        let lines = crate::text::wrap(&format!("a{}", "\u{301}".repeat(1000)).repeat(500), 80, Some(2));
+        assert!(lines.len() == 2 && clock::mono() - began < 1.0, "{}", clock::mono() - began);
+    }
+
+    #[test]
+    fn the_helper_is_sent_once() {
+        let one = machine();
+        let (pipe, sent) = mpsc::sync_channel(64);
+        one.link.state().pipe = Some(pipe);
+        let asks: Vec<bool> = (0..5).map(|_| matches!(one.link.hear(br#"{"far":"ready"}"#), Ok(None))).collect();
+        assert_eq!((asks, sent.try_iter().count()), (vec![true, false, false, false, false], 1));
+    }
+
+    #[test]
+    fn nothing_is_longer_than_it_ever_is() {
+        let mut one = machine();
+        let mut said: Value = serde_json::from_slice(&look(json!([agent()]))).unwrap();
+        let many = |value: Value| Value::Array(vec![value; 20_000]);
+        let job = json!({"name": "x", "cpu": 1, "mem": 1, "age": 1});
+        let other = |i: usize| json!({"id": format!("o{i}"), "name": "x", "cpu": 9, "mem": 1, "jobs": []});
+        let look_of = &mut said["look"];
+        look_of["mute"] = many(json!("x".repeat(20)));
+        look_of["shared"] = many(json!(["a", ["b"]]));
+        look_of["others"] = (0..20_000).map(other).collect();
+        (look_of["cpu"], look_of["disk_free"], look_of["mem_free"]) = (json!(1e300), json!(1e300), json!(i64::MAX));
+        let a = &mut look_of["agents"][0];
+        (a["jobs"], a["tools"], a["name"], a["steps"]) =
+            (many(job), many(json!("x")), json!("n".repeat(9_000)), many(json!([null, "bash", "ls"])));
+        (a["cpu"], a["mem"], a["usd"]) = (json!(1e300), json!(1e300), json!(1e300));
+        if let Err(Unknown) = one.link.hear(said.to_string().as_bytes()) {
+            return; // that is fine, too
+        }
+        let s = seen(&mut one);
+        let a = &s.agents[0];
+        assert!([s.mute.len(), s.shared.len(), s.others.len(), a.jobs.len(), a.tools.len(), a.steps.len()].iter().all(|n| *n <= 500));
+        assert!(a.name.chars().count() <= 200 && s.cpu <= 100.0 && a.cpu <= 100.0 && s.disk_free < 1e8 && a.mem < 1e8);
+    }
+
+    #[test]
+    fn a_request_that_is_cut_cannot_be_allowed() {
+        for text in ["x".repeat(900_000), format!("ls{}", "\u{301}".repeat(9))] {
+            let mut one = machine();
+            let mut a = agent();
+            a["requests"] = json!([{"id": "r", "tool": "bash", "text": text, "complete": true}]);
+            one.link.hear(&look(json!([a]))).unwrap();
+            assert!(!seen(&mut one).agents[0].requests[0].complete);
+        }
+    }
+
+    #[test]
+    fn nobody_ended_tomorrow() {
+        let mut one = machine();
+        let mut a = agent();
+        (a["group"], a["ended"]) = (json!("idle"), json!("9999-12-31T23:59:59Z"));
+        let mut said: Value = serde_json::from_slice(&look(json!([a]))).unwrap();
+        said["now"] = json!(clock::now() as i64);
+        one.link.hear(said.to_string().as_bytes()).unwrap();
+        assert_eq!(seen(&mut one).agents[0].ended, None);
+    }
 }

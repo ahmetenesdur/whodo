@@ -20,7 +20,7 @@ case "$1" in
 ls) echo '[{"id":"0000-same","shortId":"0000","name":"Agent of '$MACHINE'","status":"running","provider":"omp/a/b","cwd":"/shop","thinking":"high"}]' ;;
 permit) [ "$2" = ls ] && echo '[]' ;;
 stop) [ "$MACHINE" != two ] ;;
-send) cat "${2#--prompt-file=}" > "$FOLDER/letter" ;;
+send) cat "${5#--prompt-file=}" > "$FOLDER/letter" ;;
 esac
 "#;
 // Instead of connecting, runs what ssh would run over there; the greeting and the missing PATH are what real servers do.
@@ -106,12 +106,54 @@ fn orders_reach_only_the_machine_of_the_agent() {
     assert_eq!(seen, [("one/0000", "Agent of one"), ("two/0000", "Agent of two")]);
     assert_eq!(machines[0].link.act(&command(&["paseo", "stop", "0000-same"])), Outcome::Done);
     assert_eq!(machines[1].link.act(&command(&["paseo", "stop", "0000-same"])), Outcome::Failed); // it fails there, and that is told
-    assert_eq!(calls("stop"), ["one stop 0000-same", "two stop 0000-same"]);
-    assert_eq!(machines[0].link.act(&command(&["paseo", "send", "--prompt=$(touch x); 'a' \"b\" çığ", "id"])), Outcome::Done);
+    assert_eq!(calls("stop 0000-same"), ["one stop 0000-same", "two stop 0000-same"]);
+    let text = "--prompt=$(touch x); 'a' \"b\" çığ";
+    assert_eq!(machines[0].link.act(&command(&["paseo", "send", "--no-wait", "--behavior", "queue", text, "id"])), Outcome::Done);
     let sent = calls("send");
-    assert!(sent.len() == 1 && sent[0] == "one send --prompt-file=/dev/stdin id", "{sent:?}");
+    assert!(sent.len() == 1 && sent[0] == "one send --no-wait --behavior queue --prompt-file=/dev/stdin id", "{sent:?}");
     assert_eq!(fs::read_to_string(folder().join("letter")).unwrap(), "$(touch x); 'a' \"b\" çığ");
     assert_eq!(machines[0].link.act(&command(&["touch", "x"])), Outcome::Failed); // nothing but paseo runs there
+    assert_eq!(machines[0].link.act(&command(&["paseo", "run", "x"])), Outcome::Failed); // and of that only what whodo does
+    assert!(calls("run").is_empty());
+}
+
+#[test]
+fn what_a_line_has_held_up_is_not_done() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::process::Stdio;
+    folder();
+    let far = Command::new(PROGRAM_HERE).arg("--far").env("MACHINE", "late").stdin(Stdio::piped()).stdout(Stdio::piped()).spawn();
+    let mut far = far.unwrap();
+    let mut to = far.stdin.take().unwrap();
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64;
+    writeln!(to, "{{}}").unwrap();
+    for (id, until) in [(1, format!(r#","until":{}"#, now - 5)), (2, String::new()), (3, format!(r#","until":{}"#, now + 60))] {
+        writeln!(to, r#"{{"id":{id},"command":["paseo","stop","order-{id}"]{until}}}"#).unwrap();
+    }
+    let lines = BufReader::new(far.stdout.take().unwrap()).lines().map(Result::unwrap);
+    let mut done: Vec<String> = lines.filter(|line| line.contains("done")).take(3).collect();
+    done.sort();
+    assert_eq!(done, [r#"{"done":1,"well":false}"#, r#"{"done":2,"well":false}"#, r#"{"done":3,"well":true}"#]);
+    assert_eq!(calls("late stop"), ["late stop order-3"]);
+    far.kill().unwrap();
+    far.wait().unwrap();
+}
+
+#[test]
+fn a_helper_that_is_not_the_one_of_whodo_is_not_started() {
+    let mut m = machine("sandbox");
+    until(|| m.look().look.is_some());
+    let cache = folder().join("home-sandbox/.cache/whodo");
+    let far = fs::read_dir(&cache).unwrap().next().unwrap().unwrap().path();
+    let own = fs::read(&far).unwrap();
+    // Somebody over there puts a program of his own in its place.
+    let mark = folder().join("somebody-else-ran");
+    fs::write(&far, format!("#!/bin/sh\ntouch {}\n", mark.display())).unwrap();
+    assert!(Command::new("pkill").args(["-9", "-f", far.to_str().unwrap()]).status().unwrap().success());
+    until(|| !m.look().problem.is_empty());
+    m.link.retry();
+    until(|| m.look().problem.is_empty());
+    assert!(!mark.exists() && fs::read(&far).unwrap() == own);
 }
 
 #[test]

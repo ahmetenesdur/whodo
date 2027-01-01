@@ -635,7 +635,8 @@ pub fn news(view: &View) -> Vec<(Matter, String)> {
     let name = |a: &crate::model::Agent| plainly(a.title()) + &a.at_machine();
     let matter = |a: &crate::model::Agent, what: &str| (a.machine.clone().unwrap_or_default(), a.full.clone(), what.to_owned());
     let needs = agents().filter(|a| a.group == Group::Needs && !a.closed); // that was told before
-    let mut out: Vec<_> = needs.map(|a| (matter(a, &a.doing), format!("{}: {}", name(a), a.doing))).collect();
+    let doing = |a: &crate::model::Agent| visible(&a.doing).replace('\n', " ");
+    let mut out: Vec<_> = needs.map(|a| (matter(a, &a.doing), format!("{}: {}", name(a), doing(a)))).collect();
     let failing = agents().filter(|a| a.failing);
     out.extend(failing.map(|a| (matter(a, "failing"), format!("{}: {}", name(a), tx("Failing repeatedly")))));
     out.extend(alarms(view).into_iter().filter(|n| n.urgent).map(|n| {

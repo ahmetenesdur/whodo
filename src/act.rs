@@ -27,6 +27,19 @@ pub enum Outcome {
     Unknown,
 }
 
+/// Whether this is one of the orders that whodo gives. The far end carries out no other one, whoever is on the other side.
+pub fn is_order(command: &[String]) -> bool {
+    let is_id = |word: &&str| !word.is_empty() && !word.starts_with('-');
+    match command.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+        ["paseo", "permit", "allow" | "deny", agent, request] => [agent, request].iter().all(is_id),
+        ["paseo", "permit", "allow", agent, request, input] => [agent, request].iter().all(is_id) && input.starts_with("--input="),
+        ["paseo", "send", "--no-wait", "--behavior", "steer" | "queue", text, agent] => text.starts_with("--prompt=") && is_id(&agent),
+        ["paseo", "stop", agent] => is_id(&agent),
+        ["opencode", ..] => true, // that is no command, and its server is told nothing else anyway
+        _ => false,
+    }
+}
+
 /// Run a paseo command that changes something, or tell the server of OpenCode.
 pub fn act(command: &[String]) -> Outcome {
     let Some((program, args)) = command.split_first() else { return Outcome::Failed };
@@ -317,6 +330,36 @@ mod tests {
         let script = r#"case "$*" in *secret*) exit 1 ;; esac; [ "$(cat "${1#--prompt-file=}")" = "a secret 'x' çığ" ]"#;
         let words = ["/bin/sh", "-c", script, "sh", "--prompt=a secret 'x' çığ"].map(str::to_owned);
         assert_eq!(act(&words), Outcome::Done);
+    }
+
+    #[test]
+    fn only_orders_of_whodo_are_orders() {
+        let is = |line: &str| is_order(&line.split(' ').map(str::to_owned).collect::<Vec<_>>());
+        for good in [
+            "paseo permit allow id request",
+            "paseo permit deny id request",
+            "paseo permit allow id request --input={}",
+            "paseo send --no-wait --behavior queue --prompt=--x id",
+            "paseo stop id",
+            "opencode stop ses_a",
+        ] {
+            assert!(is(good), "{good}");
+        }
+        for bad in [
+            "paseo run --provider=claude x",
+            "paseo permit allow id --all",
+            "paseo permit deny id request --input={}",
+            "paseo send --no-wait --behavior interrupt --prompt=x id",
+            "paseo send id --prompt=x",
+            "paseo stop --all",
+            "paseo stop ",
+            "paseo",
+            "sh -c x",
+            "",
+        ] {
+            assert!(!is(bad), "{bad}");
+        }
+        assert!(!is_order(&[]));
     }
 
     #[test]

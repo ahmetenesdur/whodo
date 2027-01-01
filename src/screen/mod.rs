@@ -252,10 +252,26 @@ enum Failure {
     Paseo(Option<String>, usize),
 }
 
+/// Whether a computer has told so much within a minute that it would only hide what the others tell. All of it is on the screen.
+fn is_noisy(rung: &VecDeque<(f64, String)>, machine: &str) -> bool {
+    machine != tx("here")
+        && !machine.is_empty()
+        && rung.iter().filter(|(at, who)| who == machine && clock::mono() - at < 60.0).count() >= 10
+}
+
 impl Failure {
     /// Whether it is about agents that are in no list any more.
     fn is_end(&self) -> bool {
         !matches!(self, Failure::Act(_))
+    }
+
+    /// The computer that it is about, if it is a single one.
+    fn machine(&self) -> Option<String> {
+        match self {
+            Failure::Act(_) => None,
+            Failure::Paseo(machine, _) => machine.clone(),
+            Failure::Cut(ends) => ends[0].machine.clone().filter(|name| ends.iter().all(|end| end.machine.as_ref() == Some(name))),
+        }
     }
 
     /// Whether it names several of them.
@@ -528,6 +544,8 @@ pub struct Screen {
     /// What the user was told already, see `words::news`, and after how many looks: the first ones only find out how things
     /// are.
     urgent: HashSet<words::Matter>,
+    /// The notifications of the last minute: when, and about which computer.
+    rung: VecDeque<(f64, String)>,
     /// Agent -> the permission requests that it had last.
     asked: HashMap<Who, HashSet<String>>,
     /// The machines that were seen at least once.
@@ -591,6 +609,7 @@ impl Screen {
             before: None,
             moving: false,
             urgent: HashSet::new(),
+            rung: VecDeque::new(),
             asked: HashMap::new(),
             met: HashSet::new(),
             looks: 0,
@@ -618,10 +637,10 @@ impl Screen {
         (self.kept.last > self.noted).then(|| self.written.map_or(0.0, |at| at + NOTE - clock::mono()))
     }
 
-    /// Whether nothing would be lost if whodo began anew.
+    /// Whether nothing would be lost if whodo began anew. Who ended in the meantime it finds again.
     pub fn is_idle(&self) -> bool {
         let typing = self.typing || self.naming.is_some() || self.ask.is_some();
-        !typing && self.drafts.is_empty() && self.failures.is_empty() && self.tasks.is_empty()
+        !typing && self.drafts.is_empty() && self.failures.iter().all(Failure::is_end) && self.tasks.is_empty()
     }
 
     /// What the cat is called; empty if the user wants no name for it. While one is typed, that is it.
@@ -657,6 +676,7 @@ impl Screen {
             }
         };
         (self.error, self.at) = (None, clock::mono());
+        self.rung.retain(|(at, _)| clock::mono() - at < 60.0);
         let now = words::news(&view);
         // What a machine's first look finds was there before, and what a lost one told holds until it is back.
         // Answered elsewhere, and asked for something else before this look.
@@ -675,13 +695,26 @@ impl Screen {
         }
         let new: Vec<_> = view.machines.iter().filter(|m| m.look.is_some() && !self.met.contains(&m.name)).collect();
         let is_new = |key: &words::Matter| !self.urgent.contains(key) && !new.iter().any(|m| m.name == key.0);
-        let mut fresh: Vec<&String> = now.iter().filter(|(key, _)| is_new(key)).map(|(_, text)| text).collect();
+        let mut fresh: Vec<(&String, &String)> = now.iter().filter(|(key, _)| is_new(key)).map(|(key, text)| (&key.0, text)).collect();
         fresh.sort();
         if self.kept.alerts && self.looks >= 2 {
+            fresh.retain(|(machine, _)| !is_noisy(&self.rung, machine));
+            // One of each computer first: none of them hides what another one tells.
+            let mut turns: HashMap<&String, usize> = HashMap::new();
+            let mut turn = |machine| {
+                let turn = turns.entry(machine).or_default();
+                *turn += 1;
+                *turn
+            };
+            let mut fresh: Vec<_> = fresh.into_iter().map(|(machine, text)| (turn(machine), text, machine)).collect();
+            fresh.sort();
             // More nobody reads, but that there are more is told.
             let told = if fresh.len() > 5 { 4 } else { 5 };
             let more = fresh.len().saturating_sub(told);
-            self.tasks.extend(fresh.into_iter().take(told).map(|text| Task::Notify(text.clone())));
+            for (_, text, machine) in fresh.into_iter().take(told) {
+                self.rung.push_back((clock::mono(), machine.clone()));
+                self.tasks.push(Task::Notify(text.clone()));
+            }
             self.tasks.extend((more > 0).then(|| Task::Notify(tf!("%d more need you", more))));
         }
         let away: Vec<_> = view.machines.iter().filter(|m| m.look.is_none()).collect();
@@ -770,11 +803,32 @@ impl Screen {
         let is_away = |cut: &Cut| view.machines.iter().any(|m| m.look.is_none() && Some(&m.name) == cut.machine.as_ref());
         self.cut.retain(is_away);
         self.cut.extend(view.now.cut.iter().cloned());
-        if self.kept.alerts {
-            self.tasks.extend(ends.iter().map(|end| Task::Notify(words::plainly(&end.text(80, true)))));
+        for end in ends {
+            let machine = end.machine().unwrap_or_default();
+            if self.kept.alerts && !is_noisy(&self.rung, &machine) {
+                self.tasks.push(Task::Notify(words::plainly(&end.text(80, true))));
+                self.rung.push_back((clock::mono(), machine));
+            }
+            self.fail(end);
         }
-        self.failures.extend(ends);
-        self.failures.truncate(50); // nobody reads more
+    }
+
+    /// Tell it behind what is on the screen now. Ends that nobody has read yet are one message, or there would be no end of them.
+    fn fail(&mut self, failure: Failure) {
+        for waiting in self.failures.iter_mut().skip(1) {
+            match (waiting, &failure) {
+                (Failure::Cut(all), Failure::Cut(more)) => {
+                    all.extend(more.iter().take(100_usize.saturating_sub(all.len())).cloned());
+                    return;
+                }
+                (Failure::Paseo(known, count), Failure::Paseo(machine, more)) if known == machine => {
+                    *count = (*count).max(*more);
+                    return;
+                }
+                _ => {}
+            }
+        }
+        self.failures.push_back(failure);
     }
 
     /// An agent that finishes while the screen is open stays in sight for a minute, even if idle ones are hidden.
@@ -838,6 +892,12 @@ impl Screen {
         let (name, done) = (&ask.agent.name, outcome == Outcome::Done);
         let text = match ask.kind {
             Kind::Permit if done => (if ask.allow { tx("Allowed: ") } else { tx("Denied: ") }).to_owned() + name,
+            Kind::Permit if outcome == Outcome::Unknown && self.phone => {
+                tf!("No confirmation, but %s may have received your answer. If it is still asking, try again", name)
+            }
+            Kind::Permit if outcome == Outcome::Unknown => {
+                tf!("No confirmation, but %s may have received your answer. If it is still asking, press a to try again", name)
+            }
             Kind::Permit if self.phone => tf!("Could not answer %s. If it is still asking, try again", name),
             Kind::Permit => tf!("Could not answer %s. If it is still asking, press a to try again", name),
             Kind::Stop if done => tx("Stopped: ").to_owned() + name,
@@ -868,7 +928,7 @@ impl Screen {
             self.say(text, true, 4.0);
         } else {
             self.said_until = 0.0; // it is no longer on its way
-            self.failures.push_back(Failure::Act(text));
+            self.fail(Failure::Act(text));
         }
         self.tasks.push(Task::Refresh);
     }

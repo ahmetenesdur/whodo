@@ -1024,6 +1024,46 @@ fn no_flood_of_notifications_hides_one() {
 }
 
 #[test]
+fn a_computer_that_never_stops_hides_nobody() {
+    let mut d = Desk::new();
+    d.screen.kept.alerts = true;
+    let of = |machine: &str, id: String, doing: String| Agent {
+        machine: Some(machine.into()),
+        full: id.clone(),
+        name: id.clone(),
+        doing,
+        ..agent(&id, "needs")
+    };
+    let look = |d: &mut Desk, turn: usize, other: &[&str]| {
+        let mut agents: Vec<Agent> = (0..6).map(|i| of("loud", format!("!{i}"), format!("Needs you {turn}"))).collect();
+        agents.extend(other.iter().map(|id| of("calm", id.to_string(), "Needs you".into())));
+        if turn == 0 {
+            agents.clear();
+        }
+        let machine = |name: &str| MachineLook { name: name.into(), problem: String::new(), look: Some(Snapshot::default().into()) };
+        let mut end = cut(&format!("End {turn}"));
+        end.machine = Some("loud".into());
+        let now = Snapshot { agents, cut: vec![end], ..Snapshot::default() };
+        d.screen.looked(Ok(View { now, machines: vec![machine("loud"), machine("calm")] }));
+        let tasks = std::mem::take(&mut d.screen.tasks);
+        tasks.into_iter().filter_map(|task| if let Task::Notify(text) = task { Some(text) } else { None }).collect::<Vec<_>>()
+    };
+    for _ in 0..3 {
+        look(&mut d, 0, &[]);
+    }
+    let first = look(&mut d, 1, &["Fix the cart"]);
+    assert!(first.iter().any(|text| text.starts_with("Fix the cart · calm")), "{first:?}");
+    d.screen.fail(Failure::Act("Could not stop X".into()));
+    let rest: Vec<String> = (2..60).flat_map(|turn| look(&mut d, turn, &["Fix the cart"])).collect();
+    assert!(rest.len() < 20, "{rest:?}");
+    let last = look(&mut d, 60, &["Fix the cart", "Draw the map"]);
+    assert!(last == ["Draw the map · calm: Needs you"], "{last:?}");
+    // What could not be done is still there, and what ended is no endless row of messages.
+    assert!(d.screen.failures.len() <= 3, "{}", d.screen.failures.len());
+    assert!(d.screen.failures.iter().any(|failure| matches!(failure, Failure::Act(text) if text == "Could not stop X")));
+}
+
+#[test]
 fn a_notification_is_sent_once_and_names_no_command() {
     let mut d = Desk::new();
     let mut told = |alerts: bool, change: fn(&mut Agent)| {
@@ -2542,8 +2582,9 @@ fn it_is_told_who_cannot_be_seen() {
             let mut d = Desk::new();
             (d.size, d.screen.kept.cat) = (size, name.map(str::to_owned));
             d.screen.looked(Ok(crate::machine::merged(machines.clone())));
-            assert_eq!(d.eyes().2, if text.contains("All dark") { '▄' } else { '▂' }, "{size:?} {text}");
-            let words = d.draw().replace(['█', '▀', '▄', '▂'], " ");
+            let eyes = d.eyes().2;
+            assert!(if text.contains("All dark") { "▀▄" } else { "▔▂" }.contains(eyes), "{size:?} {text} {eyes}");
+            let words = d.draw().replace(['█', '▀', '▄', '▂', '▔'], " ");
             assert!(words.split_whitespace().collect::<Vec<_>>().join(" ").contains(text), "{size:?} {text}\n{}", d.draw());
         }
     }

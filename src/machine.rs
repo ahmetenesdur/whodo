@@ -23,17 +23,28 @@ use crate::run::quoted;
 use crate::screen::EVERY;
 use crate::{clock, json as records, tf};
 
-/// whodo for other systems, as `uname -sm` calls them.
-static PARTS: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/far.rs"));
+mod gate;
+
+/// whodo for other systems, as `uname -sm` calls them, with the SHA-256 of each, unpacked.
+static PARTS: &[(&str, &str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/far.rs"));
+
+/// The SHA-256 of the input, with whatever a system has for that.
+macro_rules! sum {
+    () => {
+        "{ sha256sum || shasum -a 256 || openssl dgst -sha256 -r; } 2>/dev/null"
+    };
+}
 
 /// Runs over there: use the program that is there or take it from the input, then start it. Before that it asks for what it
-/// needs with a line of JSON; whatever a server prints at a login is no such line.
+/// needs with a line of JSON; whatever a server prints at a login is no such line. What is there may come from somebody who can
+/// write into the cache but start nothing outside of a sandbox, like an agent, so it has to be the very program.
 const START: &str = concat!(
-    r#"d="${XDG_CACHE_HOME:-$HOME/.cache}/whodo"; f="$d/far-$1-$(uname -sm | tr " " -)"; if [ -x "$f" ]; then echo "{\"far\":\"ready\"}"; else "#,
-    r#"echo "{\"far\":\"$(uname -sm)\"}"; read n || exit 1; umask 077; "#,
+    r#"d="${XDG_CACHE_HOME:-$HOME/.cache}/whodo"; k=$(uname -sm | tr " " -); f="$d/far-$1-$k"; s=$([ -x "$f" ] && "#,
+    sum!(),
+    r#" < "$f"); case " $4 " in *" $k=${s%% *} "*) ;; *) echo "{\"far\":\"$(uname -sm)\"}"; read n || exit 1; umask 077; "#,
     r#"mkdir -p "$d" && head -c "$n" | gzip -dc > "$f.$$" && chmod 700 "$f.$$" && mv -f "$f.$$" "$f" || { rm -f "$f.$$"; exit 73; }; "#,
-    r#"find "$d" -name "far-*" -mtime +30 -exec rm -f {} + ; echo "{\"far\":\"ready\"}"; fi; "#,
-    r#"WHODO_LANG="$2" TZ="$3" exec "$f" --far"#
+    r#"find "$d" -name "far-*" -mtime +30 -exec rm -f {} + ;; esac; "#,
+    r#"echo "{\"far\":\"ready\"}"; WHODO_LANG="$2" TZ="$3" exec "$f" --far"#
 );
 
 /// Where this program is, if the running one is another, as in tests.
@@ -53,19 +64,33 @@ static BUILD: LazyLock<String> = LazyLock::new(|| {
     format!("{}-{:016x}", env!("CARGO_PKG_VERSION"), all.finish())
 });
 
+/// What `uname -sm` says here.
+const OWN: &str = match (std::env::consts::OS.as_bytes(), std::env::consts::ARCH.as_bytes()) {
+    (b"macos", b"aarch64") => "Darwin arm64",
+    (b"macos", _) => "Darwin x86_64",
+    (_, b"aarch64") => "Linux aarch64",
+    _ => "Linux x86_64",
+};
+
+/// The programs that may run over there, each as `SYSTEM=SHA-256`.
+static SUMS: LazyLock<String> = LazyLock::new(|| {
+    let mut all: Vec<(&str, String)> = PARTS.iter().map(|(kind, sum, _)| (*kind, (*sum).to_owned())).collect();
+    if !all.iter().any(|(kind, _)| *kind == OWN)
+        && let Some(own) = program().and_then(|path| std::fs::File::open(path).ok())
+        && let Ok(done) = Command::new("sh").args(["-c", sum!()]).stdin(own).output()
+    {
+        all.extend(String::from_utf8_lossy(&done.stdout).split_whitespace().next().map(|sum| (OWN, sum.to_owned())));
+    }
+    all.iter().map(|(kind, sum)| format!("{}={sum}", kind.replace(' ', "-"))).collect::<Vec<_>>().join(" ")
+});
+
 /// The program for a system, packed with gzip.
 fn part_for(kind: &str) -> Option<Vec<u8>> {
-    if let Some((_, part)) = PARTS.iter().find(|(name, _)| *name == kind) {
+    if let Some((.., part)) = PARTS.iter().find(|(name, ..)| *name == kind) {
         return Some(part.to_vec());
     }
-    let own = match (std::env::consts::OS, std::env::consts::ARCH) {
-        ("macos", "aarch64") => "Darwin arm64",
-        ("macos", _) => "Darwin x86_64",
-        (_, "aarch64") => "Linux aarch64",
-        _ => "Linux x86_64",
-    };
     // A build from source has no parts, but itself.
-    let program = program().filter(|_| kind == own)?;
+    let program = program().filter(|_| kind == OWN)?;
     let packed = Command::new("gzip").arg("-c").arg(program).stdin(Stdio::null()).stderr(Stdio::null()).output().ok()?;
     packed.status.success().then_some(packed.stdout)
 }
@@ -83,6 +108,16 @@ fn refusal(said: &str, ssh: &str) -> String {
     }
 }
 
+/// How far the far side has come in saying who it is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, PartialOrd)]
+enum Greeting {
+    #[default]
+    None,
+    /// It has asked for the program.
+    Asked,
+    Ready,
+}
+
 #[derive(Default)]
 struct State {
     data: Option<Arc<Snapshot>>,
@@ -91,6 +126,7 @@ struct State {
     /// When the far end said anything last, and whether it has begun to look: only then it takes orders.
     heard: f64,
     ready: bool,
+    greeting: Greeting,
     problem: String,
     rows: IndexMap<String, Map<String, Value>>,
     limits: Value,
@@ -157,7 +193,7 @@ impl Link {
         let offset = -clock::offset(clock::now() as i64) / 60;
         // "Today" is this user's day.
         let zone = format!("<LOC>{}{}:{:02}", if offset < 0 { "-" } else { "+" }, offset.abs() / 60, offset.abs() % 60);
-        let far: Vec<String> = ["sh", "-c", START, "whodo", &BUILD, lang().code(), &zone].iter().map(|word| quoted(word)).collect();
+        let far: Vec<String> = ["sh", "-c", START, "whodo", &BUILD, lang().code(), &zone, &SUMS].iter().map(|word| quoted(word)).collect();
         let mut ssh = Command::new("ssh");
         // Neither the user's keys nor the screen are for the other side.
         ssh.args([
@@ -195,8 +231,9 @@ impl Link {
             state.rows.clear();
             state.pipe = ssh.stdin.take().map(writer);
             state.process = Some(ssh.id());
-            (state.heard, state.ready) = (clock::mono(), false);
+            (state.heard, state.ready, state.greeting) = (clock::mono(), false, Greeting::None);
         }
+        let mut next = 0.0;
         let mut why = String::new();
         let mut lines = BufReader::new(out.expect("piped"));
         let mut line = vec![];
@@ -225,6 +262,10 @@ impl Link {
             if clock::offset(clock::now() as i64) != offset {
                 break; // summer time began or ended; its "today" has to follow
             }
+            if line.len() > 1000 {
+                std::thread::sleep(Duration::from_secs_f64((next - clock::mono()).max(0.0)));
+                next = clock::mono() + LEAST;
+            }
         }
         {
             let mut state = self.state();
@@ -245,24 +286,10 @@ impl Link {
     /// the connection.
     fn hear(&self, line: &[u8]) -> Result<Option<String>, Unknown> {
         let Some(mut message) = records::parse(line).filter(Value::is_object) else { return Ok(None) };
-        let mut state = self.state();
         if let Some(kind) = message["far"].as_str() {
-            state.heard = clock::mono();
-            let mut reply = vec![];
-            if kind == "ready" {
-                let mut first = serde_json::to_value(Rules { machine: vec![], ..rules().clone() }).unwrap_or_default();
-                first["going"] = state.going.clone();
-                reply.extend((first.to_string() + "\n").bytes());
-            } else if let Some(part) = part_for(kind) {
-                reply.extend(format!("{}\n", part.len()).bytes());
-                reply.extend(part);
-            } else {
-                let kind = crate::text::visible(crate::text::first(kind, 60));
-                return Ok(Some(tf!("runs %s, which this build of whodo does not support", kind)));
-            }
-            state.write(reply, None);
-            return Ok(None);
+            return self.greet(kind);
         }
+        let mut state = self.state();
         if let Some(number) = message["done"].as_u64() {
             if let Some(waiting) = state.orders.remove(&number) {
                 let _ = waiting.send(match message["well"].as_bool() {
@@ -273,7 +300,7 @@ impl Link {
             }
             return Ok(None);
         }
-        let there = message["now"].as_i64();
+        let there = message["now"].as_i64().filter(|there| (0..1 << 40).contains(there));
         if let Some(problem) = message["problem"].as_str() {
             state.data = None;
             state.problem = match problem {
@@ -285,11 +312,11 @@ impl Link {
         } else if let Some(look) = message.get_mut("look").and_then(Value::as_object_mut) {
             let look = std::mem::take(look);
             // A few seconds are the way from there. What was found stays until it is clearly another: times must not tremble.
-            let ahead = there.filter(|there| (0..1 << 40).contains(there)).map_or(0, |there| there - clock::now() as i64);
+            let ahead = there.map_or(0, |there| there - clock::now() as i64);
             if (ahead - state.ahead).abs() > 10 {
                 state.ahead = if ahead.abs() > 10 { ahead } else { 0 };
             }
-            let look = state.whole(look).ok_or(Unknown)?;
+            let look = state.whole(look, there.unwrap_or(clock::now() as i64)).ok_or(Unknown)?;
             if let Some(going) = message.get_mut("going").map(Value::take) {
                 state.going = if weight(&going) < 1_000_000 { going } else { Value::Null };
             }
@@ -305,6 +332,35 @@ impl Link {
         Ok(None)
     }
 
+    /// The far side tells what system it is, if it needs the program, and that it is there; each of that once.
+    fn greet(&self, kind: &str) -> Result<Option<String>, Unknown> {
+        let (greeting, going) = {
+            let mut state = self.state();
+            let next = if kind == "ready" { Greeting::Ready } else { Greeting::Asked };
+            if state.greeting >= next {
+                return Err(Unknown);
+            }
+            state.greeting = next;
+            state.heard = clock::mono();
+            (next, state.going.clone())
+        };
+        // Outside the lock: the program is large, and the screen waits for nobody.
+        let mut reply = vec![];
+        if greeting == Greeting::Ready {
+            let mut first = serde_json::to_value(Rules { machine: vec![], ..rules().clone() }).unwrap_or_default();
+            first["going"] = going;
+            reply.extend((first.to_string() + "\n").bytes());
+        } else if let Some(part) = part_for(kind) {
+            reply.extend(format!("{}\n", part.len()).bytes());
+            reply.extend(part);
+        } else {
+            let kind = crate::text::visible(crate::text::first(kind, 60));
+            return Ok(Some(tf!("runs %s, which this build of whodo does not support", kind)));
+        }
+        self.state().write(reply, None);
+        Ok(None)
+    }
+
     /// Like `act::act`, on that machine.
     pub fn act(&self, command: &[String]) -> Outcome {
         let (to, from) = mpsc::channel();
@@ -315,7 +371,8 @@ impl Link {
             }
             state.count += 1;
             let number = state.count;
-            let mut order = json!({"id": number, "command": command}).to_string();
+            let until = clock::now() as i64 + state.ahead + 15 + PATIENCE as i64; // by its clock, which is known that well
+            let mut order = json!({"id": number, "command": command, "until": until}).to_string();
             order.push('\n');
             if !state.write(order.into_bytes(), Some(clock::mono() + 10.0)) {
                 return Outcome::Failed;
@@ -339,8 +396,12 @@ struct Letter {
     until: Option<f64>,
 }
 
-/// Bytes in a line from the other side; a look at a hundred agents takes a tenth of it.
-const MOST: u64 = 10_000_000;
+/// Bytes in a line from the other side, and agents in it; a look at a hundred agents takes a quarter of that.
+const MOST: u64 = 4_000_000;
+const AGENTS: usize = 1000;
+
+/// Seconds between two looks that are taken from one computer at least. Whoever sends them faster has to wait.
+const LEAST: f64 = 0.5;
 
 /// Seconds after which an order counts as failed; whatever paseo does over there ends sooner.
 const PATIENCE: u64 = 40;
@@ -393,20 +454,23 @@ impl State {
 
     /// A snapshot out of a look that carries only what changed, or None if it lacks what the screen counts on: a machine
     /// with another idea of this format must not take the others down with it.
-    fn whole(&mut self, mut look: Map<String, Value>) -> Option<Snapshot> {
+    fn whole(&mut self, mut look: Map<String, Value>, there: i64) -> Option<Snapshot> {
         let (mut rows, mut size) = (IndexMap::new(), 0);
-        for agent in look.remove("agents")?.as_array()? {
-            let agent = agent.as_object()?;
+        let Value::Array(agents) = look.remove("agents")? else { return None };
+        for agent in agents {
+            let Value::Object(mut agent) = agent else { return None };
+            gate::agent(&mut agent);
             let id = agent.get("id")?.as_str()?.to_owned();
             let mut row = self.rows.swap_remove(&id).unwrap_or_default();
-            row.extend(agent.clone());
-            size += row.values().map(weight).sum::<u64>();
-            if row.len() > 100 || rows.len() > 1000 || size > MOST {
+            row.extend(agent);
+            size += row.iter().map(|(key, value)| key.len() as u64 + weight(value)).sum::<u64>();
+            if rows.len() >= AGENTS || size > MOST {
                 return None; // nobody has that many, and all of it is kept
             }
             rows.insert(id, row);
         }
         self.rows = rows;
+        gate::look(&mut look);
         if let Some(limits) = look.remove("limits") {
             self.limits = limits;
         }
@@ -414,6 +478,7 @@ impl State {
         look.insert("agents".into(), self.rows.values().cloned().map(Value::Object).collect());
         let mut s: Snapshot = serde_json::from_value(Value::Object(look)).ok()?;
         s.cut.truncate(100);
+        gate::sober(&mut s, there);
         // What would be run there has to be what is shown here.
         for ask in s.agents.iter_mut().flat_map(|a| &mut a.requests).filter(|ask| !ask.input.is_empty()) {
             ask.complete &= crate::json::parse(ask.input.as_bytes()).is_some_and(|input| input["command"] == ask.text.as_str());

@@ -228,16 +228,20 @@ pub fn wrap(text: &str, width: usize, limit: Option<usize>) -> Vec<String> {
     }
     let Some(limit) = limit.filter(|limit| lines.len() > *limit) else { return lines };
     lines.truncate(limit);
-    if let Some(last) = lines.last_mut() {
-        while cells(last) + 2 > width {
-            // A whole word, or the end of one that fills the line.
-            let at = last.rfind(' ').or_else(|| last.char_indices().next_back().map(|(at, _)| at)).unwrap_or(0);
-            last.truncate(at);
-            if last.is_empty() {
-                break;
+    if let Some(last) = lines.last_mut().filter(|last| cells(last) + 2 > width) {
+        // Behind the last word for which there is room, or within one that fills the line.
+        let (mut used, mut word, mut letter) = (0, 0, 0);
+        for (at, c) in last.char_indices() {
+            if used + 2 <= width {
+                letter = at;
+                word = if c == ' ' { at } else { word };
             }
+            used += width_of(c);
         }
+        last.truncate(if word > 0 { word } else { letter });
         last.push_str(if last.is_empty() { "…" } else { " …" });
+    } else if let Some(last) = lines.last_mut() {
+        last.push_str(" …");
     }
     lines
 }

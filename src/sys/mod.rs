@@ -106,16 +106,19 @@ pub fn is_read(file: i32) -> bool {
     unsafe { libc::poll(&mut about, 1, 0) < 1 || about.revents & (libc::POLLHUP | libc::POLLERR) == 0 }
 }
 
-/// CPU seconds that the finished children of this program took.
-pub fn children_time() -> f64 {
-    // SAFETY: a zeroed rusage is valid and getrusage fills it in.
-    let used = unsafe {
-        let mut used = std::mem::zeroed::<libc::rusage>();
-        libc::getrusage(libc::RUSAGE_CHILDREN, &mut used);
-        used
-    };
+/// CPU seconds that this program took, with its finished children.
+pub fn time_used() -> f64 {
     let seconds = |t: libc::timeval| t.tv_sec as f64 + t.tv_usec as f64 / 1e6;
-    seconds(used.ru_utime) + seconds(used.ru_stime)
+    let of = |whom: libc::c_int| {
+        // SAFETY: a zeroed rusage is valid and getrusage fills it in.
+        let used = unsafe {
+            let mut used = std::mem::zeroed::<libc::rusage>();
+            libc::getrusage(whom, &mut used);
+            used
+        };
+        seconds(used.ru_utime) + seconds(used.ru_stime)
+    };
+    of(libc::RUSAGE_SELF) + of(libc::RUSAGE_CHILDREN)
 }
 
 /// A command line with every way to start omp written as `omp`. Linux often runs it as `bun /usr/local/bin/omp`, and Tern

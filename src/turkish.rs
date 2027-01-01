@@ -19,6 +19,8 @@ pub const TURKISH: &[(&str, &str)] = &[
     ("Could not answer %s. If it is still asking, try again", "Yanıt iletilemedi: %s. Hâlâ izin istiyorsa yeniden dene"),
     ("Could not stop %s. It may still be running", "Durdurulamadı: %s. Hâlâ çalışıyor olabilir"),
     ("No confirmation, but %s may have received your message", "Onay gelmedi; mesajın %s agent'ına ulaşmış olabilir"),
+    ("No confirmation, but %s may have received your answer. If it is still asking, try again", "Onay gelmedi; yanıtın %s agent'ına ulaşmış olabilir. Hâlâ izin istiyorsa yeniden dene"),
+    ("No confirmation, but %s may have received your answer. If it is still asking, press a to try again", "Onay gelmedi; yanıtın %s agent'ına ulaşmış olabilir. Hâlâ izin istiyorsa a ile yeniden dene"),
     ("Message not sent: %s. Your text is kept", "Mesaj gönderilemedi: %s. Yazdığın metin duruyor"),
     ("Waiting for ", "Bekliyor: "),
     ("Nothing to watch yet: Claude Code, Codex, OpenCode, omp and Paseo were not found here. Install one, then try again. To look around first, run: whodo --demo", "Henüz izlenecek bir şey yok: burada Claude Code, Codex, OpenCode, omp veya Paseo bulunamadı. Birini kur, sonra yeniden dene. Önce göz atmak için: whodo --demo"),
