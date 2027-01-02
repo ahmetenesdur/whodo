@@ -140,7 +140,7 @@ impl Screen {
             let (between, least) = match signs {
                 Signs::All(_) => (4, 4),
                 Signs::Loads => (4, 3),
-                Signs::Names => (3, 3),
+                Signs::Names => (3, 2), // in one row they would be as narrow
             };
             let widths: Vec<i32> = view.machines.iter().map(|m| header::sign_width(m, *signs)).collect();
             let street = self.street(Some(view), &widths, between, end, high);

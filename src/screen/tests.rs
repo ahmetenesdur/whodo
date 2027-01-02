@@ -3213,6 +3213,19 @@ fn signs_say_all_of_it_and_move_no_house() {
 }
 
 #[test]
+fn many_agents_still_live_with_their_computer() {
+    for (size, count) in [((44, 150), 20), ((40, 100), 24)] {
+        let mut d = Desk::new();
+        d.size = size;
+        let those = |of: &str| (0..count / 2).map(|i| agent(&format!("{of}{i}"), "working")).collect();
+        d.screen.looked(Ok(crate::machine::merged(vec![present("here-1", those("a")), present("studio", those("b"))])));
+        let houses = houses(&mut d);
+        let apart = houses.windows(2).filter(|two| two[1].0 - two[0].1 > 2).count();
+        assert_eq!((houses.len(), apart), (count, 1), "{size:?}\n{}", d.draw());
+    }
+}
+
+#[test]
 fn what_ends_on_another_computer_is_told_once() {
     use crate::model::MachineLook;
     let on = |mut cut: Cut, paseo: bool| {
