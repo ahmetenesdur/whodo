@@ -26,11 +26,11 @@ The plugin needs the whodo command, version 1.6.0 or later, on the computer that
 
 If whodo is missing or too old, a press on the row opens a terminal that shows the command for it: `brew install ahmetenesdur/tap/whodo` or, without Homebrew, a download from the [releases of whodo](https://github.com/ahmetenesdur/whodo/releases). It runs only if you press Enter there or answer y or yes. After any other answer, or if you close the tab before, nothing is installed. An older whodo is updated in the same way.
 
-To see agents on your servers, add them once with `whodo --add-machine me@server`. From then on whodo connects to them over SSH while the plugin runs. It copies a small helper to the server, to `~/.local/share/whodo`, and runs it there; the helper comes with whodo and is not downloaded.
+To see agents on your servers, add them once with `whodo --add-machine me@server`. From then on whodo connects to them over SSH while the plugin runs. It copies a small helper to the server, to `~/.local/share/whodo` (up to whodo 1.14 to `~/.cache/whodo`), and runs it there; the helper comes with whodo and is not downloaded.
 
 ## What it reads and sends
 
-The plugin starts `whodo --watch` and reads what it prints about each agent: its title, project, program, place and state, and since when it waits. Commands, questions and replies are not part of that. whodo finds the sessions through the system's list of processes, the `paseo` command, the logs of these programs, and the servers that Codex and OpenCode run on the computer. To other computers it connects only if you added them.
+The plugin starts `whodo --watch` and reads what it prints about each agent: its title, project, program, place and state, and since when it waits. Commands, questions and replies are not part of that. whodo finds the sessions through the system's list of processes, the `paseo` and `claude` commands, the logs of these programs, and the servers that Codex and OpenCode run on the computer. To other computers it connects only if you added them.
 
 - **The row** gets numbers only, no names. Only the owner of the daemon gets them.
 - **A notification** has the name of the program, the title of the session, unless you turn that off, and where it runs. It travels the way of all Paseo notifications: Paseo decides on which device it appears, and for a phone it goes through push services on the internet. On a Paseo that you share, everybody who may see all of it can get them.

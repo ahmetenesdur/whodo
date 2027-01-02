@@ -7,7 +7,7 @@ The [README](../README.md) tells what whodo is for and how to install it. This i
 ## Windows and terminals
 
 The first line says who needs you. At the bottom are the windows of your agents, as many as fit. The one that needs you is lit, with a cat in it.
-Where one may need you the light is faint: the cat sits there and wonders, or a `?` stands there if there are several. When all is dark, you see only the
+Where one may need you the light is faint: the cat sits there and wonders, or a `?` stands there if the cat is already in another window. When all is dark, you see only the
 cat's eyes: in the window of an agent that may be stuck, keeps failing or still waits for your answer, or in any other. They are narrow while whodo cannot
 see everyone, as when a server is not reachable; the windows of the agents there have their blinds down. Each agent keeps its place in the row. The window of the one that you have selected has a turquoise roof.
 
@@ -31,7 +31,7 @@ terminal apps to the front. If you run whodo itself over SSH, `p` works inside t
 
 In Rex and Tern, whodo's own tab is marked when any agent on its list needs you, also one in Paseo or on a server. whodo reports it with
 the [Program Status Protocol](https://www.superlogical.com/rex/docs/build/program-status), which any terminal may support. The title of the tab says how
-many need you, in every terminal, and has a `?` while whodo does not know everything.
+many need you, in every terminal. While nobody does, but whodo cannot see everyone, it has a `?`.
 
 whodo is in English or Turkish. It follows your system until you press `l`, and `WHODO_LANG=en` or `tr` counts more than both. Its colors follow the
 background of your terminal, dark or light, if the terminal tells it. `NO_COLOR=1` turns them off.
@@ -72,7 +72,7 @@ the whole processor and red from 20%: there it tells you who makes it slow.
   it ends with, or anywhere in it if the words turn to you, in English or Turkish. The `?` goes when you answer, when you have opened the question in the
   overview (`o`), in the agent's details (`Enter`) or in Paseo, when `p` has brought you to its terminal, or after an hour, not counting the time you were
   away. It also goes when you come back to it in OpenCode, if the terminal tells OpenCode that it is in front; tmux does so with `focus-events on`. If you
-  have read it but not answered, the first line and `w` still say so for that hour. An agent may go on by itself in between, because a job has ended or omp
+  have read it but not answered, `w` still says so for that hour, and so does the first line while nobody else needs you. An agent may go on by itself in between, because a job has ended or omp
   reminds it of its list: then the question is still open, for nobody has answered it. What an agent in Paseo tells the agent that started it is not counted.
 - **omp goes on by itself** when a job ends that it waits for, such as a long build. Until then whodo says *Waiting for its background job*. A server that it
   has started is no such job: then omp is done, even where Paseo says that it waits.
@@ -81,7 +81,7 @@ the whole processor and red from 20%: there it tells you who makes it slow.
   at work, it waits for that one. What it has asked you is shown in every case.
 - **"Stopped, no jobs running"** means that Paseo still lists the agent as running, while its log says that its turn is over and nothing that it has started
   is at work. After five minutes it counts as one that may be stuck, as does one whose model has said nothing for ten minutes.
-- **Which program an agent is** stands in its details (`Enter`) below the name. Agents that are marked as background in Paseo, or whose
+- **Which program an agent is** stands in its details (`Enter`) with the name. Agents that are marked as background in Paseo, or whose
   workspace is, are left out of its own list and of this one; `paseo ls --background` names them.
 - **Allowing and denying** in Paseo need only the `paseo` command, not the plugin. When you allow a command of Claude Code, whodo tells Paseo to run exactly
   what you saw: a hook may have changed it on the way, and that change is then left out. [What can be allowed](../README.md#what-works-with-what)
@@ -236,7 +236,7 @@ houses of all who were at work stay, with their blinds down, and below them stan
 then once a minute. Where only you can help, as with a login that is refused, it waits a quarter of an hour before it tries again: a server locks out whoever it has to
 refuse too often, and that would be you. `o` tells more, also what to do, and `r` tries at once. `whodo --machines` checks all of them.
 
-There are two more settings for a machine in `~/.config/whodo/config.ini`. `--add-machine` has written the first two lines already; add the others right below them:
+A machine can have more settings in `~/.config/whodo/config.ini`. `--add-machine` has written the first two lines already; add the others right below them:
 
 ```ini
 [machine.laptop]
@@ -289,8 +289,10 @@ watch-only = yes
   allows.
 - **An agent in a terminal** can be answered from the phone too if it runs in tmux and whodo runs in the same tmux: `p` goes to its tab, and there you type
   as at your desk. Start them with `tmux`, and connect with `tmux attach`. For one on a server it is enough that it runs in tmux there.
-- **Notifications** are off until you press `n`. They come while whodo is open, on the computer it runs on, but not in the minute after you have come to
-  whodo's own window or pressed a key there, if your terminal tells that (tmux does with `focus-events on`). A Linux computer without a desktop rings the terminal's bell instead. For your phone there is [the plugin for Paseo](../plugins/paseo/README.md).
+- **Notifications** are off until you press `n`. They tell who needs you, who keeps failing or has ended in the middle of its work, and when memory, disk space
+  or a usage limit runs out. Who only may need you is not told. They come while whodo is open, on the computer it runs on, but not in the minute after you have
+  come to whodo's own window or pressed a key there, if your terminal tells that (tmux does with `focus-events on`). A Linux computer without a desktop rings the
+  terminal's bell instead. For your phone there is [the plugin for Paseo](../plugins/paseo/README.md).
 
 ## In tmux
 
@@ -330,7 +332,7 @@ a theme. They need tmux 3.2 or later.
   } { switch-client -t = }
   ```
 - **Each terminal** that is attached to tmux has a whodo of its own behind this line. On the author's Mac each takes about 3 % of one processor core, with the
-  programs that it asks.
+  programs that it asks. After an update of whodo it is the new one once you have detached and attached again.
 - **To remove it,** delete the lines. This makes tmux forget them, and your sessions go on:
 
   ```sh
@@ -340,8 +342,8 @@ a theme. They need tmux 3.2 or later.
 ## Without the screen
 
 `whodo | cat` prints a list instead: first what is urgent and what else is worth a word, then a line for each agent of this computer, with its group, project,
-name, what it is doing, its share of the processor, its memory and, if that is known, its cost. Nothing in it moves, and no sign in it needs a color. Where a terminal cannot move
-its cursor (`TERM=dumb`), plain `whodo` prints the same.
+name, what it is doing, its share of the processor, its memory and, if that is known, its cost. Who has left something unfinished is among the idle ones, with
+how much is left. Nothing in it moves, and no sign in it needs a color. Where a terminal cannot move its cursor (`TERM=dumb`), plain `whodo` prints the same.
 
 On the screen nothing is told by color alone: each group has its mark and its name, and `NO_COLOR=1` turns all colors off. Only the cat's blink moves by itself.
 The cursor of your terminal is always where you are, at the letter you type or at the row or button you have chosen, so that a magnifier can follow it. whodo
@@ -375,16 +377,16 @@ whodo --json | jq -r '.agents[] | select(.group == "needs") | .name'
 It can have your tasks, prompts, commands and the agents' replies in it, long ones shortened, so look at it before you share it. New fields may come at any
 time; these keep their names.
 
-**Exit status:** 0 if all is well, 1 if something failed, and 2 if whodo cannot tell what you want or there is a mistake in its settings. Why stands in the
-standard error, so a pipe gets nothing but the answer. `whodo --machines` prints how each computer is, and ends with 1 if one cannot be seen that is not
+**Exit status:** 0 if all is well, 1 if something failed or there is nothing to watch yet, and 2 if whodo cannot tell what you want or there is a mistake in its
+settings. Why stands in the standard error, so a pipe gets nothing but the answer. `whodo --machines` prints how each computer is, and ends with 1 if one cannot be seen that is not
 marked with `may-be-off`.
 
 For a plugin or a status bar of your own, `whodo --watch` prints a line of JSON when something changes on your machines: who needs
 you (`needs`), who may (`maybe`, also one that ended with a question since you last looked at whodo), what the others are doing in a few fixed words, who has
 finished and which of them since then (`fresh`), how much one has left of its to-do list (`left`), and how busy each computer is. Of those that have
-finished it names about the last 40 of each computer, or fewer while very many are at work, and counts the others (`older`). A list has a few hundred entries at most. While somebody needs you it prints a line every few seconds, otherwise about one a
-minute. The lines have titles, projects and the names of busy programs, but no commands, questions or replies, and not what is left on a list. It ends when
-whoever started it closes the pipe to its input.
+finished it names about the last 40 of each computer, or fewer while very many are at work, and counts the others (`older`). A list has a few hundred entries at
+most. While somebody needs you it prints a line every few seconds, otherwise one or two a minute. The lines have titles, projects and the names of busy programs,
+but no commands, questions or replies, and not what is left on a list. It ends when whoever started it closes the pipe to its input.
 
 ## Settings
 

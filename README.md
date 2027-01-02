@@ -299,10 +299,10 @@ source supports only servers with the same system and processor type as yours; t
 | `curl` | run the commands again | `rm ~/.local/bin/whodo` |
 | `cargo` | run the command again | `cargo uninstall whodo` |
 
-Then quit whodo with <kbd>q</kbd> and open it again to see the new version.
+Then quit whodo with <kbd>q</kbd> and open it again to see the new version. The cat in tmux is the new one once you have detached and attached again.
 
 Removing it leaves your settings in `~/.config/whodo` and `~/.local/state/whodo`. Before that, `whodo --remove-machine NAME` takes its helper off a server; it is
-in `~/.local/share/whodo` there, and until whodo 1.14 it was in `~/.cache/whodo`.
+in `~/.local/share/whodo` there, and whodo 1.14 and earlier put it into `~/.cache/whodo`.
 
 </details>
 
@@ -335,8 +335,8 @@ whether the app you run whodo in may control Terminal or iTerm2. [Window sizes a
   contacts your providers with the accounts you set up in omp. The plugin for Paseo sends its notifications the way Paseo does, to your phone too.
 - **It acts only when you confirm.** To allow a long permission request, you have to scroll to its end first. If whodo cannot verify the
   full request, you can only deny it, or decide in the agent's own window: its description of a command is never taken for the command.
-- **It keeps** only its settings and when you last looked at it, nothing of what your agents do. The plugin for Tern also keeps which finished agents
-  you have seen, by ID and time. From your servers, it gets what your agents do there over SSH.
+- **It keeps** only its settings, when you last looked at it, and what you have read, as numbers and with no word of it. The plugin for Tern also keeps
+  which finished agents you have seen, by ID and time. From your servers, it gets what your agents do there over SSH.
 - **It shows private information:** tasks, replies and commands. What looks like a password is masked in lists, but no such filter is
   perfect. A permission request that you open is shown as it is, and `--json` and what comes over SSH have it in full too. Notifications, the title of
   the tab and the status line of tmux name the session, not what it asks for. Check screenshots and the output of `--json` and `--watch` before you share them.
@@ -354,7 +354,8 @@ whether the app you run whodo in may control Terminal or iTerm2. [Window sizes a
   whether Docker is just being stopped, for then a question would start it again.
 - **It reads** the session logs of omp, Claude Code and Codex, the notes that these programs, OpenCode and Paseo keep about their sessions, the to-do lists
   of Claude Code, and omp's history of your prompts for a session that has no log yet. It reads the settings of omp, Claude Code and OpenCode for whether
-  an agent may ask for permission, OpenCode's also for whether its windows have tabs, and those of Docker for where its engine is.
+  an agent may ask for permission, OpenCode's also for whether its windows have tabs, those of Paseo for other accounts and for what its agents do once
+  you quit it or restart, and those of Docker for where its engine is.
 - **It reads the system's list of processes,** with their commands, folders, open files and environment, where it looks for a few variables that tell which
   agent each one belongs to and which Docker it uses.
 

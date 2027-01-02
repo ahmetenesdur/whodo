@@ -15,8 +15,9 @@ What matters most here:
 - whodo telling the password of OpenCode's server to anybody but that server;
 - a password or key that shows up where it should be masked.
 
-Fixes go into the latest release only. Two earlier ones matter here: [1.4.1](https://github.com/ahmetenesdur/whodo/releases/tag/v1.4.1)
-and [1.4.3](https://github.com/ahmetenesdur/whodo/releases/tag/v1.4.3) corrected how permission requests are shown and answered.
+Fixes go into the latest release only. Before these releases some permission requests were shown or answered wrongly:
+[1.4.1](https://github.com/ahmetenesdur/whodo/releases/tag/v1.4.1), [1.4.3](https://github.com/ahmetenesdur/whodo/releases/tag/v1.4.3),
+[1.7.0](https://github.com/ahmetenesdur/whodo/releases/tag/v1.7.0) and [1.12.0](https://github.com/ahmetenesdur/whodo/releases/tag/v1.12.0).
 
 ## Check a download
 
@@ -39,5 +40,7 @@ Without it, compare the checksum:
 curl -fsSLO https://github.com/ahmetenesdur/whodo/releases/latest/download/sha256.txt
 shasum -a 256 -c --ignore-missing sha256.txt
 ```
+
+On a Linux without `shasum`, the last line is `sha256sum -c --ignore-missing sha256.txt`.
 
 Then unpack it: `mkdir -p ~/.local/bin && tar -xzf "$file" -C ~/.local/bin whodo`.
