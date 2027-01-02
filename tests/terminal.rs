@@ -26,6 +26,10 @@ fn modes(fd: i32) -> (u64, u64, u64, u64) {
 
 impl Terminal {
     fn new(args: &[&str]) -> Terminal {
+        Terminal::with(args, &[])
+    }
+
+    fn with(args: &[&str], variables: &[(&str, &str)]) -> Terminal {
         let (mut ours, mut theirs) = (0, 0);
         let mut size = libc::winsize { ws_row: 30, ws_col: 100, ws_xpixel: 0, ws_ypixel: 0 };
         // SAFETY: the descriptors are written by the call, and owned by nobody else.
@@ -38,7 +42,7 @@ impl Terminal {
         let before = modes(theirs.as_raw_fd());
         let mut whodo = Command::new(env!("CARGO_BIN_EXE_whodo"));
         whodo.args(args).env_clear().env("TERM", "xterm-256color").env("PATH", "/usr/bin:/bin").env("WHODO_LANG", "en");
-        whodo.env("HOME", std::env::temp_dir().join("whodo-nobody"));
+        whodo.env("HOME", std::env::temp_dir().join("whodo-nobody")).envs(variables.iter().copied());
         let side = || theirs.try_clone().unwrap();
         whodo.stdin(side()).stdout(side()).stderr(side());
         let whodo = whodo.spawn().unwrap();
@@ -88,6 +92,50 @@ impl Drop for Terminal {
         let _ = self.whodo.kill();
         self.ends();
     }
+}
+
+/// Whether these bytes end with neither half a letter nor half a sequence.
+#[cfg(target_os = "macos")]
+fn is_whole(bytes: &[u8]) -> bool {
+    let Ok(mut text) = std::str::from_utf8(bytes) else { return false };
+    while let Some(begin) = text.find('\x1b') {
+        text = &text[begin + 1..];
+        let end = match text.chars().next() {
+            Some('[') => text[1..].find(|c| matches!(c, '@'..='~')).map(|end| end + 2),
+            Some(']') => text.find(['\x07', '\\']).map(|end| end + 1),
+            _ => None,
+        };
+        let Some(end) = end else { return false };
+        text = &text[end..];
+    }
+    true
+}
+
+/// Paseo copies the screen just when whodo draws it anew for another size, and cannot while it has read half a sequence. Only a Mac lets
+/// whodo wait until all was read.
+#[cfg(target_os = "macos")]
+#[test]
+fn paseo_never_reads_half_a_sequence() {
+    let mut terminal = Terminal::with(&["--demo"], &[("PASEO_TERMINAL_ID", "1")]);
+    terminal.shows("Release notes for 2.4");
+    for (ws_row, ws_col) in [(41, 67), (52, 105), (38, 44), (50, 140)].into_iter().cycle().take(40) {
+        let size = libc::winsize { ws_row, ws_col, ws_xpixel: 0, ws_ypixel: 0 };
+        // SAFETY: only reads the size, and only tells whodo of it.
+        unsafe {
+            assert_eq!(libc::ioctl(terminal.ours.as_raw_fd(), libc::TIOCSWINSZ, &size), 0);
+            assert_eq!(libc::kill(terminal.whodo.id() as i32, libc::SIGWINCH), 0);
+        }
+        let (began, mut all) = (Instant::now(), Vec::new());
+        while !all.ends_with(b"\x1b[?2026l") || all.len() < 2000 {
+            assert!(began.elapsed() < Duration::from_secs(20), "no new picture in {}", String::from_utf8_lossy(&all));
+            let mut buffer = [0; 65536];
+            let n = terminal.ours.read(&mut buffer).unwrap();
+            assert!(is_whole(&buffer[..n]), "{:?}", String::from_utf8_lossy(&buffer[..n]));
+            all.extend_from_slice(&buffer[..n]);
+        }
+    }
+    terminal.types("q");
+    assert_eq!(terminal.ends(), Some(0));
 }
 
 #[test]

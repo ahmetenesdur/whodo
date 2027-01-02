@@ -206,10 +206,41 @@ const LEAVE: &str =
 /// lost: letters of another set, a screen of fewer lines, and the keys and the mouse as only that one reads them.
 const TIDY: &str = "\x1b[!p\x1b(B\x0f\x1b[r\x1b[?1l\x1b>\x1b[>4m\x1b[?7727l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l";
 
+/// What a terminal has room for at once: a Mac hands on 1024 bytes, Linux 4095. The next ones come with the next part.
+const PART: usize = if cfg!(target_os = "macos") { 1000 } else { 3500 };
+
+/// Paseo copies the screen for whoever opens it, right when whodo draws it anew for the size there. It cannot while half a sequence has
+/// arrived, and then shows an empty screen for good. So there every part is whole, and the next one waits until this one was taken.
 fn write(text: &str) -> io::Result<()> {
+    static IN_PASEO: LazyLock<bool> = LazyLock::new(|| env::var_os("PASEO_TERMINAL_ID").is_some());
     let mut out = io::stdout().lock();
-    out.write_all(text.as_bytes())?;
-    out.flush()
+    if !*IN_PASEO {
+        out.write_all(text.as_bytes())?;
+        return out.flush();
+    }
+    let mut rest = text;
+    while !rest.is_empty() {
+        let (part, then) = rest.split_at(whole(rest, PART));
+        out.write_all(part.as_bytes())?;
+        out.flush()?;
+        if cfg!(target_os = "macos") {
+            // SAFETY: only waits. Linux would not: it does not know what the other side has read.
+            unsafe { libc::tcdrain(libc::STDOUT_FILENO) };
+        } else if !then.is_empty() {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        rest = then;
+    }
+    Ok(())
+}
+
+/// How much of a picture goes into so many bytes without an end inside a sequence: up to where one begins, or in the middle of words.
+fn whole(text: &str, room: usize) -> usize {
+    if text.len() <= room {
+        return text.len();
+    }
+    let end = (1..=room).rev().find(|end| text.is_char_boundary(*end)).unwrap_or(text.len());
+    text[..end].rfind('\x1b').filter(|begin| *begin > 0).unwrap_or(end)
 }
 
 /// Give the terminal back; harmless if it is not taken.
@@ -681,6 +712,28 @@ mod tests {
             old = Some(grid);
         }
         assert_eq!(changes(Some(&grids[0]), &grids[0], Colors::None), "");
+    }
+
+    #[test]
+    fn a_picture_is_cut_only_where_a_sequence_begins_or_between_letters() {
+        let mut c = Canvas::new(40, 120);
+        for y in 0..40 {
+            c.put(y, 0, &"▄".repeat(60), Color::Window);
+            (0..8).for_each(|i| c.put(y, 62 + 7 * i, "店舗 e\u{301}x", if (y + i) % 2 == 0 { Color::Bad } else { Color::Ok }));
+        }
+        let picture = changes(None, &c.grid, Colors::Many(Some(false)));
+        for room in [100, 1000, 3500, picture.len(), usize::MAX] {
+            let (mut rest, mut parts) = (picture.as_str(), 0);
+            while !rest.is_empty() {
+                let (part, then) = rest.split_at(whole(rest, room));
+                assert!((1..=room).contains(&part.len()));
+                assert!(part.rsplit_once('\x1b').is_none_or(|(_, last)| last.contains(|c: char| c.is_ascii_alphabetic())), "{part:?}");
+                (rest, parts) = (then, parts + 1);
+            }
+            assert!(parts >= picture.len() / room, "{parts} parts for {room}");
+        }
+        assert_eq!(whole("words alone, with none", 9), 9);
+        assert_eq!(whole("店舗", 4), 3);
     }
 
     #[test]
