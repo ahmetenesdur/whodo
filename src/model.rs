@@ -425,9 +425,9 @@ impl MachineLook {
         !self.is_empty() && (self.look.is_none() || self.problem.is_some())
     }
 
-    /// The same where that matters: one that may be switched off and does not answer is as it should be.
+    /// The same where that matters: one that may be switched off and does not answer, or not yet, is as it should be.
     pub fn is_missed(&self) -> bool {
-        self.is_unseen() && !(self.may_be_off && matches!(self.problem, Some(Problem::Gone(..))))
+        self.is_unseen() && !(self.may_be_off && matches!(self.problem, Some(Problem::Gone(..) | Problem::Connecting)))
     }
 
     /// The same after it was clear that it does not just take its time.

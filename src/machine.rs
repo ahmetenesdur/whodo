@@ -483,7 +483,16 @@ pub extern "C" fn end_all() {
 /// The same where a signal would end whodo, as Ctrl+C does outside of the screen, which has its own way.
 pub fn end_by_signal() {
     use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
-    let Ok(mut signals) = signal_hook::iterator::Signals::new([SIGINT, SIGTERM, SIGHUP]) else { return };
+    // One that was ignored from the start stays so, as with nohup, or behind `&` in a script.
+    let is_heard = |signal: &i32| {
+        // SAFETY: only asks, and is filled by the call before it is read.
+        unsafe {
+            let mut now = std::mem::zeroed::<libc::sigaction>();
+            libc::sigaction(*signal, std::ptr::null(), &mut now) != 0 || now.sa_sigaction != libc::SIG_IGN
+        }
+    };
+    let signals: Vec<i32> = [SIGINT, SIGTERM, SIGHUP].into_iter().filter(is_heard).collect();
+    let Ok(mut signals) = signal_hook::iterator::Signals::new(signals) else { return };
     std::thread::spawn(move || {
         if let Some(signal) = signals.forever().next() {
             end_all();

@@ -96,7 +96,7 @@ impl Screen {
         } else if room >= 80 {
             load(c, s, y, x, end - 28);
             lines = flow(figures(s).split_off(1), end - 25, end, 3);
-            return self.with_limits(c, lines, flow(limits(view, 25), end - 25, end, 3), y, left);
+            return self.with_limits(c, lines, flow(limits(view, 25), end - 25, end, 3), y, left).max(y + 3); // as high as the load
         } else {
             lines = flow(figures(s), x, end, 2);
             // How much room the disk has matters least.
@@ -380,8 +380,12 @@ pub(super) fn signs(view: &View, signs: Signs, places: &[(i32, i32)], end: i32, 
                 if behind + 10 <= end {
                     lines[0].push(part(behind, trail(&s.history, 100.0).trim_start().to_owned(), color));
                 }
+                // That nothing can be answered there matters more than the last one of these.
                 let only = m.watch_only.then(|| vec![part(x, tx("watch only"), Color::Dim)]);
-                more_of(s).chunks(count).filter_map(|line| flow(line.to_vec(), x, end, 2).into_iter().next()).chain(only).collect()
+                let room = most.saturating_sub(1 + usize::from(only.is_some()));
+                let more = more_of(s);
+                let more = more.chunks(count).filter_map(|line| flow(line.to_vec(), x, end, 2).into_iter().next());
+                more.take(room).chain(only).collect()
             }
             None if most == 1 => {
                 let (text, color) = unseen_lines(m).swap_remove(0);

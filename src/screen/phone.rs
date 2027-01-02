@@ -629,9 +629,11 @@ impl Screen {
         for (i, text) in lines.iter().enumerate() {
             c.grid.clear_row(top + i as i32);
             c.put_bold(top + i as i32, 2, text, color);
-            // A tap takes it away. But a warning may have come to lie on the row under More that is to be pressed once more.
+            // A tap takes it away. But a warning may have come to lie on the row under More that is to be pressed once more: then the
+            // finger is still there.
             let warns = |at: &usize| matches!(self.choices().get(*at), Some((Key::Char('q' | 'l'), ..)));
-            let again = self.choice.filter(|at| self.menu && self.warning().is_some() && warns(at));
+            let is_there = (top..bottom).contains(&self.tapped);
+            let again = self.choice.filter(|at| self.menu && is_there && self.warning().is_some() && warns(at));
             self.zones.push((top + i as i32, 0, c.grid.w, again.map_or(Hit::Key(Key::Opened), Hit::Choice)));
         }
     }

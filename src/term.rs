@@ -204,7 +204,7 @@ const LEAVE: &str =
 
 /// Takes back what a program may have left behind that did not end in order, like the tmux at the end of a connection that was
 /// lost: letters of another set, a screen of fewer lines, and the keys and the mouse as only that one reads them.
-const TIDY: &str = "\x1b[!p\x1b(B\x0f\x1b[r\x1b[?1l\x1b>\x1b[>4m\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l";
+const TIDY: &str = "\x1b[!p\x1b(B\x0f\x1b[r\x1b[?1l\x1b>\x1b[>4m\x1b[?7727l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l";
 
 fn write(text: &str) -> io::Result<()> {
     let mut out = io::stdout().lock();

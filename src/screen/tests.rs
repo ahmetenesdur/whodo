@@ -3150,6 +3150,9 @@ fn one_that_may_be_off_worries_nobody() {
     assert!(d.shows("nobody needs you") && !d.shows("! laptop") && !d.screen.title("whodo").contains('?'), "{}", d.draw());
     d.letters("o");
     assert!(d.shows("○ laptop: not reachable, last seen ") && !d.shows("! laptop"), "{}", d.draw());
+    // Nor while whodo is only on its way there.
+    let begins = MachineLook { may_be_off: true, ..MachineLook::of("laptop", "connecting…", None) };
+    assert!(!begins.is_missed() && MachineLook { may_be_off: false, ..begins }.is_missed());
     d.letters("o");
     (off.may_be_off, off.problem) = (true, MachineLook::of("", "its identity has changed", None).problem);
     off.problem = Some(crate::model::Problem::Barred("its identity has changed".into(), "Find out why: ssh laptop".into()));
@@ -3210,6 +3213,167 @@ fn signs_say_all_of_it_and_move_no_house() {
     d.size = (40, 124);
     d.screen.looked(Ok(crate::machine::merged(vec![present("one", vec![agent("a", "working")]), only])));
     assert!(d.shows("watch only"), "{}", d.draw());
+}
+
+#[test]
+fn those_who_wait_and_those_who_have_ended_have_one_order() {
+    let mut d = Desk::new();
+    let of = |i: usize| {
+        let (id, name) = (format!("x{i}"), format!("{:02}", i * 7 % 60));
+        let maybe = Agent { doing: "May be waiting for your answer".into(), name: name.clone(), ..agent(&id, "waiting") };
+        let asked = Agent { asks: "Shall I?".into(), new: true, name, ..agent(&id, "idle") };
+        if i.is_multiple_of(2) { maybe } else { Agent { quiet: 60 + (i * 11 % 60) as i64, ..asked } }
+    };
+    d.agents = (0..60).map(of).collect();
+    d.look();
+    let view = d.screen.view.clone().unwrap();
+    let all = d.screen.everybody(&view);
+    assert!(all.iter().all(|a| d.screen.section(a) == Section::Maybe));
+    let (waiting, ended) = all.split_at(30);
+    assert!(waiting.iter().all(|a| a.group == Group::Waiting) && waiting.is_sorted_by_key(|a| &a.name));
+    assert!(ended.iter().all(|a| a.group == Group::Idle) && ended.is_sorted_by_key(|a| a.quiet));
+}
+
+/// Who begins to ask while the user has read on is above the edge: he has not seen it, so he is told once he is gone.
+#[test]
+fn who_begins_to_ask_out_of_sight_is_told() {
+    let (down, wheel) = (Key::Down, Key::Wheel(5));
+    // A list on a phone, where the selected row stays in sight, or the wheel has turned it; and the two long pages.
+    for (size, page, read_on) in [
+        ((13, 60), "", down),
+        ((21, 60), "", wheel.clone()),
+        ((24, 80), "o", Key::PageDown),
+        ((40, 120), "o", Key::PageDown),
+        ((12, 80), "w", wheel),
+    ] {
+        let mut d = Desk::new();
+        (d.size, d.screen.kept.alerts) = (size, true);
+        let unknown = |i: i32| Agent { question: "?".into(), doing: "State unknown".into(), ..agent(&format!("m{i:02}"), "waiting") };
+        let done = |i: i32| Agent {
+            ended: Some(clock::stamp_of(clock::now() as i64 - 60)),
+            note: "A word. ".repeat(40),
+            ..agent(&format!("d{i}"), "idle")
+        };
+        d.agents = (0..6).map(|i| agent(&format!("{i:02}"), "working")).chain((0..20).map(unknown)).chain((0..12).map(done)).collect();
+        d.look();
+        d.look();
+        d.keys([Key::Look]);
+        d.letters(page);
+        d.keys(std::iter::repeat_n(read_on, 11));
+        d.screen.tasks.clear();
+        (d.agents[5].group, d.agents[5].doing) = (Group::Needs, "Needs your permission".into());
+        d.look();
+        assert!(!d.shows("NEEDS YOU") && !d.shows("Agent 05"), "{size:?} {}", d.draw());
+        d.keys([Key::Wheel(0), Key::Away]);
+        d.look();
+        d.look();
+        assert_eq!(d.told(), ["Agent 05: Needs your permission"], "{size:?} {page} {}", d.draw());
+    }
+}
+
+/// Nor does the page on which he writes to it tell him that it has begun to ask.
+#[test]
+fn who_begins_to_ask_behind_a_message_on_a_phone_is_told() {
+    let mut d = Desk::new();
+    (d.size, d.screen.kept.alerts) = ((36, 44), true);
+    d.look();
+    d.look();
+    d.keys([Key::Look]);
+    d.letters("mhello");
+    (d.agents[1].group, d.agents[1].doing) = (Group::Needs, "Needs your permission".into());
+    d.look();
+    d.letters("!");
+    assert!(d.shows("hello!") && !d.shows("Needs your permission"), "{}", d.draw());
+    d.keys([Key::Away]);
+    d.look();
+    d.look();
+    assert_eq!(d.told(), ["Agent b: Needs your permission"]);
+}
+
+#[test]
+fn a_question_on_a_lost_computer_stays_in_the_list() {
+    for size in [(36, 50), FULL] {
+        let mut d = Desk::new();
+        (d.size, d.screen.kept.idle) = (size, false);
+        // However many have finished since.
+        let done = |id: &str, quiet: i64| Agent { alone: true, quiet, ..agent(id, "idle") };
+        let here = || (0..6).map(|i| done(&format!("h{i}"), 120 + i)).chain((0..5).map(|i| agent(&format!("w{i}"), "working"))).collect();
+        let asked = || Agent { asks: "Shall I delete it?".into(), ..done("q", 900) };
+        let lost = || MachineLook { look: present("studio", vec![asked()]).look, ..away("studio", 60.0, vec![asked()]) };
+        for studio in [present("studio", vec![asked()]), lost()] {
+            d.screen.looked(Ok(crate::machine::merged(vec![present("here", here()), studio])));
+            assert!(d.shows("MAY NEED YOU") && d.shows("Shall I delete it?"), "{size:?} {}", d.draw());
+        }
+    }
+}
+
+#[test]
+fn what_is_typed_takes_no_news_away() {
+    for keys in ["mgo on", "/cart", "cLuna"] {
+        let mut d = Desk::new();
+        d.agents[2].group = Group::Needs; // so the first line tells something else
+        d.look();
+        d.now.cut = vec![cut("Fix the cart")];
+        d.look();
+        assert!(d.shows("Fix the cart ended in the middle of its work"));
+        // The first key was on its way already, and the field lies over the news.
+        for key in keys.chars() {
+            clock::LATER.set(clock::LATER.get() + 0.3);
+            d.letters(&key.to_string());
+        }
+        d.keys([Key::Esc]);
+        assert!(d.shows("Fix the cart ended"), "{keys} {}", d.draw());
+    }
+}
+
+#[test]
+fn a_tap_that_puts_a_warning_away_quits_nothing() {
+    for size in [(36, 50), (44, 40), (60, 60)] {
+        let mut d = phone(size, "git push");
+        d.letters("mdraft");
+        d.keys([Key::Esc]);
+        d.letters(",");
+        d.keys(std::iter::repeat_n(Key::Wheel(1), 20));
+        d.screen.before = None;
+        let line = |d: &mut Desk, words: &str| d.draw().lines().position(|line| line.contains(words)).unwrap() as i32;
+        let quit = line(&mut d, "Quit");
+        assert_eq!(d.screen.press(Key::Tap(6, quit), size.0, size.1), Flow::GoOn);
+        d.screen.before = None;
+        let warning = line(&mut d, "Your unsent");
+        assert!(warning > quit + 1, "{}", d.draw());
+        assert_eq!(d.screen.press(Key::Tap(6, warning), size.0, size.1), Flow::GoOn, "{size:?} {}", d.draw());
+        assert!(!d.shows("Your unsent") && !d.screen.drafts.is_empty(), "{}", d.draw());
+    }
+}
+
+#[test]
+fn what_is_watched_only_says_so_below_its_houses() {
+    for size in [(24, 90), (30, 110), (36, 80), (40, 110), (40, 136), (44, 150)] {
+        let mut d = Desk::new();
+        d.size = size;
+        let machines = ["one", "two", "three"].map(|name| {
+            let mut m = present(name, vec![agent(name, "working")]);
+            m.look = Some(Snapshot { omp: true, today: Some(12.0), ..(**m.look.as_ref().unwrap()).clone() }.into());
+            MachineLook { watch_only: name == "two", ..m }
+        });
+        d.screen.looked(Ok(crate::machine::merged(machines.into())));
+        let page = d.draw();
+        assert!(
+            size.0 < 36 || size.1 >= SPLIT || page.contains("watch only") && page.matches("Memory 50%").count() == 3,
+            "{size:?}\n{page}"
+        );
+    }
+}
+
+#[test]
+fn nothing_stands_on_the_load_beside_a_wide_list() {
+    for size in [(20, 212), (28, 240), (35, 220)] {
+        let mut d = Desk::new();
+        d.size = size;
+        d.now.history = vec![40.0; 60];
+        d.look();
+        assert!(d.shows("last 3 min") && d.draw().lines().filter(|line| line.contains("Agent b")).count() == 2, "{size:?}\n{}", d.draw());
+    }
 }
 
 #[test]

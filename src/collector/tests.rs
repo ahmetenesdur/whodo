@@ -1392,8 +1392,20 @@ fn what_nobody_has_seen_on_friday_is_there_on_monday() {
     let agents = p.0.look().agents;
     assert_eq!(
         agents.iter().map(|a| (a.group, a.asks.as_str())).collect::<Vec<_>>(),
-        [(Group::Needs, ""), (Group::Idle, "Shall I push it?")]
+        [(Group::Idle, "Shall I push it?"), (Group::Needs, "")]
     );
+}
+
+#[test]
+fn many_that_were_closed_in_the_same_second_are_listed() {
+    // As Paseo writes it down when a whole workspace is marked as read. An order that is not the same each time ends the program.
+    let mut p = WithPaseo::new();
+    let unread = json!({"requiresAttention": true, "attentionReason": "finished", "attentionTimestamp": at(60), "lastActivityAt": at(60)});
+    for i in 0..60 {
+        p.set(&format!("a{i:02}"), "closed", unread.clone(), &[task(), said(60, "stop", "Done.")]);
+    }
+    let first: Vec<String> = (0..40).map(|i| format!("a{i:02}")).collect(); // none is later than another, so they stay as Paseo has them
+    assert_eq!(p.listed().into_iter().map(|(id, _)| id).collect::<Vec<_>>(), first);
 }
 
 #[test]

@@ -724,7 +724,8 @@ impl Collector {
         let all = json::parse(said.as_bytes()).filter(|all| all.is_array() && list(all).all(whole)).ok_or(Trouble::Broken)?;
         let (mut closed, all): (Vec<&Value>, Vec<&Value>) = list(&all).partition(|a| a["status"] == "closed");
         // Those of the last days may have news. What another agent has started, that one reads.
-        let since = |a: &Value| json::stamp(a, "updatedAt").map_or(0.0, |at| clock::now() - clock::moment(at) as f64);
+        let now = clock::now(); // once: by a clock that goes on, two of the same second have no order, and that ends the program
+        let since = |a: &Value| json::stamp(a, "updatedAt").map_or(0.0, |at| now - clock::moment(at) as f64);
         closed.retain(|a| since(a) < NEWS && !is_some(&a["labels"]["paseo.parent-agent-id"]));
         closed.sort_by(|a, b| since(a).total_cmp(&since(b)));
         let is_there = |id: &Value| is_some(id) && all.iter().any(|a| a["id"] == *id);

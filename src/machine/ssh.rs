@@ -9,16 +9,17 @@ use crate::lang::tx;
 use crate::model::Problem;
 use crate::tf;
 
-/// Whether ssh knows the options of version 8.7 (2021). An older one refuses them, but then they are in no configuration either.
-static IS_NEWER: LazyLock<bool> = LazyLock::new(|| {
+/// The version of ssh, zeros if it does not tell. One that does not know an option yet refuses it, but then that is in no
+/// configuration either.
+static VERSION: LazyLock<(u32, u32)> = LazyLock::new(|| {
     let said = Command::new("ssh").arg("-V").stdin(Stdio::null()).output().map(|done| done.stderr).unwrap_or_default();
-    is_newer(&String::from_utf8_lossy(&said))
+    version(&String::from_utf8_lossy(&said))
 });
 
-fn is_newer(said: &str) -> bool {
+fn version(said: &str) -> (u32, u32) {
     let version = said.split_once("OpenSSH_").map_or("", |(_, rest)| rest);
     let mut numbers = version.split(|c: char| !c.is_ascii_digit()).map(|part| part.parse::<u32>().unwrap_or(0));
-    (numbers.next().unwrap_or(0), numbers.next().unwrap_or(0)) >= (8, 7)
+    (numbers.next().unwrap_or(0), numbers.next().unwrap_or(0))
 }
 
 /// Whom a connection is for.
@@ -43,7 +44,9 @@ pub fn command(address: &str, whom: For, alone: bool) -> Command {
     set("ClearAllForwardings=yes");
     set("Tunnel=no");
     // A command there or here that belongs to every login, such as one that opens tmux.
-    set("RemoteCommand=none");
+    if !((1, 0)..(7, 6)).contains(&*VERSION) {
+        set("RemoteCommand=none");
+    }
     set("PermitLocalCommand=no");
     // It may use a connection that the user shares, but the user's own must not hang on this one.
     set("ControlMaster=no");
@@ -61,7 +64,7 @@ pub fn command(address: &str, whom: For, alone: bool) -> Command {
     set("ConnectTimeout=10");
     set("ServerAliveInterval=10");
     set("ServerAliveCountMax=3");
-    if *IS_NEWER {
+    if *VERSION >= (8, 7) {
         set("SessionType=default");
         set("StdinNull=no");
         set("ForkAfterAuthentication=no");
@@ -180,15 +183,14 @@ mod tests {
 
     #[test]
     fn versions() {
-        for (said, newer) in [
-            ("OpenSSH_10.6p1, LibreSSL 3.3.6", true),
-            ("OpenSSH_8.9p1 Ubuntu-3ubuntu0.13, OpenSSL 3.0.2 15 Mar 2022", true),
-            ("OpenSSH_8.7p1", true),
-            ("OpenSSH_8.4p1 Debian-5", false),
-            ("OpenSSH_for_Windows_9.5p1, LibreSSL 3.8.2", false), // not worth a rule of its own
-            ("", false),
+        for (said, expected) in [
+            ("OpenSSH_10.6p1, LibreSSL 3.3.6", (10, 6)),
+            ("OpenSSH_8.9p1 Ubuntu-3ubuntu0.13, OpenSSL 3.0.2 15 Mar 2022", (8, 9)),
+            ("OpenSSH_7.4p1, OpenSSL 1.0.2k-fips  26 Jan 2017", (7, 4)),
+            ("OpenSSH_for_Windows_9.5p1, LibreSSL 3.8.2", (0, 0)), // not worth a rule of its own
+            ("", (0, 0)),
         ] {
-            assert_eq!(is_newer(said), newer, "{said}");
+            assert_eq!(version(said), expected, "{said}");
         }
     }
 

@@ -7,6 +7,7 @@ use std::os::unix::fs::{PermissionsExt, symlink};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+use std::time::Duration;
 
 struct Home(PathBuf);
 
@@ -319,6 +320,33 @@ fn the_line_for_tmux_lasts_and_follows_the_user() {
     let line = lines.next().unwrap();
     assert!(line.contains("=-.-=") && line.contains("  config.ini dosyasında sorun var"), "{line}");
     assert_eq!(child.wait().unwrap().code(), Some(2));
+}
+
+#[test]
+fn what_nohup_keeps_alive_stays() {
+    use std::os::unix::process::CommandExt;
+    for (ignored, sent) in [(libc::SIGHUP, libc::SIGHUP), (libc::SIGINT, libc::SIGINT), (libc::SIGHUP, libc::SIGTERM)] {
+        let home = Home::new(&format!("nohup-{ignored}-{sent}"));
+        let mut whodo = Command::new(env!("CARGO_BIN_EXE_whodo"));
+        whodo.arg("--watch").env_clear().env("HOME", &home.0).env("PATH", "/usr/bin:/bin").env("SHELL", "/bin/sh");
+        // SAFETY: only sets what one signal does, before the program begins.
+        unsafe {
+            whodo.pre_exec(move || {
+                libc::signal(ignored, libc::SIG_IGN);
+                Ok(())
+            });
+        }
+        let mut child = whodo.stdin(Stdio::null()).stdout(Stdio::piped()).spawn().unwrap();
+        let mut lines = BufReader::new(child.stdout.take().unwrap()).lines().map(Result::unwrap);
+        assert!(lines.next().unwrap().starts_with("{\"v\":1"));
+        // SAFETY: only sends a signal to a child that still runs.
+        unsafe { libc::kill(child.id() as i32, sent) };
+        std::thread::sleep(Duration::from_millis(700));
+        let ended = child.try_wait().unwrap();
+        assert_eq!(ended.is_none(), ignored == sent, "{ignored} {sent} {ended:?}");
+        let _ = child.kill();
+        child.wait().unwrap();
+    }
 }
 
 #[test]

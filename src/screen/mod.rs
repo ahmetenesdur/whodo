@@ -683,6 +683,8 @@ pub struct Screen {
     zones: Vec<Zone>,
     /// Those from before the last look moved them, and when that was; none if a key did.
     before: Option<(Vec<Zone>, f64)>,
+    /// The line of the last tap.
+    tapped: i32,
     moving: bool,
     /// What the user was told already, see `words::news`, and after how many looks: the first ones only find out how things
     /// are.
@@ -770,6 +772,7 @@ impl Screen {
             fresh: HashMap::new(),
             zones: vec![],
             before: None,
+            tapped: -1,
             moving: false,
             urgent: HashSet::new(),
             rung: VecDeque::new(),
@@ -943,21 +946,22 @@ impl Screen {
     /// The user is here, so he knows what stands on the page now. `all`: it tells who needs him, and not only about one of them.
     fn knows(&mut self, all: bool) {
         let Some(view) = &self.view else { return };
-        let asked = self.ask.as_ref().map(|ask| whose(&ask.agent));
-        let is_covered = self.help || self.leaving || self.summary.is_some();
+        // On a phone a message or a stop has the whole page, and that does not tell whether its agent needs him.
+        let asked = self.ask.as_ref().filter(|ask| !self.phone || ask.kind == Kind::Permit).map(|ask| whose(&ask.agent));
+        let is_covered = self.help || self.leaving || self.summary.is_some() || self.phone && self.ask.is_some();
         let open = self.detail.as_ref().filter(|_| !is_covered);
         let one = asked.or_else(|| open.and_then(|open| open.row().agent().map(whose)));
         let seen = |key: &words::Matter| all || one.as_ref().is_some_and(|(machine, id)| (machine, id) == (&key.0, &key.1));
         self.urgent.extend(words::news(view).into_iter().map(|(key, _)| key).filter(seen));
     }
 
-    /// Whether the page tells who needs the user.
+    /// Whether the page tells who needs the user. That stands at its top.
     fn is_about_all(&self) -> bool {
         match () {
             () if self.help || self.phone && self.ask.is_some() => false,
-            () if self.leaving || self.summary.is_some() => true,
+            () if self.leaving || self.summary.is_some() => self.scroll == 0,
             // A phone shows only those who are searched for.
-            () => self.detail.is_none() && self.folder.is_none() && !self.menu && (!self.phone || self.query.is_empty()),
+            () => self.detail.is_none() && self.folder.is_none() && !self.menu && (!self.phone || self.query.is_empty() && self.top == 0),
         }
     }
 
@@ -1431,7 +1435,7 @@ impl Screen {
                 || !query.trim().is_empty()
                 || a.cpu >= 2.0
                 || results.contains(a.id.as_str())
-                || self.is_open(a)
+                || self.asked_lately(a)
                 || self.fresh.get(&a.id).is_some_and(|until| *until > now)
                 || self.moved && self.selected.as_ref() == Some(&a.id)
         };
@@ -1450,8 +1454,9 @@ impl Screen {
                 1 => self.weight(Row::Agent(b)).total_cmp(&self.weight(Row::Agent(a))),
                 2 => b.usd.unwrap_or(0.0).total_cmp(&a.usd.unwrap_or(0.0)),
                 3 if place(a) != place(b) => place(a).cmp(&place(b)),
-                // Sorted by name, idle ones still start with the latest to finish.
+                // Sorted by name, idle ones still start with the latest to finish, behind those that are not idle.
                 _ if a.group == Group::Idle && b.group == Group::Idle => last(a).cmp(&last(b)),
+                _ if a.group == Group::Idle || b.group == Group::Idle => a.group.cmp(&b.group),
                 _ => (&a.project, &a.name).cmp(&(&b.project, &b.name)),
             };
             // Those on a lost machine cannot be helped now.

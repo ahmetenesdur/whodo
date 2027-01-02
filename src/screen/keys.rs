@@ -162,6 +162,9 @@ impl Screen {
     /// A key was pressed: whether a failure was in sight, which it takes away. One that was on its way when that came was not
     /// for it.
     fn has_seen(&mut self, at: f64) -> bool {
+        if self.ask.is_some() || !self.phone && (self.typing || self.naming.is_some()) {
+            self.seen = None; // a field stands in its place, and what is typed there takes nothing away
+        }
         let Some(since) = self.seen else { return false };
         if at - since > 0.5 {
             self.failures.pop_front();
@@ -464,7 +467,7 @@ impl Screen {
             Key::Tap(x, y) => (*x, *y),
             _ => return None,
         };
-        (self.keys_only, self.by_keys) = (false, false);
+        (self.keys_only, self.by_keys, self.tapped) = (false, false, y);
         let at = |zones: &[super::Zone]| {
             zones.iter().find(|(line, from, to, _)| *line == y && (*from..*to).contains(&x)).map(|(.., hit)| hit.clone())
         };
