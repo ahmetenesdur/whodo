@@ -981,6 +981,14 @@ impl WithPaseo {
         self.0.folder.write(&format!(".paseo/agents/shop/{id}.json"), &[meta]);
     }
 
+    /// All that Paseo lists changed in the same second.
+    fn of_one_second(&mut self) {
+        let moment = at(5);
+        if let Some(Ok(rows)) = &mut self.0.facts().listing {
+            rows.as_array_mut().unwrap().iter_mut().for_each(|row| row["updatedAt"] = json!(moment));
+        }
+    }
+
     /// Who is listed, and what each of them does.
     fn listed(&mut self) -> Vec<(String, String)> {
         self.0.collector.paseo.at = None;
@@ -1389,6 +1397,7 @@ fn what_nobody_has_seen_on_friday_is_there_on_monday() {
             json!({"requiresAttention": true, "attentionReason": reason, "attentionTimestamp": at(friday), "lastActivityAt": at(friday)});
         p.set(id, "closed", unread, &[task(), said(friday, "stop", "Shall I push it?")]);
     }
+    p.of_one_second();
     let agents = p.0.look().agents;
     assert_eq!(
         agents.iter().map(|a| (a.group, a.asks.as_str())).collect::<Vec<_>>(),
@@ -1404,6 +1413,7 @@ fn many_that_were_closed_in_the_same_second_are_listed() {
     for i in 0..60 {
         p.set(&format!("a{i:02}"), "closed", unread.clone(), &[task(), said(60, "stop", "Done.")]);
     }
+    p.of_one_second();
     let first: Vec<String> = (0..40).map(|i| format!("a{i:02}")).collect(); // none is later than another, so they stay as Paseo has them
     assert_eq!(p.listed().into_iter().map(|(id, _)| id).collect::<Vec<_>>(), first);
 }

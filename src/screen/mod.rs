@@ -946,10 +946,10 @@ impl Screen {
     /// The user is here, so he knows what stands on the page now. `all`: it tells who needs him, and not only about one of them.
     fn knows(&mut self, all: bool) {
         let Some(view) = &self.view else { return };
-        // On a phone a message or a stop has the whole page, and that does not tell whether its agent needs him.
-        let asked = self.ask.as_ref().filter(|ask| !self.phone || ask.kind == Kind::Permit).map(|ask| whose(&ask.agent));
+        // Who writes to an agent or stops it is not told there whether it needs him. On a phone that has the whole page.
+        let asked = self.ask.as_ref().filter(|ask| ask.kind == Kind::Permit).map(|ask| whose(&ask.agent));
         let is_covered = self.help || self.leaving || self.summary.is_some() || self.phone && self.ask.is_some();
-        let open = self.detail.as_ref().filter(|_| !is_covered);
+        let open = self.detail.as_ref().filter(|_| !is_covered && self.scroll == 0); // at the top, as in the list
         let one = asked.or_else(|| open.and_then(|open| open.row().agent().map(whose)));
         let seen = |key: &words::Matter| all || one.as_ref().is_some_and(|(machine, id)| (machine, id) == (&key.0, &key.1));
         self.urgent.extend(words::news(view).into_iter().map(|(key, _)| key).filter(seen));

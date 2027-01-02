@@ -3290,6 +3290,28 @@ fn who_begins_to_ask_behind_a_message_on_a_phone_is_told() {
     assert_eq!(d.told(), ["Agent b: Needs your permission"]);
 }
 
+/// Nor do its details, once he has read on there.
+#[test]
+fn who_begins_to_ask_above_the_details_that_are_read_is_told() {
+    for (size, down) in [((24, 80), Key::PageDown), ((40, 120), Key::PageDown), ((36, 44), Key::Wheel(5))] {
+        let mut d = Desk::new();
+        (d.size, d.screen.kept.alerts) = (size, true);
+        let long = "A word and another one. ".repeat(60);
+        let steps = (0..30).map(|i| (None, "bash".into(), format!("echo {i}"))).collect();
+        d.agents[1] = Agent { note: long.clone(), task: long.clone(), asked: long, steps, ..agent("b", "working") };
+        d.look();
+        d.look();
+        d.keys([Key::Look, Key::Enter, down.clone(), down]);
+        (d.agents[1].group, d.agents[1].doing) = (Group::Needs, "Needs your permission".into());
+        d.look();
+        assert!(!d.shows("Agent b") && !d.shows("Needs your permission"), "{size:?}\n{}", d.draw());
+        d.keys([Key::Away]);
+        d.look();
+        d.look();
+        assert_eq!(d.told(), ["Agent b: Needs your permission"], "{size:?}");
+    }
+}
+
 #[test]
 fn a_question_on_a_lost_computer_stays_in_the_list() {
     for size in [(36, 50), FULL] {
@@ -3324,6 +3346,19 @@ fn what_is_typed_takes_no_news_away() {
         d.keys([Key::Esc]);
         assert!(d.shows("Fix the cart ended"), "{keys} {}", d.draw());
     }
+    // In a window that is too small for the field nothing lies over them.
+    let mut d = Desk::new();
+    d.letters("/");
+    d.size = (9, 80);
+    d.keys([Key::Resize]);
+    d.now.cut = vec![cut("Fix the cart")];
+    d.look();
+    assert!(d.shows("Fix the cart"), "{}", d.draw());
+    for _ in 0..2 {
+        clock::LATER.set(clock::LATER.get() + 1.0);
+        d.letters(" ");
+    }
+    assert!(!d.shows("Fix the cart"), "{}", d.draw());
 }
 
 #[test]

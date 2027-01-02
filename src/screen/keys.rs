@@ -44,7 +44,7 @@ impl Screen {
                 return Flow::GoOn;
             }
             self.knows(super::has_street(h, w) && self.ask.is_none());
-            self.has_seen(clock::mono());
+            self.has_seen(clock::mono(), self.ask.is_some());
             self.armed = self.warned.take();
             let goes = matches!(key, Key::Char('q' | 'Q')) && self.may_leave();
             self.armed = None;
@@ -131,7 +131,8 @@ impl Screen {
             self.select(next.id);
         }
         // What was told goes with the next key, unless that was on its way already. On a phone it lies over the page.
-        if !self.has_seen(at) && (self.phone || at - self.said_at > 1.0) {
+        let is_covered = self.ask.is_some() || !self.phone && (self.typing || self.naming.is_some());
+        if !self.has_seen(at, is_covered) && (self.phone || at - self.said_at > 1.0) {
             self.said_until = 0.0;
         }
         if matches!(key, Key::Next | Key::Previous) {
@@ -160,10 +161,10 @@ impl Screen {
     }
 
     /// A key was pressed: whether a failure was in sight, which it takes away. One that was on its way when that came was not
-    /// for it.
-    fn has_seen(&mut self, at: f64) -> bool {
-        if self.ask.is_some() || !self.phone && (self.typing || self.naming.is_some()) {
-            self.seen = None; // a field stands in its place, and what is typed there takes nothing away
+    /// for it. `is_covered`: a field stands in its place, and what is typed there takes nothing away.
+    fn has_seen(&mut self, at: f64, is_covered: bool) -> bool {
+        if is_covered {
+            self.seen = None;
         }
         let Some(since) = self.seen else { return false };
         if at - since > 0.5 {
