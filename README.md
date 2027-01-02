@@ -11,15 +11,15 @@
 <picture>
   <source media="(prefers-reduced-motion: reduce)" srcset="docs/readme/whodo-still.webp">
   <source media="(prefers-color-scheme: light)" srcset="docs/readme/whodo-light.webp">
-  <img src="docs/readme/whodo-dark.webp" width="838" alt="whodo in use, with a black cat on its window. Release notes for 2.4 needs you: it asks for git push origin release/2.4, and its window is lit. This agent runs in Paseo, so it can be allowed right here. Another agent has a question. Six are working, two are waiting, one has finished since you last looked, and one has stopped with a step of its to-do list left.">
+  <img src="docs/readme/whodo-dark.webp" width="838" alt="whodo in use, with a black cat on its window. Release notes for 2.4 needs you: it asks for git push origin release/2.4, and its window is lit. This agent runs in the app Paseo, so it can be allowed right here. Another agent has a question. Six are working, two are waiting, one has finished since you last looked, and one has stopped with a step of its to-do list left.">
 </picture>
 </p>
 
 All of them on one screen in your terminal: what each one is doing, what has finished, and whether you can walk away.
 
 Start your agents as always. whodo finds [Claude Code](https://code.claude.com), [Codex](https://github.com/openai/codex),
-[OpenCode 2](https://opencode.ai) and [omp](https://omp.sh) by itself, in your terminals, in [Paseo](https://paseo.sh) and on your servers. No hooks, no
-special launcher, no telemetry. For macOS and Linux, free and open source.
+[OpenCode 2](https://opencode.ai) and [omp](https://omp.sh) by itself, in your terminals, in the app [Paseo](https://paseo.sh) and on the servers you add.
+No hooks, no special launcher, no telemetry. For macOS and Linux, free and open source.
 
 ```sh
 brew install ahmetenesdur/tap/whodo
@@ -37,7 +37,7 @@ You see all of them in whodo. Where you answer one depends on where it runs.
 | Your agent | Where you answer it |
 |---|---|
 | Claude Code, Codex or omp in a terminal | In that terminal. <kbd>p</kbd> tries to take you there, also into tmux on a server. |
-| OpenCode 2 | In whodo: message, stop, allow or deny. You answer its questions in its window. |
+| OpenCode 2 | In whodo: message, stop, allow or deny. You answer its questions in OpenCode. |
 | Claude Code in the Claude app, Codex in the ChatGPT app | In that app. On a Mac, <kbd>p</kbd> brings it to the front. |
 | Any agent in Paseo | In whodo: message, stop or deny, and allow shell commands of Claude Code and omp. |
 
@@ -60,7 +60,7 @@ You see all of them in whodo. Where you answer one depends on where it runs.
 
 ### Why I made it
 
-I run many projects at once, and I kept losing track of my agents. So I asked one more agent to watch the others, and in one day I asked it
+I run many projects at once, and I kept losing track of my agents. So I asked one of them to watch the others, and in one day I asked it
 more than ten times: "What is finished? What is waiting for me?" Now I look at one screen instead of asking. It calls no AI model, so
 looking costs no tokens.
 
@@ -70,8 +70,8 @@ https://github.com/user-attachments/assets/b351f798-12fb-4e90-9165-2fda666da8f9
 
 ### Who needs you?
 
-The first line says it in words. At the bottom every agent has a window, side by side like the houses of a street.
-[All the signs](docs/guide.md#windows-and-terminals)
+The first line says it in words. At the bottom are the windows of your agents, side by side like the houses of a street. A ball of yarn means that one
+stopped before its to-do list was done. When nobody needs you, you only see the eyes of Nochka, the cat. [All the signs](docs/guide.md#windows-and-terminals)
 
 <p>
 <picture>
@@ -181,7 +181,7 @@ You do not have to keep whodo open. In [tmux](https://github.com/tmux/tmux) a sm
 </picture>
 </p>
 
-In [Paseo](https://paseo.sh) and [Tern](https://stencil.so/tern) a small plugin turns on a light, and one press opens whodo right there:
+In the app [Paseo](https://paseo.sh) and the terminal [Tern](https://stencil.so/tern) a small plugin turns on a light, and one press opens whodo right there:
 
 <p>
 <picture>
@@ -214,7 +214,7 @@ paseo plugin add ahmetenesdur/whodo
 ```
 
 It needs Paseo 0.22.4 or later with plugins turned on, and whodo on the computer that Paseo runs on. The light is for all your agents, in Paseo and outside, also on
-your phone. Press the row *whodo* in the sidebar to open it; <kbd>q</kbd> takes you back.
+your phone. Press the row *whodo* in the sidebar to open it; on a computer <kbd>q</kbd> takes you back.
 
 **Its notifications are on from the start,** only for agents outside Paseo: they come when a request still waits for you after 30 seconds, and name the session
 and where it runs. In the plugin's settings you can leave the names out or turn them off.
@@ -277,8 +277,9 @@ source supports only servers with the same system and processor type as yours; t
 
 Then quit whodo with <kbd>q</kbd> and open it again to see the new version. The cat in tmux is the new one once you have detached and attached again.
 
-Removing it leaves your settings in `~/.config/whodo` and `~/.local/state/whodo`. Before that, `whodo --remove-machine NAME` takes its helper off a server; it is
-in `~/.local/share/whodo` there, and whodo 1.14 and earlier put it into `~/.cache/whodo`.
+Before you remove it, take it out where you set it up: [its lines in tmux](docs/guide.md#in-tmux), `paseo plugin remove whodo`, `tern plugin remove whodo`, and
+`whodo --remove-machine NAME` for its helper on a server. The helper is in `~/.local/share/whodo` there; whodo 1.14 and earlier put it into `~/.cache/whodo`.
+What stays are your settings, in `~/.config/whodo` and `~/.local/state/whodo`.
 
 </details>
 
@@ -310,12 +311,13 @@ whether the app you run whodo in may control Terminal or iTerm2. [Window sizes a
 - **No telemetry, no server of mine.** Over the network whodo connects only to machines you add. To check your usage limits it runs `omp usage`, which
   contacts your providers with the accounts you set up in omp. The plugin for Paseo sends its notifications the way Paseo does, to your phone too.
 - **It acts only when you confirm.** To allow a long permission request, you have to scroll to its end first. If whodo cannot verify the
-  full request, you can only deny it, or decide in the agent's own window: its description of a command is never taken for the command.
-- **It keeps** only its settings, when you last looked at it, and what you have read, as numbers and with no word of it. The plugin for Tern also keeps
+  full request, you can only deny it, or decide where the agent runs: its description of a command is never taken for the command.
+- **It keeps** only its settings, when you last looked at it, and a number for each thing you have read, never its text. The plugin for Tern also keeps
   which finished agents you have seen, by ID and time. From your servers, it gets what your agents do there over SSH.
 - **It shows private information:** tasks, replies and commands. What looks like a password is masked in lists, but no such filter is
-  perfect. A permission request that you open is shown as it is, and `--json` and what comes over SSH have it in full too. Notifications, the title of
-  the tab and the status line of tmux name the session, not what it asks for. Check screenshots and the output of `--json` and `--watch` before you share them.
+  perfect. A permission request that you open is shown as it is, and `--json` and what comes over SSH have it in full too. Notifications, the status line
+  of tmux and what whodo tells Rex and Tern about its tab name the session, not what it asks for; the title of the tab only says how many need you.
+  Check screenshots and the output of `--json` and `--watch` before you share them.
 
 <details>
 <summary>What it asks and what it reads</summary>
@@ -361,7 +363,7 @@ finished and what each one uses.
 <summary>Do I have to start my agents through whodo?</summary>
 
 No, start them as always. Tools like herdr, claude-squad or agent-deck run your agents for you. whodo looks at those
-that already run, and lets you message, stop and answer OpenCode and agents in Paseo.
+that already run, and lets you message, stop, allow or deny OpenCode 2 and agents in Paseo.
 
 </details>
 
