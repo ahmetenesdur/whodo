@@ -18,7 +18,7 @@ PLAN = {
     "types": (7.4, "Once."),
     "words": [(0, "Who needs me?"), (5.2, "One has a question."), (10.4, "Nobody needs me."), (12.4, "Can I go?"),
               (16.1, "$ caffeinate -i"), (17.3, "Now I can.")],
-    "note": (2.6, 5.2, "This agent runs in Paseo."),  # or people think that they can allow this in their own terminal
+    "notes": [(2.6, 5.2, "This agent runs in the app Paseo."), (6.6, 10.4, "It runs in Paseo, too.")],  # or people think that they can answer in their own terminal
     "width": 838, "strip": 88, "scale": 2,  # as shown on GitHub; the strip is the space above the window; twice as sharp
     "letters": 27, "left": 1, "under": 23,  # size of the words, their distance from the left and from the window
     "cat": {"x": 752, "tail": 1.6, "down": 1.7, "lower": 2.6, "out": 4.2, "up": 5.1,
@@ -130,8 +130,8 @@ def frames(binary, plan, mode, only=None, corner=0):
     out, before = [], None
     for second in only or moments(screens, plan):
         screen = [text for at, text in screens if at <= second + 1e-6][-1]
-        begins, ends, note = plan["note"]
-        state = (screen, the_cat(second, plan["cat"]), the_words(second, plan), note if begins - 1e-6 <= second < ends - 1e-6 else "")
+        note = next((words for begins, ends, words in plan["notes"] if begins - 1e-6 <= second < ends - 1e-6), "")
+        state = (screen, the_cat(second, plan["cat"]), the_words(second, plan), note)
         if state == before:
             continue
         before = state

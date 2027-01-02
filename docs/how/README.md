@@ -30,7 +30,7 @@ The plan stands at the top of `moving.py`. Change it there: keys, seconds, words
 | 2.6 | `a` | whodo shows the command and asks; a note behind the key says that this agent runs in Paseo | |
 | 4.2 | `y` | allowed: the light goes out, in the program and on the cat | |
 | 5.2 | | another agent has ended with a question: a faint light | One has a question. |
-| 6.6 | `m` | a message to it; from 7.4 on, "Once." is typed | |
+| 6.6 | `m` | a message to it, and again a note that it runs in Paseo; from 7.4 on, "Once." is typed | |
 | 9.0 | `Enter` | whodo asks whether to send it | |
 | 10.4 | `y` | sent: all dark | Nobody needs me. |
 | 12.4 | `w` | before you go: nothing keeps this Mac awake | Can I go? |

@@ -88,16 +88,18 @@ def filled(width, height, color):
     return '<rect width="%d" height="%d" fill="%s"/>' % (width, height, color)
 
 
-def part(screen, theme, pieces, columns, width, ground, side=0, above=0, below=0, gap=0):
-    """Some lines of a screen as a drawing as wide as `width`: [(first line, number of lines), ...], columns (from, to)."""
+def part(screen, theme, pieces, columns, width, ground, side=0, above=0, below=0, gap=0, middle=False):
+    """Some lines of a screen as a drawing as wide as `width`: [(first line, number of lines), ...], columns (from, to).
+    What is left over stands on the right, or half of it on each side with `middle`."""
     first, last = columns
     k = (width - 2 * side) / ((last - first) * S.W)
     near = lambda exact, whole: whole if abs(whole / exact - 1) < .025 else exact
     wide, high = near(S.W * k, int(S.W * k * 2) / 2), near(S.H * k, round(S.H * k))  # cells of whole pixels: walls and roofs without soft edges
+    left = side + (round(width - 2 * side - (last - first) * wide) / 2 if middle else 0)
     y, out = above, []
     for line, count in pieces:
         out.append('<g transform="translate(%.2f %.2f) scale(%.5f %.5f)">%s</g>' % (
-            side - (S.PAD + first * S.W) * wide / S.W, y - S.TOP * high / S.H, wide / S.W, high / S.H, S.frame(screen, theme, line, count, last)))
+            left - (S.PAD + first * S.W) * wide / S.W, y - S.TOP * high / S.H, wide / S.W, high / S.H, S.frame(screen, theme, line, count, last)))
         y += count * high + gap
     height = round(y - gap + below)
     return S.opened(width, height) + filled(width, height, ground) + "\n".join(out) + "</svg>", height

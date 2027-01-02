@@ -62,9 +62,9 @@ class Parts:
     def file(self, name):
         return os.path.join(self.out, name + ".webp")
 
-    def bare(self, name, mode, screen, theme, pieces, columns, side=16, above=12, below=40, gap=0):
+    def bare(self, name, mode, screen, theme, pieces, columns, side=16, above=12, below=40, gap=0, middle=False):
         """A part of the page, on the color of the page."""
-        svg, height = part(screen, theme, pieces, columns, PAGE, COLORS[mode]["page"], side, above, below, gap)
+        svg, height = part(screen, theme, pieces, columns, PAGE, COLORS[mode]["page"], side, above, below, gap, middle)
         return save(picture(svg, PAGE, height, 2), self.file("%s-%s" % (name, mode)))
 
     # Who needs you? One window for each answer, from loud to quiet, cut out of the street that a small terminal shows
@@ -190,7 +190,7 @@ class Parts:
 
     def tmux(self, mode):
         theme, size = self.theme(mode), (122, 36)  # from 120 on the line has room for a name
-        return self.bare("tmux", mode, over_work(self.binary, size, theme), theme, [(0, size[1])], (0, size[0]), above=14, below=14)
+        return self.bare("tmux", mode, over_work(self.binary, size, theme), theme, [(0, size[1])], (0, size[0]), above=14, below=14, middle=True)
 
     def tmux_line(self, mode):
         S, theme, size, shown = drawing.S, self.theme(mode), (122, 36), 58

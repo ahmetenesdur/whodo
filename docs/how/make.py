@@ -2,9 +2,9 @@
 """Make the pictures of the README again, from the real program.
 
     cargo build --release
-    python3 docs/how/make.py                 everything, into docs/readme (about five minutes)
+    python3 docs/how/make.py                 everything, into docs/readme (about seven minutes)
     python3 docs/how/make.py moving          only the moving picture at the top: dark, light, and its first moment
-    python3 docs/how/make.py finished cost   only these parts
+    python3 docs/how/make.py missed load     only these parts
     python3 docs/how/make.py --only light    only one version of everything
 
 Needs tmux, Google Chrome (or CHROME=path) and Python 3.9 with Pillow and numpy: pip3 install pillow numpy
