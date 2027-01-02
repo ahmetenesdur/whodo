@@ -19,7 +19,7 @@ body:
     id: versions
     attributes:
       label: Versions
-      description: The output of `whodo --version`, and of `claude`, `codex`, `omp` and `paseo` with `--version`, for those you have installed
+      description: The output of `whodo --version`, and of `claude`, `codex`, `opencode`, `omp` and `paseo` with `--version`, for those you have installed
     validations:
       required: true
   - type: input

@@ -21,3 +21,4 @@ a larger change, so that no work is wasted.
 - `src/screen` draws the screen and handles the keys. It never carries out anything itself: it passes a `Task` to `src/app.rs`, so the
   tests can check that nothing happens without a confirmation.
 - `src/machine.rs` and `src/far.rs` are the local and the remote end of a connection.
+- `src/watch.rs` tells the plugins in `plugins` who needs you, and `src/watch/tmux.rs` puts it into the status line of tmux.
