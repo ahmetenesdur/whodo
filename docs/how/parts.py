@@ -138,7 +138,7 @@ class Parts:
     def servers(self, mode):
         screen, theme = self.screen(mode, (CLOSE, 46), (), ("--machines",))
         rows = plain(screen)
-        first = line(rows, "Agent ▴")
+        first = line(rows, "Doing")
         working = until_blank(rows, line(rows, "● WORKING"))
         street = next(number for number in range(sum(working), len(rows)) if re.search("[▀▄█]", rows[number]))
         last = next(number for number in range(street, len(rows)) if rows[number].startswith("  omp today"))
@@ -158,6 +158,8 @@ class Parts:
         height = head + high + 40
         edge = ("#8b95a6", "#c3cad6") if mode == "light" else ("#56607a", "#232a3a")
 
+        touch = "\x1b[<0;2;2M"                             # where nothing is: for whoever taps, whodo names no keys
+
         def phone(left, keys):
             screen, theme = self.screen(mode, size, keys)
             return (
@@ -169,7 +171,7 @@ class Parts:
 
         svg = S.opened(PAGE, height) + filled(PAGE, height, COLORS[mode]["page"]) + (
             '<defs><linearGradient id="edge" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="%s"/><stop offset="1" stop-color="%s"/>'
-            '</linearGradient></defs><g transform="translate(0 %d)">%s%s</g></svg>' % (*edge, head, phone(0, ()), phone(PAGE - outside, ANSWER)))
+            '</linearGradient></defs><g transform="translate(0 %d)">%s%s</g></svg>' % (*edge, head, phone(0, ()), phone(PAGE - outside, (*ANSWER, touch))))
         whole = solid(picture(svg, PAGE, height, 2)).copy()
         cat = solid(drawing.Image.open(os.path.join(ART, "cat-asleep-%s.webp" % mode)).convert("RGBA"))
         with open(os.path.join(ART, "cat-asleep-%s.json" % mode), encoding="utf-8") as f:

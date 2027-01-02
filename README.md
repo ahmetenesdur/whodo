@@ -276,12 +276,12 @@ Download it into a folder on your `PATH`:
 
 ```sh
 file="whodo-$(uname -s)-$(uname -m).tar.gz"
-curl -fsSLO "https://github.com/ahmetenesdur/whodo/releases/latest/download/$file"
-mkdir -p ~/.local/bin && tar -xzf "$file" -C ~/.local/bin whodo
+curl -fsSLO "https://github.com/ahmetenesdur/whodo/releases/latest/download/$file" &&
+  mkdir -p ~/.local/bin && tar -xzf "$file" -C ~/.local/bin whodo
 ```
 
-GitHub builds the downloads and signs a record of that. To check yours, run `gh attestation verify "$file" -R ahmetenesdur/whodo` before the last line;
-[SECURITY.md](SECURITY.md) tells how to do it without `gh`.
+GitHub builds the downloads and signs a record of that. To check yours before you start it, run
+`gh attestation verify "$file" -R ahmetenesdur/whodo`; [SECURITY.md](SECURITY.md) tells how to do it without `gh`.
 
 If your shell cannot find `whodo`, add `export PATH="$HOME/.local/bin:$PATH"` to `~/.zshrc` or `~/.bashrc`.
 

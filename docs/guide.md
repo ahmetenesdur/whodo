@@ -289,8 +289,8 @@ watch-only = yes
   allows.
 - **An agent in a terminal** can be answered from the phone too if it runs in tmux and whodo runs in the same tmux: `p` goes to its tab, and there you type
   as at your desk. Start them with `tmux`, and connect with `tmux attach`. For one on a server it is enough that it runs in tmux there.
-- **Notifications** are off until you press `n`. They come while whodo is open, on the computer it runs on, but not while you are at whodo's own window, if
-  your terminal tells that (tmux does with `focus-events on`). A Linux computer without a desktop rings the terminal's bell instead. For your phone there is [the plugin for Paseo](../plugins/paseo/README.md).
+- **Notifications** are off until you press `n`. They come while whodo is open, on the computer it runs on, but not while you are at whodo's own window and
+  have pressed a key there in the last minute, if your terminal tells that (tmux does with `focus-events on`). A Linux computer without a desktop rings the terminal's bell instead. For your phone there is [the plugin for Paseo](../plugins/paseo/README.md).
 
 ## In tmux
 
@@ -360,7 +360,7 @@ whodo --json | jq -r '.agents[] | select(.group == "needs") | .name'
 | `at` | when that was, in seconds since 1970; `time` is the same as a clock on the wall shows it |
 | `cpu`, `mem_free` | how busy the computer is and how much of its memory is free, in percent |
 | `disk_free`, `disk_total` | in GB |
-| `off` | empty, or why agents in Paseo are missing: `closed`, `missing`, `broken` |
+| `off` | empty, or why agents in Paseo are missing: `closed` if Paseo is, `broken` if it does not answer |
 | `mute` | programs that run, but do not tell about their agents; not there if there are none |
 | `agents[].group` | `needs`, `working`, `waiting` or `idle` |
 | `agents[].doing`, `.question`, `.asks` | what it is doing, what it needs you for, and the question that it has ended with |
@@ -382,7 +382,7 @@ marked with `may-be-off`.
 For a plugin or a status bar of your own, `whodo --watch` prints a line of JSON when something changes on your machines: who needs
 you (`needs`), who may (`maybe`, also one that ended with a question since you last looked at whodo), what the others are doing in a few fixed words, who has
 finished and which of them since then (`fresh`), how much one has left of its to-do list (`left`), and how busy each computer is. Of those that have
-finished it names the last 40, or fewer while very many are at work, and counts the others (`older`). No list has more than about 200 entries. While somebody needs you it prints a line every few seconds, otherwise about one a
+finished it names the last 40 of each computer, or fewer while very many are at work, and counts the others (`older`). A list has a few hundred entries at most. While somebody needs you it prints a line every few seconds, otherwise about one a
 minute. The lines have titles, projects and the names of busy programs, but no commands, questions or replies, and not what is left on a list. It ends when
 whoever started it closes the pipe to its input.
 
