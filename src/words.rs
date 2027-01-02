@@ -694,7 +694,7 @@ pub type Matter = (String, String, String);
 
 /// A name for where no screen of whodo's shows it, such as a notification: nothing hidden in it, and no longer than a name.
 pub fn plainly(name: &str) -> String {
-    clip(&visible(name).replace('\n', " "), 80).into_owned()
+    clip(&visible(&crate::text::steady(name)).replace('\n', " "), 80).into_owned()
 }
 
 /// What a notification says: who or what it is about, and what about it.
@@ -779,6 +779,16 @@ mod tests {
     use crate::logs::Kind;
     use crate::logs::tests::{event, message, read, said, started, task};
     use serde_json::{Value, json};
+
+    /// Names for other programs: a picture that terminals draw in different widths is no secret that has to be spelled out.
+    #[test]
+    fn names_are_plain() {
+        for (name, expected) in
+            [("🖥️ Studio", "Studio"), ("🎉 done", "🎉 done"), ("a\u{202e}b\nc", "a\\u202eb c"), ("a\x1b[2J", "a\\x1b[2J")]
+        {
+            assert_eq!(plainly(name), expected);
+        }
+    }
 
     /// Whoever reads the list hears of every question, and of none that is not known to be one.
     #[test]
