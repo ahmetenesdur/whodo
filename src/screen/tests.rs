@@ -1130,6 +1130,47 @@ fn who_is_on_another_page_is_told_once_he_is_gone() {
         d.look();
         assert_eq!(d.told().len(), count, "{key:?}");
     }
+    // He has read of the first one, and not of the next.
+    let mut d = Desk::new();
+    d.screen.kept.alerts = true;
+    d.keys([Key::Look]);
+    for name in ["Fix the cart", "Draw the map"] {
+        d.now.cut.push(cut(name));
+        d.look();
+    }
+    assert!(d.shows("Fix the cart") && !d.shows("Draw the map"), "{}", d.draw());
+    d.read();
+    d.keys([Key::Down]);
+    d.screen.kept.last -= 90.0;
+    d.look();
+    d.look();
+    assert_eq!(d.told(), ["Draw the map: Ended in the middle of its work"]);
+    // A page that is opened over another one hides it, and a phone shows only those that are searched for.
+    for (size, keys, is_told) in [(FULL, "\n?", true), ((36, 44), "/Agent c\n", true), (FULL, "/Agent c\n", false)] {
+        let mut d = Desk::new();
+        d.screen.kept.alerts = true;
+        d.size = size;
+        d.look();
+        d.keys([Key::Look]);
+        d.letters(keys);
+        d.agents[1].group = Group::Needs;
+        d.look();
+        d.keys([Key::Away]);
+        d.look();
+        assert_eq!(d.told().len(), usize::from(is_told), "{size:?} {keys:?}");
+    }
+    // What stood there before a tap led to another page he has seen.
+    let mut d = phone((36, 44), "git push");
+    d.screen.kept.alerts = true;
+    d.keys([Key::Look]);
+    d.agents[0].group = Group::Needs;
+    d.look();
+    d.screen.before = None;
+    d.tap("More");
+    assert!(d.screen.menu);
+    d.keys([Key::Away]);
+    d.look();
+    assert!(d.told().is_empty());
     // While the terminal shows another computer nobody sees anything of this.
     let mut d = Desk::new();
     (d.screen.kept.alerts, d.screen.in_front, d.screen.is_lent) = (true, true, true);
@@ -4771,6 +4812,21 @@ fn what_has_arrived_is_what_was_sent() {
     d.read();
     d.letters("jkm");
     assert!(d.shows("hello and more"), "{}", d.draw());
+    // In the order in which he wrote it, whatever comes back first.
+    for is_open in [true, false] {
+        let mut d = Desk::new();
+        let (first, second) = (send(&mut d, "mfirst\n"), send(&mut d, "msecond\n"));
+        if is_open {
+            d.letters("mthird");
+        }
+        for ask in [second, first] {
+            d.screen.acted(ask, Outcome::Failed);
+        }
+        d.keys(if is_open { vec![Key::Esc] } else { vec![] });
+        d.screen.failures.clear();
+        d.letters("m");
+        assert!(d.shows(if is_open { "first second third" } else { "first second" }), "{}", d.draw());
+    }
 }
 
 #[test]
@@ -5085,8 +5141,8 @@ fn a_name_takes_as_many_letters_as_have_room_and_loses_none() {
     d.keys([Key::Home]);
     d.keys(std::iter::repeat_n(Key::Delete, 4));
     assert_eq!(d.screen.naming.as_deref(), Some(" Kitty"));
-    d.keys([Key::Enter]);
-    assert_eq!(d.screen.kept.cat.as_deref(), Some("Kitty"));
+    d.keys([Key::End, Key::Char('!'), Key::Enter]);
+    assert_eq!(d.screen.kept.cat.as_deref(), Some("Kitty!"));
 }
 
 /// A word that only the project or a tool has would leave the user wondering why he sees that row.

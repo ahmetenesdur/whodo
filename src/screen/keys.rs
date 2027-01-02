@@ -31,9 +31,8 @@ impl Screen {
     pub fn press(&mut self, key: Key, h: i32, w: i32) -> Flow {
         if super::too_small(h, w) {
             // Hardly anything is shown, so nothing may happen unseen.
-            if key == Key::Away && self.is_watched() {
-                self.knows(super::has_street(h, w) && self.ask.is_none());
-                self.unheard.clear();
+            if key == Key::Away {
+                self.turns_away(super::has_street(h, w) && self.ask.is_none());
             }
             self.in_front = key == Key::Look || self.in_front && key != Key::Away;
             if matches!(key, Key::Resize | Key::Away) {
@@ -56,6 +55,10 @@ impl Screen {
         if !matches!(key, Key::Resize | Key::Look | Key::Away | Key::Tap(..) | Key::Wheel(_)) && !self.is_typing() {
             self.by_keys = true;
         }
+        // The user is here. What he presses or taps may lead to another page.
+        if !matches!(key, Key::Resize | Key::Look | Key::Away) {
+            self.knows(self.is_about_all());
+        }
         let key = match key {
             Key::Resize => {
                 self.finger = None;
@@ -63,10 +66,7 @@ impl Screen {
                 return Flow::GoOn;
             }
             Key::Away => {
-                if self.is_watched() {
-                    self.knows(self.is_about_all());
-                    self.unheard.clear();
-                }
+                self.turns_away(self.is_about_all());
                 self.in_front = false;
                 return Flow::GoOn;
             }
@@ -105,7 +105,6 @@ impl Screen {
         };
         let at = self.pressed.take().unwrap_or_else(clock::mono);
         let before = (self.shown_page(), self.said_until);
-        self.knows(self.is_about_all());
         self.armed = self.warned.take();
         let flow = self.pressed_at(key, at, h);
         self.armed = None; // after any other key he is warned again
@@ -576,9 +575,9 @@ impl Screen {
         for key in &keys {
             let mut new = name.clone();
             new.press(key);
-            // A space in front is there only while the word before it is being deleted.
-            let is_shorter = new.len() <= name.len();
-            if !is_shorter && (name_in(&new) != *new || super::wide(&new) > LONGEST as i32) {
+            // A space in front may be left of a word that he has deleted there. It goes when the name is saved.
+            let words = new.trim_start();
+            if new.len() > name.len() && (name_in(words) != words || super::wide(&new) > LONGEST as i32) {
                 break;
             }
             name = new;
@@ -678,7 +677,7 @@ impl Screen {
             }
         }
         if kind == Kind::Message
-            && let Some(draft) = self.drafts.remove(&whose(&agent))
+            && let Some(draft) = self.kept(&agent)
         {
             text = draft; // it lives in the question now
         }
@@ -764,7 +763,7 @@ impl Screen {
                 Kind::Stop => tx("Canceled. The agent was not stopped"),
             };
             if ask.kind == Kind::Message && is_own {
-                self.keep(&ask.agent, ask.text);
+                self.keep(&ask.agent, clock::mono(), ask.text);
             }
             return self.say(text, true);
         }

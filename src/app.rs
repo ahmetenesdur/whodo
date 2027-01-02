@@ -358,7 +358,7 @@ fn listen(to: mpsc::Sender<Event>) {
         loop {
             let input = term::read(&mut held);
             let over = input.is_err(); // the terminal is gone
-            if to.send(input.map_or(Event::Signal(libc::SIGHUP), |input| Event::Input(input, clock::mono()))).is_err() || over {
+            if to.send(input.map_or(Event::Signal(libc::SIGHUP), |(input, at)| Event::Input(input, at))).is_err() || over {
                 return;
             }
         }

@@ -12,8 +12,8 @@ use crossterm::terminal;
 
 use crate::canvas::{Cell, Color, Grid, Style};
 use crate::lang::tx;
-use crate::run;
 use crate::screen::Key;
+use crate::{clock, run};
 
 /// How the colors are written.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -482,8 +482,11 @@ pub enum Input {
     Suspend,
 }
 
-/// Wait for the next key. `held`: what was read already, but not used.
-pub fn read(held: &mut VecDeque<Event>) -> io::Result<Input> {
+/// What was read, and when it came.
+pub type Came = (Event, f64);
+
+/// Wait for the next key, and tell when it came. `held`: what was read already, but not used.
+pub fn read(held: &mut VecDeque<Came>) -> io::Result<(Input, f64)> {
     loop {
         let mut loan = loan();
         while loan.lent {
@@ -493,49 +496,60 @@ pub fn read(held: &mut VecDeque<Event>) -> io::Result<Input> {
         }
         loan.still = false;
         drop(loan);
-        let event = held.pop_front().map_or_else(event::read, Ok)?;
-        let input = if letter(&event) == Some((']', true)) && ASKED.load(Ordering::Acquire) {
-            // The parts of an answer may come one after another over a slow line.
-            let next = || (!is_lent() && event::poll(Duration::from_millis(500)).ok()?).then(event::read)?.ok();
+        let (event, at) = match held.pop_front() {
+            Some(came) => came,
+            None => (event::read()?, clock::mono()),
+        };
+        // Taken at once, for whodo may ask for the next answer before this one has ended.
+        let input = if letter(&event) == Some((']', true)) && ASKED.swap(false, Ordering::AcqRel) {
+            // Its parts may come one after another over a slow line.
+            let end = Instant::now() + Duration::from_secs(1);
+            let next = || {
+                let left = end.saturating_duration_since(Instant::now());
+                let event = (!is_lent() && event::poll(left).ok()?).then(event::read)?.ok()?;
+                Some((event, clock::mono()))
+            };
             match told(held, next) {
-                Some(reply) => {
-                    ASKED.store(false, Ordering::Release);
-                    light(&reply).map(Input::Light)
+                Some(reply) => light(&reply).map(Input::Light),
+                None => {
+                    ASKED.store(true, Ordering::Release);
+                    input_of(event)
                 }
-                None => input_of(event),
             }
         } else {
             input_of(event)
         };
         if let Some(input) = input {
-            return Ok(input);
+            return Ok((input, at));
         }
     }
 }
 
 /// The rest of `ESC ] 11 ; rgb:ffff/ffff/ffff ESC \`, which crossterm takes for keys: Alt+], letters, and Alt+\ or Ctrl+G. None if it
-/// is something else: somebody may have pressed Alt+] and go on typing. Whatever is no part of it is `held`, in its order.
-fn told(held: &mut VecDeque<Event>, mut next: impl FnMut() -> Option<Event>) -> Option<String> {
+/// is something else: somebody may have pressed Alt+] and go on typing. But whatever begins like an answer is one, for as keys it would
+/// do things. What is no part of it is `held`, in its order.
+fn told(held: &mut VecDeque<Came>, mut next: impl FnMut() -> Option<Came>) -> Option<String> {
     const START: &str = "11;";
-    let (mut said, mut letters, mut others) = (String::new(), vec![], vec![]);
+    let (mut said, mut heard) = (String::new(), vec![]); // and whether it is a part of the answer
     let is_answer = loop {
         let has_begun = said.starts_with(START);
-        let Some(event) = held.pop_front().or_else(&mut next) else { break has_begun };
-        match letter(&event) {
-            _ if !matches!(event, Event::Key(_)) => others.push(event), // the window comes to the front meanwhile
+        let Some(came) = held.pop_front().or_else(&mut next) else { break has_begun };
+        let (is_part, is_end) = match letter(&came.0) {
+            _ if !matches!(came.0, Event::Key(_)) => (false, false), // a tap, or the window comes to the front meanwhile
             Some((c, false)) if said.len() < 100 && (has_begun || START[said.len()..].starts_with(c)) => {
                 said.push(c);
-                letters.push(event);
+                (true, false)
             }
-            Some(('\\' | 'g', true)) if has_begun => break true,
-            _ => {
-                others.push(event);
-                break has_begun;
-            }
+            Some(('\\' | 'g', true)) => (has_begun, true),
+            _ => (false, true),
+        };
+        heard.push((came, is_part));
+        if is_end {
+            break has_begun;
         }
     };
-    let rest = if is_answer { others } else { [letters, others].concat() };
-    rest.into_iter().rev().for_each(|event| held.push_front(event));
+    let rest = heard.into_iter().filter(|(_, is_part)| !is_answer || !is_part);
+    rest.rev().for_each(|(came, _)| held.push_front(came));
     is_answer.then_some(said)
 }
 
@@ -687,25 +701,34 @@ mod tests {
         for wrong in ["", "rgb:", "rgb:1/2", "rgb:x/y/z"] {
             assert_eq!(light(wrong), None);
         }
-        // It comes as keys, up to Alt+\ or Ctrl+G, and everything else is for whodo.
+        // It comes as keys, up to Alt+\ or Ctrl+G, and everything else is for whodo, as it came.
         let press = |c, with| Event::Key(crossterm::event::KeyEvent::new(KeyCode::Char(c), with));
         let keys = |text: &str| text.chars().map(|c| press(c, KeyModifiers::NONE)).collect::<Vec<Event>>();
-        let (answer, turn) = ("11;rgb:ffff/ffff/ffff", Event::FocusLost);
+        let came = |events: Vec<Event>| (0..).zip(events).map(|(at, event)| (event, at as f64)).collect::<Vec<Came>>();
         for (last, with) in [('\\', KeyModifiers::ALT), ('g', KeyModifiers::CONTROL)] {
-            let mut events = keys(answer);
-            events.insert(9, turn.clone());
+            let mut events = keys("11;rgb:ffff/ffff/ffff");
+            events.insert(9, Event::FocusLost);
             events.extend([press(last, with), press('y', KeyModifiers::NONE)]);
-            let (mut held, mut events) = (VecDeque::new(), events.into_iter());
+            let (mut held, mut events) = (VecDeque::new(), came(events).into_iter());
             assert_eq!(light(&told(&mut held, || events.next()).unwrap()), Some(true));
-            assert_eq!((held.make_contiguous() as &[Event], events.count()), (std::slice::from_ref(&turn), 1));
+            assert_eq!((held, events.count()), (VecDeque::from([(Event::FocusLost, 9.0)]), 1));
         }
-        // Somebody has pressed Alt+] himself.
-        for typed in ["hello", "1", "11", "12;rgb"] {
-            let (mut held, mut events) = (VecDeque::new(), keys(typed).into_iter());
-            assert_eq!(told(&mut held, || events.next()), None, "{typed}");
+        // Somebody has pressed Alt+] himself, and may paste something or turn away.
+        for (typed, at) in [("hello", 0), ("1x", 0), ("1x", 1), ("11", 2), ("12;rgb", 1)] {
+            let mut typed = keys(typed);
+            typed.insert(at, Event::Paste("left".into()));
+            let all = came(typed);
+            let (mut held, mut events) = (VecDeque::new(), all.clone().into_iter());
+            assert_eq!(told(&mut held, || events.next()), None, "{all:?}");
             held.extend(events);
-            assert_eq!(held, keys(typed), "{typed}");
+            assert_eq!(held, all);
         }
+        // Another answer than whodo knows does nothing, and one that never ends does not go on for ever.
+        let mut held = VecDeque::from(came(keys("11;#aabbcc")));
+        assert_eq!((told(&mut held, || None).as_deref().map(light), held.len()), (Some(None), 0));
+        assert!(told(&mut held, || Some((press('1', KeyModifiers::NONE), 0.0))).is_none());
+        let mut held = VecDeque::from(came(keys("11;")));
+        assert!(told(&mut held, || Some((press('a', KeyModifiers::NONE), 0.0))).is_some_and(|said| said.len() == 100));
     }
 
     #[test]

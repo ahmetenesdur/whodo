@@ -343,6 +343,7 @@ pub enum Own {
 }
 
 /// What went wrong. It stays until a key was pressed in its sight.
+#[derive(Clone)]
 enum Failure {
     /// What the user confirmed could not be done.
     Act(String),
@@ -663,7 +664,7 @@ pub struct Screen {
     /// When the key that is handled next was pressed.
     pub pressed: Option<f64>,
     /// Messages that were given up or failed.
-    drafts: HashMap<Who, Field>,
+    drafts: HashMap<Who, Vec<(f64, Field)>>,
     /// Start of an absence not looked at yet.
     away: Option<f64>,
     /// When every absence began and ended.
@@ -698,7 +699,7 @@ pub struct Screen {
     /// The terminal shows something else for a while: that of an agent on another computer.
     pub is_lent: bool,
     /// Ends that were told on the screen alone, for the user was there.
-    unheard: Vec<words::Notification>,
+    unheard: Vec<Failure>,
     pub tasks: Vec<Task>,
 }
 
@@ -943,7 +944,9 @@ impl Screen {
     fn knows(&mut self, all: bool) {
         let Some(view) = &self.view else { return };
         let asked = self.ask.as_ref().map(|ask| whose(&ask.agent));
-        let one = asked.or_else(|| self.detail.as_ref().and_then(|open| open.row().agent().map(whose)));
+        let is_covered = self.help || self.leaving || self.summary.is_some();
+        let open = self.detail.as_ref().filter(|_| !is_covered);
+        let one = asked.or_else(|| open.and_then(|open| open.row().agent().map(whose)));
         let seen = |key: &words::Matter| all || one.as_ref().is_some_and(|(machine, id)| (machine, id) == (&key.0, &key.1));
         self.urgent.extend(words::news(view).into_iter().map(|(key, _)| key).filter(seen));
     }
@@ -953,7 +956,8 @@ impl Screen {
         match () {
             () if self.help || self.phone && self.ask.is_some() => false,
             () if self.leaving || self.summary.is_some() => true,
-            () => self.detail.is_none() && self.folder.is_none() && !self.menu,
+            // A phone shows only those who are searched for.
+            () => self.detail.is_none() && self.folder.is_none() && !self.menu && (!self.phone || self.query.is_empty()),
         }
     }
 
@@ -1031,22 +1035,52 @@ impl Screen {
         let is_away = |cut: &Cut| view.machines.iter().any(|m| m.is_unseen() && Some(&m.name) == cut.machine.as_ref());
         self.cut.retain(is_away);
         self.cut.extend(view.now.cut.iter().cloned());
-        // Whoever pressed no key since he was told that may have left his place.
-        let is_unread = self.kept.alerts && self.failures.iter().any(Failure::is_end);
-        if !is_unread || !self.is_watched() {
-            self.tasks.extend(std::mem::take(&mut self.unheard).into_iter().filter(|_| is_unread).map(Task::Notify));
+        // Whoever pressed no key since that was told may have left his place.
+        if !self.is_watched() {
+            let ends = std::mem::take(&mut self.unheard).into_iter().filter(|_| self.kept.alerts);
+            let unread: Vec<_> = ends.filter_map(|end| self.unread(end)).map(|end| Task::Notify(end.notice())).collect();
+            self.tasks.extend(unread);
         }
         for end in ends {
             let machine = end.machine().unwrap_or_default();
             if self.kept.alerts && (view.machines.is_empty() || !is_noisy(&self.rung, &machine)) {
                 match self.is_watched() {
-                    true => self.unheard.push(end.notice()),
+                    true => self.unheard.push(end.clone()),
                     false => self.tasks.push(Task::Notify(end.notice())),
                 }
             }
             self.rung.push_back((clock::mono(), machine));
             self.fail(end);
         }
+    }
+
+    /// What of an end nobody has read yet.
+    fn unread(&self, end: Failure) -> Option<Failure> {
+        let waits = |is_it: &dyn Fn(&Failure) -> bool| self.failures.iter().any(is_it);
+        match end {
+            Failure::Cut(mut ends) => {
+                ends.retain(|cut| waits(&|failure| matches!(failure, Failure::Cut(all) if all.contains(cut))));
+                (!ends.is_empty()).then_some(Failure::Cut(ends))
+            }
+            Failure::Paseo(machine, count) => {
+                let is_there = waits(&|failure| matches!(failure, Failure::Paseo(other, _) if *other == machine));
+                is_there.then_some(Failure::Paseo(machine, count))
+            }
+            _ => None,
+        }
+    }
+
+    /// The user turns away from this window. He knows what stood in it, and of the ends the one that was told there.
+    fn turns_away(&mut self, all: bool) {
+        if !self.is_watched() {
+            return;
+        }
+        self.knows(all);
+        // The same as if a key had taken that one away.
+        let told = self.seen.and_then(|_| self.failures.pop_front());
+        let unheard = std::mem::take(&mut self.unheard).into_iter().filter_map(|end| self.unread(end)).collect();
+        self.unheard = unheard;
+        told.into_iter().for_each(|failure| self.failures.push_front(failure));
     }
 
     /// Tell it behind what is on the screen now. Ends that nobody has read yet are one message, or there would be no end of them.
@@ -1162,10 +1196,25 @@ impl Screen {
         false
     }
 
-    /// Keep what the user has written to an agent, in front of whatever he has written to it since.
-    fn keep(&mut self, a: &Agent, text: Field) {
-        let kept = self.drafts.entry(whose(a)).or_default();
-        *kept = if kept.is_empty() { text } else { Field::from(format!("{} {}", &*text, &**kept).as_str()) };
+    /// Keep what the user has written to an agent, and when. Something else that he has written to it may have come back, too.
+    fn keep(&mut self, a: &Agent, at: f64, text: Field) {
+        let all = self.drafts.entry(whose(a)).or_default();
+        all.push((at, text));
+        all.sort_by(|(at, _), (other, _)| at.total_cmp(other));
+    }
+
+    /// All of that in one text.
+    fn kept(&mut self, a: &Agent) -> Option<Field> {
+        let mut all = self.drafts.remove(&whose(a))?;
+        if all.len() == 1 {
+            return all.pop().map(|(_, text)| text); // the cursor is where he left it
+        }
+        Some(Field::from(all.iter().map(|(_, text)| &**text).collect::<Vec<_>>().join(" ").as_str()))
+    }
+
+    /// What he was warned of, as long as the next key may do it.
+    fn warning(&self) -> Option<&'static str> {
+        self.warned.filter(|(_, at)| clock::mono() - at < 5.0).map(|(text, _)| text)
     }
 
     /// Whom something was sent to without an answer yet.
@@ -1220,7 +1269,7 @@ impl Screen {
             };
         }
         if !done && ask.kind == Kind::Message {
-            self.keep(&ask.agent, ask.text);
+            self.keep(&ask.agent, ask.at, ask.text);
         }
         if done {
             self.say(text, true);
@@ -1610,7 +1659,7 @@ impl Screen {
         let (h, w) = (c.grid.h, c.grid.w);
         if too_small(h, w) {
             // That the next q loses a message has to be told here, too.
-            let warned = self.warned.filter(|(_, at)| clock::mono() - at < 5.0).map(|_| tx("q again loses draft"));
+            let warned = self.warning().map(|_| tx("q again loses draft"));
             if self.ask.is_none() && has_street(h, w) {
                 self.only_street(c);
                 if let Some(text) = warned {
@@ -1743,7 +1792,7 @@ impl Screen {
             return None;
         }
         // The next key may lose what he has written, so that is told before anything else.
-        if let Some((text, _)) = self.warned.filter(|(_, at)| clock::mono() - at < 5.0) {
+        if let Some(text) = self.warning() {
             return Some((behind("!", text, 4, w), Color::Bad));
         }
         if let Some(failure) = self.failures.front() {
@@ -1795,7 +1844,7 @@ impl Screen {
                 c.grid.clear_row(y);
                 c.put_bold(y, 2, &line, color);
             }
-            let is_told = clock::mono() < self.said_until && self.failures.is_empty() && self.warned.is_none() && !self.help;
+            let is_told = clock::mono() < self.said_until && self.failures.is_empty() && self.warning().is_none() && !self.help;
             let keys = self.next.as_ref().filter(|next| is_told && self.still_holds(next)).map(|next| vec![(next.key, next.text.clone())]);
             if let Some(keys) = keys.filter(|keys| 2 + last + 3 + width_of_keys(keys) < w - 1) {
                 self.is_next_shown = true;

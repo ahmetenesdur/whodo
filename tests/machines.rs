@@ -246,7 +246,8 @@ fn of_a_machine_that_is_taken_out_nothing_stays() {
     fs::create_dir_all(there.join("far-held/x")).unwrap();
     let (code, said, text) = of(&["--remove-machine", "gone"]);
     assert!(
-        !said.contains("Nothing of whodo is left") && said.contains("'find ~/.local/share/whodo ~/.cache/whodo -name \"far-*\" -delete'"),
+        !said.contains("Nothing of whodo is left")
+            && said.contains("'find ~/.local/share/whodo ~/.cache/whodo -maxdepth 1 -name \"far-*\" -delete'"),
         "{said}"
     );
     assert_eq!((code, text.as_deref()), (0, Some("")));

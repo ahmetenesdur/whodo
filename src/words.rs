@@ -632,9 +632,10 @@ fn notices(view: &View) -> Vec<Notice> {
         .map(|a| tell(true, a, if a.question.is_empty() { a.doing.clone() } else { format!("{}: {}", a.doing, a.question) }))
         .collect();
     out.extend(agents().filter(|a| a.failing).map(|a| tell(true, a, tx("Failing repeatedly").into())));
-    let asks = |a: &crate::model::Agent| match [&a.asks, &a.question].into_iter().find(|text| !text.is_empty()) {
-        Some(text) => format!("{}: {text}", tx("Has a question")),
-        None => tx("May need you").into(), // nobody knows
+    let asks = |a: &crate::model::Agent| match (a.asks.as_str(), a.question.as_str()) {
+        ("", "") => tx("May need you").to_owned(),
+        ("", what) => format!("{}: {what}", tx("May need you")), // nobody knows whether it waits for that
+        (question, _) => format!("{}: {question}", tx("Has a question")),
     };
     out.extend(agents().filter(|a| may_need(a)).map(|a| tell(false, a, asks(a))));
     out.extend(alarms(view));
@@ -800,6 +801,8 @@ mod tests {
         (a.group, a.doing) = (Group::Waiting, tx("State unknown").into());
         let text = plain(&view);
         assert!(text.contains("\nNote: Tax rules for 2027: May need you\n") && !text.contains("Has a question"), "{text}");
+        view.now.agents[at].question = "git push".into();
+        assert!(plain(&view).contains("\nNote: Tax rules for 2027: May need you: git push\n"));
     }
 
     fn state(records: &[Value], change: impl FnOnce(&mut Facts)) -> (Group, String, bool) {

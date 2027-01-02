@@ -280,7 +280,7 @@ pub fn remove(name: &str) -> i32 {
         // Most are taken out because they are gone for good, so that is no failure.
         note(format!("! {}", tx("whodo could not delete its helper there. If that computer is still in use, this does:")));
         // In some shells a pattern that fits nothing ends the whole line, so none of them gets to see one.
-        note(format!("  ssh {} 'find ~/.local/share/whodo ~/.cache/whodo -name \"far-*\" -delete'", quoted(&rule.ssh)));
+        note(format!("  ssh {} 'find ~/.local/share/whodo ~/.cache/whodo -maxdepth 1 -name \"far-*\" -delete'", quoted(&rule.ssh)));
     }
     0
 }

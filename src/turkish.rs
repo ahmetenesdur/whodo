@@ -798,4 +798,5 @@ pub const TURKISH: &[(&str, &str)] = &[
     ("save", "kaydet"),
     ("save: no name", "kaydet: adsız"),
     ("no name", "adsız"),
+    ("%s. What was to be in it is here: %s", "%s. İçine yazılacak olan burada: %s"),
 ];

@@ -94,7 +94,12 @@ pub fn read() -> Result<Rules, String> {
 
 /// What a file holds: nothing if it is not there.
 fn held(path: &Path) -> Result<String, String> {
-    fs::read_to_string(path).or_else(|e| match e.kind() {
+    let read = || {
+        let (mut file, mut text) = (fs::File::open(path)?, String::new());
+        let _ = file.lock_shared(); // another whodo may be writing
+        file.read_to_string(&mut text).map(|_| text)
+    };
+    read().or_else(|e: io::Error| match e.kind() {
         ErrorKind::NotFound => Ok(String::new()),
         ErrorKind::IsADirectory => Err(tx("It is a folder. Move it away, then run: whodo --init-config").into()),
         ErrorKind::PermissionDenied => Err(tx("whodo is not allowed to read it").into()),
@@ -132,10 +137,11 @@ impl Copy {
     fn of(text: &str, path: &Path) -> io::Result<Copy> {
         let folder = path.parent().unwrap_or(path);
         fs::create_dir_all(folder)?;
+        let mode = if path.exists() { 0o600 } else { 0o666 }; // others may not be allowed to read that one
         let mut number = 0;
         loop {
             let beside = folder.join(format!(".config.ini.{}.{number}", std::process::id()));
-            match fs::File::options().write(true).create_new(true).mode(0o600).open(&beside) {
+            match fs::File::options().write(true).create_new(true).mode(mode).open(&beside) {
                 Ok(mut file) => {
                     let copy = Copy(beside);
                     file.write_all(text.as_bytes())?;
@@ -161,8 +167,11 @@ fn replace(path: &Path, old: &str, new: &str) -> io::Result<bool> {
         Err(e) if e.kind() == ErrorKind::PermissionDenied => None, // the folder is not his, but the file may be
         copy => Some(copy?),
     };
-    let mut file = fs::File::options().read(true).write(true).create(true).truncate(false).open(path)?;
-    let _ = file.lock(); // another whodo may be at it
+    let mut file = match fs::File::options().read(true).write(true).create(old.is_empty()).truncate(false).open(path) {
+        Err(e) if e.kind() == ErrorKind::NotFound && !old.is_empty() => return Ok(false), // somebody has taken it away
+        file => file?,
+    };
+    let _ = file.lock(); // another whodo may be at it; where a file system has no locks, that has to do
     let mut now = String::new();
     file.read_to_string(&mut now)?;
     // An editor may have put another file in its place.
@@ -170,16 +179,23 @@ fn replace(path: &Path, old: &str, new: &str) -> io::Result<bool> {
     if now != old || place(fs::metadata(path))? != place(file.metadata())? {
         return Ok(false);
     }
+    let length = old.len().max(new.len());
     let mut write = |text: &str| {
+        // Whoever reads it meanwhile finds empty lines behind the new text, and no rest of the old one.
         file.rewind()?;
-        file.write_all(text.as_bytes())?;
+        file.write_all((text.to_owned() + &"\n".repeat(length - text.len())).as_bytes())?;
         file.set_len(text.len() as u64)?;
         file.sync_all()
     };
-    write(new).map(|()| true).inspect_err(|_| {
-        drop(copy); // its room may be all there is
-        let _ = write(old);
-    })
+    let Err(e) = write(new) else { return Ok(true) };
+    match (write(old), copy) {
+        // The disk takes nothing any more, and nobody knows what is in the file now.
+        (Err(_), Some(copy)) => {
+            let kept = std::mem::ManuallyDrop::new(copy);
+            Err(io::Error::other(tf!("%s. What was to be in it is here: %s", reason(&e), kept.0.display().to_string())))
+        }
+        _ => Err(e),
+    }
 }
 
 /// Write a file that is not there, and never over one that somebody else has made a moment ago.
@@ -187,8 +203,13 @@ fn create(path: &Path, text: &str) -> io::Result<()> {
     if fs::symlink_metadata(path).is_ok() {
         return Err(ErrorKind::AlreadyExists.into());
     }
-    let _copy = Copy::of(text, path)?;
-    fs::File::options().write(true).create_new(true).open(path)?.write_all(text.as_bytes())
+    let copy = Copy::of(text, path)?;
+    // At once, for somebody may read it or write into it a moment later.
+    fs::hard_link(&copy.0, path).or_else(|e| match e.kind() {
+        ErrorKind::AlreadyExists => Err(e),
+        _ if fs::symlink_metadata(path).is_ok() => Err(ErrorKind::AlreadyExists.into()),
+        _ => fs::rename(&copy.0, path), // a file system without links
+    })
 }
 
 struct Section {
@@ -448,7 +469,13 @@ mod tests {
         rights(0o600);
         // A new one never takes the place of one that is there.
         assert_eq!(create(&file, "four").unwrap_err().kind(), ErrorKind::AlreadyExists);
-        assert!(holds("two") && create(&folder.0.join("new/a.ini"), "five").is_ok());
+        let new = folder.0.join("new/a.ini");
+        assert!(holds("two") && create(&new, "five").is_ok() && fs::read_to_string(&new).unwrap() == "five");
+        let about = fs::metadata(&new).unwrap();
+        assert_eq!((about.nlink(), fs::read_dir(folder.0.join("new")).unwrap().count()), (1, 1));
+        // One that somebody has taken away is not made again.
+        fs::remove_file(&new).unwrap();
+        assert!(!replace(&new, "five", "six").unwrap() && !new.exists());
         assert!(held(&folder.0).unwrap_err().contains("folder") && held(&folder.0.join("none")).unwrap().is_empty());
         fs::write(folder.0.join("odd"), [0xff, 0xfe]).unwrap();
         assert!(held(&folder.0.join("odd")).unwrap_err().contains("UTF-8"));
@@ -459,6 +486,28 @@ mod tests {
         let taken = folder.0.join(format!(".config.ini.{}.0", std::process::id()));
         fs::write(&taken, "mine").unwrap();
         assert!(replace(&link, "two", "three").unwrap() && holds("three") && fs::read_to_string(&taken).unwrap() == "mine");
+    }
+
+    /// Whoever reads it at any moment reads something whole.
+    #[test]
+    fn a_file_that_gets_shorter_is_never_half_of_both() {
+        let folder = Folder::new("shorter");
+        let file = folder.0.join("config.ini");
+        let (long, short) = ("[machine.a]\nssh = a\n[machine.b]\nssh = b\n", "[machine.b]\nssh = b\n");
+        fs::write(&file, long).unwrap();
+        let is_over = std::sync::atomic::AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                while !is_over.load(std::sync::atomic::Ordering::Relaxed) {
+                    let text = held(&file).unwrap();
+                    assert!(text == long || text.trim_end() == short.trim_end(), "{text:?}");
+                }
+            });
+            for _ in 0..30 {
+                assert!(replace(&file, long, short).unwrap() && replace(&file, short, long).unwrap());
+            }
+            is_over.store(true, std::sync::atomic::Ordering::Relaxed);
+        });
     }
 
     /// Two that change it at the same moment both find their change in it.
