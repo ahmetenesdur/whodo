@@ -123,7 +123,13 @@ impl Link {
                     let mut state = self.state();
                     (state.retry, state.by_hand) = (false, false);
                 }
-                let gone = |e| Problem::Gone(tx("not reachable").into(), format!("ssh: {}", crate::config::reason(&e)));
+                let gone = |e: std::io::Error| {
+                    let why = match e.kind() {
+                        std::io::ErrorKind::NotFound => tx("ssh was not found. Install OpenSSH").to_owned(),
+                        _ => format!("ssh: {}", crate::config::reason(&e)),
+                    };
+                    Problem::Gone(tx("not reachable").into(), why)
+                };
                 let problem = self.connect().unwrap_or_else(gone);
                 if clock::mono() - began > 60.0 {
                     pause = EVERY;

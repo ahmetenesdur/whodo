@@ -267,7 +267,7 @@ fn agents() -> Vec<Agent> {
             subs_total: 5,
             subs_usd: Some(7.7),
             plan: Some((3, 6, "Check dates and plurals".into())),
-            ..agent(4, "Onboarding in Spanish", "Atlas", Group::Working, tf!("Waiting for %d subagents", 2), 40)
+            ..agent(4, "Onboarding in Spanish", "Atlas", Group::Working, tf!("Its %d subagents are working", 2), 40)
         }
         .load(1.6, 0.6, 9.0)
         .cost(12.9)
@@ -296,7 +296,7 @@ fn agents() -> Vec<Agent> {
             .steps(&[(130, "bash", "pnpm build:android"), (190, "edit", "src/map/view.ts")]),
         Agent {
             stuck: true,
-            ..agent(7, "Invoice PDF export", "Ledger", Group::Waiting, tf!("Turn ended, no jobs running (%s)", lasted(1500)), 1500)
+            ..agent(7, "Invoice PDF export", "Ledger", Group::Waiting, tf!("Stopped, no jobs running (%s)", lasted(1500)), 1500)
         }
         .cost(2.31)
         .says("I started the export job and will continue when it reports back."),

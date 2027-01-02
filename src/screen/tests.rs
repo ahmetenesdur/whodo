@@ -88,6 +88,12 @@ impl Desk {
         commands.collect()
     }
 
+    /// The notifications that would be sent now.
+    fn told(&mut self) -> Vec<String> {
+        let tasks = std::mem::take(&mut self.screen.tasks).into_iter();
+        tasks.filter_map(|task| if let Task::Notify((title, text)) = task { Some(format!("{title}: {text}")) } else { None }).collect()
+    }
+
     fn asks(&mut self, texts: &[&str]) {
         let request = |(i, text): (usize, &&str)| Request {
             id: format!("req-{}", i + 1),
@@ -128,7 +134,7 @@ fn a_message_goes_to_the_selected_agent() {
         d.letters("m");
         d.letters(text);
         d.letters("\n");
-        assert!(d.shows("once its current turn ends"));
+        assert!(d.shows("It reads this after its turn"));
         d.later();
         d.letters("y");
         assert_eq!(d.sent(), [format!("paseo send --no-wait --behavior {how} --prompt={text} full-b")]);
@@ -140,7 +146,7 @@ fn other_keys_send_nothing() {
     let mut d = Desk::new();
     d.letters("x");
     d.later();
-    d.letters("\nxn q");
+    d.letters("\nxn ");
     d.keys([Key::Paste("yyy\ny".into()), Key::Up, Key::Tap(3, 38), Key::Resize]);
     assert!(d.sent().is_empty() && d.screen.ask.is_some());
     d.keys([Key::Esc]);
@@ -157,7 +163,7 @@ fn a_paste_cannot_answer() {
     let mut d = Desk::new();
     d.letters("m");
     d.keys([Key::Paste("one\ntwo\x1b[2J\u{202e}\ny\n".into())]);
-    assert_eq!(d.screen.ask.as_ref().unwrap().text, "one two[2J y ");
+    assert_eq!(&*d.screen.ask.as_ref().unwrap().text, "one two[2J y ");
     assert!(d.sent().is_empty());
     let mut d = Desk::new();
     d.keys([Key::Paste("x".into()), Key::Paste("q".into()), Key::Paste("l".into())]); // no shortcut
@@ -428,7 +434,7 @@ fn a_failed_message_is_kept_and_a_sent_one_is_not() {
         let Some(Task::Act(ask, command)) = d.screen.tasks.pop() else { panic!() };
         d.screen.acted(*ask, if well { Outcome::Done } else { Outcome::Unknown });
         d.screen.tasks.clear();
-        (before, command[5].clone())
+        (before.to_string(), command[5].clone())
     };
     assert_eq!(send("hello", false), (String::new(), "--prompt=hello".into()));
     assert_eq!(send(" world", true), ("hello".into(), "--prompt=hello world".into()));
@@ -436,7 +442,7 @@ fn a_failed_message_is_kept_and_a_sent_one_is_not() {
     d.letters("mhalf");
     d.keys([Key::Esc, Key::Up]);
     d.letters("m");
-    assert_eq!(d.screen.ask.as_ref().unwrap().text, ""); // the draft was for another agent
+    assert!(d.screen.ask.as_ref().unwrap().text.is_empty()); // the draft was for another agent
     d.keys([Key::Esc]);
 }
 
@@ -555,7 +561,7 @@ fn phone(size: (i32, i32), request: &str) -> Desk {
     (d.agents[1].group, d.agents[1].question) = (Group::Needs, request.chars().take(60).collect());
     d.screen.moved = false;
     d.asks(&[request]);
-    d.screen.before = None; // the user has seen it
+    (d.screen.before, d.screen.by_keys) = (None, false); // the user has seen it, and goes by taps
     d
 }
 
@@ -619,12 +625,13 @@ fn reading_on_never_allows() {
         d.later();
         d.tap("Allow"); // not before its end was shown
         assert!(d.sent().is_empty() && d.screen.ask.is_some());
-        let place = d.draw().lines().position(|l| l.contains("Tap here")).unwrap() as i32;
+        let place = d.draw().lines().position(|l| l.contains("to read on, ")).unwrap() as i32;
         while !d.shows("rm -rf /precious") {
-            d.tap("Tap here");
-            // Whoever goes on tapping where the text goes on never hits the button that allows.
+            d.tap("to read on, ");
+            // Whoever goes on tapping where the text goes on never hits the button that allows, nor one line below. Its frame is
+            // above the word.
             let y = d.draw().lines().position(|l| l.contains("Allow")).unwrap() as i32;
-            assert!(y > place + 1, "{size:?}");
+            assert!(y - 1 > place + 1, "{size:?}");
         }
         d.tap("Allow"); // the tap that brought the end into sight is no answer yet
         assert!(d.sent().is_empty(), "{size:?}");
@@ -700,7 +707,7 @@ fn the_overview_leads_to_everybody_and_back() {
 fn a_phone_opens_and_closes_its_pages() {
     let mut d = phone((26, 46), "git push");
     d.tap("WORKING");
-    assert!(d.shows("Agent w4") && d.shows("‹ MY AGENTS") && !d.shows("Agent b"));
+    assert!(d.shows("Agent w4") && d.shows("‹ AGENTS") && !d.shows("Agent b"));
     d.tap("Agent w2");
     assert!(d.screen.detail.is_some() && d.shows("‹ WORKING") && d.shows("RESOURCES"));
     d.tap("Stop");
@@ -730,7 +737,7 @@ fn a_phone_opens_and_closes_its_pages() {
     assert!(d.shows("Agent w3") && !d.shows("Agent w2"));
     d.tap("Done");
     assert!(!d.screen.typing && d.screen.detail.is_none() && d.shows("Agent w3"));
-    d.tap("clear");
+    d.tap("Clear");
     assert!(d.shows("NEEDS YOU"));
     d.letters(",");
     d.keys([Key::Down, Key::Down, Key::Down]);
@@ -786,7 +793,7 @@ fn a_phone_without_taps() {
     assert!(d.shows("NEEDS YOU") && d.screen.summary.is_none());
     // A group opens, and an agent's buttons are reached.
     d.keys([Key::Next, Key::Next, Key::Enter]);
-    assert!(d.shows("‹ MY AGENTS") && d.shows("Agent w4"));
+    assert!(d.shows("‹ AGENTS") && d.shows("Agent w4"));
     d.keys([Key::Down, Key::Enter, Key::Next, Key::Enter]);
     assert!(d.screen.ask.as_ref().is_some_and(|ask| ask.kind == Kind::Message));
     d.letters("hi");
@@ -880,15 +887,16 @@ fn a_phone_without_taps_opens_nothing_at_home() {
     d.asks(&[]);
     let button = "▄".repeat(20);
     assert!(d.shows("Answer in its terminal") && d.shows(&button));
-    d.screen.keys_only = true;
+    (d.screen.keys_only, d.screen.by_keys) = (true, true);
     let screen = d.draw();
-    assert!(screen.contains("Answer in its terminal") && !screen.contains(&button) && screen.contains("Tab, Enter"), "{screen}");
+    assert!(screen.contains("Answer in its terminal") && !screen.contains(&button) && screen.contains("Tab next button"), "{screen}");
     d.keys([Key::Down, Key::Up, Key::Enter]);
     assert!(d.screen.detail.is_some() && !d.shows("terminal"), "{}", d.draw());
     d.keys([Key::Esc]);
+    d.screen.before = None;
     d.tap("WORKING"); // it does pass them on
-    d.keys([Key::Esc]);
-    assert!(d.shows(&button) && !d.shows("Tab, Enter"));
+    d.tap("‹ AGENTS");
+    assert!(d.shows(&button) && !d.shows("Tab next button"));
 }
 
 #[test]
@@ -919,7 +927,7 @@ fn whoever_turns_to_the_window_looks() {
     let mut d = Desk::new();
     let long_ago = clock::now() - 3000.0;
     (d.screen.kept.last, d.screen.noted) = (long_ago, long_ago);
-    d.screen.say("Done", true, 9.0);
+    d.screen.say("Done", true);
     d.keys([Key::Look]);
     let last = d.screen.last();
     assert!(clock::now() - last < 5.0 && d.screen.unsaved() == Some(last));
@@ -1031,11 +1039,42 @@ fn no_flood_of_notifications_hides_one() {
     d.look();
     d.agents.iter_mut().filter(|a| a.name.starts_with("Flood")).for_each(|a| a.group = Group::Needs);
     d.look();
-    let texts: Vec<String> = std::mem::take(&mut d.screen.tasks)
-        .into_iter()
-        .filter_map(|task| if let Task::Notify(text) = task { Some(text) } else { None })
-        .collect();
-    assert_eq!((texts.len(), texts.last().unwrap().as_str()), (5, "3 more need you"));
+    let texts = d.told();
+    assert_eq!((texts.len(), texts.last().unwrap().as_str()), (5, "3 more need you: Flood 4, Flood 5, Flood 6"));
+}
+
+#[test]
+fn whoever_needs_the_user_is_told_before_what_can_wait() {
+    let mut d = Desk::new();
+    d.screen.kept.alerts = true;
+    d.look();
+    (d.now.mem_free, d.now.disk_free) = (Some(5), 1.0);
+    for (at, name) in [(0, "Zebra"), (1, "Map tiles")] {
+        (d.agents[at].group, d.agents[at].doing, d.agents[at].name) = (Group::Needs, "Needs your permission".into(), name.into());
+    }
+    d.look();
+    let low = ["Memory is low: Close an app or stop an agent", "Disk space is low: 1 GB left"];
+    assert_eq!(d.told(), [&["Zebra: Needs your permission", "Map tiles: Needs your permission"][..], &low].concat());
+}
+
+#[test]
+fn nobody_is_told_what_he_sees_himself() {
+    // (what happens to the window, how long ago its user pressed a key, whether he is told)
+    for (key, ago, is_told) in [(Key::Look, 0.0, false), (Key::Look, 90.0, true), (Key::Away, 0.0, true)] {
+        let mut d = Desk::new();
+        d.screen.kept.alerts = true;
+        d.keys([Key::Look, key.clone()]);
+        d.look();
+        d.screen.kept.last -= ago;
+        d.agents[1].group = Group::Needs;
+        d.now.cut = vec![cut("Fix the cart")];
+        d.look();
+        assert_eq!(d.told().len(), if is_told { 2 } else { 0 }, "{key:?} {ago}");
+        // What was not told because he saw it is no news once he is gone.
+        d.keys([Key::Away]);
+        d.look();
+        assert!(d.told().is_empty());
+    }
 }
 
 #[test]
@@ -1060,8 +1099,7 @@ fn a_computer_that_never_stops_hides_nobody() {
         end.machine = Some("loud".into());
         let now = Snapshot { agents, cut: vec![end], ..Snapshot::default() };
         d.screen.looked(Ok(View { now, machines: vec![machine("loud"), machine("calm")] }));
-        let tasks = std::mem::take(&mut d.screen.tasks);
-        tasks.into_iter().filter_map(|task| if let Task::Notify(text) = task { Some(text) } else { None }).collect::<Vec<_>>()
+        d.told()
     };
     for _ in 0..3 {
         look(&mut d, 0, &[]);
@@ -1076,7 +1114,7 @@ fn a_computer_that_never_stops_hides_nobody() {
     // What was held back because of that is told once it is calm again.
     d.screen.rung.clear();
     let held = look(&mut d, 60, &["Fix the cart", "Draw the map"]);
-    assert!(held[0] == "!0 · loud: Needs you 60" && held.last().unwrap() == "2 more need you", "{held:?}");
+    assert!(held[0] == "!0 · loud: Needs you 60" && held.last().unwrap().starts_with("2 more need you: "), "{held:?}");
     // What could not be done is still there, and what ended is no endless row of messages.
     assert!(d.screen.failures.len() <= 3, "{}", d.screen.failures.len());
     assert!(d.screen.failures.iter().any(|failure| matches!(failure, Failure::Act(text) if text == "Could not stop X")));
@@ -1115,7 +1153,7 @@ fn a_notification_is_sent_once_and_names_no_command() {
         change(&mut d.agents[1]);
         d.look();
         let texts = std::mem::take(&mut d.screen.tasks).into_iter().map(|task| match task {
-            Task::Notify(text) => text,
+            Task::Notify((title, text)) => format!("{title}: {text}"),
             other => panic!("{other:?}"),
         });
         texts.collect::<Vec<_>>()
@@ -1379,13 +1417,13 @@ fn a_silent_paseo_is_told_on_every_window() {
 fn machines_with_problems_are_never_silently_left_out() {
     let mut d = Desk::new();
     let look = |off| Some(std::sync::Arc::new(Snapshot { off, ..Snapshot::default() }));
-    let machine = |i: i32, off| MachineLook::of(&format!("a-long-machine-{i}"), "", look(off));
+    let machine = |i: i32, off| MachineLook::of(&format!("a-very-long-machine-{i}"), "", look(off));
     use crate::model::Off;
     let now = Snapshot { agents: d.agents.clone(), ..Snapshot::default() };
     d.size = (12, 32);
     d.screen.looked(Ok(View { now: now.clone(), machines: vec![machine(1, Off::No), machine(2, Off::Broken)] }));
     assert!(d.shows("problem"));
-    let silent = MachineLook::of("a-long-machine-1", "Paseo is not responding", None);
+    let silent = MachineLook::of("a-very-long-machine-1", "Paseo is not responding", None);
     d.screen.looked(Ok(View { now: now.clone(), machines: vec![silent] }));
     assert!(d.shows("problem"));
     let machines = (1..=5).map(|i| machine(i, if i < 4 { Off::Broken } else { Off::No })).collect();
@@ -1544,7 +1582,7 @@ fn an_agent_of_opencode_takes_orders() {
     assert!(d.shows("opencode -s ses_b"));
     // Its question waits nowhere but in OpenCode, and on another computer it is the same.
     d.letters("a");
-    assert!(d.shows("Reply in OpenCode") && !d.shows("terminal. Press"));
+    assert!(d.shows("Answer in OpenCode") && !d.shows("terminal. Press"));
     d.agents[1].machine = Some("server".into());
     d.look();
     d.letters("p");
@@ -1634,7 +1672,7 @@ fn p_is_offered_only_where_it_leads_somewhere() {
     d.letters("p");
     assert!(matches!(d.screen.tasks[..], [Task::GoTo(7)]));
     d.letters("m");
-    assert!(d.shows("Reply in ChatGPT. Press p to go there"));
+    assert!(d.shows("Write to it in ChatGPT. Press p to go there"));
     d.agents[1].app.clear();
     d.look();
     d.letters("p");
@@ -1688,6 +1726,7 @@ fn a_light_is_on_where_somebody_needs_the_user() {
         (d.size, d.agents) = (size, vec![agent("a", "working"), agent("b", "working"), agent("c", "idle")]);
         let is = |d: &mut Desk, text: &str, windows| {
             d.look();
+            d.screen.touched = None; // it may blink right now
             let screen = d.draw().split_whitespace().collect::<Vec<_>>().join(" "); // it may take two lines
             assert!(screen.contains(text), "{size:?} {text}\n{}", d.draw());
             assert_eq!(seen(d), windows, "{size:?} {text}\n{}", d.draw());
@@ -1964,7 +2003,7 @@ fn a_question_is_read_only_where_it_was_in_sight() {
     assert!(!waits(&d));
     // The reason why it looks stuck does not take the place of what it asks.
     let mut d = asked(1);
-    (d.agents[2].group, d.agents[2].stuck, d.agents[2].doing) = (Group::Waiting, true, "Turn ended, no jobs running".into());
+    (d.agents[2].group, d.agents[2].stuck, d.agents[2].doing) = (Group::Waiting, true, "Stopped, no jobs running".into());
     d.look();
     d.letters("o");
     assert!(d.shows("Shall I push it?") && !d.shows("MAY BE STUCK"));
@@ -2021,7 +2060,7 @@ fn reading_moves_no_key_to_another_agent() {
     assert_eq!(d.screen.selected.as_deref(), Some("c"));
     d.letters("m");
     assert_eq!(d.screen.ask.as_ref().map(|ask| ask.agent.id.as_str()), None); // in its terminal
-    assert!(d.shows("Reply in its own terminal"));
+    assert!(d.shows("Write to it in its own terminal"));
 }
 
 #[test]
@@ -2116,14 +2155,14 @@ fn the_cat_gets_another_name() {
             d.draw().split_whitespace().filter(|word| !word.contains(['█', '▀', '▄'])).collect::<Vec<_>>().join(" ")
         };
         d.letters("c");
-        d.keys([Key::DeleteAll]);
+        d.keys([Key::DeleteBefore]);
         d.letters("qLuna"); // no letter does anything else meanwhile
-        assert!(d.shows("The cat's name: qLuna▏"), "{size:?}\n{}", d.draw());
+        assert!(d.shows("The cat's name: qLuna"), "{size:?}\n{}", d.draw());
         d.keys([Key::Touch, Key::Esc]);
         assert!(d.screen.tasks.is_empty() && says(&mut d).contains("All dark. Nochka checked: nobody needs you."));
         assert!(!d.shows("qLuna"));
         d.letters("c");
-        d.keys([Key::DeleteAll, Key::Paste("  Lu\u{1b}[2J\nna\u{202e} and more than has room".into()), Key::Enter]);
+        d.keys([Key::DeleteBefore, Key::Paste("  Lu\u{1b}[2J\nna\u{202e} and more than has room".into()), Key::Enter]);
         assert!(matches!(&d.screen.tasks[..], [Task::Save(Choice::Cat(name))] if name == "Lu[2J na and mor"), "{:?}", d.screen.tasks);
         assert!(d.shows("The cat is called Lu[2J na and mor now"), "{size:?}\n{}", d.draw());
         // How many do what counts more than a long name.
@@ -2136,14 +2175,14 @@ fn the_cat_gets_another_name() {
         // It takes the last word away, and not the name.
         d.letters("c");
         d.keys([Key::DeleteWord]);
-        assert!(d.shows("The cat's name: Lu[2J na and ▏"), "{}", d.draw());
+        assert!(d.shows("The cat's name: Lu[2J na and ") && !d.shows("and mor"), "{}", d.draw());
         d.keys([Key::Esc]);
         // Without one the sentence is as short as it was.
         d.letters("c");
-        d.keys([Key::DeleteAll, Key::Enter]);
+        d.keys([Key::DeleteBefore, Key::Enter]);
         assert!(says(&mut d).contains("All dark. Nobody needs you."), "{size:?}\n{}", d.draw());
         d.letters("c");
-        assert!(d.shows("The cat's name: ▏"));
+        assert!(d.shows("The cat's name:") && d.screen.naming.as_ref().is_some_and(|name| name.is_empty()));
     }
 }
 
@@ -2153,7 +2192,7 @@ fn a_name_is_never_typed_unseen() {
     d.letters("cx");
     assert_eq!(d.screen.press(Key::Resize, d.size.0, d.size.1), Flow::GoOn); // it is told with the size of before
     d.size = (12, 32);
-    assert!(d.shows("The cat's name: Nochkax▏"), "{}", d.draw());
+    assert!(d.shows("The cat's name: Nochkax"), "{}", d.draw());
     d.keys([Key::Esc]);
     // What was chosen when a phone left More is not what the next Enter does.
     d.keys(std::iter::repeat_n(Key::Down, 9));
@@ -2162,7 +2201,7 @@ fn a_name_is_never_typed_unseen() {
     d.letters("c");
     d.keys([Key::Esc]);
     assert_eq!(d.screen.press(Key::Enter, 12, 32), Flow::GoOn);
-    assert!(d.shows("The cat's name: Nochka▏"), "{}", d.draw());
+    assert!(d.shows("The cat's name: Nochka"), "{}", d.draw());
 }
 
 #[test]
@@ -2824,7 +2863,7 @@ fn an_agent_that_is_gone_in_the_middle_of_its_work_is_told_until_that_was_seen()
     d.agents.remove(1);
     d.now.cut = vec![cut("Fix the cart")];
     d.look();
-    assert!(matches!(&d.screen.tasks[..], [Task::Notify(text)] if text == "Fix the cart ended in the middle of its work"));
+    assert_eq!(d.told(), ["Fix the cart: Ended in the middle of its work"]);
     assert!(first(&mut d).starts_with("All dark, but Fix the cart ended in the middle of its work.   1 working"), "{}", first(&mut d));
     assert_eq!(d.draw().matches("ended in the middle").count(), 1);
     d.letters("?");
@@ -2852,10 +2891,10 @@ fn an_agent_that_is_gone_in_the_middle_of_its_work_is_told_until_that_was_seen()
     d.now.cut = vec![cut(&"Round the totals of the shopping cart once ".repeat(5))];
     d.look();
     assert!(d.shows("! Round the totals") && d.shows(" ended in the middle of its work"), "{}", d.draw());
-    assert!(matches!(&d.screen.tasks[..], [Task::Notify(text)] if text.ends_with(" ended in the middle of its work")));
+    assert!(matches!(&d.told()[..], [told] if told.ends_with(": Ended in the middle of its work")));
     let long = Failure::Cut(vec![Cut { untitled: true, ..cut("A name that is far too long for this") }]);
-    assert_eq!(long.text(60, false), "“A name that is… for this” ended in the middle of its work");
-    assert_eq!(long.text(60, true), "Shop ended in the middle of its work"); // a locked screen may show it
+    assert_eq!(long.text(60), "“A name that is… for this” ended in the middle of its work");
+    assert_eq!(long.notice().0, "Shop"); // a locked screen may show it
 }
 
 fn cut(name: &str) -> Cut {
@@ -2870,7 +2909,7 @@ fn many_that_end_at_once_are_one_message() {
     d.now.cut = ["Fix the cart", "Draw the map", "Pay the bills"].map(cut).into();
     d.look();
     let all = "3 agents ended in the middle of their work: Fix the cart";
-    assert!(matches!(&d.screen.tasks[..], [Task::Notify(text)] if *text == format!("{all}, Draw the map +1")), "{:?}", d.screen.tasks);
+    assert_eq!(d.told(), [format!("{all}, Draw the map, Pay the bills")]);
     assert!(d.shows(&format!("All dark, but {all}, Draw the map, Pay the bills.")), "{}", d.draw());
     d.size = (40, 100);
     assert!(d.shows(&format!("All dark, but {all}, Draw the map +1.")), "{}", d.draw());
@@ -2897,11 +2936,9 @@ fn many_that_end_at_once_are_one_message() {
     d.look();
     let told = [
         "2 agents ended in the middle of their work: Fix the cart, Pay the bills",
-        "Draw the map · studio ended in the middle of its work",
+        "Draw the map · studio: Ended in the middle of its work",
     ];
-    let texts: Vec<_> =
-        d.screen.tasks.iter().filter_map(|task| if let Task::Notify(text) = task { Some(text.as_str()) } else { None }).collect();
-    assert_eq!(texts, told);
+    assert_eq!(d.told(), told);
 }
 
 /// A computer that cannot be seen now, and who was there when it was seen last.
@@ -3394,7 +3431,7 @@ fn one_that_paseo_has_closed_has_nothing_left_to_lose() {
     d.look();
     assert!(d.shows("Agent f needs you.") && !d.shows("x stop") && d.screen.tasks.is_empty(), "{}", d.draw()); // told before
     d.letters("m");
-    assert!(d.shows("Idle. Your message will start it again"), "{}", d.draw());
+    assert!(d.shows("Your message starts it again"), "{}", d.draw());
     d.keys([Key::Esc]);
     d.letters("w");
     assert!(!d.shows("IF YOU RESTART") && !d.shows("will stop"), "{}", d.draw());
@@ -3493,7 +3530,7 @@ fn whether_the_user_can_go() {
             &|d| {
                 (d.agents[0].group, d.agents[1].over_ssh) = (Group::Needs, true);
             },
-            &["Agent a needs you before you go.", "1 of 2 will stop."],
+            &["Agent a needs you before you go.", "Of 2 agents, 1 will stop."],
         ),
         // One that is done has left something at work.
         (&|d| d.agents[2].subagents = vec!["look around".into()], &["You can go, but Agent c may stop.", "Of 3 agents, 2 will keep"]),
@@ -4011,7 +4048,7 @@ fn the_list_is_sorted_by_computer_where_there_are_several() {
     d.agents = vec![agent("a", "working"), agent("b", "working"), agent("d", "working")];
     d.look();
     d.letters("sss"); // load, cost, and name again: with one computer there is nothing else
-    assert!(d.shows("Sorted by name") && d.screen.kept.sort == 0);
+    assert!(d.shows("Sorted by project and name") && d.screen.kept.sort == 0);
     for (a, name) in d.agents.iter_mut().zip(["studio", "here", "studio"]) {
         a.machine = Some(name.into());
     }
@@ -4213,5 +4250,414 @@ fn the_search_finds_what_runs_in_docker() {
         d.letters("/mongodb\n");
         assert!(d.draw().contains("Nothing matches"));
         d.keys([Key::Esc]);
+    }
+}
+
+// ---- what three readings of the rules for such screens have changed
+
+/// The first line says who needs the user, so one key leads there, whatever is open or selected.
+#[test]
+fn one_key_leads_to_who_asks() {
+    for keys in ["", "o", "w", "/Agent c\n", "\nw", "\no", "a"] {
+        let mut d = Desk::new();
+        d.agents[1].group = Group::Needs;
+        d.asks(&["git push"]);
+        (d.screen.selected, d.screen.moved) = (Some("c".into()), true);
+        d.look();
+        if keys != "a" {
+            d.letters(keys);
+            assert!(d.shows("a allow or deny"), "{keys} {}", d.draw());
+            d.letters("a");
+        } else {
+            d.letters("a");
+        }
+        assert_eq!(d.screen.ask.as_ref().map(|ask| ask.agent.id.as_str()), Some("b"), "{keys}");
+        d.later();
+        d.letters("y");
+        assert_eq!(d.sent(), ["paseo permit allow full-b req-1"], "{keys}");
+    }
+    // In the details of another one it would be taken for a question of that one.
+    let mut d = Desk::new();
+    d.agents[1].group = Group::Needs;
+    d.asks(&["git push"]);
+    (d.screen.selected, d.screen.moved) = (Some("c".into()), true);
+    d.letters("\na");
+    assert!(d.screen.ask.is_none() && d.shows("It is not asking for permission"), "{}", d.draw());
+}
+
+/// Paseo may take half a minute, and until then the list goes on saying that the agent waits.
+#[test]
+fn what_is_on_its_way_is_told_until_it_has_arrived() {
+    for size in [FULL, (36, 44)] {
+        let mut d = Desk::new();
+        d.size = size;
+        d.agents[1].group = Group::Needs;
+        d.asks(&["git push"]);
+        d.letters("a");
+        d.later();
+        d.letters("y");
+        let Some(Task::Act(ask, _)) = d.screen.tasks.pop() else { panic!() };
+        for _ in 0..3 {
+            d.look();
+            assert!(d.shows("◐ Sending…"), "{size:?} {}", d.draw());
+        }
+        assert!(size != FULL || d.shows("Enter details"), "{}", d.draw()); // and what can be done meanwhile
+        d.letters("a");
+        assert!(d.screen.ask.is_none() && d.shows("Your answer is on its way"), "{}", d.draw());
+        assert_eq!(d.screen.unconfirmed(), Some("Agent b"));
+        d.screen.acted(*ask, Outcome::Done);
+        assert!(!d.shows("Sending…") && d.shows("✓ Allowed: Agent b") && d.screen.unconfirmed().is_none());
+    }
+}
+
+#[test]
+fn after_an_answer_the_next_step_is_named() {
+    let asked = |yes: bool| {
+        let mut d = Desk::new();
+        let request =
+            Request { id: "other".into(), tool: "bash".into(), text: "ls".into(), complete: true, checking: false, input: "".into() };
+        (d.agents[0].group, d.agents[0].requests) = (Group::Needs, vec![request]);
+        d.agents[1].group = Group::Needs;
+        d.asks(&["git push"]);
+        d.letters("\na"); // in its details
+        assert_eq!(d.screen.ask.as_ref().unwrap().agent.id, "b");
+        d.later();
+        d.letters(if yes { "y" } else { "n" });
+        let Some(Task::Act(ask, _)) = d.screen.tasks.pop() else { panic!() };
+        d.agents[1].requests.clear();
+        d.agents[1].group = Group::Working;
+        d.look();
+        d.screen.acted(*ask, Outcome::Done);
+        d
+    };
+    let mut d = asked(true);
+    assert!(d.shows("✓ Allowed: Agent b   a next: Agent a"), "{}", d.draw());
+    d.letters("a");
+    assert_eq!(d.screen.ask.as_ref().unwrap().agent.id, "a");
+    // A no alone does not tell it what to do instead.
+    let mut d = asked(false);
+    assert!(d.shows("✓ Denied: Agent b   m tell it why"), "{}", d.draw());
+    d.letters("m");
+    assert!(d.screen.ask.as_ref().is_some_and(|ask| ask.agent.id == "b" && ask.kind == Kind::Message));
+}
+
+/// One that has stopped with something left: the third is idle, and has done two of three steps.
+fn stopped(size: (i32, i32)) -> Desk {
+    let mut d = Desk::new();
+    d.size = size;
+    (d.agents[2].plan, d.agents[2].unfinished) = (Some((2, 3, String::new())), vec!["Test on Android".into()]);
+    (d.screen.selected, d.screen.moved) = (Some("c".into()), true);
+    d.look();
+    d
+}
+
+#[test]
+fn a_message_for_what_is_left_is_there_already() {
+    let text = "Go on with what is left: Test on Android";
+    for (keys, sent) in [("m\n", text), ("mhello\n", "hello"), ("m \n", ""), ("m", "")] {
+        let mut d = stopped(FULL);
+        d.letters("m");
+        assert!(d.shows(text) && d.shows("Enter send this   → change it"), "{}", d.draw());
+        d.letters(&keys[1..]);
+        if sent.is_empty() {
+            assert!(!d.screen.ask.as_ref().unwrap().sure, "{keys:?}");
+            continue;
+        }
+        d.later();
+        d.letters("y");
+        assert_eq!(d.sent(), [format!("paseo send --no-wait --behavior queue --prompt={sent} full-c")], "{keys:?}");
+    }
+    // It can be changed, and is no draft as long as it is not.
+    let mut d = stopped(FULL);
+    d.letters("m");
+    d.keys([Key::Right]);
+    d.letters("!\n");
+    assert!(d.shows(&format!("{text}!")) && d.shows("Send this message?"));
+    let mut d = stopped(FULL);
+    d.letters("m");
+    d.keys([Key::Esc]);
+    assert!(d.screen.drafts.is_empty() && d.shows("Canceled. Nothing was sent"));
+    // Three taps and no keyboard.
+    let mut d = stopped((36, 44));
+    d.letters("m");
+    d.screen.before = None;
+    assert!(d.shows("Go on with what is left: Test on"));
+    d.tap("Continue");
+    d.later();
+    d.tap("Send");
+    assert_eq!(d.sent().len(), 1);
+    // Nobody is told to go on with nothing.
+    let mut d = Desk::new();
+    d.letters("m\n");
+    assert!(!d.screen.ask.as_ref().unwrap().sure && !d.shows("Go on with"));
+}
+
+#[test]
+fn q_leads_back_from_a_question_and_answers_nothing() {
+    for key in ["x", "a"] {
+        let mut d = Desk::new();
+        d.agents[1].group = Group::Needs;
+        d.asks(&["git push"]);
+        d.letters(key);
+        d.letters("q"); // the rest of a paste
+        assert!(d.screen.ask.is_some());
+        d.later();
+        d.letters("q");
+        assert!(d.screen.ask.is_none() && d.sent().is_empty() && d.screen.view.is_some());
+    }
+    let mut d = Desk::new();
+    d.letters("mq");
+    assert_eq!(&*d.screen.ask.as_ref().unwrap().text, "q");
+}
+
+/// Loads change at every look. Rows that trade places all the time can neither be read nor chosen.
+#[test]
+fn rows_keep_their_places_for_a_while() {
+    let order = |d: &mut Desk| {
+        let page = d.draw();
+        let rows = page.lines().filter(|line| line.contains(" GB"));
+        rows.filter_map(|line| line.split("Agent ").nth(1)?.chars().next()).filter(|c| "ab".contains(*c)).collect::<String>()
+    };
+    let loads = |d: &mut Desk, a: f64, b: f64| {
+        (d.agents[0].history, d.agents[1].history) = (vec![a; 10], vec![b; 10]);
+        d.look();
+    };
+    let mut d = Desk::new();
+    d.screen.kept.sort = 1;
+    d.screen.loads.clear();
+    loads(&mut d, 30.0, 10.0);
+    assert_eq!(order(&mut d), "ab");
+    loads(&mut d, 10.0, 30.0);
+    assert_eq!(order(&mut d), "ab");
+    d.screen.weighed -= 40.0;
+    loads(&mut d, 10.0, 30.0);
+    assert_eq!(order(&mut d), "ab"); // the user has just pressed a key
+    d.screen.kept.last -= 10.0;
+    loads(&mut d, 10.0, 30.0);
+    assert_eq!(order(&mut d), "ba");
+    // Who is new stands where its load belongs, and the key that sorts does so at once.
+    loads(&mut d, 50.0, 20.0);
+    d.agents.push(Agent { history: vec![25.0; 10], ..agent("n", "working") });
+    d.look();
+    let place = |d: &mut Desk, name: &str| d.draw().find(name).unwrap();
+    assert!(place(&mut d, "Agent b") < place(&mut d, "Agent n") && place(&mut d, "Agent n") < place(&mut d, "Agent a"), "{}", d.draw());
+    d.letters("sss");
+    assert_eq!((d.screen.kept.sort, order(&mut d).as_str()), (1, "ab"));
+}
+
+#[test]
+fn a_scrolled_list_says_which_group_it_is_in() {
+    let mut d = Desk::new();
+    d.size = (24, 80);
+    d.agents.extend((0..60).map(|i| agent(&format!("w{i:02}"), "working")));
+    d.look();
+    let titles = |d: &mut Desk| d.draw().lines().position(|line| line.contains("Doing")).unwrap();
+    assert!(!d.shows("↑"));
+    for (key, times) in [(Key::Down, 15), (Key::PageDown, 1)] {
+        d.keys(vec![key; times]);
+        let page = d.draw();
+        let first = page.lines().nth(titles(&mut d) + 1).unwrap();
+        assert!(first.contains("● WORKING 62 ─") && first.contains("↑ ") && first.ends_with(" more"), "{page}");
+        // What comes next can be seen before the user is there.
+        let at = page.lines().position(|line| line.contains('▌')).unwrap();
+        assert!(page.lines().skip(at + 1).take(3).all(|line| line.contains("Agent w")), "{page}");
+    }
+    // Every row is counted once: those above, those in sight and those below.
+    let page = d.draw();
+    let number = |sign: &str| page.split(sign).nth(1).unwrap().split(' ').next().unwrap().parse::<usize>().unwrap();
+    let seen = page.lines().skip(titles(&mut d)).filter(|line| line.contains("Agent ") && !line.contains("Doing")).count();
+    assert_eq!(number("↑ ") + seen + number("↓ "), d.agents.len(), "{page}");
+    // A page leaves out no row.
+    let chosen = |d: &Desk| d.screen.selected.clone().unwrap();
+    d.keys([Key::Home]);
+    let rows: Vec<String> = d.screen.rows_here(&d.screen.view.clone().unwrap()).iter().map(|row| row.id().to_owned()).collect();
+    let before = rows.iter().position(|id| *id == chosen(&d)).unwrap();
+    let seen = d.draw().matches("Agent w").count() + 2;
+    d.keys([Key::PageDown]);
+    let after = rows.iter().position(|id| *id == chosen(&d)).unwrap();
+    assert!(after > before && after - before <= seen, "{before} {after} {seen}");
+}
+
+#[test]
+fn the_cat_blinks_when_the_last_light_goes_out() {
+    let mut d = Desk::new();
+    d.agents[1].group = Group::Needs;
+    d.look();
+    d.agents[0].group = Group::Needs;
+    d.look();
+    assert!(d.screen.blink().is_none());
+    d.agents[1].group = Group::Working;
+    d.look();
+    assert!(d.screen.blink().is_none()); // another one is still lit
+    d.agents[0].group = Group::Working;
+    d.look();
+    assert!(d.screen.blink().is_some() && d.shows("All dark."));
+    d.screen.touched = None;
+    d.look();
+    assert!(d.screen.blink().is_none());
+}
+
+/// A load is worth a color only where the computer is busy: there it tells who makes it slow.
+#[test]
+fn a_load_is_red_only_on_a_busy_computer() {
+    let mut d = Desk::new();
+    d.agents[0].history = vec![30.0; 10];
+    for (cpu, color) in [(44.0, Color::Ok), (88.0, Color::Bad)] {
+        d.now.cpu = cpu;
+        for keys in ["", "\n"] {
+            d.screen.selected = Some("a".into());
+            d.look();
+            d.letters(keys);
+            let grid = d.grid();
+            let cells: Vec<_> = grid.cells.windows(3).filter(|three| three.iter().map(|c| c.sign[0]).eq("30%".chars())).collect();
+            let has = |color| cells.iter().any(|three| three[0].style.color == color);
+            assert!(has(color) && (has(Color::Bad) == (color == Color::Bad)), "{cpu} {}", d.draw());
+            d.letters(keys);
+        }
+    }
+}
+
+#[test]
+fn buttons_name_their_keys_for_whoever_goes_by_keys() {
+    let mut d = phone((36, 60), "git push");
+    assert!(!d.shows("a  Allow or deny") && !d.shows("all keys"));
+    d.keys([Key::Down, Key::Up]);
+    assert!(d.shows("a  Allow or deny") && d.shows("Tab next button   ? all keys"), "{}", d.draw());
+    d.letters("\n");
+    assert!(d.shows("x Stop") && d.shows("m Message") && d.shows("a  Allow or deny"), "{}", d.draw());
+    d.letters("a");
+    let place = |d: &mut Desk| d.draw().lines().find_map(|line| line.split_once("Allow").map(|(before, _)| cells(before)));
+    let before = place(&mut d);
+    assert!(!d.shows("y  Allow")); // it does not count yet
+    d.later();
+    assert!(d.shows("y  Allow") && d.shows("n  Deny") && d.shows("Esc  Later"), "{}", d.draw());
+    assert_eq!(place(&mut d), before);
+    d.tap("Later"); // a finger has no use for them
+    assert!(!d.shows("m Message") && d.shows("Message"), "{}", d.draw());
+    // In the smallest window there is no room, and what one answer has every other one has, too.
+    for (w, named) in [(32, false), (44, true)] {
+        let mut d = phone((12, w), "git push");
+        d.letters("ja");
+        d.later();
+        assert!(["y  Allow", "n  Deny"].iter().all(|text| d.shows(text) == named), "{w} {}", d.draw());
+    }
+    // What is typed tells nothing: a phone has letters.
+    let mut d = phone((36, 44), "git push");
+    d.screen.typing = true;
+    d.letters("Agent");
+    assert!(!d.screen.by_keys);
+}
+
+#[test]
+fn a_section_of_one_is_that_agent() {
+    let mut d = Desk::new();
+    d.size = (40, 44);
+    d.agents[1].group = Group::Waiting;
+    d.screen.moved = false;
+    d.look();
+    d.screen.before = None;
+    d.tap("WAITING");
+    assert!(d.screen.detail.is_some() && d.shows("Agent b") && !d.shows("WORKING"), "{}", d.draw());
+    d.tap("‹ AGENTS");
+    d.agents.push(agent("w", "waiting"));
+    d.look();
+    d.screen.before = None;
+    d.tap("WAITING");
+    assert!(d.screen.folder.is_some() && d.shows("Agent w"), "{}", d.draw());
+}
+
+#[test]
+fn a_kept_message_can_be_thrown_away_on_a_phone() {
+    let mut d = phone((36, 44), "git push");
+    d.letters("mhello there");
+    d.keys([Key::WordLeft]);
+    d.tap("Cancel");
+    assert!(d.shows("Not sent. Your text is kept"));
+    d.letters("m");
+    assert!(d.shows("hello there"));
+    d.tap("Clear");
+    assert!(d.screen.ask.as_ref().unwrap().text.is_empty() && !d.shows("Clear") && d.shows("Type your message"), "{}", d.draw());
+}
+
+#[test]
+fn a_new_user_hears_who_lives_there() {
+    for (size, text) in [((36, 44), "Welcome. Each agent has a window."), (FULL, "Welcome. Each window below is an agent.")] {
+        let mut d = Desk::new();
+        (d.size, d.screen.welcome, d.screen.moved) = (size, true, false);
+        d.look();
+        let flat = d.draw().split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(flat.contains(text) && flat.contains("Nochka, the cat, sits there."), "{}", d.draw());
+        d.keys([Key::Down]);
+        assert!(!d.shows("Welcome"));
+    }
+}
+
+#[test]
+fn whoever_has_no_agent_yet_can_look_around() {
+    for size in [(30, 110), (36, 44), (12, 32), (20, 60)] {
+        let mut d = Desk::new();
+        (d.size, d.screen.view) = (size, None);
+        d.screen.looked(Err(Trouble::Missing));
+        assert!(d.shows("ook around"), "{size:?} {}", d.draw());
+        assert_eq!(d.screen.press(Key::Char('d'), size.0, size.1), Flow::Demo);
+    }
+    let mut d = Desk::new();
+    assert_eq!(d.screen.press(Key::Char('d'), 40, 120), Flow::GoOn);
+}
+
+#[test]
+fn a_mistake_in_the_settings_is_told_until_it_is_right() {
+    let mut d = Desk::new();
+    d.screen.note(Some("line 3: what is that".into()));
+    assert!(d.shows("! line 3: what is that"));
+    d.screen.note(Some("line 4: and that".into())); // another change, still wrong
+    assert!(d.shows("! line 4") && !d.shows("line 3") && d.screen.is_idle(|_| true)); // nothing is lost if whodo begins anew
+    d.screen.note(None);
+    assert!(!d.shows("line 4") && d.screen.seen.is_none());
+    d.screen.fail(Failure::Act("It failed".into()));
+    d.screen.note(None);
+    assert!(d.shows("! It failed"));
+}
+
+/// On a phone an agent can move away from under the eyes, and the next key would be for one that is not in sight.
+#[test]
+fn whoever_is_chosen_stays_in_sight() {
+    let mut d = phone((12, 32), "git push");
+    d.keys([Key::Down, Key::Up]);
+    d.agents[1].group = Group::Working;
+    d.agents[1].requests.clear();
+    d.agents[1].question.clear();
+    d.look();
+    let chosen = d.screen.selected.clone().unwrap();
+    let lit = |d: &mut Desk| d.draw().lines().any(|line| line.starts_with('▌'));
+    assert!(chosen == "b" && lit(&mut d), "{}", d.draw());
+    // Unless he has scrolled away from it.
+    (d.agents[0].group, d.agents[0].question) = (Group::Needs, "git push".into());
+    d.look();
+    d.keys([Key::End]);
+    d.keys([Key::Wheel(-30)]);
+    d.look();
+    assert!(!lit(&mut d) && d.screen.top == 0, "{}", d.draw());
+}
+
+#[test]
+fn a_long_first_look_shows_that_it_goes_on() {
+    let mut d = Desk::new();
+    (d.screen.view, d.screen.began) = (None, clock::mono() - 7.5);
+    assert!(d.shows("Loading your agents… 7 s") && d.screen.next_change() < 1.0);
+}
+
+#[test]
+fn a_path_keeps_its_end() {
+    use crate::text::clip_path;
+    for (text, room, expected) in [
+        ("src/screen/details.rs", 30, "src/screen/details.rs"),
+        ("crates/shop/src/checkout/payment.rs", 24, "…/checkout/payment.rs"),
+        ("averyveryverylongname/file.rs", 12, "…/file.rs"),
+        ("a/averyveryverylongname.rs", 12, "…longname.rs"),
+        ("cargo test --all/some", 12, "cargo test …"),
+    ] {
+        assert_eq!(clip_path(text, room), expected);
+        assert!(cells(&clip_path(text, room)) <= room);
     }
 }

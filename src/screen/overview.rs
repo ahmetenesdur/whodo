@@ -1,6 +1,6 @@
 //! The overview, the help, and the question before anything is sent.
 
-use super::{Ask, Kind, PHONE, Screen, Section, beside, colored, header, left_of, text_lines, told, whole, wrapped, wrapped_in, written};
+use super::{Ask, Field, Kind, PHONE, Screen, Section, beside, colored, header, left_of, text_lines, told, whole, wrapped, wrapped_in};
 use crate::canvas::{Canvas, Color, Part, Parts, bold, columns, heading, part, wide};
 use crate::lang::{lasted, money, tx};
 use crate::model::{Agent, View};
@@ -38,9 +38,21 @@ impl Ask {
         }
     }
 
-    /// The message as it is shown, with a cursor while it is written.
-    fn words(&self) -> String {
-        if self.sure { self.text.trim().to_owned() } else { format!("{}▏", self.text) }
+    /// The message in the lines of a window of `w` columns, spaces and all, as far as there is `room` for them; where the cursor is in
+    /// these while it is written, and how many lines do not fit.
+    pub(super) fn message(&mut self, room: i32, w: i32) -> (Vec<String>, Option<(i32, i32)>, i32) {
+        let width = (w.min(150) - 4).max(10) as usize;
+        let (lines, (y, x)) = match () {
+            () if self.sure => Field::from(self.text.trim()).lines(width),
+            () if self.text.is_empty() => (Field::from(self.words()).lines(width).0, (0, 0)),
+            () => self.text.lines(width),
+        };
+        let hidden = (lines.len() as i32 - room).max(0);
+        // While it is written the cursor is in sight; before it is sent, all of it can be read.
+        let top = if self.sure { self.top } else { self.top.max(y - room + 1).min(y) };
+        (self.room, self.top) = (room, top.clamp(0, hidden));
+        let cursor = (!self.sure).then_some((y - self.top, x));
+        (lines.into_iter().skip(self.top as usize).take(room as usize).collect(), cursor, hidden)
     }
 
     /// Which machine it is must never be cut: without room behind the name, it gets lines of its own.
@@ -61,7 +73,7 @@ impl Screen {
         let fits = |news: &News| news.lines.len() as i32 <= h - 2;
         let news = (2..=most).rev().map(|said| self.summary_of(view, since, w, two, said)).find(fits);
         let news = news.unwrap_or_else(|| self.summary_of(view, since, w, two, 2));
-        let seen = self.page(c, news.lines, &news.links, vec![("Esc", tx("back").into())], w);
+        let seen = self.page(c, news.lines, &news.links, self.page_keys(), w);
         self.saw(seen, news.asked);
     }
 
@@ -72,8 +84,10 @@ impl Screen {
         let of = |section| -> Vec<&Agent> { view.now.agents.iter().filter(|a| self.section(a) == section).collect() };
         let (needs, maybe) = (of(Section::Needs), of(Section::Maybe));
         let (unfinished, ended, stuck) = (self.unfinished(view, since), self.ended(view, since), self.stuck(view));
-        let time = tf!("since %s (%s)", clock::hour_minute(since as i64), lasted((clock::now() - since) as i64));
         let title = tx("OVERVIEW");
+        let from = clock::hour_minute(since as i64);
+        let time = tf!("since %s (%s)", &from, lasted((clock::now() - since) as i64));
+        let time = if 4 + wide(title) + wide(&time) <= w - 2 { time } else { tf!("since %s", &from) };
         let mut news =
             News { lines: vec![vec![bold(2, title, Color::Head), part(4 + wide(title), time, Color::Dim)]], links: vec![], asked: vec![] };
         let tell = |lines: &mut Vec<Parts>, mark: &str, text: String, color| {
@@ -143,7 +157,7 @@ impl Screen {
         let text = match ask.kind {
             Kind::Stop => wrapped(2, &stopping(&ask.agent), 3, w).len(),
             Kind::Permit => ask.request.as_ref().map_or(0, |r| whole(&r.text, w).len()),
-            Kind::Message => written(&ask.words(), w).len(),
+            Kind::Message => ask.clone().message(i32::MAX, w).0.len(),
         };
         let text = (text as i32).min((h - 10).max(1));
         (ask.own_lines(w).len() + wrapped(2, ask.question(), 5, w).len()) as i32 + text + 4
@@ -158,7 +172,10 @@ impl Screen {
         let question = wrapped(2, ask.question(), 5, w);
         let (title, color) = ask.title();
         let mut more = 0; // lines of a message that do not fit
-        let plain = |lines: Vec<String>| lines.into_iter().map(|line| (line, Color::Plain)).collect();
+        let mut cursor = None;
+        // What is only offered is not typed yet.
+        let shade = if ask.kind == Kind::Message && ask.text.is_empty() { Color::Dim } else { Color::Plain };
+        let plain = |lines: Vec<String>| lines.into_iter().map(|line| (line, shade)).collect();
         let (text, hint): (Vec<(String, Color)>, String) = match ask.kind {
             Kind::Stop => (plain(wrapped(2, &stopping(&ask.agent), 3, w)), String::new()),
             Kind::Permit => {
@@ -166,14 +183,9 @@ impl Screen {
                 (page, ask.request.as_ref().map(|r| r.tool.clone()).unwrap_or_default() + &ask.place)
             }
             Kind::Message => {
-                let room = (h - 10).max(1) as usize;
-                ask.room = room as i32;
-                let text = written(&ask.words(), w);
-                let hidden = text.len().saturating_sub(room);
-                // While it is written its end is shown; before it is sent, all of it can be read.
-                ask.top = if ask.sure { ask.top.clamp(0, hidden as i32) } else { hidden as i32 };
-                more = if ask.sure { hidden as i32 } else { 0 };
-                (plain(text.into_iter().skip(ask.top as usize).take(room).collect()), ask.arrives().into())
+                let (text, at, hidden) = ask.message((h - 10).max(1), w);
+                (cursor, more) = (at, if ask.sure { hidden } else { 0 });
+                (plain(text), ask.arrives().into())
             }
         };
         let own = ask.own_lines(w);
@@ -198,10 +210,14 @@ impl Screen {
         for (i, (line, color)) in text.iter().enumerate() {
             c.put(start + i as i32, 2, line, *color);
         }
+        if let Some((y, x)) = cursor {
+            c.cursor(start + y, 2 + x);
+        }
         if more > 0 {
             c.put_right(start + text.len() as i32, w - 2, &super::below(more - ask.top), Color::Dim);
         }
         if ask.sure {
+            c.grid.focus = Some((h - 1 - question.len() as i32, 2));
             for (i, line) in question.iter().enumerate() {
                 c.put_bold(h - 1 - question.len() as i32 + i as i32, 2, line, color);
             }
@@ -223,6 +239,11 @@ impl Screen {
                 let yes = if ask.kind == Kind::Stop { tx("yes, stop") } else { tx("yes, send") };
                 keys.extend([answer(tx("y"), settled, yes), ("Esc", tx("cancel").into())]);
             }
+            _ if ask.text.is_empty() && ask.offer.is_some() => {
+                keys.extend([("Enter", tx("send this").into()), ("→", tx("change it").into()), ("Esc", tx("cancel").into())]);
+                keys.push(("", tx("or type your own").into()));
+            }
+            _ if ask.text.trim().is_empty() => keys.extend([("", tx("Type your message").into()), ("Esc", tx("cancel").into())]),
             _ => keys.extend([("Enter", tx("continue").into()), ("Esc", tx("cancel, keep my text").into())]),
         }
         self.ask = Some(ask);
@@ -236,9 +257,10 @@ impl Screen {
         let (mut left, mut right): (Vec<Parts>, Vec<Parts>) = (vec![], vec![]);
         let mut lines = &mut left;
         // The explanations stand right of the longest word, which may have a mark.
-        let x = 6 + help().iter().filter(|(_, text)| !text.is_empty()).map(|(key, _)| wide(key)).max().unwrap_or(0);
-        for (key, text) in help() {
-            if two && key == tx("GROUPS") {
+        let help = help(self.phone && !self.by_keys);
+        let x = 6 + help.iter().filter(|(_, text)| !text.is_empty()).map(|(key, _)| wide(key)).max().unwrap_or(0);
+        for (key, text) in help {
+            if two && key == tx("WINDOWS") {
                 lines = &mut right;
             }
             if text.is_empty() {
@@ -297,7 +319,8 @@ impl News {
             let name = shorten(&a.name, (room - kept).max(8) as usize);
             let left = room - wide(&name) - 2 - wide(&machine);
             let project = if left < 4 { "".into() } else { clip(&a.project, left as usize) };
-            let from = part(11 + wide(&name), format!("{project}{machine}"), Color::Dim);
+            let from = format!("{project}{machine}");
+            let from = part(11 + wide(&name), from.strip_prefix(" · ").unwrap_or(&from), Color::Dim);
             lines.push(vec![part(2, at, Color::Dim), bold(9, name, Color::Plain), from]);
             if title == Section::Unfinished.title() {
                 lines.extend(text_lines(9, wrapped(9, &left_of(a), 2, w), Color::Dim));
@@ -354,9 +377,62 @@ fn cost_lines(view: &View, w: i32) -> Vec<Parts> {
     lines
 }
 
-/// (key or word, what it does); a word alone is a title.
-fn help() -> Vec<(&'static str, &'static str)> {
-    vec![
+/// (key or word, what it does); a word alone is a title. The keys come first: whoever asks for help wants to go on. `taps`: on a
+/// phone that passes them on.
+fn help(taps: bool) -> Vec<(&'static str, &'static str)> {
+    let touch = [
+        (tx("TAPS"), ""),
+        (tx("An agent"), tx("Opens its details, with a button for what you can do")),
+        (tx("A group"), tx("Shows everyone in it")),
+        (tx("The cat"), tx("Tells you who it is")),
+        ("", ""),
+    ];
+    let keys = [
+        (tx("NAVIGATION"), ""),
+        ("↑ ↓", tx("Select a row (PgUp / PgDn to go faster)")),
+        ("Enter", tx("Open or close the selected row's details")),
+        ("Esc", tx("Go back or clear the search")),
+        ("q", tx("Go back, or quit from the main screen. Agents keep working.")),
+        ("/", tx("Search by name, project, machine, activity or tool")),
+        (
+            "o",
+            tx(
+                "Overview: who finished while you were away or in the last hour, who stopped with work left, who may be stuck, today's cost and your limits",
+            ),
+        ),
+        ("w", tx("Before you go: who would stop once you walk away, close the lid, quit an app or restart, and why")),
+        ("s", tx("Sort by project and name, by load, by cost or, with several, by machine")),
+        (tx("i"), tx("Show all idle agents, or hide older ones")),
+        ("← →", tx("In a narrow window: the previous or the next page")),
+        ("Tab", tx("In a narrow window: the next button. Enter presses it.")),
+        ("", ""),
+        (tx("AGENT ACTIONS"), ""),
+        (
+            "a",
+            tx(
+                "Review what an agent asks for: the selected one, or else the first that asks. Then deny it, or allow it if whodo can show all of it.",
+            ),
+        ),
+        ("m", tx("Message the selected agent without interrupting it. You confirm before it is sent.")),
+        ("x", tx("Stop the selected agent, after you confirm. It is not deleted; a message resumes it.")),
+        (
+            "p",
+            tx(
+                "Open the selected agent in Paseo, or go to its terminal, also in tmux on a server, to read everything or answer its question",
+            ),
+        ),
+        ("a m x", tx("Only for OpenCode and agents in Paseo. The others are answered in their terminals or apps; p takes you there.")),
+        ("", ""),
+        (tx("PROGRAM"), ""),
+        ("n", tx("Turn notifications on or off: agents that need you, and urgent warnings")),
+        ("r", tx("Look again now, also at a server that has refused you")),
+        ("l", tx("Switch to Turkish / Türkçe")),
+        ("c", tx("Rename the cat, or leave it without a name. At first it is Nochka.")),
+        ("Ctrl+Z", tx("Back to the shell for a while; fg brings whodo back")),
+        ("Ctrl+C", tx("Quit from anywhere")),
+        ("", ""),
+    ];
+    let words = [
         (tx("WINDOWS"), ""),
         (tx("Lit"), tx("This agent needs you. The cat sits in its window.")),
         ("?", tx("A faint light: this agent may need you")),
@@ -370,43 +446,6 @@ fn help() -> Vec<(&'static str, &'static str)> {
         (tx("Ball of yarn"), tx("This agent has stopped with something left on its own to-do list")),
         (tx("Blinds"), tx("This agent was at work when its computer was seen last. Now whodo cannot look there.")),
         ("▀", tx("The window with this roof is that of the selected agent. There are as many windows as fit.")),
-        ("", ""),
-        (tx("NAVIGATION"), ""),
-        ("↑ ↓", tx("Select a row (PgUp / PgDn to go faster)")),
-        ("Enter", tx("Open or close the selected row's details")),
-        ("Esc", tx("Go back or clear the search")),
-        ("← →", tx("In a narrow window: the previous or the next page")),
-        ("Tab", tx("In a narrow window: the next button. Enter presses it.")),
-        ("/", tx("Search by name, project, machine, activity or tool")),
-        ("s", tx("Sort by project and name, by load, by cost or, with several, by machine")),
-        (tx("i"), tx("Show all idle agents, or hide older ones")),
-        (
-            "o",
-            tx(
-                "Overview: who finished while you were away or in the last hour, who stopped with work left, who may be stuck, today's cost and your limits",
-            ),
-        ),
-        ("w", tx("Before you go: who would stop once you walk away, close the lid, quit an app or restart, and why")),
-        ("", ""),
-        (tx("AGENT ACTIONS"), ""),
-        ("a m x", tx("Only for OpenCode and agents in Paseo. The others are answered in their terminals or apps; p takes you there.")),
-        ("a", tx("Review the selected agent's request, then deny it, or allow it if whodo can show all of it.")),
-        ("m", tx("Message the selected agent without interrupting it. You confirm before it is sent.")),
-        ("x", tx("Stop the selected agent, after you confirm. It is not deleted; a message resumes it.")),
-        (
-            "p",
-            tx(
-                "Open the selected agent in Paseo, or go to its terminal, also in tmux on a server, to read everything or answer its question",
-            ),
-        ),
-        ("", ""),
-        (tx("PROGRAM"), ""),
-        ("n", tx("Turn notifications on or off: agents that need you, and urgent warnings")),
-        ("l", tx("Switch to Turkish / Türkçe")),
-        ("c", tx("Rename the cat, or leave it without a name. At first it is Nochka.")),
-        ("r", tx("Look again now, also at a server that has refused you")),
-        ("q", tx("Go back, or quit from the main screen. Agents keep working.")),
-        ("Ctrl+C", tx("Quit from anywhere")),
         ("", ""),
         (tx("GROUPS"), ""),
         (tx("Needs you"), tx("Asks for permission, cannot go on without your answer, or failed and stopped. Look here first.")),
@@ -442,7 +481,12 @@ fn help() -> Vec<(&'static str, &'static str)> {
         ("–", tx("Not known")),
         ("", ""),
         (tx("COLUMNS"), ""),
-        (tx("Load"), tx("Share of its computer's total CPU. The small graph shows the last 30 seconds.")),
+        (
+            tx("Load"),
+            tx(
+                "Share of its computer's total CPU. The small graph shows the last 30 seconds. It is amber or red only where the computer is busy: that is who makes it slow.",
+            ),
+        ),
         (tx("Memory"), tx("RAM in use")),
         (
             tx("Cost"),
@@ -455,5 +499,6 @@ fn help() -> Vec<(&'static str, &'static str)> {
                 "How much of your subscription limits you have used, averaged over each provider's accounts. The overview (o) lists every account.",
             ),
         ),
-    ]
+    ];
+    touch.into_iter().filter(|_| taps).chain(keys).chain(words).collect()
 }

@@ -2,13 +2,13 @@
 //! each screen, targets a finger can hit, and everything else one tap away. The keys work as everywhere.
 
 use super::street::{self, About, Light};
-use super::{Folder, Group, Hit, Key, Kind, Row, Screen, Section, TALL, header, text_lines, whole, wrapped, written};
+use super::{Field, Folder, Group, Hit, Key, Kind, Row, Screen, Section, TALL, header, text_lines, whole, wrapped};
 use crate::canvas::{Canvas, Color, Parts, bold, heading, load, part, wide};
 use crate::lang::{ago, capital, gigabytes, money, percent, tx};
 use crate::model::{Agent, Off, View};
 use crate::text::{clip, shorten};
 use crate::tf;
-use crate::words::{alarms, out_of_sight, program, split_time};
+use crate::words::{alarms, briefly, out_of_sight, program, split_time};
 
 /// A line of a page: what a tap on it does, and whether it belongs to the selected row.
 #[derive(Default)]
@@ -44,7 +44,7 @@ fn ill_one(view: &View, w: i32) -> Option<(&str, String)> {
     let mut ill = view.machines.iter().filter(|m| header::ill(m));
     let m = ill.next().filter(|_| ill.next().is_none())?;
     let why = m.problem.as_ref().map(|problem| format!("{}: {}", m.name, problem.brief()));
-    let text = why.into_iter().chain([m.name.clone()]).find(|text| wide(text) <= w - 8 - wide(tx("MY AGENTS")))?;
+    let text = why.into_iter().chain([m.name.clone()]).find(|text| wide(text) <= w - 8 - wide(tx("AGENTS")))?;
     Some((m.name.as_str(), text))
 }
 
@@ -59,9 +59,23 @@ enum Look {
     Off,
 }
 
-/// Three lines high, which is as much as a finger needs.
-fn button(x: i32, w: i32, text: &str, look: Look) -> [Parts; 3] {
+/// What a key is called on a button.
+fn name_of(key: &Key) -> String {
+    match key {
+        Key::Char(c) => c.to_string(),
+        Key::Enter => "Enter".into(),
+        Key::Esc => "Esc".into(),
+        _ => String::new(),
+    }
+}
+
+/// Three lines high, which is as much as a finger needs. `key`: what does the same, for whoever goes by keys.
+fn button(x: i32, w: i32, key: &str, text: &str, look: Look) -> [Parts; 3] {
     let across = |sign: &str| sign.repeat((w - 2).max(0) as usize);
+    let key = if wide(key) + 2 + wide(text) > w - 2 { "" } else { key };
+    // As long as it does not count it is not named, but the word stands where it will stand.
+    let shown = if look == Look::Off { &*" ".repeat(wide(key) as usize) } else { key };
+    let text = if key.is_empty() { text } else { &format!("{shown}  {text}") };
     let color = match look {
         Look::Filled => {
             let rim = |sign: &str| vec![part(x, sign.repeat(w.max(0) as usize), Color::Rim)];
@@ -73,13 +87,18 @@ fn button(x: i32, w: i32, text: &str, look: Look) -> [Parts; 3] {
         Look::Danger => Color::Bad,
         Look::Off => Color::Dim,
     };
-    let inside = centered(text, w - 2);
-    let middle = if look == Look::Off { part(x + 1, inside, color) } else { bold(x + 1, inside, color) };
-    let side = |x| part(x, "│", Color::Line);
+    let text = clip(text, (w - 2).max(1) as usize);
+    let at = x + 1 + (w - 2 - wide(&text)) / 2;
+    // One that does nothing yet looks it, and the others can be seen on any background.
+    let (middle, frame) = match look {
+        Look::Off => (vec![part(at, text, color)], Color::Line),
+        _ => (vec![bold(at, key, Color::Head), bold(at + wide(key), &text[key.len()..], color)], Color::Dim),
+    };
+    let side = |x| part(x, "│", frame);
     [
-        vec![part(x, format!("╭{}╮", across("─")), Color::Line)],
-        vec![side(x), middle, side(x + w - 1)],
-        vec![part(x, format!("╰{}╯", across("─")), Color::Line)],
+        vec![part(x, format!("╭{}╮", across("─")), frame)],
+        [vec![side(x)], middle, vec![side(x + w - 1)]].concat(),
+        vec![part(x, format!("╰{}╯", across("─")), frame)],
     ]
 }
 
@@ -106,7 +125,7 @@ impl Screen {
             return self.search_bar(c, view);
         }
         if self.folder.is_some() {
-            return self.bar(c, Bar { back: tx("MY AGENTS").into(), others: vec![], main: None }, left);
+            return self.bar(c, Bar { back: tx("AGENTS").into(), others: vec![], main: None }, left);
         }
         self.tabs(c, view, 0, left);
     }
@@ -128,7 +147,7 @@ impl Screen {
             };
             c.parts(0, &heading(&title, color, &self.rows_here(view).len().to_string(), w));
         } else {
-            c.put_bold(0, 2, tx("MY AGENTS"), Color::Head);
+            c.put_bold(0, 2, tx("AGENTS"), Color::Head);
             match (view.machines.iter().filter(|m| header::ill(m)).count(), ill_one(view, w)) {
                 (0, _) => c.put_right(0, w - 2, crate::text::first(&s.time, 5), Color::Dim),
                 (_, Some((_, text))) => c.put_right(0, w - 2, &format!("! {text}"), Color::Wait),
@@ -153,6 +172,7 @@ impl Screen {
         for (y, line) in (start..).zip(lines.into_iter().skip(self.top as usize).take(room as usize)) {
             if line.lit {
                 c.put(y, 0, "▌", Color::Head);
+                c.grid.focus.get_or_insert((y, line.parts.iter().map(|part| part.x).min().unwrap_or(2)));
             }
             c.parts(y, &line.parts);
             if let Some(hit) = line.hit {
@@ -176,14 +196,7 @@ impl Screen {
             warn(&mut lines, &note.what, &note.text, Color::Bad, 2);
             lines.push(Line::default());
         }
-        if !self.query.is_empty() {
-            let clear = tx("clear");
-            let parts = vec![
-                part(2, tx("Search: %s▏").replace("%s▏", clip(&self.query, (w - 16 - wide(clear)).max(4) as usize).as_ref()), Color::Head),
-                bold(w - 2 - wide(clear), clear, Color::Head),
-            ];
-            lines.extend([line(Some(Hit::Key(Key::Esc)), parts), Line::default()]);
-        }
+        lines.extend(self.searched_for(w));
         let above = lines.len() as i32;
         let sections: Vec<(Section, Vec<&Agent>, Parts)> = Section::ALL
             .into_iter()
@@ -203,6 +216,15 @@ impl Screen {
         lines.extend(front);
 
         let mut free = room - lines.len() as i32 - folded;
+        if self.welcome && self.query.is_empty() && !view.now.agents.is_empty() {
+            let text = tx("Welcome. Each agent has a window. When one needs you, its light goes on, and Nochka, the cat, sits there.");
+            let text = wrapped(2, text, usize::MAX, w);
+            let count = text.len() as i32 + 1;
+            if count <= free {
+                lines.extend(text_lines(2, text, Color::Head).map(|parts| line(None, parts)).chain([Line::default()]));
+                free -= count;
+            }
+        }
         // Each of them in two lines, or in one.
         let mut notes: Vec<[Vec<Line>; 2]> = vec![];
         let mut tell = |what: &str, text: &str| {
@@ -235,7 +257,12 @@ impl Screen {
         }
         for (section, agents, mut title) in sections {
             title.push(bold(w - 3, "›", Color::Head));
-            let open = Hit::Folder(Folder::Section(section));
+            // One agent is one place to touch, unless there are hidden ones besides it.
+            let all = view.now.agents.iter().filter(|a| self.section(a) == section).count();
+            let open = match &agents[..] {
+                [a] if all == 1 => Hit::Row(a.id.clone()),
+                _ => Hit::Folder(Folder::Section(section)),
+            };
             lines.push(line(Some(open.clone()), title));
             let extra = agents.len() as i32 - 1;
             let (whole, some) = (extra <= free, (free >= 3).then_some(free));
@@ -278,13 +305,16 @@ impl Screen {
         if !others.is_empty() && (held || others.len() as i32 + 2 <= free) {
             let mut title = heading(tx("OTHER LOAD"), Color::Dim, "", w - 2);
             title.push(bold(w - 3, "›", Color::Head));
-            let open = Some(Hit::Folder(Folder::Others));
+            let open = Some(if let [one] = &others[..] { Hit::Row(one.id().into()) } else { Hit::Folder(Folder::Others) });
             lines.push(line(open.clone(), title));
-            let open = if let [one] = &others[..] { Some(Hit::Row(one.id().into())) } else { open };
             for row in &others {
                 let Row::Other(o) = row else { continue };
                 let mut parts = vec![part(4, clip(&(o.name.clone() + &o.at_machine()), (w - 11).max(1) as usize), Color::Plain)];
-                parts.extend(if row.is_known() { load(w - 17, row.load(), &[], 25.0) } else { vec![part(w - 3, "–", Color::Dim)] });
+                parts.extend(if row.is_known() {
+                    load(w - 17, row.load(), &[], 25.0, self.is_slow(*row))
+                } else {
+                    vec![part(w - 3, "–", Color::Dim)]
+                });
                 lines.push(Line { hit: open.clone(), parts, lit: mine(&o.id) });
             }
             lines.push(Line::default());
@@ -374,8 +404,9 @@ impl Screen {
         }
         match self.main_action(a) {
             Some((key, text)) => {
+                let shown = self.key_on(&key);
                 let hit = Hit::On(a.id.clone(), key);
-                lines.extend(button(2, w - 4, &text, Look::Filled).map(|parts| line(Some(hit.clone()), parts)));
+                lines.extend(button(2, w - 4, &shown, &text, Look::Filled).map(|parts| line(Some(hit.clone()), parts)));
             }
             None if a.lost => lines.push(line(None, vec![part(2, tx("No connection to its machine"), Color::Wait)])),
             None if a.alone => {
@@ -499,11 +530,7 @@ impl Screen {
             _ if open => (tx("Has a question").into(), Color::Plain),
             _ if a.left() > 0 => (tf!("%d left", a.left()), if self.section(a) == Section::Unfinished { Color::Plain } else { Color::Dim }),
             _ if a.group == Group::Idle && !since.is_empty() => (since.to_owned(), Color::Dim),
-            // The section says already that it waits.
-            _ => (
-                text.strip_prefix(tx("Waiting for ")).map_or(text, |rest| rest.strip_prefix("its ").unwrap_or(rest)).to_owned(),
-                Color::Dim,
-            ),
+            _ => (capital(briefly(text)), Color::Dim),
         };
         // The name gets what it needs, but leaves some words for the state.
         let room = w - 8;
@@ -518,7 +545,8 @@ impl Screen {
 
     /// The rows of an opened section, three lines each.
     fn folder_lines(&self, view: &View, folder: Folder, w: i32) -> Vec<Line> {
-        let mut lines = vec![];
+        let mut lines = self.searched_for(w);
+        let above = lines.len();
         for row in self.rows_here(view) {
             let hit = Some(Hit::Row(row.id().to_owned()));
             let lit = self.moved && self.selected.as_deref() == Some(row.id());
@@ -527,8 +555,11 @@ impl Screen {
                     let kind = program(&a.tool);
                     let place = a.machine.clone().unwrap_or_else(|| a.project.clone());
                     let (doing, since) = self.doing(a);
-                    let says = [doing, &since, &kind].map(str::to_owned);
-                    let says = says.into_iter().filter(|text| !text.is_empty()).collect::<Vec<_>>().join(" · ");
+                    // The program stands there whole or not at all, and the time in any case.
+                    let after = |text: &str| if text.is_empty() { String::new() } else { format!(" · {text}") };
+                    let (since, kind, room) = (after(&since), after(&kind), w - 6);
+                    let kind = if wide(doing) + wide(&since) + wide(&kind) <= room { kind } else { String::new() };
+                    let says = clip(doing, (room - wide(&since) - wide(&kind)).max(1) as usize).into_owned() + &since + &kind;
                     (place, says, if a.stuck { Color::Wait } else { Color::Dim })
                 }
                 Row::Other(o) if row.is_known() => (percent(row.load()), gigabytes(o.mem) + &o.at_machine(), Color::Dim),
@@ -542,17 +573,24 @@ impl Screen {
             lines.push(Line { hit: hit.clone(), parts: vec![part(4, clip(&says, (w - 6).max(1) as usize), color)], lit });
             lines.push(line(hit, vec![]));
         }
-        if lines.is_empty() {
-            lines.push(line(None, vec![part(2, tx("Nobody is here now."), Color::Dim)]));
+        if lines.len() == above {
+            let text = if above == 0 { tx("Nobody is here now.").to_owned() } else { tf!("Nothing matches “%s”.", &*self.query) };
+            lines.extend(text_lines(2, wrapped(2, &text, 3, w), Color::Dim).map(|parts| line(None, parts)));
         }
         if folder == Folder::Section(Section::Idle) {
             let text = if self.kept.idle { tx("Hide older ones") } else { tx("Show all idle agents") };
-            lines.extend(button(2, w - 4, text, Look::Plain).map(|parts| line(Some(Hit::Key(Key::Char(first_of(tx("i"))))), parts)));
+            let key = Key::Char(first_of(tx("i")));
+            lines.extend(button(2, w - 4, &self.key_on(&key), text, Look::Plain).map(|parts| line(Some(Hit::Key(key.clone())), parts)));
         }
         lines
     }
 
     // ---- what stands at the bottom
+
+    /// What a button says of the key that does the same: nothing to whoever taps.
+    fn key_on(&self, key: &Key) -> String {
+        if self.by_keys { name_of(key) } else { String::new() }
+    }
 
     /// What a tap on an agent's one button does, and its words.
     fn main_action(&self, a: &Agent) -> Option<(Key, String)> {
@@ -564,7 +602,8 @@ impl Screen {
     /// News of what was just done, above the bar.
     fn news(&mut self, c: &mut Canvas, bottom: i32) {
         self.note = bottom;
-        let Some((lines, color)) = self.told(c.grid.h, c.grid.w) else { return };
+        let told = self.told(c.grid.h, c.grid.w);
+        let Some((lines, color)) = told.or_else(|| Some((vec![self.on_its_way()?], Color::Plain))) else { return };
         let top = bottom - lines.len() as i32;
         self.note = top;
         self.zones.retain(|(line, ..)| !(top..bottom).contains(line));
@@ -603,9 +642,9 @@ impl Screen {
         self.zones.retain(|(line, ..)| *line < y);
         Self::rule(c, y, 0);
         let third = (w - 4) / 3;
-        let news = !alarms(view).is_empty()
-            || view.machines.iter().any(|m| m.is_ill())
-            || self.absent().is_some_and(|since| !self.ended(view, since).is_empty());
+        let is_bad = !alarms(view).is_empty() || view.machines.iter().any(|m| m.is_ill());
+        let is_done = || self.absent().is_some_and(|since| !self.ended(view, since).is_empty());
+        let news = is_bad.then_some(("!", Color::Wait)).or_else(|| is_done().then_some(("✓", Color::Ok)));
         for (i, text) in [tx("Agents"), tx("Overview"), tx("More")].into_iter().enumerate() {
             let x = 2 + i as i32 * third;
             let at = x + (third - wide(text)).max(0) / 2;
@@ -617,14 +656,19 @@ impl Screen {
                 let zone = |line| (line, x, x + third, Hit::Tab(i));
                 self.zones.extend([zone(y), zone(y + 1), zone(y + 2)]);
             }
-            if i == 1 && news && active != 1 {
+            if let Some((sign, color)) = news.filter(|_| i == 1 && active != 1) {
                 // In a very narrow window it would stand closer to the next word.
                 let gap = i32::from(wide(text) + 2 < third);
-                c.put_bold(y + 1, at + wide(text) + gap, "!", Color::Wait);
+                c.put_bold(y + 1, at + wide(text) + gap, sign, color);
             }
         }
-        if self.keys_only {
-            c.put(y + 2, 2, &centered(tx("← → page   Tab, Enter press a button"), w - 4), Color::Dim);
+        if self.by_keys {
+            let mut keys = vec![("← →", tx("page").to_owned()), ("Tab", tx("next button").into()), ("?", tx("all keys").into())];
+            keys.push(("q", if active == 0 { tx("quit") } else { tx("back") }.into()));
+            while 2 + super::width_of_keys(&keys) > w - 1 && keys.len() > 1 {
+                keys.pop_if(|(key, _)| *key == "q").map_or_else(|| drop(keys.remove(0)), drop);
+            }
+            self.keys_from(c, 2, &keys);
         }
         let x = 2 + active as i32 * third;
         Self::follows(c, y, left, x..x + third);
@@ -640,21 +684,32 @@ impl Screen {
         }
         Self::rule(c, y - 1, left);
         let mut end = w - 2;
-        let others: i32 = bar.others.iter().map(|(_, text)| wide(text) + 4).sum();
+        // For whoever goes by keys they stand there, too, rather with shorter words than without them.
+        let words = |is_short: bool, key: &Key, text: &str| if is_short && *key == Key::Char('a') { tx("Review") } else { text }.to_owned();
+        let width_of = |by_keys: bool, key: &Key, text: &str| wide(text) + 4 + if by_keys { wide(&name_of(key)) + 1 } else { 0 };
+        let all = |by_keys: bool, is_short: bool| {
+            let main = bar.main.as_ref().map_or(0, |(key, text)| width_of(by_keys, key, &words(is_short, key, text)) + i32::from(by_keys));
+            main + bar.others.iter().map(|(key, text)| width_of(by_keys, key, text)).sum::<i32>()
+        };
+        let ways = [(true, false), (true, true), (false, false)].into_iter().filter(|(by_keys, _)| self.by_keys || !by_keys);
+        let (by_keys, is_short) =
+            ways.into_iter().find(|(by_keys, is_short)| all(*by_keys, *is_short) + 10 <= w - 4).unwrap_or((false, true));
+        let key_on = |key: &Key| if by_keys { name_of(key) } else { String::new() };
+        let room_of = |key: &Key, text: &str| width_of(by_keys, key, text);
+        let others: i32 = bar.others.iter().map(|(key, text)| room_of(key, text)).sum();
         if let Some((key, text)) = bar.main {
-            // Where the words do not fit beside the others, there are shorter ones.
-            let long = wide(&text) + 4 + others + 10 <= w - 4;
-            let text = if long || key != Key::Char('a') { text } else { tx("Review").into() };
-            let width = (wide(&text) + 4).max(12).min(w - 14 - others);
-            for (i, parts) in button(end - width, width, &text, Look::Filled).iter().enumerate() {
+            let text = words(is_short, &key, &text);
+            let width = (room_of(&key, &text) + i32::from(by_keys)).max(12).min(w - 14 - others);
+            for (i, parts) in button(end - width, width, &key_on(&key), &text, Look::Filled).iter().enumerate() {
                 c.parts(y + i as i32, parts);
                 self.zones.push((y + i as i32, end - width - 1, w, Hit::Key(key.clone())));
             }
             end -= width + 1;
         }
         for (key, text) in bar.others.into_iter().rev() {
-            let width = wide(&text) + 4;
-            c.put(y + 1, end - width + 2, &text, if key == Key::Char('x') { Color::Bad } else { Color::Plain });
+            let width = room_of(&key, &text);
+            c.put_bold(y + 1, end - width + 2, &key_on(&key), Color::Head);
+            c.put(y + 1, end - 2 - wide(&text), &text, if key == Key::Char('x') { Color::Bad } else { Color::Plain });
             self.zones.extend((y..h).map(|line| (line, end - width, end, Hit::Key(key.clone()))));
             end -= width;
         }
@@ -666,26 +721,29 @@ impl Screen {
     }
 
     fn search_bar(&mut self, c: &mut Canvas, view: &View) {
-        let shown = self.rows_here(view).len();
-        self.typing_bar(c, &tf!("Search: %s▏", &self.query), &tf!("%d found", shown));
+        let found = if self.query.is_empty() { String::new() } else { tf!("%d found", self.rows_here(view).len()) };
+        self.typing_bar(c, tx("Search:"), &self.query.clone(), tx("Name, project, activity"), &found);
+    }
+
+    /// What the list is searched for, and how to end that.
+    fn searched_for(&self, w: i32) -> Vec<Line> {
+        if self.query.is_empty() {
+            return vec![];
+        }
+        let (label, clear) = (tx("Search:"), tx("Clear"));
+        let query = clip(&self.query, (w - 9 - wide(label) - wide(clear)).max(4) as usize);
+        let parts = vec![part(2, format!("{label} {query}"), Color::Head), bold(w - 2 - wide(clear), clear, Color::Head)];
+        vec![line(Some(Hit::Key(Key::Esc)), parts), line(Some(Hit::Key(Key::Esc)), vec![])] // two lines for a finger
     }
 
     /// What is typed, and beside it what else there is to say, above the buttons that end it.
-    fn typing_bar(&mut self, c: &mut Canvas, text: &str, beside: &str) {
+    fn typing_bar(&mut self, c: &mut Canvas, label: &str, text: &Field, hint: &str, beside: &str) {
         let y = c.grid.h - 4;
         let main = Some((Key::Enter, tx("Done").to_owned()));
         self.bar(c, Bar { back: tx("Cancel").into(), others: vec![], main }, 0);
         c.grid.clear_row(y);
         c.put_right(y, c.grid.w - 2, beside, Color::Dim);
-        let room = (c.grid.w - 6 - wide(beside)).max(4) as usize;
-        // The end of what is typed stays in sight.
-        let mut used = 0;
-        let fits = text.char_indices().rev().take_while(|(_, c)| {
-            used += crate::text::width_of(*c);
-            used <= room
-        });
-        let from = fits.last().map_or(text.len(), |(at, _)| at);
-        c.put_bold(y, 2, &text[from..], Color::Head);
+        text.draw(c, y, 2, label, hint, c.grid.w - 4 - wide(beside));
     }
 
     /// A page of text: details, the overview or the help. `links`: lines that lead to an agent.
@@ -721,7 +779,7 @@ impl Screen {
             _ if self.from.is_some() => tx("Overview").to_owned(),
             Some(Folder::Section(section)) => section.label().to_owned(),
             Some(Folder::Others) => tx("OTHER LOAD").to_owned(),
-            None => tx("MY AGENTS").to_owned(),
+            None => tx("AGENTS").to_owned(),
         };
         let mut bar = Bar { back, others: vec![], main: None };
         if let Some(a) = open.as_ref().and_then(|open| open.row().agent()) {
@@ -755,11 +813,12 @@ impl Screen {
     pub(super) fn choices(&self) -> Vec<(Key, &'static str, &str, &'static str)> {
         let on = |yes: bool| if yes { tx("on") } else { tx("off") };
         let cat = if self.cat().is_empty() { tx("none") } else { self.cat() };
+        let idle = if self.kept.idle { tx("The older ones are shown, too") } else { tx("Only the latest are shown now") };
         vec![
-            (Key::Char('/'), tx("Search"), "", tx("By name, project or activity")),
-            (Key::Char('w'), tx("Before you go"), "", tx("What could stop your agents meanwhile")),
+            (Key::Char('/'), tx("Search"), "", tx("Name, project, activity")),
+            (Key::Char('w'), tx("Before you go"), "", tx("What may stop your agents")),
             (Key::Char('s'), tx("Sort by"), self.sorted(), tx("By name, load or cost")),
-            (Key::Char('i'), tx("Show all idle agents"), on(self.kept.idle), tx("Older ones are hidden otherwise")),
+            (Key::Char('i'), tx("All idle agents"), on(self.kept.idle), idle),
             (Key::Char('n'), tx("Notifications"), on(self.kept.alerts), tx("On the computer whodo runs on")),
             (Key::Char('l'), tx("Language"), tx("English"), tx("Switch to Turkish / Türkçe")),
             (Key::Char('c'), tx("The cat's name"), cat, tx("The black cat in the windows")),
@@ -784,11 +843,11 @@ impl Screen {
         let kept = std::mem::replace(&mut self.top, self.scroll);
         let left = self.scrolled(c, lines, 2, if self.naming.is_some() { h - 4 } else { h - 3 });
         self.scroll = std::mem::replace(&mut self.top, kept);
-        match &self.naming {
+        match self.naming.clone() {
             Some(name) => {
-                let (text, hint) = (tf!("The cat's name: %s▏", name), tx("empty: no name"));
-                let fits = wide(&text) + wide(hint) + 6 <= w;
-                self.typing_bar(c, &text, if fits { hint } else { "" });
+                let (label, hint) = (tx("The cat's name:"), tx("empty: no name"));
+                let fits = wide(label) + 18 + wide(hint) + 6 <= w;
+                self.typing_bar(c, label, &name, "", if fits { hint } else { "" });
             }
             None => self.tabs(c, view, 2, left),
         }
@@ -828,7 +887,7 @@ impl Screen {
                 (tx("SEND THIS?"), Color::Head)
             }
             Kind::Message => {
-                let empty = ask.text.trim().is_empty();
+                let empty = ask.words().trim().is_empty();
                 let next = if empty { (None, tx("Continue"), Look::Off) } else { (Some(Key::Enter), tx("Continue"), Look::Filled) };
                 buttons.extend([next, (Some(Key::Esc), tx("Cancel"), Look::Plain)]);
                 (tx("MESSAGE"), Color::Head)
@@ -850,7 +909,12 @@ impl Screen {
 
         // Whose it is, in full: a machine's name is never cut.
         c.parts(0, &heading(title, color, ask.place.trim_start_matches(" · "), w));
+        let clear = (ask.kind == Kind::Message && !ask.sure && !ask.text.is_empty()).then(|| tx("Clear"));
+        if let Some(clear) = clear {
+            c.put_right(0, w - 2, &format!(" {clear}"), Color::Plain);
+        }
         let mut y = 1;
+        c.grid.focus = Some((y, 2));
         c.put_bold(y, 2, &shorten(&ask.agent.name, (w - 4) as usize), Color::Plain);
         y += 1;
         if let Some(machine) = &ask.agent.machine {
@@ -873,7 +937,7 @@ impl Screen {
                 let unsure = ask.unsure();
                 // The request itself has at least a line, and one below it that leads on.
                 let unsure = if complete { vec![] } else { wrapped(2, unsure, (bottom - y - 2).clamp(1, 5) as usize, w) };
-                let end = bottom - 1 - unsure.len() as i32;
+                let end = bottom - 1 - unsure.len() as i32 - if complete { gap(bottom - y) } else { 0 };
                 let lines = ask.request.as_ref().map_or(vec![], |r| whole(&r.text, w));
                 let page = Self::request_page(&mut ask, (end - y).max(1), w);
                 let after = lines.len() as i32 - ask.top - page.len() as i32;
@@ -884,7 +948,7 @@ impl Screen {
                     // The whole text is the target, far from the button that allows.
                     let hit = Hit::Key(if after > 0 { Key::PageDown } else { Key::Home });
                     self.zones.extend((y..end + 1).map(|line| (line, 0, w, hit.clone())));
-                    let text = self.read_on(after);
+                    let text = self.read_on(after, w - 4);
                     let look = if ask.read { Color::Dim } else { Color::Button };
                     c.put_bold(end, 2, &centered(&text, w - 4), look);
                 }
@@ -914,61 +978,73 @@ impl Screen {
                 }
             }
             Kind::Message => {
-                let words = if ask.sure { ask.text.trim().to_owned() } else { format!("{}▏", ask.text) };
-                let text = written(&words, w);
-                let end = bottom - 1;
-                let room = (end - y).max(1);
-                let hidden = (text.len() as i32 - room).max(0);
-                // While it is written its end is shown; before it is sent, all of it can be read.
-                ask.top = if ask.sure { ask.top.clamp(0, hidden) } else { hidden };
-                ask.room = room;
-                for (i, text) in text.iter().skip(ask.top as usize).take(room as usize).enumerate() {
-                    c.put(y + i as i32, 2, text, Color::Plain);
+                let end = bottom - 1 - if ask.sure { gap(bottom - y) } else { 0 };
+                let (text, cursor, hidden) = ask.message((end - y).max(1), w);
+                let shade = if ask.text.is_empty() { Color::Dim } else { Color::Plain }; // only offered
+                for (i, text) in text.iter().enumerate() {
+                    c.put(y + i as i32, 2, text, shade);
+                }
+                if ask.words().is_empty() {
+                    c.put(y, 3, &clip(tx("Type your message"), (w - 5) as usize), Color::Dim);
+                }
+                if let Some((line, x)) = cursor {
+                    c.cursor(y + line, 2 + x);
                 }
                 let after = hidden - ask.top;
                 if ask.sure && hidden > 0 {
                     let hit = Hit::Key(if after > 0 { Key::PageDown } else { Key::Home });
                     self.zones.extend((y..end + 1).map(|line| (line, 0, w, hit.clone())));
-                    let text = self.read_on(after);
+                    let text = self.read_on(after, w - 4);
                     c.put(end, 2, &centered(&text, w - 4), Color::Dim);
                 } else {
                     c.put(end, 2, &clip(ask.arrives(), (w - 4) as usize), Color::Dim);
                 }
             }
         }
-        let mut all = buttons.into_iter();
-        for (i, count) in rows.into_iter().enumerate() {
-            let top = bottom + 3 * i as i32;
-            let row: Vec<_> = all.by_ref().take(count).collect();
-            let count = count as i32;
-            let width = (w - 4 - 2 * (count - 1)) / count;
-            // Without a frame there is room for a long word, but no answer may look more usual than the one beside it.
-            let tight = row.iter().any(|(_, text, look)| *look == Look::Plain && wide(text) > width - 2);
-            for (j, (key, text, look)) in row.into_iter().enumerate() {
-                let x = 2 + j as i32 * (width + 2);
-                let look = if look == Look::Plain && tight { Look::Filled } else { look };
-                for (k, parts) in button(x, width, text, look).iter().enumerate() {
-                    c.parts(top + k as i32, parts);
-                    if let Some(key) = &key {
-                        self.zones.push((top + k as i32, x, x + width, Hit::Key(key.clone())));
-                    }
-                }
-            }
-        }
+        self.buttons(c, bottom, rows, buttons);
+        // Behind the buttons for whoever goes from one to the next with Tab.
+        self.zones.extend(clear.into_iter().flat_map(|clear| (0..3).map(move |y| (y, w - 6 - wide(clear), w, Hit::Key(Key::Clear)))));
         self.ask = Some(ask);
     }
 
-    /// What stands below a text that goes on, or below its end.
-    fn read_on(&self, after: i32) -> String {
+    /// Buttons from line `top` on, so many in each row. One without a key does nothing yet.
+    fn buttons(&mut self, c: &mut Canvas, mut top: i32, rows: Vec<usize>, all: Vec<(Option<Key>, &str, Look)>) {
+        let mut all = all.into_iter();
+        for count in rows {
+            let row: Vec<_> = all.by_ref().take(count).collect();
+            let count = count as i32;
+            let width = (c.grid.w - 4 - 2 * (count - 1)) / count;
+            // Without a frame there is room for a long word, but no answer may look more usual than the one beside it.
+            let tight = row.iter().any(|(_, text, look)| *look == Look::Plain && wide(text) > width - 2);
+            let name = |key: &Option<Key>| key.as_ref().map_or(0, |key| wide(&name_of(key)) + 2);
+            let fits = row.iter().all(|(key, text, _)| name(key) + wide(text) <= width - 2); // all of them, or none
+            for (j, (key, text, look)) in row.into_iter().enumerate() {
+                let x = 2 + j as i32 * (width + 2);
+                let look = if look == Look::Plain && tight { Look::Filled } else { look };
+                let shown = key.as_ref().map_or(String::new(), |key| self.key_on(key));
+                for (y, parts) in (top..).zip(&button(x, width, if fits { &shown } else { "" }, text, look)) {
+                    c.parts(y, parts);
+                    self.zones.extend(key.as_ref().map(|key| (y, x, x + width, Hit::Key(key.clone()))));
+                }
+            }
+            top += 3;
+        }
+    }
+
+    /// What stands below a text that goes on, or below its end, in `room` columns.
+    fn read_on(&self, after: i32, room: i32) -> String {
         match after {
             ..=0 => tx("↑ Back to its beginning").into(),
-            _ if self.keys_only => tf!("↓ Read on, %d more", after),
-            _ => tf!("↓ Tap here to read on, %d more", after),
+            _ if self.by_keys => tf!("↓ Read on, %d more", after),
+            _ => {
+                let long = tf!("↓ Tap here to read on, %d more", after);
+                if wide(&long) <= room { long } else { tf!("↓ Tap to read on, %d more", after) }
+            }
         }
     }
 
     /// Before the first look has ended, or when there is nothing to look at.
-    pub(super) fn phone_first(&mut self, c: &mut Canvas, text: &str, color: Color, again: bool) {
+    pub(super) fn phone_first(&mut self, c: &mut Canvas, text: &str, color: Color) {
         let (h, w) = (c.grid.h, c.grid.w);
         let mut y = 2;
         if h >= TALL - 12 {
@@ -977,25 +1053,29 @@ impl Screen {
             }
             y += street::TALLEST + 1;
         }
-        let mut buttons = vec![(Key::Char('q'), tx("Quit"), Look::Plain)];
-        if again {
-            buttons.insert(0, (Key::Char('r'), tx("Try again"), Look::Filled));
+        let mut buttons = vec![(Some(Key::Char('q')), tx("Quit"), Look::Plain)];
+        let has_room = h >= 23;
+        if self.error.is_some() && (has_room || !self.can_show_demo()) {
+            // whodo does that by itself every few seconds, so in a low window it is not worth a button beside the other two.
+            buttons.insert(0, (Some(Key::Char('r')), tx("Try again"), if self.can_show_demo() { Look::Plain } else { Look::Filled }));
         }
-        let bottom = h - 3;
+        if self.can_show_demo() {
+            buttons.insert(0, (Some(Key::Char('d')), tx("Look around"), Look::Filled));
+        }
+        let rows = if has_room { vec![1; buttons.len()] } else { vec![buttons.len()] };
+        let bottom = h - 3 * rows.len() as i32;
         for text in wrapped(2, text, (bottom - y).max(1) as usize, w) {
             c.put(y, 2, &text, color);
             y += 1;
         }
-        let count = buttons.len() as i32;
-        let width = (w - 4 - 2 * (count - 1)) / count;
-        for (j, (key, text, look)) in buttons.into_iter().enumerate() {
-            let x = 2 + j as i32 * (width + 2);
-            for (k, parts) in button(x, width, text, look).iter().enumerate() {
-                c.parts(bottom + k as i32, parts);
-                self.zones.push((bottom + k as i32, x, x + width, Hit::Key(key.clone())));
-            }
-        }
+        self.buttons(c, bottom, rows, buttons);
     }
+}
+
+/// The free lines between what reads on and the button that allows or sends, where `room` leaves any: a finger may be a line too
+/// low.
+fn gap(room: i32) -> i32 {
+    i32::from(room >= 5)
 }
 
 fn first_of(key: &str) -> char {

@@ -1,6 +1,6 @@
 //! What the keys do. Nothing here sends anything: a confirmed action becomes a `Task`.
 
-use super::{Agent, Ask, Choice, Flow, Hit, Key, Kind, Row, Screen, Task, Visit, app_of, whose};
+use super::{Agent, Ask, Choice, Field, Flow, Group, Hit, Key, Kind, Row, Screen, Task, Visit, app_of, whose};
 use std::sync::Arc;
 
 use crate::canvas::{Canvas, Color};
@@ -21,43 +21,43 @@ fn step_of(key: &Key) -> Option<(i32, bool)> {
     })
 }
 
-/// Pasted text as one line: a line break must not send anything, and nothing else in it may steer the terminal.
-fn pasted(text: &str) -> String {
-    text.chars().map(|c| if c.is_whitespace() { ' ' } else { c }).filter(|c| *c == ' ' || crate::text::printable(*c)).collect()
-}
-
-/// Take the last word away.
-fn without_word(text: &mut String) {
-    text.truncate(text.trim_end().rfind(char::is_whitespace).map_or(0, |at| at + 1));
-}
-
 impl Screen {
     /// Whether text is being typed: then a line break may be part of a paste.
     pub fn is_typing(&self) -> bool {
-        self.naming.is_some() || self.ask.as_ref().is_some_and(|ask| ask.kind == Kind::Message && !ask.sure)
+        self.typing || self.naming.is_some() || self.ask.as_ref().is_some_and(|ask| ask.kind == Kind::Message && !ask.sure)
     }
 
     /// Handle one key, on a screen of `h` lines and `w` columns.
     pub fn press(&mut self, key: Key, h: i32, w: i32) -> Flow {
         if super::too_small(h, w) {
             // Hardly anything is shown, so nothing may happen unseen.
-            if key != Key::Resize {
+            self.in_front = key == Key::Look || self.in_front && key != Key::Away;
+            if !matches!(key, Key::Resize | Key::Away) {
                 self.look_up();
             }
             // Turning to the window is no answer to what it says.
-            if !matches!(key, Key::Resize | Key::Look) {
+            if !matches!(key, Key::Resize | Key::Look | Key::Away) {
                 self.has_seen(clock::mono());
             }
             return if matches!(key, Key::Char('q' | 'Q')) { Flow::Quit } else { Flow::GoOn };
         }
         self.phone = w < super::PHONE;
+        // What is typed into a field tells nothing: a phone has letters, too.
+        if !matches!(key, Key::Resize | Key::Look | Key::Away | Key::Tap(..) | Key::Wheel(_)) && !self.is_typing() {
+            self.by_keys = true;
+        }
         let key = match key {
             Key::Resize => {
                 self.finger = None;
                 self.show = true; // what is chosen has to stay in sight
                 return Flow::GoOn;
             }
+            Key::Away => {
+                self.in_front = false;
+                return Flow::GoOn;
+            }
             Key::Look => {
+                self.in_front = true;
                 // The cat knows whoever comes back.
                 if clock::now() - self.kept.last > 60.0 {
                     self.touched = Some(clock::mono());
@@ -69,7 +69,7 @@ impl Screen {
                 Some(key) => key,
                 None => return Flow::GoOn,
             },
-            Key::Right | Key::Next | Key::Previous if !self.phone => return Flow::GoOn,
+            Key::Next | Key::Previous if !self.phone => return Flow::GoOn,
             Key::Next | Key::Previous => key,
             key => match (self.finger.take(), self.beside(&key)) {
                 (Some((finger, since)), _) if key == Key::Enter => {
@@ -85,7 +85,7 @@ impl Screen {
                     }
                 }
                 (_, Some(page)) => self.hit(page).unwrap_or(Key::Opened),
-                _ if key == Key::Right => return Flow::GoOn,
+                _ if key == Key::Right && !self.is_typing() => return Flow::GoOn,
                 _ => key,
             },
         };
@@ -107,7 +107,12 @@ impl Screen {
     fn pressed_at(&mut self, key: Key, at: f64, h: i32) -> Flow {
         self.welcome = false;
         self.look_up();
-        if !self.has_seen(at) && self.phone {
+        // `a next: …` leads on from the details of the one that was answered.
+        if key == Key::Char('a') && self.next.as_ref().is_some_and(|(next, _)| *next == "a") && at < self.said_until {
+            self.leave_details();
+        }
+        // What was told goes with the next key, unless that was on its way already. On a phone it lies over the page.
+        if !self.has_seen(at) && (self.phone || at - self.said_at > 1.0) {
             self.said_until = 0.0;
         }
         if matches!(key, Key::Next | Key::Previous) {
@@ -120,12 +125,10 @@ impl Screen {
             self.type_name(key);
         } else if key == Key::Touch {
             self.touch();
-        } else if let Key::Paste(text) = &key {
-            if self.typing {
-                self.query += &pasted(text); // anywhere else a paste is no key
-            }
         } else if self.typing {
             self.type_query(key);
+        } else if matches!(key, Key::Paste(_)) {
+            // Where nothing is typed it is no key.
         } else if key == Key::Opened {
             // The tap has done it all.
         } else if self.menu && !self.help && !self.leaving {
@@ -176,6 +179,7 @@ impl Screen {
     /// Go to the next thing that a finger could press and no arrow reaches, or to the one before; behind the last one to none.
     fn point(&mut self, on: bool) {
         let mut places: Vec<&Hit> = vec![];
+        // In a bar the main button stands on the right, and comes first: one key leads to what nearly everybody wants there.
         for (.., hit) in &self.zones {
             let reached = match hit {
                 Hit::Tab(_) | Hit::Choice(_) | Hit::Cat => true,
@@ -214,6 +218,12 @@ impl Screen {
         for (y, from) in &lines {
             c.put_bold(*y, (from - i32::from(!free)).max(0), "▌", Color::Lamp);
         }
+        // Its words, in the middle of the frame if it has one.
+        let is_word = |cell: &crate::canvas::Cell| cell.sign[0].is_alphanumeric();
+        let word = |(y, from): &(i32, i32)| Some((*y, c.grid.row(*y).iter().skip(*from as usize).position(is_word)? as i32 + from));
+        if let Some((y, x)) = lines.iter().find_map(word) {
+            c.grid.focus = Some((y, x));
+        }
         if !lines.is_empty() {
             self.finger = Some((finger, since));
         }
@@ -222,10 +232,18 @@ impl Screen {
     fn command(&mut self, key: Key, h: i32) -> Flow {
         let open = self.help || self.leaving || self.detail.is_some() || self.summary.is_some();
         let step = step_of(&key);
+        // What a page that only tells something knows besides scrolling; any other key closes it.
+        let is_for_page = match key {
+            Key::Char('?' | 'r' | 'R') => true,
+            Key::Char('a' | 'A') => self.who_asks().is_some(),
+            Key::Char('w' | 'W') => !self.leaving,
+            Key::Char('o' | 'O') => self.leaving,
+            _ => false,
+        };
         match (&key, step) {
             (Key::Char('q' | 'Q'), _) => {
                 if !open && self.folder.is_none() {
-                    return Flow::Quit;
+                    return if self.may_leave() { Flow::Quit } else { Flow::GoOn };
                 }
                 self.close();
             }
@@ -235,16 +253,22 @@ impl Screen {
                 self.scroll += if step.abs() == 10 { step.signum() * page } else { step };
                 self.scroll = self.scroll.clamp(0, 1_000_000);
             }
-            _ if self.help || (key != Key::Char('?') && (self.leaving || self.summary.is_some())) => self.close(),
-            (Key::Char('?'), _) => (self.help, self.scroll) = (true, 0),
+            _ if self.help || !is_for_page && (self.leaving || self.summary.is_some()) => self.close(),
+            (Key::Char('?'), _) => {
+                self.help = true;
+                self.below.push(std::mem::take(&mut self.scroll));
+            }
             (Key::Char('l' | 'L'), _) => {
+                if !self.may(tx("Your unsent message would be lost. Once more to switch")) {
+                    return Flow::GoOn;
+                }
                 let other = lang().other();
                 self.tasks.push(Task::Save(Choice::Lang(other)));
                 return Flow::Speak(other);
             }
             (Key::Char('r' | 'R'), _) => {
                 self.tasks.push(Task::Retry);
-                self.say(tx("Refreshing"), true, 1.5);
+                self.say(tx("Refreshing"), true);
             }
             (Key::Char('n' | 'N'), _) => {
                 self.kept.alerts = !self.kept.alerts;
@@ -254,19 +278,35 @@ impl Screen {
                 } else {
                     tx("Notifications off")
                 };
-                self.say(text, true, 1.5);
+                self.say(text, true);
             }
+            (Key::Char('d' | 'D'), _) if self.can_show_demo() => return Flow::Demo,
             _ if self.view.is_none() => {}
-            (Key::Char('a' | 'A'), _) => self.prepare(Kind::Permit),
+            (Key::Char('a' | 'A'), _) => {
+                // The first line says who needs the user, so this leads there, whatever is open or selected.
+                if self.leaving || self.summary.is_some() {
+                    // These pages are about everybody, whoever's details are open below them.
+                    (self.leaving, self.summary, self.detail, self.from, self.scroll) = (false, None, None, None, 0);
+                    self.below.clear();
+                }
+                let asks = |a: &Agent| self.can_answer(a) || Self::asks_more(a);
+                let is_chosen = self.detail.is_some() || self.with_selected(|row| row.agent().is_some_and(asks)).unwrap_or(false);
+                if let Some(first) = self.who_asks().filter(|_| !is_chosen).map(|a| a.id.clone()) {
+                    self.select(first);
+                }
+                self.prepare(Kind::Permit);
+            }
             (Key::Char('m' | 'M'), _) => self.prepare(Kind::Message),
             (Key::Char('x' | 'X'), _) => self.prepare(Kind::Stop),
             (Key::Char('p' | 'P'), _) => self.visit(),
             (Key::Char('o' | 'O'), _) => {
+                (self.leaving, self.scroll) = (false, 0);
+                self.below.clear();
                 self.summary = Some(self.away.take().unwrap_or_else(|| clock::now() - 3600.0));
-                self.scroll = 0;
             }
             (Key::Char('w' | 'W'), _) => {
-                (self.leaving, self.scroll) = (true, 0);
+                self.leaving = true;
+                self.below.push(std::mem::take(&mut self.scroll));
                 self.tasks.push(Task::Leave);
             }
             (Key::Enter, _) => {
@@ -275,24 +315,27 @@ impl Screen {
                     self.detail = self.with_selected(|row| row.kept());
                 }
             }
-            (Key::Esc | Key::Left, _) => {
-                if !self.leave_details() && !self.leave_folder() {
-                    self.query.clear();
-                }
-            }
-            (_, Some((step, _))) => self.move_by(step),
+            // The innermost first.
+            (Key::Esc | Key::Left, _) => match () {
+                () if self.leave_details() => {}
+                () if !self.query.is_empty() => self.query.clear(),
+                () => drop(self.leave_folder()),
+            },
+            (_, Some((step, line))) => self.move_by(if line || step.abs() > 10 { step } else { step.signum() * self.page_of }),
             _ if self.detail.is_some() => {}
             (Key::Char(','), _) if self.phone => (self.menu, self.choice, self.scroll) = (true, Some(0), 0),
             (Key::Char('/'), _) => {
+                self.searched = Some((self.selected.clone(), self.moved, self.folder, self.top));
                 self.typing = true;
                 self.query.clear();
             }
-            (Key::Char('c' | 'C'), _) => self.naming = Some(self.cat().to_owned()),
+            (Key::Char('c' | 'C'), _) => self.naming = Some(Field::from(self.cat())),
             (Key::Char('s' | 'S'), _) => {
                 let kinds = if self.view.as_ref().is_some_and(|view| view.machines.is_empty()) { SORTS - 1 } else { SORTS };
                 self.kept.sort = (self.kept.sort + 1) % kinds;
+                self.loads.clear();
                 self.tasks.push(Task::Save(Choice::Sort(self.kept.sort)));
-                self.say(tx("Sorted by ").to_owned() + self.sorted(), true, 1.5);
+                self.say(tx("Sorted by ").to_owned() + self.sorted(), true);
             }
             (Key::Char('b' | 'B' | 'i' | 'I'), _) => self.show_idle(),
             _ => {}
@@ -303,14 +346,12 @@ impl Screen {
 
     /// One step back.
     fn close(&mut self) {
-        if self.help {
-            self.help = false;
-        } else if self.leaving {
-            self.leaving = false;
-        } else if self.summary.take().is_none() && (self.leave_details() || self.leave_folder()) {
-            return;
+        if self.help || self.leaving {
+            (self.leaving, self.help) = (self.leaving && self.help, false);
+            self.scroll = self.below.pop().unwrap_or(0);
+        } else if self.summary.take().is_some() || !self.leave_details() && !self.leave_folder() {
+            self.scroll = 0;
         }
-        self.scroll = 0;
     }
 
     /// From the details back to the list, or to the overview that led there; false if none are open.
@@ -336,19 +377,19 @@ impl Screen {
     fn choose(&mut self, key: Key, h: i32) -> Flow {
         let keys: Vec<Key> = self.choices().into_iter().map(|(key, ..)| key).collect();
         match key {
-            Key::Up | Key::Down => {
+            Key::Up | Key::Down | Key::Char('j' | 'k') => {
                 let last = keys.len() - 1;
                 self.choice = Some(match self.choice {
                     None => 0,
-                    Some(at) if key == Key::Up => at.saturating_sub(1),
+                    Some(at) if matches!(key, Key::Up | Key::Char('k')) => at.saturating_sub(1),
                     Some(at) => (at + 1).min(last),
                 });
-                self.show = true;
+                (self.show, self.rolled) = (true, false);
             }
             Key::Enter => {
                 let Some(key) = self.choice.and_then(|at| keys.into_iter().nth(at)) else { return Flow::GoOn };
                 if key == Key::Char('q') {
-                    return Flow::Quit;
+                    return if self.may_leave() { Flow::Quit } else { Flow::GoOn };
                 }
                 self.menu = key != Key::Char('/');
                 return self.command(key, h);
@@ -376,7 +417,7 @@ impl Screen {
             let seen = view.is_some_and(|view| self.rows(&view).iter().any(|row| Some(row.id()) == self.selected.as_deref()));
             self.moved = held && seen;
         }
-        self.say(if self.kept.idle { tx("Showing all idle agents") } else { tx("Older idle agents are hidden") }, true, 1.5);
+        self.say(if self.kept.idle { tx("Showing all idle agents") } else { tx("Older idle agents are hidden") }, true);
     }
 
     /// The key that a tap or a turn of the wheel stands for.
@@ -390,13 +431,14 @@ impl Screen {
             Key::Wheel(turn) if self.phone && self.ask.is_none() => {
                 let top = if self.menu { &mut self.scroll } else { &mut self.top };
                 *top = (*top + 3 * turn).clamp(0, 1_000_000);
+                self.rolled = true;
                 return None;
             }
             Key::Wheel(turn) => return Some(if *turn > 0 { Key::Down } else { Key::Up }),
             Key::Tap(x, y) => (*x, *y),
             _ => return None,
         };
-        self.keys_only = false;
+        (self.keys_only, self.by_keys) = (false, false);
         let at = |zones: &[super::Zone]| {
             zones.iter().find(|(line, from, to, _)| *line == y && (*from..*to).contains(&x)).map(|(.., hit)| hit.clone())
         };
@@ -423,15 +465,9 @@ impl Screen {
                 Some(key)
             }
             Hit::Row(id) => {
-                // Select it and open its details.
-                (self.selected, self.moved, self.typing) = (Some(id), true, false);
-                (self.from, self.detail) = (self.summary.take().map(|since| (since, self.scroll)), None);
-                let listed = |view: &std::sync::Arc<crate::model::View>| {
-                    self.rows(view).iter().any(|row| Some(row.id()) == self.selected.as_deref())
-                };
-                if !self.view.as_ref().is_some_and(listed) {
-                    self.query.clear(); // the overview and the windows show everybody
-                }
+                // Select it and open its details. The overview and the windows show everybody.
+                (self.from, self.detail, self.typing) = (self.summary.take().map(|since| (since, self.scroll)), None, false);
+                self.select(id);
                 Some(Key::Enter)
             }
             Hit::On(id, key) => {
@@ -444,6 +480,7 @@ impl Screen {
             }
             Hit::Tab(place) => {
                 (self.help, self.leaving, self.summary, self.from, self.detail, self.typing) = (false, false, None, None, None, false);
+                self.below.clear();
                 (self.menu, self.choice, self.scroll) = (place == 2, None, 0);
                 self.leave_folder();
                 Some(if place == 1 { Key::Char('o') } else { Key::Opened })
@@ -461,16 +498,14 @@ impl Screen {
             Key::Esc => {
                 self.typing = false;
                 self.query.clear();
+                // Nothing was found that he wanted, so he is where he was.
+                if let Some(place) = self.searched.take() {
+                    (self.selected, self.moved, self.folder, self.top) = place;
+                }
             }
-            Key::Backspace => {
-                self.query.pop();
-            }
-            Key::DeleteWord => without_word(&mut self.query),
-            Key::DeleteAll => self.query.clear(),
             Key::Up => self.move_by(-1),
             Key::Down => self.move_by(1),
-            Key::Char(c) if crate::text::printable(c) => self.query.push(c),
-            _ => {}
+            _ => self.query.press(&key),
         }
     }
 
@@ -483,34 +518,39 @@ impl Screen {
             (name, true) => tf!("This is %s. You can rename the cat under More", name),
             (name, false) => tf!("This is %s. Press c to rename the cat", name),
         };
-        self.say(text, true, 4.0);
+        self.say(text, true);
     }
 
     /// A key while the cat gets a name.
     fn type_name(&mut self, key: Key) {
-        let Some(mut name) = self.naming.take() else { return };
+        let Some(name) = self.naming.take() else { return };
         match key {
             Key::Esc => return,
             Key::Enter => {
                 let name = name.trim().to_owned();
                 let text = if name.is_empty() { tx("The cat has no name now").into() } else { tf!("The cat is called %s now", &name) };
-                self.say(text, true, 4.0);
+                self.say(text, true);
                 self.tasks.push(Task::Save(Choice::Cat(name.clone())));
                 self.kept.cat = Some(name);
                 return;
             }
-            Key::Backspace => drop(name.pop()),
-            Key::DeleteWord => without_word(&mut name),
-            Key::DeleteAll => name.clear(),
-            Key::Paste(text) => name += &pasted(&text),
-            Key::Char(c) => name.push(c),
             _ => {}
         }
-        self.naming = Some(name_in(&name));
+        let mut new = name.clone();
+        new.press(&key);
+        let fits = name_in(&new);
+        // A letter that has no room is not typed; of a pasted text as much as has.
+        self.naming = Some(if fits == *new {
+            new
+        } else if matches!(key, Key::Paste(_)) {
+            Field::from(fits.as_str())
+        } else {
+            name
+        });
     }
 
     fn move_by(&mut self, step: i32) {
-        (self.moved, self.show) = (true, true);
+        (self.moved, self.show, self.rolled) = (true, true, false);
         let Some(view) = self.view.clone() else { return };
         let rows = self.rows_here(&view);
         let at = rows.iter().position(|row| Some(row.id()) == self.selected.as_deref()).unwrap_or(0) as i32;
@@ -539,48 +579,53 @@ impl Screen {
     /// Begin a message, a stop or a permission.
     fn prepare(&mut self, kind: Kind) {
         let Some(agent) = self.with_selected(|row| row.agent().cloned()).flatten() else {
-            return self.say(tx("Select an agent first"), false, 1.5);
+            return self.say(tx("Select an agent first"), false);
         };
         if agent.watch_only {
             let machine = agent.machine.as_deref().unwrap_or_default();
-            return self.say(tf!("whodo only watches %s: watch-only in config.ini", machine), false, 4.0);
+            return self.say(tf!("whodo only watches %s: watch-only in config.ini", machine), false);
+        }
+        let (waiting, more) = (self.requests(&agent), Self::asks_more(&agent));
+        if kind == Kind::Permit && waiting.is_empty() && !more && !agent.lost {
+            let (text, well) = match agent.requests.is_empty() {
+                true => (tx("It is not asking for permission"), false),
+                false => (tx("Your answer is on its way"), true),
+            };
+            return self.say(text, well);
         }
         // OpenCode's server takes a yes or no, but what a question is answered with is chosen in its window.
-        let asks = |a: &Agent| kind == Kind::Permit && self.requests(a).is_empty() && Self::asks_more(a);
-        if agent.alone && (!agent.takes_orders() || asks(&agent)) {
+        if agent.alone && (!agent.takes_orders() || kind == Kind::Permit && waiting.is_empty() && more) {
             let there = self.leads(&agent) && Self::has_place(&agent);
             let text = match (app_of(&agent), kind) {
                 ("", Kind::Stop) => tx("Stop it in its own terminal").to_owned(),
-                ("", _) => tx("Reply in its own terminal").into(),
+                ("", Kind::Permit) => tx("Answer in its own terminal").into(),
+                ("", Kind::Message) => tx("Write to it in its own terminal").into(),
                 (app, Kind::Stop) => tf!("Stop it in %s", app),
-                (app, _) => tf!("Reply in %s", app),
+                (app, Kind::Permit) => tf!("Answer in %s", app),
+                (app, Kind::Message) => tf!("Write to it in %s", app),
             };
-            return self.say(if there { text + tx(". Press p to go there") } else { text }, false, 4.0);
+            return self.say(if there { text + tx(". Press p to go there") } else { text }, false);
         }
         if agent.lost {
-            return self.say(tx("No connection to its machine"), false, 2.0);
+            return self.say(tx("No connection to its machine"), false);
         }
         if kind == Kind::Stop && !super::is_at_it(&agent) {
-            return self.say(tx("It is not running"), false, 1.5);
+            return self.say(tx("It is not running"), false);
         }
-        let (mut text, mut request, mut place) = (String::new(), None, String::new());
+        let (mut text, mut request, mut place) = (Field::default(), None, String::new());
         if kind == Kind::Permit {
-            let waiting = self.requests(&agent);
             request = waiting.first().map(|r| (*r).clone());
             if waiting.len() > 1 {
                 place = format!(" · 1 / {}", waiting.len());
             }
             if request.is_none() {
-                let more = Self::asks_more(&agent);
-                return self.say(
-                    match more {
-                        true if self.leads(&agent) => tx("It has a question. Press p to answer it in Paseo"),
-                        true => tx("It has a question. Answer it in the Paseo app"),
-                        false => tx("It is not asking for permission"),
-                    },
-                    false,
-                    2.5,
-                );
+                let leads = self.leads(&agent);
+                let text = if leads {
+                    tx("It has a question. Press p to answer it in Paseo")
+                } else {
+                    tx("It has a question. Answer it in the Paseo app")
+                };
+                return self.say(text, false);
             }
         }
         if kind == Kind::Message
@@ -588,6 +633,9 @@ impl Screen {
         {
             text = draft; // it lives in the question now
         }
+        // To one that has stopped too early nearly everybody writes the same.
+        let has_left = kind == Kind::Message && agent.group == Group::Idle && agent.left() > 0;
+        let offer = has_left.then(|| go_on(&agent));
         self.ask = Some(Ask {
             kind,
             agent,
@@ -595,6 +643,7 @@ impl Screen {
             request,
             allow: false,
             place,
+            offer,
             top: 0,
             read: false,
             missing: 0,
@@ -609,52 +658,56 @@ impl Screen {
     /// Open the selected agent in the Paseo app, or bring its terminal or app to the front.
     fn visit(&mut self) {
         let Some(a) = self.with_selected(|row| row.agent().cloned()).flatten() else {
-            return self.say(tx("Select an agent first"), false, 1.5);
+            return self.say(tx("Select an agent first"), false);
         };
         self.moved = true; // it stays the selected one, wherever it stands next
         if a.alone {
             match (&a.machine, a.process()) {
                 (Some(machine), _) if !super::is_here(&a) && !app_of(&a).is_empty() => {
-                    self.say(tf!("It runs in %s", &format!("{}, {machine}", app_of(&a))), false, 4.0)
+                    self.say(tf!("It runs in %s", &format!("{}, {machine}", app_of(&a))), false)
                 }
                 (Some(machine), Some(pid)) if !super::is_here(&a) && a.can_be_visited => {
-                    self.say(tf!("Going to its terminal on %s…", machine), true, 30.0);
+                    self.say_for(tf!("Going to its terminal on %s…", machine), true, 30.0);
                     let visit = Visit { id: a.id.clone(), machine: machine.clone(), pid, is_held: self.is_held(), trip: Arc::default() };
                     self.tasks.push(Task::Visit(Box::new(visit)));
                 }
                 (Some(machine), _) if !super::is_here(&a) => {
-                    self.say(tf!("It runs in a terminal on %s. whodo can show it here if it runs in tmux there", machine), false, 6.0)
+                    self.say(tf!("It runs in a terminal on %s. whodo can show it here if it runs in tmux there", machine), false)
                 }
                 (_, Some(_)) if a.tool == "opencode" && !a.app.is_empty() => {
                     let text = tx("Opening in OpenCode: ").to_owned() + &a.name;
-                    self.say(text.as_str(), true, 3.0);
+                    self.say(text.as_str(), true);
                     self.tasks.push(Task::Open(format!("opencode://session/{}", escaped(&a.full)), text));
                 }
                 (_, Some(pid)) => self.tasks.push(Task::GoTo(pid)),
-                _ if a.tool == "opencode" && a.near.is_empty() => self.say(tf!("No window shows it: opencode -s %s", &a.full), false, 12.0),
-                _ => self.say(tf!("Its terminal is not known. The agent works in: %s", &a.project), false, 5.0),
+                _ if a.tool == "opencode" && a.near.is_empty() => {
+                    self.say_for(tf!("No window shows it: opencode -s %s", &a.full), false, 12.0)
+                }
+                _ => self.say(tf!("Its terminal is not known. The agent works in: %s", &a.project), false),
             }
             return;
         }
         if a.server.is_empty() {
-            return self.say(tx("Could not open Paseo on this computer"), false, 4.0);
+            return self.say(tx("Could not open Paseo on this computer"), false);
         }
         // The link is made here, so another machine cannot have anything else opened.
         let link = format!("paseo://h/{}/agent/{}", escaped(&a.server), escaped(&a.full));
         let text = tx("Opening in Paseo: ").to_owned() + &a.name;
-        self.say(text.as_str(), true, 3.0);
+        self.say(text.as_str(), true);
         self.tasks.push(Task::Open(link, text));
     }
 
     /// A key while a message, stop or permission is being prepared.
-    fn answer(&mut self, key: Key, at: f64) {
+    pub(super) fn answer(&mut self, key: Key, at: f64) {
         let Some(mut ask) = self.ask.take() else { return };
         // Keys right after the question are the rest of a paste, not an answer.
         let settled = at - ask.at > super::SETTLED;
         let is = |key: &Key, letter: &str| matches!(key, Key::Char(c) if c.to_lowercase().eq(letter.chars()));
         let (yes, no) = (is(&key, tx("y")), is(&key, tx("n")));
-        if key == Key::Esc {
+        // q leads back from everything, but it is a letter of a message.
+        if key == Key::Esc || settled && is(&key, "q") && (ask.sure || ask.kind != Kind::Message) {
             let text = match ask.kind {
+                Kind::Message if !ask.text.trim().is_empty() => tx("Not sent. Your text is kept"),
                 Kind::Message => tx("Canceled. Nothing was sent"),
                 Kind::Permit => tx("No decision made. The agent is still waiting"),
                 Kind::Stop => tx("Canceled. The agent was not stopped"),
@@ -662,7 +715,7 @@ impl Screen {
             if ask.kind == Kind::Message && !ask.text.trim().is_empty() {
                 self.drafts.insert(whose(&ask.agent), ask.text);
             }
-            return self.say(text, true, 1.5);
+            return self.say(text, true);
         }
         match ask.kind {
             Kind::Permit => {
@@ -676,7 +729,6 @@ impl Screen {
                 {
                     ask.allow = yes;
                     self.answered.insert((whose(&ask.agent), request.id.clone()), false); // not asked again while Paseo still lists it
-                    self.say(tx("Sending…"), true, 1.5);
                     let verb = if yes { "allow" } else { "deny" };
                     let mut command = match ask.agent.alone {
                         true => ["opencode", verb, &request.id].map(str::to_owned).to_vec(),
@@ -685,7 +737,7 @@ impl Screen {
                     if yes && !request.input.is_empty() {
                         command.push(format!("--input={}", request.input));
                     }
-                    return self.tasks.push(Task::Act(Box::new(ask), command));
+                    return self.send(ask, command);
                 }
             }
             _ if ask.sure => {
@@ -698,10 +750,8 @@ impl Screen {
                     let full = ask.agent.full.clone();
                     let program = if ask.agent.alone { "opencode" } else { "paseo" };
                     let command = if ask.kind == Kind::Stop {
-                        self.say(tx("Stopping…"), true, 1.5);
                         vec![program.into(), "stop".into(), full]
                     } else {
-                        self.say(tx("Sending…"), true, 1.5);
                         let how = if ask.joins() { "steer" } else { "queue" }; // Paseo's default would cut a running turn off
                         let text = format!("--prompt={}", ask.text.trim());
                         if ask.agent.alone {
@@ -711,31 +761,50 @@ impl Screen {
                             words.into_iter().chain([text, full]).collect()
                         }
                     };
-                    return self.tasks.push(Task::Act(Box::new(ask), command));
+                    return self.send(ask, command);
                 }
             }
-            _ => match key {
-                Key::Enter if !ask.text.trim().is_empty() => (ask.sure, ask.at, ask.top) = (true, clock::mono(), 0),
-                Key::Backspace => {
-                    ask.text.pop();
-                }
-                Key::DeleteWord => without_word(&mut ask.text),
-                Key::DeleteAll => ask.text.clear(),
-                Key::Paste(text) => ask.text += &pasted(&text),
-                Key::Char(c) if crate::text::printable(c) => ask.text.push(c),
-                _ => {}
-            },
+            _ if key == Key::Enter && !ask.words().trim().is_empty() => {
+                ask.text = Field::from(ask.words());
+                (ask.sure, ask.at, ask.top) = (true, clock::mono(), 0);
+            }
+            _ if matches!(key, Key::Right | Key::End) && ask.text.is_empty() => ask.text = Field::from(ask.words()),
+            _ => ask.text.press(&key),
         }
         self.ask = Some(ask);
+    }
+
+    fn send(&mut self, ask: Ask, command: Vec<String>) {
+        self.said_until = 0.0;
+        if ask.kind == Kind::Permit && !ask.allow {
+            (self.selected, self.moved) = (Some(ask.agent.id.clone()), true); // he may want to tell it why
+        }
+        let text = if ask.kind == Kind::Stop { tx("Stopping…") } else { tx("Sending…") };
+        // The name may stand in the terminal once whodo is closed, where others can read it.
+        self.sent.push((ask.agent.id.clone(), crate::words::plainly(ask.agent.title()) + &ask.agent.at_machine(), text));
+        self.tasks.push(Task::Act(Box::new(ask), command));
     }
 }
 
 impl Screen {
-    /// Tell which language it is now, and how to go back.
-    pub fn spoke(&mut self) {
-        let text = if lang() == Lang::Tr { "Türkçe. Press l for English." } else { "English. Türkçe için l tuşuna bas." };
-        self.say(text, true, 6.0);
+    /// Tell which language it is now, and how to go back. On a phone the page stays open where that was chosen.
+    pub fn spoke(&mut self, phone: bool) {
+        self.menu = phone;
+        let text = match (lang(), phone) {
+            (Lang::Tr, true) => "Türkçe. English: Dil",
+            (Lang::En, true) => "English. Türkçe: Language",
+            (Lang::Tr, false) => "Türkçe. Press l for English.",
+            (Lang::En, false) => "English. Türkçe için l tuşuna bas.",
+        };
+        self.say_for(text, true, 6.0);
     }
+}
+
+/// What sets one to work again that has stopped with something left on its list.
+fn go_on(a: &Agent) -> String {
+    let all = a.unfinished.join("; ");
+    let is_told = a.unfinished.len() == a.left() && all.chars().count() <= 200;
+    if is_told { tf!("Go on with what is left: %s", all) } else { tx("Go on with what is left on your to-do list").into() }
 }
 
 /// A part of a link: everything but plain letters and digits is written as a number.

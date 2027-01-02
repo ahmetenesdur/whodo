@@ -225,9 +225,9 @@ fn battery() -> Option<(i64, Option<i64>)> {
     percent.filter(|_| drains).map(|percent| (percent, (rate > 0.0 && now > 0.0).then_some((60.0 * now / rate) as i64)))
 }
 
-pub fn notify(text: &str) {
+pub fn notify(title: &str, text: &str) {
     let screen = ["DISPLAY", "WAYLAND_DISPLAY"].iter().any(|v| std::env::var_os(v).is_some_and(|v| !v.is_empty()));
-    if screen && run::start("notify-send", &["--app-name=whodo", "--", text]).is_ok() {
+    if screen && run::start("notify-send", &["--app-name=whodo", "--", title, text]).is_ok() {
         return;
     }
     // A server: the bell reaches the terminal on the user's side.

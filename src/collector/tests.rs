@@ -519,7 +519,7 @@ fn a_subagent_asks_after_the_turn_of_its_agent() {
         let asks = json!([{"type": "tool_use", "id": "x", "name": "Bash", "input": {"command": "rm -r x"}}]);
         let child = format!("claude/projects/w/{OTHER}/subagents/agent-1.jsonl");
         home.folder.write(&child, &[claude("assistant", 50, asks, json!({"stop_reason": "tool_use"}))]);
-        assert_eq!(look(&mut home), (Group::Working, "Waiting for 1 subagent".into(), None));
+        assert_eq!(look(&mut home), (Group::Working, "Its subagent is working".into(), None));
         home.facts().permits = json!([{"id": "r", "agentId": "p1", "name": "Bash", "description": "-"}]).to_string();
         assert_eq!(look(&mut home), (Group::Needs, "Needs your permission".into(), Some(false)));
     }
@@ -1295,7 +1295,7 @@ fn claude_code_in_paseo_waits_for_its_subagents() {
     let reads = json!([{"type": "tool_use", "id": "x", "name": "Read", "input": {"file_path": "a.rs"}}]);
     let child = format!("claude/projects/w/{OTHER}/subagents/agent-1.jsonl");
     p.0.folder.write(&child, &[claude("assistant", 5, reads, json!({"stop_reason": "tool_use"}))]);
-    assert_eq!(p.listed(), [("a".into(), "Waiting for 1 subagent".into())]);
+    assert_eq!(p.listed(), [("a".into(), "Its subagent is working".into())]);
     // In the moment between its subagent's end and its next turn it is not stuck, for however long that has worked.
     let says = |ago: i64, text: &str| claude("assistant", ago, json!([{"type": "text", "text": text}]), json!({"stop_reason": "end_turn"}));
     let log = [claude("user", 990, json!("Review it"), json!({})), says(900, "A subagent reads the code.")];
@@ -1304,7 +1304,7 @@ fn claude_code_in_paseo_waits_for_its_subagents() {
     p.set("a", "running", of_a.clone(), &[]);
     p.listed();
     let a = p.0.agent();
-    assert!(a.doing.starts_with("Turn ended, no jobs running") && a.quiet < 60 && !a.stuck, "{}", a.doing);
+    assert!(a.doing.starts_with("Stopped, no jobs running") && a.quiet < 60 && !a.stuck, "{}", a.doing);
     p.0.folder.write(
         &child,
         &[claude(
@@ -1315,7 +1315,7 @@ fn claude_code_in_paseo_waits_for_its_subagents() {
         )],
     );
     p.set("a", "idle", of_a.clone(), &[]);
-    assert_eq!(p.listed(), [("a".into(), "Waiting for 1 subagent".into())]);
+    assert_eq!(p.listed(), [("a".into(), "Its subagent is working".into())]);
     // Paseo is quit, and that ends both.
     p.set("a", "closed", of_a, &[]);
     p.runs(92);
@@ -1715,7 +1715,7 @@ fn claude_in_a_terminal() {
     assert_eq!(a.group, Group::Working);
     let done = claude("assistant", 900, json!([{"type": "text", "text": "Done."}]), json!({"stop_reason": "end_turn"}));
     let a = only_claude(json!({"status": "busy"}), std::slice::from_ref(&done)).agent();
-    assert!(a.group != Group::Idle && a.doing != "Turn ended, no jobs running (15 min)", "{}", a.doing);
+    assert!(a.group != Group::Idle && a.doing != "Stopped, no jobs running (15 min)", "{}", a.doing);
     let a = only_claude(json!({"status": "idle"}), &[push]).agent();
     assert_eq!((a.group, a.doing.starts_with("Done, your turn")), (Group::Idle, true));
     // Its turn is over, and something goes on in the background: what it asked at the end is still for the user.
@@ -1728,7 +1728,7 @@ fn claude_in_a_terminal() {
     // Or a subagent still is that it has left in the background: then it is busy for itself, too.
     busy.folder.write(&format!(".claude/projects/-w-shop/{CLAUDE}/subagents/agent-1.jsonl"), &[call("x", "Read", json!({}))]);
     let a = busy.agent();
-    assert_eq!((a.group, a.doing.as_str(), a.asks.as_str()), (Group::Working, "Waiting for 1 subagent", "Shall I push it?"));
+    assert_eq!((a.group, a.doing.as_str(), a.asks.as_str()), (Group::Working, "Its subagent is working", "Shall I push it?"));
     let a = only_claude(json!({"status": "dreaming"}), &[done]).agent();
     assert_eq!((a.group, a.doing.as_str(), a.stuck), (Group::Waiting, "State unknown", false));
 }
@@ -1742,7 +1742,7 @@ fn claude_code_is_not_done_while_its_subagents_work() {
         if subagent {
             p.0.folder.write(&format!(".claude/projects/-w-shop/{CLAUDE}/subagents/agent-1.jsonl"), &[reads]);
         }
-        assert_eq!(p.0.agent().doing, if subagent { "Waiting for 1 subagent" } else { "Between two steps" });
+        assert_eq!(p.0.agent().doing, if subagent { "Its subagent is working" } else { "Between two steps" });
         if goes_on {
             p.0.folder.append(&format!(".claude/projects/-w-shop/{CLAUDE}.jsonl"), &crate::logs::tests::line(&done(2)));
         }
@@ -2114,14 +2114,14 @@ fn opencode_in_a_terminal() {
     let a = look(json!({"children": [child.clone()]}));
     assert_eq!(
         (a.group, a.doing.as_str(), a.subagents, a.subs_total),
-        (Group::Working, "Waiting for 1 subagent", vec!["helper".to_owned()], 1)
+        (Group::Working, "Its subagent is working", vec!["helper".to_owned()], 1)
     );
     let a = look(json!({"job": true}));
     assert_eq!((a.group, a.doing.as_str()), (Group::Working, "Its background job is running"));
     // Its last turn failed, but what the subagent reports starts it again.
     let failed = json!({"type": "idle", "time": {"created": ms(60)}, "outcome": "failed", "error": {"message": "No credit"}});
     let a = look(json!({"children": [child], "messages": [failed]}));
-    assert_eq!((a.group, a.doing.as_str(), a.note.as_str()), (Group::Working, "Waiting for 1 subagent", "No credit"));
+    assert_eq!((a.group, a.doing.as_str(), a.note.as_str()), (Group::Working, "Its subagent is working", "No credit"));
     assert_eq!(look(json!({"messages": [failed]})).doing, "Failed and stopped");
     let a = look(json!({"info": {"time": {"idle": ms(4), "viewed": ms(50)}}}));
     assert_eq!((a.group, a.new, a.doing.starts_with("Done, not viewed")), (Group::Idle, true, true));
@@ -2528,7 +2528,7 @@ fn what_a_subagent_of_codex_asks() {
         assert_eq!((a.group, a.doing.as_str(), a.question.as_str()), (Group::Needs, "Needs your permission", ""), "{args}");
         home.facts().procs.push((31, Proc { ppid: 30, ..proc("/bin/zsh -lc 'pnpm run tiles'", 8.0) }));
         let a = home.agent();
-        assert_eq!((a.group, a.doing.as_str()), (Group::Working, "Waiting for 1 subagent"), "{args}");
+        assert_eq!((a.group, a.doing.as_str()), (Group::Working, "Its subagent is working"), "{args}");
         let ask = json!({"timestamp": at(4), "type": "response_item", "payload": {"type": "function_call", "name": "request_user_input", "call_id": "q", "arguments": "{}"}});
         home.folder.write(&path, &[first.clone(), turn.clone(), ask]);
         assert_eq!(home.agent().doing, "Asking you a question", "{args}");

@@ -7,7 +7,6 @@ use std::sync::LazyLock;
 
 use super::rest::{Waker, of_mac};
 use super::{Proc, Procs, plain_args};
-use crate::lang::tx;
 use crate::model::Rest;
 use crate::run;
 
@@ -259,21 +258,11 @@ pub fn rest() -> (Rest, Vec<Waker>) {
     of_mac(&pmset(&["-g"]), &pmset(&["-g", "assertions"]), &pmset(&["-g", "batt"]), &lid)
 }
 
-pub fn notify(text: &str) {
+pub fn notify(title: &str, text: &str) {
     let _ = run::start(
         "/usr/bin/osascript",
         // After `--` nothing is an option: a text may begin with `-e`, and that would run it.
-        &[
-            "-e",
-            "on run a",
-            "-e",
-            "display notification (item 1 of a) with title (item 2 of a)",
-            "-e",
-            "end run",
-            "--",
-            text,
-            tx("My agents"),
-        ],
+        &["-e", "on run a", "-e", "display notification (item 1 of a) with title (item 2 of a)", "-e", "end run", "--", text, title],
     );
 }
 

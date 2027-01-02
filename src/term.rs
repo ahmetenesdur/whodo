@@ -1,8 +1,7 @@
 //! The terminal: entering and leaving the full screen, drawing what changed, and reading keys.
 
 use std::env;
-use std::io::{self, Read, Write};
-use std::os::fd::AsRawFd;
+use std::io::{self, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Condvar, LazyLock, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -48,7 +47,7 @@ impl Colors {
         if set("COLORTERM").is_empty() && !modern.iter().any(|name| term.contains(name)) {
             return Colors::Few;
         }
-        Colors::Many(light_background())
+        Colors::Many(light_tmux())
     }
 
     /// The colors of the windows and of buttons, whodo's own: as they are where the terminal can show them, else the nearest.
@@ -67,7 +66,7 @@ impl Colors {
             Colors::Many(light) => light == Some(true),
             Colors::Few => {
                 const CODES: [&str; 14] =
-                    ["34", "34;44", "33", "30;43", "33;44", "36", "30;46", "30;44", "33;44", "33;40", "95;44", "30;105", "35", "36;44"];
+                    ["34", "34;44", "33", "30;43", "93;44", "36", "30;46", "30;44", "93;44", "33;40", "95;44", "30;105", "35", "36;44"];
                 return format!(";{}", CODES[color as usize - Color::Window as usize]);
             }
             Colors::None => {
@@ -199,7 +198,8 @@ pub struct Term {
 }
 
 const ENTER: &str = "\x1b[22;0t\x1b[?1049h\x1b[?25l\x1b[?7l\x1b[?2004h\x1b[?1004h\x1b[2J";
-const LEAVE: &str = "\x1b]7501;state=clear\x07\x1b[?1006l\x1b[?1000l\x1b[?1004l\x1b[?2004l\x1b[?7h\x1b[0m\x1b[?25h\x1b[?1049l\x1b[23;0t";
+const LEAVE: &str =
+    "\x1b[?2026l\x1b]7501;state=clear\x07\x1b[?1006l\x1b[?1000l\x1b[?1004l\x1b[?2004l\x1b[?7h\x1b[0m\x1b[?25h\x1b[?1049l\x1b[23;0t";
 
 /// Takes back what a program may have left behind that did not end in order, like the tmux at the end of a connection that was
 /// lost: letters of another set, a screen of fewer lines, and the keys and the mouse as only that one reads them.
@@ -246,6 +246,9 @@ impl Term {
     pub fn new(colors: Colors) -> io::Result<Term> {
         let mut term = Term { colors, drawn: None, touch: false, title: String::new(), status: String::new(), asked: None, doubts: false };
         term.enter()?;
+        if matches!(colors, Colors::Many(_)) {
+            term.ask_now()?;
+        }
         Ok(term)
     }
 
@@ -319,9 +322,19 @@ impl Term {
         if !self.doubts || !knows || self.asked.is_some_and(|at| at.elapsed() < Duration::from_secs(1)) {
             return Ok(());
         }
+        self.ask_now()
+    }
+
+    /// The answer comes among the keys, or never.
+    fn ask_now(&mut self) -> io::Result<()> {
         (self.doubts, self.asked) = (false, Some(Instant::now()));
         ASKED.store(true, Ordering::Release);
         write("\x1b]11;?\x1b\\")
+    }
+
+    /// Whether it was asked. Most answer at once, some never.
+    pub fn is_asked(&self) -> bool {
+        self.asked.is_some()
     }
 
     /// What it answered.
@@ -381,8 +394,10 @@ impl Term {
     pub fn show(&mut self, grid: &Grid) -> io::Result<()> {
         let same = self.drawn.as_ref().filter(|drawn| (drawn.h, drawn.w) == (grid.h, grid.w));
         let changes = changes(same, grid, self.colors);
-        if !changes.is_empty() {
-            write(&format!("\x1b[?2026h{changes}\x1b[0m\x1b[?2026l"))?;
+        if !changes.is_empty() || self.drawn.as_ref().is_none_or(|drawn| (drawn.cursor, drawn.focus) != (grid.cursor, grid.focus)) {
+            let to = grid.cursor.or(grid.focus).map_or(String::new(), |(y, x)| format!("\x1b[{};{}H", y + 1, x + 1));
+            let seen = if grid.cursor.is_some() { "\x1b[?25h" } else { "" };
+            write(&format!("\x1b[?2026h\x1b[?25l{changes}\x1b[0m{to}{seen}\x1b[?2026l"))?;
         }
         self.drawn = Some(grid.clone());
         Ok(())
@@ -434,41 +449,8 @@ fn changes(old: Option<&Grid>, new: &Grid, colors: Colors) -> String {
     out
 }
 
-/// Whether the terminal's background is light; None when it does not say.
-fn light_background() -> Option<bool> {
-    let mut tty = std::fs::File::options().read(true).write(true).open("/dev/tty").ok()?;
-    let fd = tty.as_raw_fd();
-    let mut reply = vec![];
-    // SAFETY: the descriptor stays open for all of this, and the settings are put back.
-    unsafe {
-        let mut before = std::mem::zeroed::<libc::termios>();
-        if libc::tcgetattr(fd, &mut before) != 0 {
-            return None;
-        }
-        let mut quiet = before;
-        quiet.c_lflag &= !(libc::ICANON | libc::ECHO);
-        // Reading waits for a fifth of a second at most. macOS cannot `poll` this file.
-        (quiet.c_cc[libc::VMIN], quiet.c_cc[libc::VTIME]) = (0, 2);
-        if libc::tcsetattr(fd, libc::TCSANOW, &quiet) != 0 {
-            return None; // it would be waited for in vain
-        }
-        // Every terminal answers the second question, so its answer ends the wait even if the first is ignored. Over a slow
-        // line it takes a while, and one that comes later would be taken for keys.
-        if tty.write_all(b"\x1b]11;?\x1b\\\x1b[c").is_ok() {
-            let end = Instant::now() + Duration::from_secs(2);
-            while !answered(&reply) && Instant::now() < end {
-                let mut buffer = [0; 256];
-                let Ok(n) = tty.read(&mut buffer) else { break };
-                reply.extend_from_slice(&buffer[..n]);
-            }
-        }
-        // What was typed after the answer is for whodo.
-        libc::tcsetattr(fd, if answered(&reply) { libc::TCSADRAIN } else { libc::TCSAFLUSH }, &before);
-    }
-    light(&String::from_utf8_lossy(&reply)).or_else(light_tmux)
-}
-
-/// The same from tmux itself, which knows it since 3.6: in a window that it lays over others it leaves that question unanswered.
+/// Whether the background is light, from tmux itself, which knows it since 3.6: in a window that it lays over others it leaves the
+/// question for it unanswered.
 fn light_tmux() -> Option<bool> {
     env::var_os("TMUX").filter(|tmux| !tmux.is_empty())?;
     match run::output("tmux", &["display-message", "-p", "#{client_theme}"]).trim() {
@@ -476,14 +458,6 @@ fn light_tmux() -> Option<bool> {
         "dark" => Some(false),
         _ => None,
     }
-}
-
-/// `ESC [ ? 62 ; 22 c`
-fn answered(reply: &[u8]) -> bool {
-    let Some(at) = reply.windows(3).rposition(|three| three == b"\x1b[?") else { return false };
-    let rest = &reply[at + 3..];
-    let numbers = rest.iter().take_while(|b| b.is_ascii_digit() || **b == b';').count();
-    rest.get(numbers) == Some(&b'c')
 }
 
 /// From `rgb:ffff/ffff/ffff`.
@@ -557,20 +531,32 @@ fn input_of(event: Event) -> Option<Input> {
             _ => return None,
         },
         Event::Key(key) if key.kind != KeyEventKind::Release => {
-            let control = key.modifiers.contains(KeyModifiers::CONTROL);
+            let (control, alt) = (key.modifiers.contains(KeyModifiers::CONTROL), key.modifiers.contains(KeyModifiers::ALT));
             match key.code {
                 KeyCode::Char('c') if control => return Some(Input::Quit),
                 KeyCode::Char('z') if control => return Some(Input::Suspend),
+                // As in a shell: they only matter where text is typed, or move the selection.
                 KeyCode::Char('w') if control => Key::DeleteWord,
-                KeyCode::Char('u') if control => Key::DeleteAll,
+                KeyCode::Char('u') if control => Key::DeleteBefore,
+                KeyCode::Char('k') if control => Key::DeleteBehind,
+                KeyCode::Char('d') if control => Key::Delete,
+                KeyCode::Char('a') if control => Key::Home,
+                KeyCode::Char('e') if control => Key::End,
                 KeyCode::Char('j' | 'm') if control => Key::Enter,
                 KeyCode::Char('h') if control => Key::Backspace,
+                // What Option or Alt makes of the arrows and of Backspace.
+                KeyCode::Char('b') if alt => Key::WordLeft,
+                KeyCode::Char('f') if alt => Key::WordRight,
+                KeyCode::Left if alt || control => Key::WordLeft,
+                KeyCode::Right if alt || control => Key::WordRight,
+                KeyCode::Backspace if alt => Key::DeleteWord,
                 // With Ctrl or Alt it is not the letter: no shortcut of a terminal may act on an agent.
-                KeyCode::Char(_) if control || key.modifiers.contains(KeyModifiers::ALT) => return None,
+                KeyCode::Char(_) if control || alt => return None,
                 KeyCode::Char(c) => Key::Char(c),
                 KeyCode::Enter => Key::Enter,
                 KeyCode::Esc => Key::Esc,
                 KeyCode::Backspace => Key::Backspace,
+                KeyCode::Delete => Key::Delete,
                 KeyCode::Up => Key::Up,
                 KeyCode::Down => Key::Down,
                 KeyCode::Left => Key::Left,
@@ -673,9 +659,7 @@ mod tests {
         for wrong in ["", "rgb:", "rgb:1/2", "rgb:x/y/z"] {
             assert_eq!(light(wrong), None);
         }
-        assert!(answered(b"\x1b]11;rgb:0/0/0\x07\x1b[?62;22c"));
-        assert!(!answered(b"\x1b[?62;2") && !answered(b"abc"));
-        // Asked again, it comes as keys, up to Alt+\ or Ctrl+G, and what follows is for whodo.
+        // It comes as keys, up to Alt+\ or Ctrl+G, and what follows is for whodo.
         for (last, with) in [('\\', KeyModifiers::ALT), ('g', KeyModifiers::CONTROL)] {
             let press = |c, with| Event::Key(crossterm::event::KeyEvent::new(KeyCode::Char(c), with));
             let mut events: Vec<Event> = "11;rgb:ffff/ffff/ffff".chars().map(|c| press(c, KeyModifiers::NONE)).collect();
@@ -699,7 +683,9 @@ mod tests {
     fn a_shortcut_is_not_a_letter() {
         let press = |code, modifiers| input_of(Event::Key(crossterm::event::KeyEvent::new(code, modifiers)));
         assert!(press(KeyCode::Char('x'), KeyModifiers::ALT).is_none());
-        assert!(press(KeyCode::Char('a'), KeyModifiers::CONTROL).is_none());
+        assert!(press(KeyCode::Char('y'), KeyModifiers::CONTROL).is_none());
+        assert!(matches!(press(KeyCode::Char('a'), KeyModifiers::CONTROL), Some(Input::Key(Key::Home))));
+        assert!(matches!(press(KeyCode::Char('b'), KeyModifiers::ALT), Some(Input::Key(Key::WordLeft))));
         assert!(matches!(press(KeyCode::Char('X'), KeyModifiers::SHIFT), Some(Input::Key(Key::Char('X')))));
         assert!(matches!(press(KeyCode::Char('c'), KeyModifiers::CONTROL), Some(Input::Quit)));
     }

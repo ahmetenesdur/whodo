@@ -1,57 +1,57 @@
 See which of your AI coding agents needs you, and what the others are doing:
 Claude Code, Codex, OpenCode, omp and Paseo.
 
+  whodo                          open the screen: q quits, ? shows all keys
+  whodo --demo                   look around first, with made-up agents
+  whodo --add-machine me@server  show the agents of another computer, too
+  whodo | cat                    print a plain list instead of the screen
+
 A session in a terminal appears after its first message. Paseo agents appear
 when Paseo is running and its paseo command is on your PATH. You can message
 and stop OpenCode 2 and agents in Paseo, deny what they ask for, and allow it
 where whodo can show all of it; whodo asks you to confirm first. The others it
 only watches.
 
-whodo                 open the screen (q quits, ? shows help); when piped,
-                      print a plain list of the agents on this computer
-whodo --add-machine [me@server [NAME]]
-                      check a computer you reach over SSH, and add its agents
-                      to the screen; without an address, choose from the names
-                      in your ~/.ssh/config
-whodo --machines      check all the computers you have added
-whodo --remove-machine NAME
-                      take one out again, and delete whodo's helper there
-whodo --demo [--machines | --json]
-                      the same with made-up agents; no real agent is read or
-                      messaged
-whodo --tmux          print what to add to ~/.tmux.conf: then the status line of
-                      tmux says who needs you, and its prefix and a open whodo
-whodo --popup         open the screen on top of your work, as in a tmux popup;
-                      it also closes once p has taken you to an agent
-whodo --json          print a machine-readable snapshot of this computer,
-                      always in English
-whodo --watch         for plugins: print what your agents do, who has finished,
-                      who needs you and how busy your machines are, as lines of
-                      JSON
-whodo --init-config   write a commented example configuration, or show it if
-                      there is a configuration file
-whodo --version       show the version
-whodo --help          show this text
+This computer:
+  --json                print a machine-readable snapshot, always in English
+  --popup               open the screen on top of your work, as in a tmux popup;
+                        it also closes once p has taken you to an agent
+  --tmux                print what to add to ~/.tmux.conf: then its status line
+                        says who needs you, and its prefix and a open whodo
+  --watch               for plugins: print as lines of JSON what your agents do,
+                        who has finished, who needs you, and how busy your
+                        computers are
+
+Other computers, over SSH:
+  --add-machine [me@server [NAME]]
+                        check a computer, then show its agents on the screen;
+                        without an address, choose from your ~/.ssh/config
+  --machines            check all the computers that you have added
+  --remove-machine NAME
+                        take one out again, and delete whodo's helper there
+
+And:
+  --demo [--machines | --json]
+                        made-up agents, also of several computers; no real agent
+                        is read or messaged
+  --init-config         write a commented example configuration, or show it if
+                        you have a configuration already
+  --version, --help
 
 Files, both optional:
-~/.config/whodo/config.ini
-    for you to edit: other machines, names for the jobs of your own projects
-~/.local/state/whodo/state.json
-    what whodo remembers: sort order, language, notifications, whether older
-    idle agents are shown, when you looked last, what you have read (as
-    numbers, no words of it), the name of the cat Nochka
-XDG_CONFIG_HOME and XDG_STATE_HOME change their location.
+  ~/.config/whodo/config.ini       other computers, and names for your own jobs
+  ~/.local/state/whodo/state.json  what whodo remembers between two starts
+  XDG_CONFIG_HOME and XDG_STATE_HOME change where they are.
 
-Other machines need your agents, but not whodo: it copies a small helper to
-~/.local/share/whodo there, or to XDG_DATA_HOME if that is set. Ports and other
-SSH options belong in ~/.ssh/config. p shows you an agent there if it runs in
-tmux. In config.ini, may-be-off = yes is for a machine that need not answer,
-and watch-only = yes for one where whodo only looks.
+Environment:
+  WHODO_LANG=en|tr      the language of the screen; else the one that you have
+                        chosen there with l, or the language of your system
+  NO_COLOR=1            no colors
+  PASEO_HOME, CLAUDE_CONFIG_DIR and CODEX_HOME are respected.
 
-Language: English or Turkish. It follows the system's language until you press
-l to switch; WHODO_LANG=en|tr overrides both. NO_COLOR=1 turns colors off.
-whodo respects PASEO_HOME, CLAUDE_CONFIG_DIR and CODEX_HOME. The window needs
-at least 32 columns and 12 rows, or 76 columns and 10 rows; in a smaller one,
-down to 20 by 4, you can still see who needs you.
+Exit status: 0 if all is well, 1 if something failed or cannot be seen, 2 if
+whodo cannot tell what you want or there is a mistake in config.ini.
 
+The guide, also on servers, scripts and reading without the screen:
+https://github.com/ahmetenesdur/whodo/blob/main/docs/guide.md
 Problems and ideas: https://github.com/ahmetenesdur/whodo/issues

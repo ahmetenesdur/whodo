@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use super::street::About;
-use super::{EVERY, Hit, Key, PHONE, Screen, Section, TALL, wrapped};
+use super::{EVERY, Hit, Key, PHONE, Row, Screen, Section, TALL, wrapped};
 use crate::canvas::{Canvas, Color, Part, Parts, Style, alarm, bold, curve, heading, part, trail, wide};
 use crate::lang::{lasted, money, percent, span, tx};
 use crate::limits::together;
@@ -12,11 +12,14 @@ use crate::text::{clip, shorten, titled};
 use crate::words::{last_seen, out_of_sight, was_there};
 use crate::{clock, tf};
 
+/// From here on a computer is busy.
+const BUSY: f64 = 60.0;
+
 /// How busy a computer is, in a word.
 fn busy(cpu: f64) -> (&'static str, Color) {
     match cpu {
         c if c >= 85.0 => (tx("very busy"), Color::Bad),
-        c if c >= 60.0 => (tx("busy"), Color::Wait),
+        c if c >= BUSY => (tx("busy"), Color::Wait),
         _ => (tx("calm"), Color::Ok),
     }
 }
@@ -37,6 +40,13 @@ fn sum_of(view: &View) -> Option<Parts> {
 }
 
 impl Screen {
+    /// Whether the computer of a row is busy.
+    pub(super) fn is_slow(&self, row: Row) -> bool {
+        let Some(view) = &self.view else { return false };
+        let machine = view.machines.iter().find(|m| m.name == row.machine());
+        machine.map_or(Some(view.now.cpu), |m| m.look.as_ref().map(|s| s.cpu)).is_some_and(|cpu| cpu >= BUSY)
+    }
+
     /// Who needs the user, and how many do what.
     pub(super) fn first_line(&self, c: &mut Canvas, view: &View, w: i32) {
         let s = &view.now;
@@ -144,7 +154,7 @@ impl Screen {
             if x + wide(&text) > end {
                 break;
             }
-            let strong = matches!(color, Color::Bad | Color::Wait);
+            let strong = color == Color::Bad; // who may need the user is told more quietly than who does
             c.draw(y, x, &text, Style { color, bold: strong, ..Style::default() }, None);
             x += wide(&text) + 3;
         }
@@ -229,11 +239,19 @@ pub(super) fn status_lines(view: &View, w: i32, most: i32) -> Vec<Parts> {
         }
         return lines;
     }
-    let pieces = |more: Option<Parts>| figures(s).into_iter().chain(limits(view, end - x)).chain(more).collect();
-    // How much room the disk has matters least.
-    let (lines, more) = (flow(pieces(None), x, end, 3), flow(pieces(Some(disk(s))), x, end, 3));
-    let lines = if more.len() == lines.len() { more } else { lines };
-    lines.into_iter().take(most as usize).collect()
+    let limits = limits(view, end - x);
+    // What the numbers of the subscriptions are is worth a word if there is room, and how much room the disk has matters least.
+    let lines = |is_named: bool, has_disk: bool| {
+        let mut limits = limits.clone();
+        if let Some(first) = limits.first_mut().filter(|_| is_named) {
+            let name = tx("Limits");
+            *first = [vec![part(0, name, Color::Dim)], moved(std::mem::take(first), wide(name) + 2)].concat();
+        }
+        flow(figures(s).into_iter().chain(limits).chain(has_disk.then(|| disk(s))).collect(), x, end, 3)
+    };
+    let least = lines(false, false);
+    let more = [(true, true), (true, false), (false, true)].into_iter().map(|(name, disk)| lines(name, disk));
+    more.into_iter().find(|lines| lines.len() == least.len()).unwrap_or(least).into_iter().take(most as usize).collect()
 }
 
 /// The lines at the bottom of a window of `w` columns and `h` lines where the computers have theirs already, below their houses: the

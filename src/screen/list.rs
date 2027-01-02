@@ -29,6 +29,8 @@ enum Line<'a> {
 struct Table {
     w: i32,
     wide: bool,
+    /// Whether there are several.
+    projects: bool,
     cost: bool,
     /// The columns that memory and load end before and begin at.
     memory_end: i32,
@@ -44,7 +46,8 @@ struct Table {
 impl Table {
     /// name | project | machine | doing | how long | load | memory | cost; narrow windows drop cost, project and the small
     /// graph.
-    fn new(view: &View, shown: &[&crate::model::Agent], w: i32, sort: usize) -> Table {
+    /// `known`: all who are ever in the list, so that the columns stay where they are while the user searches.
+    fn new(view: &View, known: &[&Agent], w: i32, sort: usize) -> Table {
         // In a narrow list the project is left to the details, so that the names have room; one project for all tells nothing.
         // With several machines, which one matters more than the project, and in a narrow window more than the memory. What
         // the list is sorted by is always there.
@@ -60,11 +63,11 @@ impl Table {
         let until = if wide_one { load } else { load + 10 };
         let project_w = if projects && if several { all } else { wide_one } {
             let most = if w >= 120 { 22 } else { 16 };
-            shown.iter().map(|a| wide(&a.project)).chain([wide(tx("Project"))]).max().unwrap_or(0).min(most) + 2
+            known.iter().map(|a| wide(&a.project)).chain([wide(tx("Project ▴"))]).max().unwrap_or(0).min(most) + 2
         } else {
             0
         };
-        let longest = shown.iter().map(|a| wide(&a.name)).max().unwrap_or(0).max(20);
+        let longest = known.iter().map(|a| wide(&a.name)).max().unwrap_or(0).max(20);
         let title = wide(if sort == 3 { tx("Machine ▴") } else { tx("Machine") });
         let machine_w = if several && w >= 76 { (names().max().unwrap_or(0).max(title) + 2).min(18) } else { 0 };
         let rest = match (wide_one, machine_w) {
@@ -73,7 +76,7 @@ impl Table {
             _ => 32,
         };
         let name_w = longest.min(until - 4 - project_w - machine_w - rest).max(8);
-        Table { w, wide: wide_one, cost, memory_end, memory, load, until, name_w, project_w, machine_w }
+        Table { w, wide: wide_one, projects, cost, memory_end, memory, load, until, name_w, project_w, machine_w }
     }
 
     fn project(&self) -> i32 {
@@ -99,9 +102,10 @@ impl Table {
     }
 
     fn titles(&self, c: &mut Canvas, y: i32, sort: usize) {
-        c.put(y, 4, if sort == 0 { "Agent ▴" } else { "Agent" }, Color::Dim);
+        // By name they stand only within their project.
+        c.put(y, 4, if sort == 0 && !self.projects { "Agent ▴" } else { "Agent" }, Color::Dim);
         if self.project_w > 0 {
-            c.put(y, self.project(), tx("Project"), Color::Dim);
+            c.put(y, self.project(), if sort == 0 { tx("Project ▴") } else { tx("Project") }, Color::Dim);
         }
         if self.machine_w > 0 {
             c.put(y, self.machine(), if sort == 3 { tx("Machine ▴") } else { tx("Machine") }, Color::Dim);
@@ -188,7 +192,8 @@ impl Screen {
         let mut y = self.notes(c, view, start, w, start);
 
         let shown = self.agents(view);
-        let table = Table::new(view, &shown, w, self.sort(view));
+        let known: Vec<&Agent> = shown.iter().copied().chain(self.everybody(view)).collect();
+        let table = Table::new(view, &known, w, self.sort(view));
         table.titles(c, y, self.sort(view));
         y += 1;
         let mut lines: Vec<Line> = vec![];
@@ -230,15 +235,25 @@ impl Screen {
 
         let (room, count) = ((floor - y).max(1), lines.len() as i32);
         let is_row = |line: &Line| matches!(line, Line::Row(..));
+        let is_title = |line: &Line| matches!(line, Line::Parts(parts) if !parts.is_empty());
         let first_row = lines.iter().position(is_row);
         let chosen = lines.iter().position(|line| matches!(line, Line::Row(row, _) if Some(row.id()) == self.selected.as_deref()));
         let at = chosen.unwrap_or(0) as i32;
         let more = lines.iter().filter(|line| matches!(line, Line::More(_, true))).count() as i32;
+        // What comes next is in sight before the user gets there.
+        let spare = ((room - 1 - more) / 2).clamp(0, 3);
         self.top = if first_row.is_some_and(|first| at == first as i32) {
             0
         } else {
-            self.top.max(at + more - room + 1).min(at).min((count - room).max(0))
+            self.top.max(at + more + spare - room + 1).min(at - spare).min(count - room).max(0)
         };
+        // It never begins with an empty line, nor with the last row of a group whose title is gone.
+        let is_blank = |line: &Line| matches!(line, Line::Parts(parts) if parts.is_empty());
+        let ends = |top: usize| !matches!(lines[top], Line::Parts(_)) && lines.get(top + 1).is_some_and(is_blank);
+        let begins = |top: usize| is_blank(&lines[top]) || ends(top);
+        while self.top > 0 && self.top + 1 < at && begins(self.top as usize) {
+            self.top += 1;
+        }
         // The windows stand below, and what is written over them counts more.
         if high > 0 {
             match &computers {
@@ -255,8 +270,13 @@ impl Screen {
             end -= 1;
         }
         let after = lines[end..].iter().filter(|line| is_row(line)).count() as i32;
-        for line in &lines[self.top as usize..end] {
-            match line {
+        // The title of a group stays, in the place of the row that went last.
+        let top = self.top as usize;
+        let stays = if at > self.top && !matches!(lines[top], Line::Parts(_)) { lines[..top].iter().rposition(is_title) } else { None };
+        let before = lines[..top + usize::from(stays.is_some())].iter().filter(|line| is_row(line)).count() as i32;
+        self.page_of = (lines[top..end].iter().filter(|line| is_row(line)).count() as i32 - 1).max(1);
+        for (i, line) in lines.iter().enumerate().take(end).skip(top) {
+            match stays.filter(|_| i == top).map_or(line, |title| &lines[title]) {
                 Line::Parts(parts) => c.parts(y, parts),
                 Line::Row(row, apart) => {
                     self.row(c, y, *row, &table, peak, *apart);
@@ -272,9 +292,14 @@ impl Screen {
                     c.lit = false;
                 }
             }
+            // Behind a title there is room for it.
+            if i == top && before > 0 && (stays.is_some() || is_title(line)) {
+                let text = format!(" {}", tf!("↑ %d more", before));
+                c.put_right(y, w - 2, &text, Color::Dim);
+            }
             y += 1;
         }
-        let below = if count > room { super::below(after) } else { String::new() };
+        let below = if after > 0 { super::below(after) } else { String::new() };
         // The roof of a high window reaches up there.
         let is_free = |end: i32| {
             let row = c.grid.row(floor);
@@ -297,21 +322,24 @@ impl Screen {
             self.peek(c, row, w, room - count, 8, floor + 2);
         }
         let agent = chosen.and_then(Row::agent);
-        if let Some(name) = &self.naming {
-            let text = tf!("The cat's name: %s▏", name);
-            c.put_bold(h - 1, 2, &text, Color::Head);
-            return c.put(h - 1, 4 + wide(&text), tx("Enter save (empty: no name)   Esc cancel"), Color::Dim);
-        }
-        if self.typing {
-            let search = tf!("Search: %s▏", &self.query);
-            c.put_bold(h - 1, 2, &search, Color::Head);
-            let (found, all) = (shown.len() + others.len(), view.now.agents.len() + view.now.others.len());
-            let count = tf!("found: %d / %d   Enter done   Esc cancel", found, all);
-            return c.put(h - 1, 4 + wide(&search), &count, Color::Dim);
+        let typed = match &self.naming {
+            Some(name) => Some((name, tx("The cat's name:"), "", vec![("Enter", tx("save (empty: no name)").to_owned())])),
+            None if self.typing => {
+                let (found, all) = (shown.len() + others.len(), view.now.agents.len() + view.now.others.len());
+                let keys = vec![("", tf!("found: %d / %d", found, all)), ("Enter", tx("done").into())];
+                Some((&self.query, tx("Search:"), tx("name, project, machine, activity or tool"), keys))
+            }
+            None => None,
+        };
+        if let Some((text, label, hint, mut keys)) = typed {
+            keys.push(("Esc", tx("cancel").into()));
+            let room = super::width_of_keys(&keys);
+            let x = text.draw(c, h - 1, 2, label, hint, w - 2 - room - 3);
+            return self.keys_from(c, x + 3, &keys);
         }
         let mut keys = vec![];
         if !self.query.is_empty() {
-            keys.push(("Esc", tf!("clear search (%s)", &self.query)));
+            keys.push(("Esc", tf!("clear search (%s)", shorten(&self.query, 20).as_ref())));
         }
         if chosen.is_some() {
             keys.push(("Enter", tx("details").into()));
@@ -321,6 +349,9 @@ impl Screen {
         let overview = || ("o", tx("overview").to_owned());
         keys.extend(is_ill.then(overview));
         keys.extend(self.agent_keys(agent));
+        if !keys.iter().any(|(key, _)| *key == "a") && self.who_asks().is_some() {
+            keys.insert(0, ("a", tx("allow or deny").into()));
+        }
         // One in a terminal can only be answered there; for others that is one way of several.
         let (only, other) =
             if agent.is_some_and(|a| a.takes_orders()) { (None, self.visit_key(agent)) } else { (self.visit_key(agent), None) };
@@ -342,7 +373,7 @@ impl Screen {
         let notes: Vec<_> = notes.iter().filter(|note| h >= TALL || note.urgent).collect();
         for (i, note) in notes.iter().take(limit).enumerate() {
             let color = if note.urgent { Color::Bad } else { Color::Wait };
-            c.put_bold(y, 2, if note.urgent { "▲" } else { "!" }, color);
+            c.put_bold(y, 2, "!", color);
             c.draw(y, 4, &note.what, Style { bold: true, ..Style::default() }, Some(w - 48));
             let x = 6 + wide(&note.what).min(w - 48);
             c.put(y, x, &note.text, color);
@@ -410,17 +441,18 @@ impl Screen {
         }
     }
 
-    /// A name of the list, with what was searched for marked in it.
-    fn name(&self, c: &mut Canvas, y: i32, name: &str, style: Style) {
-        c.draw(y, 4, name, style, None);
+    /// Text of a row in so many columns, with what was searched for marked in it.
+    fn marked(&self, c: &mut Canvas, y: i32, x: i32, text: &str, style: Style, room: i32) {
+        let text = clip(text, room.max(0) as usize);
+        c.draw(y, x, &text, style, None);
         for word in fold(&self.query).split_whitespace() {
             // One letter stays one in fold(), so places in both are the same.
-            let folded = fold(name);
+            let folded = fold(&text);
             let Some(at) = folded.find(word) else { continue };
             let before = folded[..at].chars().count();
-            let rest = &name[first(name, before).len()..];
+            let rest = &text[first(&text, before).len()..];
             let style = Style { color: Color::Head, bold: true, underline: true, ..Style::default() };
-            c.draw(y, 4 + wide(first(name, before)), first(rest, word.chars().count()), style, None);
+            c.draw(y, x + wide(first(&text, before)), first(rest, word.chars().count()), style, None);
         }
     }
 
@@ -432,18 +464,19 @@ impl Screen {
         if c.lit {
             c.put(y, 1, &" ".repeat((t.w - 2).max(0) as usize), Color::Plain);
             c.put(y, 1, "▌", Color::Head);
+            c.grid.focus = Some((y, 4));
         }
         let dim = Style { color: Color::Dim, ..Style::default() };
         if t.machine_w > 0 {
-            c.draw(y, t.machine(), row.machine(), dim, Some(t.machine_w - 2));
+            self.marked(c, y, t.machine(), row.machine(), dim, t.machine_w - 2);
         }
         if let Row::Agent(a) = row {
             if let Some((sign, color)) = self.sign(a) {
                 c.put_bold(y, 2, sign, color);
             }
-            self.name(c, y, &shorten(&a.name, t.name_w as usize), strongly(Color::Plain));
+            self.marked(c, y, 4, &shorten(&a.name, t.name_w as usize), strongly(Color::Plain), t.name_w);
             if t.project_w > 0 {
-                c.draw(y, t.project(), &a.project, dim, Some(t.project_w - 2));
+                self.marked(c, y, t.project(), &a.project, dim, t.project_w - 2);
             }
             let (text, since) = self.doing(a);
             let room = t.until - t.doing() - 1;
@@ -464,7 +497,7 @@ impl Screen {
                 _ if a.stuck || self.maybe(a) => Color::Wait,
                 _ => Color::Plain,
             };
-            c.draw(y, t.doing(), &text, strongly(color), Some(room));
+            self.marked(c, y, t.doing(), &text, strongly(color), room);
             let mut since = since.into_owned();
             if let Some((done, all, _)) = a.plan.as_ref().filter(|(done, all, _)| a.group != Group::Idle && done < all) {
                 // How far it is on its own list.
@@ -485,14 +518,14 @@ impl Screen {
                 "" => t.machine() - 6,
                 _ => t.name_w,
             };
-            self.name(c, y, &clip(row.name(), room.max(1) as usize), strongly(Color::Plain));
-            c.draw(y, t.doing(), &told, strongly(Color::Dim), Some(space));
+            self.marked(c, y, 4, row.name(), strongly(Color::Plain), room.max(1));
+            self.marked(c, y, t.doing(), &told, strongly(Color::Dim), space);
         }
         if !row.is_known() {
             c.put_right(y, t.load + 15, "–", Color::Dim); // nobody knows all of its processes
         } else {
             let history = if t.wide { lately(row.history(), 10) } else { &[] };
-            c.parts(y, &load(t.load, row.load(), history, peak));
+            c.parts(y, &load(t.load, row.load(), history, peak, self.is_slow(row)));
         }
         if t.memory {
             let is_there = row.is_known() || row.agent().is_some();

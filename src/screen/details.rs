@@ -3,10 +3,10 @@
 use std::borrow::Cow;
 
 use super::{EVERY, PHONE, Row, Screen, beside, colored, lately, text_lines, told, wrapped, wrapped_in};
-use crate::canvas::{Canvas, Color, Part, Parts, bold, curve, heading, load, part, wide};
+use crate::canvas::{Canvas, Color, Part, Parts, bold, curve, heading, load, load_color, part, wide};
 use crate::lang::{ago, gigabytes, lasted, money, percent, tx};
 use crate::model::{Agent, Container, Health, View};
-use crate::text::{clip, fold, shorten};
+use crate::text::{clip, clip_path, fold, shorten};
 use crate::words::{about, action, discreet, tidy};
 use crate::{clock, tf};
 
@@ -173,7 +173,8 @@ impl Screen {
         let (text, since) = self.doing(a);
         let active = ago(a.quiet);
         let since = if since.is_empty() { tx("last active ").to_owned() + &active } else { since.into() };
-        let since = if 6 + wide(text) + wide(&since) < w { since } else { active };
+        // Whole or not at all.
+        let since = [since, active].into_iter().find(|since| 6 + wide(text) + wide(since) < w - 1).unwrap_or_default();
         let section = self.section(a);
         lines.push(vec![bold(2, format!("{} {text}", section.mark()), section.color()), part(6 + wide(text), since, Color::Dim)]);
         lines
@@ -191,13 +192,13 @@ impl Screen {
 
     /// The same in a few lines, for the space under a short list.
     pub(super) fn peek_lines(&self, row: Row, w: i32) -> Vec<Parts> {
-        let mut lines = vec![heading(row.name(), Color::Head, row.machine(), w)];
+        let (mut lines, slow) = (vec![heading(row.name(), Color::Head, row.machine(), w)], self.is_slow(row));
         let Row::Agent(a) = row else {
             lines.extend(text_lines(2, wrapped(2, &about_load(row), 2, w), Color::Plain));
             let more = if row.containers().is_empty() {
-                job_lines(row, w)
+                job_lines(row, w, slow)
             } else {
-                container_lines(row.containers().iter(), true, fit_beside(row.containers(), 2, w), 2, w)
+                container_lines(row.containers().iter(), true, fit_beside(row.containers(), 2, w), 2, w, slow)
             };
             lines.extend(more.into_iter().take(4));
             return lines;
@@ -219,10 +220,10 @@ impl Screen {
 
     /// What it uses, its jobs and its containers.
     fn use_lines(&self, view: &View, row: Row, w: i32, pane: bool, h: i32) -> Vec<Parts> {
-        let mut lines: Vec<Parts> = vec![];
+        let (mut lines, slow): (Vec<Parts>, bool) = (vec![], self.is_slow(row));
         if row.agent().is_some() || row.is_known() {
             lines.extend([vec![], heading(tx("RESOURCES"), Color::Head, "", w)]);
-            lines.extend(load_lines(row, w, pane, h));
+            lines.extend(load_lines(row, w, pane, h, slow));
         }
         let containers = row.containers();
         let facts = match row {
@@ -246,13 +247,13 @@ impl Screen {
         // The processes that run containers tell nothing that these do not.
         if !row.jobs().is_empty() && (row.agent().is_some() || containers.is_empty()) {
             lines.extend(head_of_columns(if row.agent().is_some() { tx("RUNNING JOBS") } else { tx("PROCESSES") }, w));
-            lines.extend(job_lines(row, w));
+            lines.extend(job_lines(row, w, slow));
         }
         if !containers.is_empty() {
             lines.extend(head_of_columns(tx("CONTAINERS"), w));
         }
         if row.agent().is_some() {
-            lines.extend(container_lines(containers.iter(), false, fit_beside(containers, 2, w), 2, w));
+            lines.extend(container_lines(containers.iter(), false, fit_beside(containers, 2, w), 2, w, slow));
             return lines;
         }
         let beside = fit_beside(containers, 4, w);
@@ -271,7 +272,7 @@ impl Screen {
             let all = [more, &since].into_iter().filter(|text| !text.is_empty()).collect::<Vec<_>>().join(", ");
             let more = if wide(&all) <= room { all } else { clip(if room < 6 { "" } else { more }, room as usize).into_owned() };
             lines.push(vec![bold(2, name, Color::Plain), part(x, more, Color::Dim)]);
-            lines.extend(container_lines(some.into_iter(), users.is_empty(), beside, 4, w));
+            lines.extend(container_lines(some.into_iter(), users.is_empty(), beside, 4, w, slow));
         }
         lines
     }
@@ -359,7 +360,7 @@ fn state_of(c: &Container, alone: bool) -> (String, Color) {
 }
 
 /// Each container from column `x` on: `shop-db-1 · postgres:17  unhealthy` and its numbers.
-fn container_lines<'a>(all: impl Iterator<Item = &'a Container>, alone: bool, beside: bool, x: i32, w: i32) -> Vec<Parts> {
+fn container_lines<'a>(all: impl Iterator<Item = &'a Container>, alone: bool, beside: bool, x: i32, w: i32, slow: bool) -> Vec<Parts> {
     let mut lines = vec![];
     for c in all {
         let ((state, color), numbers, is_well) = (state_of(c, alone), (c.cpu, c.mem, c.age), c.health == Health::Fine);
@@ -370,7 +371,7 @@ fn container_lines<'a>(all: impl Iterator<Item = &'a Container>, alone: bool, be
             let left = room - wide(&c.name) - 3 - if is_well { 0 } else { 2 + wide(&state) };
             let what = if is_told(left) { format!("{} · {}", c.name, clip(&c.image, left as usize)) } else { c.name.clone() };
             let after = 2 + wide(&what);
-            let mut line = job_line(&what, numbers, Color::Plain, x, w);
+            let mut line = job_line(&what, numbers, Color::Plain, x, w, slow);
             if after + wide(&state) <= room {
                 line.push(part(x + after, state, color));
             }
@@ -384,7 +385,7 @@ fn container_lines<'a>(all: impl Iterator<Item = &'a Container>, alone: bool, be
                 lines.extend((!is_well).then(|| vec![part(x + 2, state, color)]));
             }
             let image = if is_told(room_for_names(x + 2, w)) { &c.image } else { "" };
-            lines.push(job_line(image, numbers, Color::Dim, x + 2, w));
+            lines.push(job_line(image, numbers, Color::Dim, x + 2, w, slow));
         }
     }
     lines
@@ -408,9 +409,9 @@ fn step_part(a: &Agent, w: i32) -> Vec<Parts> {
 }
 
 /// The load now and its curve.
-fn load_lines(row: Row, w: i32, pane: bool, h: i32) -> Vec<Parts> {
+fn load_lines(row: Row, w: i32, pane: bool, h: i32, slow: bool) -> Vec<Parts> {
     let load = row.load(); // the same number as in the list
-    let color = crate::canvas::alarm(load, 8.0, 20.0, Color::Ok);
+    let color = load_color(load, slow);
     let width = (w - 19).clamp(1, 60) as usize;
     let seen = lately(row.history(), 2 * width);
     let most = seen.iter().copied().fold(0.0, f64::max);
@@ -473,17 +474,17 @@ fn facts(a: &Agent) -> Vec<(&'static str, String, Color)> {
     ]
 }
 
-fn job_lines(row: Row, w: i32) -> Vec<Parts> {
-    row.jobs().iter().map(|(name, cpu, mem, age)| job_line(name, (Some(*cpu), Some(*mem), *age), Color::Plain, 2, w)).collect()
+fn job_lines(row: Row, w: i32, slow: bool) -> Vec<Parts> {
+    row.jobs().iter().map(|(name, cpu, mem, age)| job_line(name, (Some(*cpu), Some(*mem), *age), Color::Plain, 2, w, slow)).collect()
 }
 
-fn job_line(name: &str, (cpu, mem, age): (Option<f64>, Option<f64>, f64), color: Color, x: i32, w: i32) -> Parts {
+fn job_line(name: &str, (cpu, mem, age): (Option<f64>, Option<f64>, f64), color: Color, x: i32, w: i32, slow: bool) -> Parts {
     let (long, size) = (lasted(age as i64), mem.map_or("–".into(), gigabytes));
     let mut parts = vec![part(x, clip(name, room_for_names(x, w) as usize), color)];
     if w >= 50 {
         parts.push(part(w - 18 - wide(&long), long, Color::Dim));
     }
-    parts.extend(cpu.map_or_else(|| vec![part(w - 12, "–", Color::Dim)], |cpu| load(w - 26, cpu, &[], 25.0)));
+    parts.extend(cpu.map_or_else(|| vec![part(w - 12, "–", Color::Dim)], |cpu| load(w - 26, cpu, &[], 25.0, slow)));
     parts.push(part(w - 2 - wide(&size), size, Color::Dim));
     parts
 }
@@ -513,7 +514,7 @@ fn step_lines(a: &Agent, w: i32) -> Vec<Parts> {
                 lines.push(vec![part(9, what.1.as_str(), Color::Dim)]);
             }
         } else {
-            let detail = clip(&what.1, (w - 43).max(8) as usize);
+            let detail = clip_path(&what.1, (w - 43).max(8) as usize);
             lines.push(vec![time, part(12, clip(&what.0, 28), color), part(41, detail, Color::Dim)]);
         }
         (last, before) = (Some(at), Some(what));

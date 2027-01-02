@@ -361,7 +361,7 @@ impl Screen {
                 break;
             }
         }
-        self.page(c, page.0, &[], vec![("Esc", tx("back").into())], page.1);
+        self.page(c, page.0, &[], self.page_keys(), page.1);
     }
 
     fn crew<'a>(&self, view: &'a View) -> Crew<'a> {
@@ -776,17 +776,17 @@ fn outcome(sleeps: bool, ended: usize, may: usize, others: usize, all: usize) ->
     match (ended, may, others) {
         (0, 1, _) if all == 1 => tx("Your agent may stop.").into(),
         (0, may, _) if may == all => tf!("All %d may stop.", all),
-        (0, may, 0) => tf!("%d of %d may stop.", may, all),
+        (0, may, 0) => tf!("Of %d agents, %d may stop.", all, may),
         (0, may, others) => tf!("%d may stop, %d will keep working.", may, others),
         (1, ..) if sleeps && all == 1 => tx("Your agent pauses until you open it.").into(),
         (ended, ..) if sleeps && ended == all => tf!("All %d pause until you open it.", all),
-        (ended, 0, 0) if sleeps => tf!("%d of %d will pause.", ended, all),
+        (ended, 0, 0) if sleeps => tf!("Of %d agents, %d will pause.", all, ended),
         (ended, 0, others) if sleeps => tf!("%d will pause, %d will keep working.", ended, others),
         (ended, may, 0) if sleeps => tf!("%d will pause, %d may stop.", ended, may),
         (ended, may, others) if sleeps => tf!("%d will pause, %d may stop, %d will keep working.", ended, may, others),
         (1, ..) if all == 1 => tx("Your agent stops.").into(),
         (ended, ..) if ended == all => tf!("All %d stop.", all),
-        (ended, 0, 0) => tf!("%d of %d will stop.", ended, all),
+        (ended, 0, 0) => tf!("Of %d agents, %d will stop.", all, ended),
         (ended, 0, others) => tf!("%d will stop, %d will keep working.", ended, others),
         (ended, may, 0) => tf!("%d will stop, %d may stop.", ended, may),
         (ended, may, others) => tf!("%d will stop, %d may stop, %d will keep working.", ended, may, others),

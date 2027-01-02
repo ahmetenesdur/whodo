@@ -50,6 +50,15 @@ fn mended(bytes: &[u8]) -> Option<Vec<u8>> {
     changed.then_some(out)
 }
 
+/// All of one look for scripts. `at`: when that was, in Unix seconds; `time` is what the clock on the wall said.
+pub fn snapshot(look: &crate::model::Snapshot) -> String {
+    let mut all = serde_json::Map::from_iter([("at".to_owned(), Value::from(crate::clock::now() as i64))]);
+    if let Ok(Value::Object(look)) = serde_json::to_value(look) {
+        all.extend(look);
+    }
+    printed(&all, true)
+}
+
 /// JSON on one line, or for people to read, with nothing in it that a terminal obeys or does not show.
 pub fn printed(value: &impl serde::Serialize, pretty: bool) -> String {
     let text = if pretty { serde_json::to_string_pretty(value) } else { serde_json::to_string(value) }.unwrap_or_default();

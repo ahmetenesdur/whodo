@@ -1,14 +1,16 @@
 //! ~/.config/whodo/config.ini: other machines, and names for the jobs of the user's own projects.
 
 use std::fs;
-use std::io::{ErrorKind, Write};
-use std::path::PathBuf;
+use std::io::{self, ErrorKind, Write};
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, OnceLock};
 use std::time::SystemTime;
 
 use serde::{Deserialize, Serialize};
 
 use crate::lang::{lang, tx};
+use crate::out::{note, say};
 use crate::{paths, tf};
 
 pub static FILE: LazyLock<PathBuf> = LazyLock::new(|| paths::base("XDG_CONFIG_HOME", ".config").join("config.ini"));
@@ -87,11 +89,56 @@ pub fn load(frugal: bool) -> Result<(), String> {
 
 /// The rules in the user's file; a missing one is fine.
 pub fn read() -> Result<Rules, String> {
-    match fs::read_to_string(&*FILE) {
-        Ok(text) => parse(&text, Rules::default()),
-        Err(e) if e.kind() == ErrorKind::NotFound => Ok(Rules::default()),
-        Err(e) => Err(e.to_string()),
+    parse(&held(&FILE)?, Rules::default())
+}
+
+/// What a file holds: nothing if it is not there.
+fn held(path: &Path) -> Result<String, String> {
+    fs::read_to_string(path).or_else(|e| match e.kind() {
+        ErrorKind::NotFound => Ok(String::new()),
+        ErrorKind::IsADirectory => Err(tx("It is a folder. Move it away, then run: whodo --init-config").into()),
+        ErrorKind::PermissionDenied => Err(tx("whodo is not allowed to read it").into()),
+        ErrorKind::InvalidData => Err(tx("It is no text in UTF-8").into()),
+        _ => Err(reason(&e)),
+    })
+}
+
+/// What the user's file would hold after a change. `change` gets what it holds now, for that may be newer than what this program
+/// knows, and can refuse; whodo never writes what it could not read.
+pub fn changed_by(change: impl FnOnce(&str) -> Result<String, String>) -> Result<String, String> {
+    let new = change(&held(&FILE)?)?;
+    parse(&new, Rules::default()).map(|_| new)
+}
+
+/// The same, and write it.
+pub fn change(change: impl FnOnce(&str) -> Result<String, String>) -> Result<(), String> {
+    let new = changed_by(change)?;
+    replace(&FILE, &new).map_err(|e| tf!("Could not write %s: %s", FILE.display().to_string(), reason(&e)))
+}
+
+/// Write a file at once: whatever happens, it holds the old text or the new one, and never half of it. A link stays a link, and
+/// the rights stay as they are.
+fn replace(path: &Path, text: &str) -> io::Result<()> {
+    let beside = path.parent().unwrap_or(path);
+    let linked = || fs::read_link(path).map_or_else(|_| path.to_owned(), |to| beside.join(to)); // to where nothing is yet
+    let file = fs::canonicalize(path).unwrap_or_else(|_| linked());
+    let folder = file.parent().unwrap_or(&file);
+    fs::create_dir_all(folder)?;
+    let rights = fs::metadata(&file).ok().map(|about| about.permissions());
+    if rights.as_ref().is_some_and(|rights| rights.readonly()) {
+        return Err(ErrorKind::PermissionDenied.into()); // it would not stop a new file in its place
     }
+    let part = folder.join(format!(".config.ini.{}", std::process::id()));
+    let _ = fs::remove_file(&part);
+    let write = || {
+        let mode = if rights.is_some() { 0o600 } else { 0o666 };
+        let mut new = fs::File::options().write(true).create_new(true).mode(mode).open(&part)?;
+        new.write_all(text.as_bytes())?;
+        rights.clone().map_or(Ok(()), |rights| new.set_permissions(rights))?;
+        new.sync_all()?;
+        fs::rename(&part, &file)
+    };
+    write().inspect_err(|_| drop(fs::remove_file(&part)))
 }
 
 struct Section {
@@ -137,13 +184,20 @@ fn sections(text: &str) -> Result<Vec<Section>, String> {
     Ok(found)
 }
 
+/// As in other ini files, what [DEFAULT] says holds for every section that says nothing else.
+fn completed(mut found: Vec<Section>) -> Vec<Section> {
+    let common = found.iter().position(|s| s.title == "DEFAULT").map_or(vec![], |at| found.remove(at).values);
+    for section in &mut found {
+        let is_new = |(key, _): &&(String, String)| !section.values.iter().any(|(own, _)| own == key);
+        let more: Vec<_> = common.iter().filter(is_new).cloned().collect();
+        section.values.extend(more);
+    }
+    found
+}
+
 /// Add what a configuration says to these rules. A mistake is told with its place.
 pub fn parse(text: &str, mut rules: Rules) -> Result<Rules, String> {
-    let mut found = sections(text)?;
-    // As in other ini files, [DEFAULT] holds for every section that says nothing else.
-    let common = found.iter().position(|s| s.title == "DEFAULT").map_or(vec![], |at| found.remove(at).values);
-    for Section { title, mut values } in found {
-        values.extend(common.iter().filter(|(key, _)| !values.iter().any(|(own, _)| own == key)).cloned().collect::<Vec<_>>());
+    for Section { title, values } in completed(sections(text)?) {
         let (kind, label) = title.split_once('.').unwrap_or((&title, ""));
         let Some((_, keys)) = KEYS.iter().find(|(name, _)| *name == kind && !label.is_empty()) else {
             return Err(tf!("[%s]: use [load.NAME], [wait.NAME] or [machine.NAME]", &title));
@@ -195,23 +249,21 @@ pub fn parse(text: &str, mut rules: Rules) -> Result<Rules, String> {
     Ok(rules)
 }
 
-/// The same text without the section of a machine. What stands right above the next section belongs to that one.
-pub fn without(text: &str, machine: &str) -> String {
+/// The same text without the section of a machine, if it has one. What stands right above the next section belongs to that one.
+pub fn without(text: &str, machine: &str) -> Option<String> {
     let name_of = |section: &Section| {
         let label = section.title.strip_prefix("machine.")?;
-        let own = section.values.iter().find(|(key, value)| key == "name" && !value.is_empty());
-        Some(own.map_or(label, |(_, value)| value).to_owned())
+        let own = section.values.iter().find(|(key, value)| key == "name" && !value.trim().is_empty());
+        Some(own.map_or(label, |(_, value)| value.trim()).to_owned())
     };
-    let found = sections(text).unwrap_or_default();
-    let Some(title) = found.iter().find(|section| name_of(section).as_deref() == Some(machine)).map(|section| &section.title) else {
-        return text.into();
-    };
+    let found = completed(sections(text).ok()?);
+    let title = &found.iter().find(|section| name_of(section).as_deref() == Some(machine))?.title;
     let lines: Vec<&str> = text.split_inclusive('\n').collect();
     let is_title = |line: &str| line.trim_start_matches('\u{feff}').trim().starts_with('[');
     let is_it = |line: &str| {
         line.trim_start_matches('\u{feff}').trim().strip_prefix('[').is_some_and(|rest| rest.starts_with(&format!("{title}]")))
     };
-    let Some(start) = lines.iter().position(|line| is_it(line)) else { return text.into() };
+    let start = lines.iter().position(|line| is_it(line))?;
     let mut end = lines[start + 1..].iter().position(|line| is_title(line)).map_or(lines.len(), |at| start + 1 + at);
     if end < lines.len() {
         while end > start + 1 && lines[end - 1].trim().starts_with('#') {
@@ -219,33 +271,34 @@ pub fn without(text: &str, machine: &str) -> String {
         }
     }
     let (before, after) = (lines[..start].concat(), lines[end..].concat());
-    if after.trim().is_empty() && !before.trim().is_empty() { before.trim_end().to_owned() + "\n" } else { before + &after }
+    Some(if after.trim().is_empty() && !before.trim().is_empty() { before.trim_end().to_owned() + "\n" } else { before + &after })
 }
 
 /// An error of the system without the number behind it.
-pub fn reason(e: &std::io::Error) -> String {
+pub fn reason(e: &io::Error) -> String {
     let text = e.to_string();
     text.split(" (os error").next().unwrap_or_default().to_owned()
 }
 
 /// `whodo --init-config`; returns the exit code.
 pub fn write_example() -> i32 {
-    let folder = FILE.parent().unwrap_or(&FILE);
-    let made = fs::create_dir_all(folder)
-        .and_then(|()| fs::File::options().write(true).create_new(true).open(&*FILE))
-        .and_then(|mut file| file.write_all(EXAMPLE.as_bytes()));
     let place = FILE.display().to_string();
-    match made {
-        Ok(()) => println!("{}", tf!("Written: %s", place)),
-        Err(e) if e.kind() == ErrorKind::AlreadyExists => {
-            println!("{}\n\n{EXAMPLE}", tf!("Already exists, not changed: %s", place) + ". " + tx("What it can have in it:"));
+    let why = match fs::symlink_metadata(&*FILE) {
+        Ok(_) if FILE.is_dir() => tx("It is a folder. Move it away, then run: whodo --init-config").to_owned(),
+        Ok(_) => {
+            say(tf!("Already exists, not changed: %s", place) + ". " + tx("What it can have in it:") + "\n\n" + EXAMPLE.trim_end());
+            return 0;
         }
-        Err(e) => {
-            eprintln!("{}", tf!("Could not write %s: %s", place, reason(&e)));
-            return 1;
-        }
-    }
-    0
+        Err(_) => match replace(&FILE, EXAMPLE) {
+            Ok(()) => {
+                say(tf!("Written: %s", place));
+                return 0;
+            }
+            Err(e) => reason(&e),
+        },
+    };
+    note(format!("whodo: {}", tf!("Could not write %s: %s", place, why)));
+    1
 }
 
 #[cfg(test)]
@@ -285,12 +338,37 @@ mod tests {
     #[test]
     fn a_machine_is_taken_out_and_nothing_else() {
         let text = "# mine\n[load.x]\nmatch = a\nname = one\n\n[machine.one]\nssh = me@one # not a comment\n\n# the big one\n[machine.b]\nname = two\nssh = b\n";
-        let rest = without(text, "one");
+        let rest = without(text, "one").unwrap();
         assert_eq!(rest, "# mine\n[load.x]\nmatch = a\nname = one\n\n# the big one\n[machine.b]\nname = two\nssh = b\n");
-        assert_eq!(without(&rest, "two"), "# mine\n[load.x]\nmatch = a\nname = one\n\n# the big one\n");
+        assert_eq!(without(&rest, "two").unwrap(), "# mine\n[load.x]\nmatch = a\nname = one\n\n# the big one\n");
         // Its label is not its name where it has another one.
-        assert_eq!([without(text, "b"), without(text, "x"), without("", "x")], [text, text, ""]);
-        assert_eq!(without("[machine.a]\nssh = a", "a"), "");
+        assert_eq!([without(text, "b"), without(text, "x"), without("", "x")], [None, None, None]);
+        assert_eq!(without("[machine.a]\nssh = a", "a").as_deref(), Some(""));
+        // The name that all sections have, as far as they have no other.
+        let text = "[DEFAULT]\nname = Lab\n[machine.box]\nssh = a\n";
+        assert_eq!(without(text, "Lab").as_deref(), Some("[DEFAULT]\nname = Lab\n"));
+        assert_eq!(without(text, "box"), None);
+    }
+
+    #[test]
+    fn a_file_is_replaced_whole_or_not_at_all() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
+        let folder = std::env::temp_dir().join(format!("whodo-config-{}", std::process::id()));
+        let (file, link) = (folder.join("deep/real.ini"), folder.join("link.ini"));
+        fs::create_dir_all(&folder).unwrap();
+        symlink("deep/real.ini", &link).unwrap(); // where nothing is yet
+        replace(&link, "one").unwrap();
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o640)).unwrap();
+        replace(&link, "two").unwrap();
+        assert!(link.is_symlink() && fs::read_to_string(&file).unwrap() == "two");
+        assert_eq!(fs::metadata(&file).unwrap().mode() & 0o777, 0o640);
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o400)).unwrap();
+        assert!(replace(&link, "three").is_err() && fs::read_to_string(&file).unwrap() == "two");
+        assert_eq!(fs::read_dir(folder.join("deep")).unwrap().count(), 1); // nothing is left behind
+        assert!(held(&folder).unwrap_err().contains("folder") && held(&folder.join("none")).unwrap().is_empty());
+        fs::write(folder.join("odd"), [0xff, 0xfe]).unwrap();
+        assert!(held(&folder.join("odd")).unwrap_err().contains("UTF-8"));
+        fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]

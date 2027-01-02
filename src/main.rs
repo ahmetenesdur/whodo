@@ -4,9 +4,11 @@ use std::process::exit;
 
 use whodo::app::{self, Computers, End, World};
 use whodo::collector::Collector;
+use whodo::errand::{Errand, errand};
 use whodo::lang::{self, Lang, tx};
 use whodo::model::{Trouble, View};
-use whodo::screen::{Flow, Screen};
+use whodo::out::{note, say};
+use whodo::screen::{Flow, PHONE, Screen};
 use whodo::term::{self, Colors, Term};
 use whodo::{act, config, demo, far, machine, run, state, tf, watch, words};
 
@@ -17,58 +19,63 @@ fn main() {
     }
     let args: Vec<String> = std::env::args_os().skip(1).map(|arg| arg.to_string_lossy().into_owned()).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    exit(match args[..] {
-        [] => configured(|| if on_terminal() { show(Computers::default(), state::load(), false) } else { print(false) }),
-        ["--popup"] => configured(|| show(Computers::default(), state::load(), true)),
-        ["--json"] => {
-            lang::set(Lang::En); // scripts need words that do not change with the user
-            configured(|| print(true))
-        }
-        ["--watch"] => {
-            lang::set(Lang::En);
-            configured_for(true, || watch::serve())
-        }
-        ["--line"] => watch::tmux::serve(),
-        ["--tmux"] => watch::tmux::settings(),
-        ["--add-machine"] => configured(machine::setup::offer),
-        ["--add-machine", ssh] => configured(|| machine::setup::add(ssh, "")),
-        ["--add-machine", ssh, name] => configured(|| machine::setup::add(ssh, name)),
-        ["--machines"] => configured(machine::setup::list),
-        ["--remove-machine", name] => configured(|| machine::setup::remove(name)),
-        ["--init-config"] => config::write_example(),
-        ["--demo"] => show(demo::Demo::new(false), demo::state(), false),
-        ["--demo", "--popup"] => show(demo::Demo::new(false), demo::state(), true),
-        ["--demo", "--machines"] => show(demo::Demo::new(true), demo::state(), false),
-        ["--demo", "--json"] | ["--json", "--demo"] => {
-            lang::set(Lang::En);
-            end_with_reader();
-            println!("{}", whodo::json::printed(&demo::view(false, &Default::default()).now, true));
-            0
-        }
-        ["--demo", "--line"] | ["--line", "--demo"] => watch::tmux::demo(),
-        ["--far"] => far::serve(),
-        ["--visit", pid, outer] => far::visit(pid, outer),
-        ["--version" | "-V"] => {
-            println!("whodo {}", env!("CARGO_PKG_VERSION"));
-            0
-        }
-        ref words if words.iter().any(|arg| ["--help", "-h"].contains(arg)) => {
-            print!("{}", include_str!("help.txt"));
-            0
-        }
-        ["--remove-machine"] => {
-            eprintln!("whodo: {}", tx("the name is missing, as in: whodo --remove-machine server"));
-            2
-        }
-        _ => {
-            eprintln!("whodo: unknown arguments: {}\nTry: whodo --help", args.join(" "));
+    exit(match errand(&args) {
+        Ok(errand) => carry_out(errand),
+        Err(why) => {
+            note(format!("whodo: {why}\n{}", tx("For help: whodo --help")));
             2
         }
     })
 }
 
-fn on_terminal() -> bool {
-    std::io::stdout().is_terminal() && std::io::stdin().is_terminal()
+fn carry_out(errand: Errand) -> i32 {
+    match errand {
+        Errand::Screen { popup } => configured(|| match popup || has_screen() {
+            true => show(Computers::default(), state::load(), popup),
+            false => print(false),
+        }),
+        Errand::Demo { popup, machines } if popup || has_screen() => show(demo::Demo::new(machines), demo::state(), popup),
+        Errand::Demo { machines, .. } => {
+            say(words::plain(&demo::view(machines, &Default::default())));
+            0
+        }
+        Errand::Json { demo } => {
+            lang::set(Lang::En); // scripts need words that do not change with the user
+            if demo {
+                end_with_reader();
+                say(whodo::json::snapshot(&demo::view(false, &Default::default()).now));
+                return 0;
+            }
+            configured(|| print(true))
+        }
+        Errand::Watch => {
+            lang::set(Lang::En);
+            configured_for(true, || watch::serve())
+        }
+        Errand::Line { demo: false } => watch::tmux::serve(),
+        Errand::Line { demo: true } => watch::tmux::demo(),
+        Errand::Tmux => watch::tmux::settings(),
+        Errand::Offer => configured(machine::setup::offer),
+        Errand::Add(address, name) => configured(|| machine::setup::add(address, name)),
+        Errand::Remove(name) => configured(|| machine::setup::remove(name)),
+        Errand::Machines => configured(machine::setup::list),
+        Errand::Example => config::write_example(),
+        Errand::Far => far::serve(),
+        Errand::Visit(pid, outer) => far::visit(pid, outer),
+        Errand::Help => {
+            say(include_str!("help.txt").trim_end());
+            0
+        }
+        Errand::Version => {
+            say(concat!("whodo ", env!("CARGO_PKG_VERSION")));
+            0
+        }
+    }
+}
+
+/// Whether somebody sits in front of a terminal that can show the screen. For anybody else there is the plain list.
+fn has_screen() -> bool {
+    std::io::stdout().is_terminal() && std::io::stdin().is_terminal() && Term::problem().is_none()
 }
 
 /// Go on with the user's configuration, unless there is a mistake in it.
@@ -80,7 +87,7 @@ fn configured_for(frugal: bool, run: impl FnOnce() -> i32) -> i32 {
     match config::load(frugal) {
         Ok(()) => run(),
         Err(why) => {
-            eprintln!("whodo: {}\n{why}", tf!("Problem in %s", config::FILE.display().to_string()));
+            note(format!("whodo: {}\n{why}", tf!("Problem in %s", config::FILE.display().to_string())));
             2
         }
     }
@@ -103,7 +110,7 @@ fn print(json: bool) -> i32 {
         collector.snapshot()
     });
     let text = match look {
-        Ok(now) if json => whodo::json::printed(&now, true),
+        Ok(now) if json => whodo::json::snapshot(&now),
         Ok(now) => words::plain(&View { now, machines: vec![] }),
         Err(why) => {
             let (what, how) = match why {
@@ -114,11 +121,11 @@ fn print(json: bool) -> i32 {
                 ),
                 Trouble::Broken => (tx("Paseo is not responding."), ""),
             };
-            eprintln!("{}", format!("{}. {how}", what.trim_end_matches('.')).trim_end());
+            note(format!("{}. {how}", what.trim_end_matches('.')).trim_end());
             return 1;
         }
     };
-    println!("{text}");
+    say(text);
     0
 }
 
@@ -129,10 +136,10 @@ const SPOKE: &str = "WHODO_SPOKE";
 fn show(mut world: impl World, kept: state::State, is_popup: bool) -> i32 {
     let failed = |why: &str| {
         let term = std::env::var("TERM").unwrap_or_default();
-        eprintln!("whodo: {}", tf!("Cannot open the screen (TERM=%s): %s. For a plain list: whodo | cat", term, why));
+        note(format!("whodo: {}", tf!("Cannot open the screen (TERM=%s): %s. For a plain list: whodo | cat", term, why)));
         1
     };
-    if !on_terminal() {
+    if !std::io::stdout().is_terminal() || !std::io::stdin().is_terminal() {
         return failed(tx("input or output is not a terminal"));
     }
     if let Some(why) = Term::problem() {
@@ -154,24 +161,29 @@ fn show(mut world: impl World, kept: state::State, is_popup: bool) -> i32 {
     };
     let mut screen = Screen::new(kept, std::env::var_os(run::AGAIN).is_none());
     if std::env::var_os(SPOKE).is_some() {
-        screen.spoke();
+        screen.spoke(Term::size().1 < PHONE);
     }
     if is_popup {
         act::note_client();
     }
     let end = app::run(&mut term, &mut screen, &mut world, events, is_popup);
     drop(term);
+    if let Some(name) = screen.unconfirmed() {
+        // It goes its way without whodo, and nobody else would tell that its end is not known.
+        note(format!("whodo: {}", tf!("No confirmation yet from %s. Look there before you answer or write again", name)));
+    }
     world.leave(screen.last(), screen.closed());
     match end {
-        Ok(End::Flow(flow @ (Flow::Speak(_) | Flow::Again))) => {
+        Ok(End::Flow(flow @ (Flow::Speak(_) | Flow::Again | Flow::Demo))) => {
             // Every text was chosen at the start, and so were the machines: the program starts itself again.
             let mut me = run::again();
             me.args(std::env::args_os().skip(1));
             match flow {
+                Flow::Demo => me.arg("--demo").env_remove(SPOKE),
                 Flow::Speak(lang) => me.env("WHODO_LANG", lang.code()).env(SPOKE, "1").env_remove(run::AGAIN),
                 _ => me.env(run::AGAIN, "1").env_remove(SPOKE),
             };
-            eprintln!("whodo: {}", me.exec());
+            note(format!("whodo: {}", me.exec()));
             1
         }
         Ok(End::Flow(_)) => 0,
@@ -181,7 +193,7 @@ fn show(mut world: impl World, kept: state::State, is_popup: bool) -> i32 {
         }
         Ok(End::Signal(signal)) => 128 + signal,
         Err(e) => {
-            eprintln!("whodo: {}", config::reason(&e));
+            note(format!("whodo: {}", config::reason(&e)));
             1
         }
     }

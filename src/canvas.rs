@@ -60,11 +60,15 @@ pub struct Grid {
     pub h: i32,
     pub w: i32,
     pub cells: Vec<Cell>,
+    /// Where the terminal shows its own cursor: line and column. Only where text is typed.
+    pub cursor: Option<(i32, i32)>,
+    /// Where it has it otherwise, unseen: at what is selected, for whoever has the screen read or magnified.
+    pub focus: Option<(i32, i32)>,
 }
 
 impl Grid {
     pub fn new(h: i32, w: i32) -> Grid {
-        Grid { h, w, cells: vec![BLANK; (h.max(0) * w.max(0)) as usize] }
+        Grid { h, w, cells: vec![BLANK; (h.max(0) * w.max(0)) as usize], cursor: None, focus: None }
     }
 
     pub fn row(&self, y: i32) -> &[Cell] {
@@ -117,6 +121,13 @@ pub struct Canvas {
 impl Canvas {
     pub fn new(h: i32, w: i32) -> Canvas {
         Canvas { grid: Grid::new(h, w), lit: false, left: 0, edge: None }
+    }
+
+    /// The next letter that is typed goes here. Terminals show what letters are composed of at their own cursor.
+    pub fn cursor(&mut self, y: i32, x: i32) {
+        if (0..self.grid.h).contains(&y) && (0..self.grid.w).contains(&x) {
+            self.grid.cursor = Some((y, x));
+        }
     }
 
     pub fn put(&mut self, y: i32, x: i32, text: &str, color: Color) {
@@ -205,9 +216,18 @@ pub fn alarm(share: f64, wait: f64, bad: f64, fine: Color) -> Color {
     }
 }
 
-/// One load: its last half minute, if there is a history, then the number ending at 15.
-pub fn load(x: i32, cpu: f64, history: &[f64], peak: f64) -> Parts {
-    let color = if cpu < 0.5 { Color::Dim } else { alarm(cpu, 8.0, 20.0, Color::Ok) };
+/// The color of one load. It is worth a look only on a computer that is busy: there it tells who makes it slow.
+pub fn load_color(cpu: f64, slow: bool) -> Color {
+    match cpu {
+        ..0.5 => Color::Dim,
+        _ if slow => alarm(cpu, 8.0, 20.0, Color::Ok),
+        _ => Color::Ok,
+    }
+}
+
+/// One load: its last half minute, if there is a history, then the number ending at 15. `slow`: the computer is busy.
+pub fn load(x: i32, cpu: f64, history: &[f64], peak: f64, slow: bool) -> Parts {
+    let color = load_color(cpu, slow);
     let number = percent(cpu);
     let mut parts = vec![];
     if !history.is_empty() {

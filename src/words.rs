@@ -7,13 +7,13 @@ use std::sync::LazyLock;
 use regex::Regex;
 
 use crate::config::{rule_for, rules};
-use crate::lang::{ago, capital, lasted, money, percent, span, tx};
+use crate::lang::{Lang, ago, capital, lang, lasted, money, percent, span, tx};
 use crate::limits::together;
 use crate::logs::{Kind, Session};
 use crate::model::{Agent, Group, Job, MachineLook, Off, Problem, View};
 use crate::paths::base_name;
 use crate::sys::{MAC, Proc, Procs, cores, tree};
-use crate::text::{clip, first, fold, titled, visible};
+use crate::text::{cells, clip, first, fold, titled, visible};
 use crate::{clock, paths, tf};
 
 macro_rules! pattern {
@@ -437,9 +437,9 @@ pub fn doing(f: &Facts) -> (Group, String, bool) {
     let waits = running().next().is_some();
     if waits || f.told == Some(State::Between) || f.told.is_none() && f.session.is_some_and(|s| s.turn_over) {
         return if f.subagents == 1 {
-            (Group::Working, tf!("Waiting for %d subagent", 1), false)
+            told(Group::Working, tx("Its subagent is working"))
         } else if f.subagents > 1 {
-            (Group::Working, tf!("Waiting for %d subagents", f.subagents), false)
+            (Group::Working, tf!("Its %d subagents are working", f.subagents), false)
         } else if loaded {
             told(Group::Working, job.unwrap_or(tx("Its background job is running")))
         } else if f.busy || f.resumes {
@@ -449,7 +449,7 @@ pub fn doing(f: &Facts) -> (Group, String, bool) {
         } else if f.awaits > 0 {
             awaits()
         } else {
-            (Group::Waiting, tf!("Turn ended, no jobs running (%s)", lasted(f.quiet)), f.quiet > 300)
+            (Group::Waiting, tf!("Stopped, no jobs running (%s)", lasted(f.quiet)), f.quiet > 300)
         };
     }
     if f.quiet > 600 {
@@ -534,6 +534,16 @@ pub fn split_time(text: &str) -> (&str, &str) {
     text.split_once(" (").map_or((text, ""), |(main, rest)| (main, rest.trim_end_matches(')')))
 }
 
+/// The same in a group whose title says already that it waits or works: `Waiting for its background job` -> `background job`.
+pub fn briefly(text: &str) -> &str {
+    let (before, after) = match lang() {
+        Lang::En => (&["Waiting for its ", "Waiting for ", "Its "][..], &[" are working", " is working", " is running"][..]),
+        Lang::Tr => (&[][..], &[" bekliyor", " çalışıyor", " sürüyor"][..]),
+    };
+    let text = before.iter().find_map(|sign| text.strip_prefix(sign)).unwrap_or(text);
+    after.iter().find_map(|sign| text.strip_suffix(sign)).unwrap_or(text)
+}
+
 /// Something the user should know: is it urgent, who or what, and what about it.
 pub struct Notice {
     pub urgent: bool,
@@ -549,7 +559,7 @@ pub fn short_of(view: &View) -> Vec<(Notice, String, bool)> {
         let mut tell =
             |disk, what: &str, text| out.push((Notice { urgent: true, what: what.to_owned() + &place, text }, place.clone(), disk));
         if s.mem_free.is_some_and(|free| free < 15) {
-            tell(false, tx("Memory is low"), tx("The computer may slow down").into());
+            tell(false, tx("Memory is low"), tx("Close an app or stop an agent").into());
         }
         if s.disk_free < (s.disk_total / 10.0).min(30.0) {
             tell(true, tx("Disk space is low"), tf!("%.0f GB left", s.disk_free));
@@ -607,6 +617,8 @@ fn notices(view: &View) -> Vec<Notice> {
         .map(|a| tell(true, a, if a.question.is_empty() { a.doing.clone() } else { format!("{}: {}", a.doing, a.question) }))
         .collect();
     out.extend(agents().filter(|a| a.failing).map(|a| tell(true, a, tx("Failing repeatedly").into())));
+    let asks = |a: &crate::model::Agent| format!("{}: {}", tx("Has a question"), if a.asks.is_empty() { &a.question } else { &a.asks });
+    out.extend(agents().filter(|a| may_need(a)).map(|a| tell(false, a, asks(a).trim_end_matches(": ").into())));
     out.extend(alarms(view));
     let loads = agents().map(|a| (a.cpu, a.name.clone() + &a.at_machine()));
     let loads = loads.chain(view.now.others.iter().map(|o| (o.cpu, o.name.clone() + &o.at_machine())));
@@ -666,21 +678,23 @@ pub fn plainly(name: &str) -> String {
     clip(&visible(name).replace('\n', " "), 80).into_owned()
 }
 
-/// What it is, and the text, of all that deserves a notification. The text says who and why, but not the command an agent
-/// asks for: a locked screen may show it. The first part stays the same while the matter does, so it is told once.
-pub fn news(view: &View) -> Vec<(Matter, String)> {
+/// What a notification says: who or what it is about, and what about it.
+pub type Notification = (String, String);
+
+/// All that deserves a notification, whoever needs the user first. It says who and why, but not the command an agent asks for: a
+/// locked screen may show it. The first part stays the same while the matter does, so it is told once.
+pub fn news(view: &View) -> Vec<(Matter, Notification)> {
     let agents = || view.now.agents.iter();
     let name = |a: &crate::model::Agent| plainly(a.title()) + &a.at_machine();
     let matter = |a: &crate::model::Agent, what: &str| (a.machine.clone().unwrap_or_default(), a.full.clone(), what.to_owned());
     let needs = agents().filter(|a| a.group == Group::Needs && !a.closed); // that was told before
     let doing = |a: &crate::model::Agent| visible(&a.doing).replace('\n', " ");
-    let mut out: Vec<_> = needs.map(|a| (matter(a, &a.doing), format!("{}: {}", name(a), doing(a)))).collect();
+    let mut out: Vec<_> = needs.map(|a| (matter(a, &a.doing), (name(a), doing(a)))).collect();
     let failing = agents().filter(|a| a.failing);
-    out.extend(failing.map(|a| (matter(a, "failing"), format!("{}: {}", name(a), tx("Failing repeatedly")))));
+    out.extend(failing.map(|a| (matter(a, "failing"), (name(a), tx("Failing repeatedly").into()))));
     out.extend(alarms(view).into_iter().filter(|n| n.urgent).map(|n| {
-        let text = format!("{}: {}", n.what, n.text);
         let there = view.machines.iter().map(|m| &m.name).filter(|name| n.what.ends_with(&format!(" · {name}")));
-        ((there.max_by_key(|name| name.len()).cloned().unwrap_or_default(), n.what, String::new()), text)
+        ((there.max_by_key(|name| name.len()).cloned().unwrap_or_default(), n.what.clone(), String::new()), (n.what, n.text))
     }));
     out
 }
@@ -692,20 +706,40 @@ pub fn no_agents() -> &'static str {
     )
 }
 
+/// Whether one may need the user: it ended with a question that nobody has read, or nobody can tell for sure.
+fn may_need(a: &Agent) -> bool {
+    crate::screen::Screen::may_need(a) || a.group == Group::Idle && !a.asks.is_empty() && a.is_unseen() && a.asked_ago() < 3600
+}
+
 /// The list for a pipe, one line per agent.
 pub fn plain(view: &View) -> String {
     let mut lines: Vec<String> =
         notices(view).iter().map(|n| format!("{}: {}: {}", if n.urgent { tx("URGENT") } else { tx("Note") }, n.what, n.text)).collect();
-    let groups =
-        [(Group::Needs, tx("NEEDS YOU")), (Group::Working, tx("WORKING")), (Group::Waiting, tx("WAITING")), (Group::Idle, tx("IDLE"))];
-    for (group, label) in groups {
-        let mut agents: Vec<_> = view.now.agents.iter().filter(|a| a.group == group).collect();
+    let label_of = |a: &Agent| match a.group {
+        Group::Needs => tx("NEEDS YOU"),
+        _ if may_need(a) => tx("MAY NEED YOU"),
+        Group::Working => tx("WORKING"),
+        Group::Waiting => tx("WAITING"),
+        Group::Idle => tx("IDLE"),
+    };
+    let labels = [tx("NEEDS YOU"), tx("MAY NEED YOU"), tx("WORKING"), tx("WAITING"), tx("IDLE")];
+    // Columns as wide as what stands in them, in cells: not every sign takes one.
+    let filled = |text: &str, width: usize| text.to_owned() + &" ".repeat(width.saturating_sub(cells(text)));
+    let everybody = || view.now.agents.iter();
+    let name_of = |a: &Agent| visible(&crate::text::steady(&(a.name.clone() + &a.at_machine()))).replace('\n', " ");
+    let widest = |of: &dyn Fn(&Agent) -> String, most: usize| everybody().map(|a| cells(&of(a))).max().unwrap_or(0).min(most);
+    let label_w = everybody().map(|a| cells(label_of(a))).max().unwrap_or(0);
+    let (projects, names) = (widest(&|a| a.project.clone(), 24), widest(&name_of, 48));
+    let doing = widest(&|a| a.doing.clone(), 44);
+    for label in labels {
+        let mut agents: Vec<_> = everybody().filter(|a| label_of(a) == label).collect();
         agents.sort_by_key(|a| (&a.project, &a.name));
         for a in agents {
-            let (load, memory) = (percent(a.cpu), crate::lang::gigabytes(a.mem));
-            let cost = if a.priced { money(a.usd) } else { "–".into() };
-            let name = crate::text::steady(&a.name);
-            lines.push(format!("{label:<13}  {:<10}  {name:<40}  {:<38}  {load:>4}  {memory:>7}  {cost}", a.project, a.doing));
+            // What a number is stands beside it: some hear this, and have no column to look up at.
+            let (load, memory) = (format!("{} {:>4}", tx("CPU"), percent(a.cpu)), crate::lang::gigabytes(a.mem));
+            let cost = if a.priced { money(a.usd) } else { String::new() };
+            let texts = [filled(label, label_w), filled(&a.project, projects), filled(&name_of(a), names), filled(&a.doing, doing)];
+            lines.push(format!("{}  {load}  {memory:>7}  {cost}", texts.join("  ")).trim_end().to_owned());
         }
     }
     if view.now.agents.is_empty() {
@@ -777,10 +811,10 @@ mod tests {
         is(state(&long, |_| {}), Group::Working, "Running a command (25 min)", false);
         let waits = [task(), said(2400, "toolUse", "x"), started("a", "wait", 2400, json!({}))];
         is(state(&waits, |f| f.busy = true), Group::Waiting, "Waiting for its background job", false);
-        is(state(&waits, |f| f.subagents = 1), Group::Working, "Waiting for 1 subagent", false);
-        is(state(&waits, |f| f.subagents = 3), Group::Working, "Waiting for 3 subagents", false);
+        is(state(&waits, |f| f.subagents = 1), Group::Working, "Its subagent is working", false);
+        is(state(&waits, |f| f.subagents = 3), Group::Working, "Its 3 subagents are working", false);
         is(state(&waits, |_| {}), Group::Waiting, "Waiting for an update (40 min)", true);
-        is(state(&[task(), said(360, "stop", "x")], |_| {}), Group::Waiting, "Turn ended, no jobs running (6 min)", true);
+        is(state(&[task(), said(360, "stop", "x")], |_| {}), Group::Waiting, "Stopped, no jobs running (6 min)", true);
         assert!(!state(&[task(), said(20, "stop", "x")], |_| {}).2);
         // What runs below it tells what a command does, but nothing about the model.
         is(state(&long, |f| f.tools = &["Tests"]), Group::Working, "Running tests (25 min)", false);

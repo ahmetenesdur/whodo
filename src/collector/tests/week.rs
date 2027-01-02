@@ -548,7 +548,7 @@ impl Week {
                 ("closed", None) => None,
                 ("closed", Some(("finished", _))) => Some("Done, not viewed"),
                 ("closed" | "error", _) => Some("Failed and stopped"),
-                _ if a.below => Some("Waiting for 1 subagent"),
+                _ if a.below => Some("Its subagent is working"),
                 _ if self.awaits(id) == 1 => Some("Waiting for 1 agent or job"),
                 _ if self.awaits(id) > 1 => Some(many.as_str()),
                 (_, Some(_)) if !a.known => Some("Done, not viewed"),

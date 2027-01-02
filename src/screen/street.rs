@@ -677,7 +677,7 @@ impl Screen {
             return unknown();
         }
         if let Some(end) = self.failures.iter().find(|failure| failure.is_end()) {
-            let text = |room: i32| tf!("All dark, but %s.", end.text(room, false));
+            let text = |room: i32| tf!("All dark, but %s.", end.text(room));
             return is(text(room - wide(&tf!("All dark, but %s.", ""))), Color::Wait, About::Ended);
         }
         let open = agents.iter().filter(|a| self.is_open(a)).count();
@@ -717,14 +717,15 @@ impl Screen {
             c.put_bold(y as i32, 2, line, color);
         }
         let mut y = lines.len() as i32;
-        if let Some(high) = [TALLEST, LOW].into_iter().find(|high| h - y >= *high) {
-            // What for, where that is one thing.
-            let agents = view.as_deref().map_or(vec![], |view| self.everybody(view));
-            let mut lit = agents.iter().filter(|a| self.light(a) == Light::On);
-            if let (Some(a), None) = (lit.next().filter(|a| !a.question.is_empty() && h - y > high), lit.next()) {
-                c.put(y, 2, &crate::text::clip(&a.question, (w - 4) as usize), Color::Plain);
-                y += 1;
-            }
+        let high = [TALLEST, LOW].into_iter().find(|high| h - y >= *high);
+        // What for, where that is one thing.
+        let agents = view.as_deref().map_or(vec![], |view| self.everybody(view));
+        let mut lit = agents.iter().filter(|a| self.light(a) == Light::On);
+        if let (Some(a), None) = (lit.next().filter(|a| !a.question.is_empty() && h - y > high.unwrap_or(0)), lit.next()) {
+            c.put(y, 2, &crate::text::clip(&a.question, (w - 4) as usize), Color::Plain);
+            y += 1;
+        }
+        if let Some(high) = high {
             let spare = h - y - high;
             if let Some(view) = view.as_deref().filter(|_| spare > 0 && !self.stale()) {
                 self.counts(c, view, self.verdict(view, w).about, y, 2, w - 2);

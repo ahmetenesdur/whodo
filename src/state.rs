@@ -75,12 +75,12 @@ fn read(path: &std::path::Path) -> Option<State> {
     })
 }
 
-/// Write down what changed. The rest is read again: another window may have changed it.
-pub fn save(last: f64, change: impl FnOnce(&mut State)) {
+/// Write down what changed; false if that cannot be done. The rest is read again: another window may have changed it.
+pub fn save(last: f64, change: impl FnOnce(&mut State)) -> bool {
     save_to(&FILE, last, change)
 }
 
-fn save_to(path: &std::path::Path, last: f64, change: impl FnOnce(&mut State)) {
+fn save_to(path: &std::path::Path, last: f64, change: impl FnOnce(&mut State)) -> bool {
     let mut kept = read(path).unwrap_or_default();
     change(&mut kept);
     kept.last = kept.last.max(last);
@@ -94,9 +94,7 @@ fn save_to(path: &std::path::Path, last: f64, change: impl FnOnce(&mut State)) {
         file.write_all(&serde_json::to_vec(&kept)?)?;
         fs::rename(&part, path)
     };
-    if write().is_err() {
-        let _ = fs::remove_file(&part);
-    }
+    write().inspect_err(|_| drop(fs::remove_file(&part))).is_ok()
 }
 
 #[cfg(test)]
@@ -107,7 +105,7 @@ mod tests {
     fn two_windows_keep_each_others_choices() {
         let folder = std::env::temp_dir().join(format!("whodo-state-{}", std::process::id()));
         let path = folder.join("deep/state.json");
-        save_to(&path, 9e9, |kept| kept.sort = 2);
+        assert!(save_to(&path, 9e9, |kept| kept.sort = 2));
         save_to(&path, 8e9, |kept| kept.alerts = true);
         save_to(&path, 7e9, |kept| kept.cat = Some("Luna".into()));
         save_to(&path, 7e9, |kept| kept.learned((0..READ as u64).collect()));
@@ -120,6 +118,8 @@ mod tests {
             fs::write(&path, broken).unwrap();
             assert_eq!(read(&path), None, "{broken}");
         }
+        fs::write(folder.join("file"), "").unwrap();
+        assert!(!save_to(&folder.join("file/state.json"), 1.0, |_| {})); // no folder can be there
         fs::remove_dir_all(folder).unwrap();
     }
 

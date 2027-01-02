@@ -10,7 +10,7 @@ use crate::far::{CALMLY, find_programs, say};
 use crate::model::{Agent, MachineLook, View};
 use crate::screen::EVERY;
 use crate::text::{cells, shorten};
-use crate::{clock, config, demo, lang::tx, run, sys, tf};
+use crate::{clock, config, demo, lang::tx, out, run, sys, tf};
 
 /// In letters that every font has: nobody needs the user, somebody does, and not everybody can be seen.
 const CALM: &str = "=^.^=";
@@ -183,9 +183,9 @@ fn print(says: &Says) {
 
 /// `whodo --tmux`: what the user adds to his settings, so that tmux does all this.
 pub fn settings() -> i32 {
-    print!("{}", include_str!("tmux.conf"));
+    out::say(include_str!("tmux.conf").trim_end());
     if std::io::stdout().is_terminal() {
-        eprintln!("\n{}", tx("Add these lines to the end of ~/.tmux.conf, then run: tmux source ~/.tmux.conf"));
+        out::note(format!("\n{}", tx("Add these lines to the end of ~/.tmux.conf, then run: tmux source ~/.tmux.conf")));
     }
     0
 }

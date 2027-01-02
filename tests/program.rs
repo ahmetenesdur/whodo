@@ -79,9 +79,110 @@ fn options() {
     assert!(text(&home.run(&["--init-config"]).stdout).contains("not changed"));
     let done = home.run(&[]);
     assert!(done.status.code() == Some(2) && text(&done.stderr).contains("[lod.x]"));
-    let demo = home.run(&["--demo"]); // no terminal
-    assert!(demo.status.code() == Some(1) && text(&demo.stderr).contains("not a terminal"));
     assert!(text(&home.run(&["--demo", "--json", "--help"]).stdout).contains("--add-machine"));
+    fs::remove_file(file).unwrap();
+    fs::create_dir(file).unwrap();
+    for args in [&["--init-config"][..], &["--machines"], &[]] {
+        let done = home.run(args);
+        assert!(!done.status.success() && text(&done.stderr).contains("It is a folder"), "{args:?} {}", text(&done.stderr));
+    }
+}
+
+#[test]
+fn a_demo_without_a_terminal_is_a_list() {
+    let home = Home::new("demo");
+    let list = |args: &[&str]| {
+        let done = home.run(args);
+        assert!(done.status.success() && done.stderr.is_empty(), "{}", text(&done.stderr));
+        text(&done.stdout)
+    };
+    let one = list(&["--demo"]);
+    let line = one.lines().find(|line| line.starts_with("NEEDS YOU")).unwrap();
+    assert!(line.contains("  Release notes for 2.4  ") && line.contains("  CPU ") && line.ends_with("$0.84"), "{line}");
+    assert!(one.contains("Note: Tax rules for 2027: Has a question: Should") && one.contains("\nMAY NEED YOU  "), "{one}");
+    assert!(list(&["--machines", "--demo"]).contains(" · studio"));
+    // On top of something else there is no place for a list.
+    assert!(text(&home.run(&["--popup", "--demo"]).stderr).contains("not a terminal"));
+    let at = serde_json::from_str::<serde_json::Value>(&list(&["--demo", "--json"])).unwrap()["at"].as_i64().unwrap();
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64;
+    assert!((now - at).abs() < 60, "{at} {now}");
+}
+
+const LAB: &str = "# mine\n[load.x]\nmatch = a\nname = one\n\n[machine.Lab]\nssh = nobody.invalid\n";
+
+impl Home {
+    fn config(&self, text: &str) -> PathBuf {
+        let file = self.0.join(".config/whodo/config.ini");
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(&file, text).unwrap();
+        file
+    }
+}
+
+#[test]
+fn a_slip_of_the_finger_changes_nothing() {
+    let home = Home::new("slip");
+    home.program("ssh", "exit 255");
+    let file = home.config("[machine.--help]\nssh = nobody.invalid\n");
+    let before = fs::read_to_string(&file).unwrap();
+    assert!(text(&home.run(&["--remove-machine", "--help"]).stdout).contains("--add-machine"));
+    for args in
+        [&["--remove-machine", "--dry-run"][..], &["--remove-machine"], &["--remove-machine", "nobody"], &["--add-machine", "x", "--yes"]]
+    {
+        assert_eq!(home.run(args).status.code(), Some(2), "{args:?}");
+    }
+    assert_eq!(fs::read_to_string(&file).unwrap(), before);
+    assert!(text(&home.run(&["--remove-machine", "--", "--help"]).stdout).contains("Removed '--help'"));
+    assert_eq!(fs::read_to_string(&file).unwrap(), "");
+}
+
+#[test]
+fn a_computer_is_taken_out_whoever_listens() {
+    let home = Home::new("remove");
+    home.program("ssh", r#"[ "$1" = -G ] && exit; echo x >> "$HOME/errands"; exit 255"#);
+    let file = home.config(LAB);
+    // Nobody reads what it prints, and it ends its work all the same.
+    let mut whodo = Command::new(env!("CARGO_BIN_EXE_whodo"));
+    whodo.args(["--remove-machine", "Lab"]).env_clear().env("HOME", &home.0).env("WHODO_LANG", "en");
+    whodo.env("PATH", format!("{}:/usr/bin:/bin", home.0.display())).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = whodo.spawn().unwrap();
+    drop(child.stdout.take());
+    let done = child.wait_with_output().unwrap();
+    assert_eq!((done.status.code(), home.0.join("errands").exists()), (Some(0), true));
+    assert!(text(&done.stderr).contains("could not delete its helper") && !text(&done.stderr).contains("rm -rf"), "{}", text(&done.stderr));
+    assert_eq!(fs::read_to_string(&file).unwrap(), "# mine\n[load.x]\nmatch = a\nname = one\n");
+    // The name that comes from the section for all.
+    home.config("[DEFAULT]\nname = Lab\n[machine.box]\nssh = nobody.invalid\n");
+    assert!(home.run(&["--remove-machine", "Lab"]).status.success());
+    assert!(!fs::read_to_string(&file).unwrap().contains("nobody.invalid"));
+}
+
+#[test]
+fn a_disk_without_room_costs_no_settings() {
+    let home = Home::new("full");
+    let file = home.config(LAB);
+    for args in ["--remove-machine Lab", "--init-config"] {
+        if args == "--init-config" {
+            fs::remove_file(&file).unwrap();
+        }
+        // No file can become longer than nothing.
+        let script = format!("trap '' XFSZ; ulimit -f 0; exec \"$WHODO\" {args}");
+        let mut shell = Command::new("/bin/sh");
+        shell.args(["-c", &script]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        shell
+            .env_clear()
+            .env("HOME", &home.0)
+            .env("WHODO_LANG", "en")
+            .env("PATH", "/usr/bin:/bin")
+            .env("WHODO", env!("CARGO_BIN_EXE_whodo"));
+        let done = shell.output().unwrap();
+        assert!(!done.status.success() && text(&done.stderr).contains("Could not write"), "{}", text(&done.stderr));
+        let left: Vec<_> = fs::read_dir(file.parent().unwrap()).unwrap().map(|entry| entry.unwrap().file_name()).collect();
+        match args {
+            "--init-config" => assert_eq!(left.len(), 0, "{left:?}"),
+            _ => assert_eq!((fs::read_to_string(&file).unwrap().as_str(), left.len()), (LAB, 1)),
+        }
+    }
 }
 
 #[test]
@@ -110,6 +211,15 @@ fn a_reader_that_goes_away_ends_it_quietly() {
     drop(out);
     let done = child.wait_with_output().unwrap();
     assert_eq!((line.as_str(), text(&done.stderr).as_str()), ("{\n", ""));
+    let home = Home::new("gone");
+    for args in ["--help", "--version", "--tmux", "--machines", "--init-config"] {
+        let mut whodo = Command::new(env!("CARGO_BIN_EXE_whodo"));
+        whodo.arg(args).env_clear().env("HOME", &home.0).env("PATH", "/usr/bin:/bin").stdin(Stdio::null());
+        let mut child = whodo.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+        drop(child.stdout.take());
+        let done = child.wait_with_output().unwrap();
+        assert_eq!((done.status.code(), text(&done.stderr).as_str()), (Some(0), ""), "{args}");
+    }
 }
 
 #[test]

@@ -37,6 +37,8 @@ pub enum Event {
     OnlyDemo,
     /// The configuration was changed.
     Configured,
+    /// What the user chooses cannot be written down.
+    NotSaved,
     /// Asked to end by a signal.
     Signal(i32),
     /// Continued after it was stopped from outside.
@@ -72,6 +74,8 @@ pub struct Computers {
     look_again: Arc<AtomicBool>,
     wake: Option<mpsc::Sender<()>>,
     to: Option<mpsc::Sender<Event>>,
+    /// It was told that nothing can be written down.
+    told: bool,
 }
 
 /// This computer's view, or one of all machines.
@@ -155,7 +159,7 @@ impl World for Computers {
             Task::Open(link, text) => {
                 std::thread::spawn(move || to.send(if act::open(&link) { Event::Opened(text) } else { Event::NotOpened(text) }));
             }
-            Task::Notify(text) => sys::notify(&text),
+            Task::Notify((title, text)) => sys::notify(&title, &text),
             Task::Refresh | Task::Retry | Task::Leave => {
                 self.look_again.store(true, Ordering::Release);
                 if let Some(wake) = &self.wake {
@@ -163,8 +167,8 @@ impl World for Computers {
                 }
                 self.links.values().for_each(|link| link.retry(matches!(task, Task::Retry)));
             }
-            Task::Looked => state::save(last, |_| {}),
-            Task::Save(choice) => state::save(last, |kept| match choice {
+            Task::Looked => self.save(last, |_| {}),
+            Task::Save(choice) => self.save(last, |kept| match choice {
                 Choice::Sort(sort) => kept.sort = sort,
                 Choice::Idle(idle) => kept.idle = idle,
                 Choice::Alerts(alerts) => kept.alerts = alerts,
@@ -178,6 +182,15 @@ impl World for Computers {
     fn leave(&mut self, last: f64, read: Vec<u64>) {
         state::save(last, |kept| kept.learned(read));
         machine::end_all();
+    }
+}
+
+impl Computers {
+    /// Once it is told that this does not work: whodo is as good without it, only not the next time.
+    fn save(&mut self, last: f64, change: impl FnOnce(&mut state::State)) {
+        if !state::save(last, change) && !std::mem::replace(&mut self.told, true) {
+            self.to.iter().for_each(|to| _ = to.send(Event::NotSaved));
+        }
     }
 }
 
@@ -367,6 +380,17 @@ pub fn run(term: &mut Term, screen: &mut Screen, world: &mut impl World, (to, fr
     listen(to.clone());
     world.start(to.clone());
     let mut waiting: VecDeque<Event> = VecDeque::new();
+    if term.is_asked() {
+        // The first picture waits a moment for the background, or it would change its colors right away.
+        let end = clock::mono() + 0.15;
+        while let Ok(event) = from.recv_timeout(Duration::from_secs_f64((end - clock::mono()).max(0.0))) {
+            if let Event::Input(Input::Light(light), _) = event {
+                term.set_light(light);
+                break;
+            }
+            waiting.push_back(event);
+        }
+    }
     // The configuration is another one; and how many orders are on their way.
     let (mut anew, mut acting) = (false, 0);
     // Where the last key is to lead the user; and once he is there, the pane if that is in tmux.
@@ -384,7 +408,16 @@ pub fn run(term: &mut Term, screen: &mut Screen, world: &mut impl World, (to, fr
                     return Ok(End::Flow(Flow::Again));
                 }
                 Some(Ok(_)) => {}
-                _ => anew = false, // with a mistake in it, or as it was before, whodo goes on
+                // With a mistake in it, or as it was before, whodo goes on.
+                Some(Err(why)) => {
+                    anew = false;
+                    screen.note(Some(tf!(
+                        "The new settings do not hold, for there is a mistake in %s: %s",
+                        config::FILE.display().to_string(),
+                        why
+                    )));
+                }
+                None => anew = false,
             }
         }
         if let Some(last) = screen.unsaved() {
@@ -416,7 +449,8 @@ pub fn run(term: &mut Term, screen: &mut Screen, world: &mut impl World, (to, fr
         };
         match event {
             Event::Input(..) if is_lent => {}
-            Event::Input(Input::Quit, _) => return Ok(End::Flow(Flow::Quit)),
+            Event::Input(Input::Quit, _) if screen.may_leave() => return Ok(End::Flow(Flow::Quit)),
+            Event::Input(Input::Quit, _) => {}
             Event::Input(Input::Suspend, _) => term.suspend()?,
             Event::Input(Input::Light(light), _) => term.set_light(light),
             Event::Input(Input::Key(Key::Char(_) | Key::Paste(_) | Key::Enter), at) if at < hush => hush = at + HUSH,
@@ -466,7 +500,12 @@ pub fn run(term: &mut Term, screen: &mut Screen, world: &mut impl World, (to, fr
                 acting -= 1;
                 screen.acted(*ask, outcome);
             }
-            Event::Configured => anew = true,
+            Event::Configured => {
+                screen.note(None); // what was wrong with it may be right now
+                anew = true;
+            }
+            Event::NotSaved => screen
+                .note(Some(tf!("Cannot write %s: what you choose here is forgotten once whodo ends", state::FILE.display().to_string()))),
             Event::Went(pid, there, place, pane) => {
                 screen.went(pid, there, &place);
                 led = (there && wish == Some(pid.to_string())).then_some(pane);
@@ -509,7 +548,7 @@ pub fn run(term: &mut Term, screen: &mut Screen, world: &mut impl World, (to, fr
                     screen.visited(&visit, &arrival);
                 }
             }
-            Event::OnlyDemo => screen.say(tx("This is only the demo, so nothing was opened"), false, 4.0),
+            Event::OnlyDemo => screen.say(tx("This is only the demo, so nothing was opened"), false),
             Event::Signal(signal) => return Ok(End::Signal(signal)),
             Event::Continued if is_lent => {}
             Event::Continued => term.renew()?,

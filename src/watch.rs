@@ -64,7 +64,7 @@ struct One {
     dated: bool,
     /// `needs`, `maybe`, `working`, `waiting`, `stuck` or `done`.
     state: &'static str,
-    /// One of `DOINGS`, for how many subagents it waits, or how much is left on its own list.
+    /// One of `DOINGS`, how many of its subagents work, or how much is left on its own list.
     doing: String,
     /// How much it has left undone of its own list, since the user wrote to it. One with nothing left is finished.
     left: usize,
@@ -102,7 +102,7 @@ const FINISHED: usize = 40;
 const MANY: usize = 200;
 
 /// All that is ever said about what an agent does. The names of tools and jobs come from others, and may tell too much.
-const DOINGS: [&str; 41] = [
+const DOINGS: [&str; 42] = [
     "Asking you a question",
     "Between two steps",
     "Building",
@@ -117,6 +117,7 @@ const DOINGS: [&str; 41] = [
     "Finished",
     "Has a question",
     "Its background job is running",
+    "Its subagent is working",
     "May be waiting for your answer",
     "Needs your permission",
     "No response from the model",
@@ -131,9 +132,9 @@ const DOINGS: [&str; 41] = [
     "Searching the web",
     "Setting a reminder",
     "State unknown",
+    "Stopped, no jobs running",
     "Talking to other agents",
     "Thinking",
-    "Turn ended, no jobs running",
     "Updating its to-do list",
     "Using a phone or simulator",
     "Using Docker",
@@ -156,10 +157,10 @@ fn doing(a: &Agent) -> String {
     let counts = |text: &str, known: &[&str]| {
         text.split_once(' ').is_some_and(|(count, what)| count.parse::<usize>().is_ok() && known.contains(&what))
     };
-    let others = ["subagent", "subagents", "agent or job", "agents or jobs"];
     if DOINGS.contains(&text)
         || counts(text, &["left to do", "left, a job is still running"])
-        || text.strip_prefix("Waiting for ").is_some_and(|rest| counts(rest, &others))
+        || text.strip_prefix("Waiting for ").is_some_and(|rest| counts(rest, &["agent or job", "agents or jobs"]))
+        || text.strip_prefix("Its ").is_some_and(|rest| counts(rest, &["subagents are working"]))
     {
         return text.into();
     }
@@ -338,7 +339,8 @@ fn line(
         line.rest.push(one);
     }
     // Of each computer by itself: none of them may hide what the others tell, or make this too long for whoever reads it.
-    let all = line.rest.len();
+    let finished = |line: &Line| line.rest.iter().filter(|one| one.state == "done").count();
+    let all = finished(&line);
     let mut ends: HashMap<String, Vec<i64>> = HashMap::new();
     for one in line.rest.iter().filter(|one| one.state == "done") {
         ends.entry(one.machine.clone()).or_default().push(one.since);
@@ -348,7 +350,7 @@ fn line(
     let is_late = |one: &One| ends[&one.machine].get(FINISHED - 1).is_none_or(|last| one.since >= *last);
     line.rest.retain(|one| one.state != "done" || is_news(one) || is_late(one));
     [&mut line.needs, &mut line.maybe, &mut line.rest].into_iter().for_each(shorten);
-    line.older = all - line.rest.len();
+    line.older = all - finished(&line);
     line.computers = computers(view, &config::rules().load);
     for (computer, name) in view.computers() {
         let paseo = (computer.off == Off::Broken).then(|| "Paseo".to_owned());
@@ -626,7 +628,7 @@ mod tests {
         let doings = [
             (Group::Needs, "Needs your permission", false),
             (Group::Working, "Thinking", false),
-            (Group::Working, "Waiting for 1 subagent", true),
+            (Group::Working, "Its subagent is working", true),
             (Group::Working, "Its background job is running", true),
             (Group::Waiting, "Waiting for its background job", true),
             (Group::Waiting, "Between two steps", true),
@@ -663,8 +665,8 @@ mod tests {
         assert_eq!((works.state, works.doing.as_str(), works.cpu), ("working", "Running tests", 10));
         assert_eq!((works.steps_done, works.steps, works.agent.as_str()), (3, 5, "demo-2"));
         let (stuck, done) = (of("Invoice PDF export"), of("Tax rules for 2027"));
-        assert_eq!((stuck.state, stuck.doing.as_str(), stuck.since), ("stuck", "Turn ended, no jobs running", 0));
-        assert_eq!(of("Onboarding in Spanish").doing, "Waiting for 2 subagents");
+        assert_eq!((stuck.state, stuck.doing.as_str(), stuck.since), ("stuck", "Stopped, no jobs running", 0));
+        assert_eq!(of("Onboarding in Spanish").doing, "Its 2 subagents are working");
         assert!(
             (done.state, done.doing.as_str()) == ("done", "Has a question") && (clock::now() as i64 - 240 - done.since).abs() < 60,
             "{done:?}"
@@ -748,7 +750,7 @@ mod tests {
         view.now.agents = vec![
             with(Group::Working, "Using a tool: SECRET tool (3 min)"),
             with(Group::Waiting, "SECRET queue (52 min)"),
-            with(Group::Waiting, "Waiting for SECRET subagents"),
+            with(Group::Waiting, "Its SECRET subagents are working"),
             with(Group::Waiting, "Status: SECRET"),
             with(Group::Idle, "SECRET end"),
             with(Group::Idle, "2 left to do (3 min ago)"),

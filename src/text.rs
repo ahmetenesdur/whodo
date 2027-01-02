@@ -69,6 +69,21 @@ pub fn clip(text: &str, room: usize) -> Cow<'_, str> {
     Cow::Borrowed(text)
 }
 
+/// A path loses its beginning, for its end tells which file it is; any other text its end.
+pub fn clip_path(text: &str, room: usize) -> Cow<'_, str> {
+    if cells(text) <= room || !text.contains('/') || text.contains(' ') {
+        return clip(text, room);
+    }
+    let mut used = 1;
+    let fits = text.char_indices().rev().take_while(|(_, c)| {
+        used += width_of(*c);
+        used <= room
+    });
+    let rest = &text[fits.last().map_or(text.len(), |(i, _)| i)..];
+    // From a whole folder on, if there is one.
+    Cow::Owned(format!("…{}", rest.find('/').filter(|at| *at + 1 < rest.len()).map_or(rest, |at| &rest[at..])))
+}
+
 /// Text with nothing hidden in it: characters that print nothing, reorder a line, would be left out by `steady` or pile up
 /// on another one are spelled out.
 pub fn visible(text: &str) -> String {
