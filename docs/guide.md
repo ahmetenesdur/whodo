@@ -245,7 +245,8 @@ may-be-off = yes
 watch-only = yes
 ```
 
-- **`may-be-off`:** nobody has to worry when it does not answer. The cat stays calm, and no status line or plugin tells you.
+- **`may-be-off`:** nobody has to worry when it does not answer. The cat stays calm, and no status line or plugin tells you. Only for the first seconds, until
+  that is clear, whodo says that it cannot see it.
 - **`watch-only`:** whodo only looks. Agents there get no answer and no message from here, and you cannot stop them. `p` still takes you there.
 
 ### What a server can do, and what it cannot

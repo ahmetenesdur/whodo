@@ -3150,9 +3150,12 @@ fn one_that_may_be_off_worries_nobody() {
     assert!(d.shows("nobody needs you") && !d.shows("! laptop") && !d.screen.title("whodo").contains('?'), "{}", d.draw());
     d.letters("o");
     assert!(d.shows("○ laptop: not reachable, last seen ") && !d.shows("! laptop"), "{}", d.draw());
-    // Nor while whodo is only on its way there.
+    // But nobody knows that all is well before whodo has tried.
     let begins = MachineLook { may_be_off: true, ..MachineLook::of("laptop", "connecting…", None) };
-    assert!(!begins.is_missed() && MachineLook { may_be_off: false, ..begins }.is_missed());
+    let mut early = Desk::new();
+    early.size = (40, 124);
+    early.screen.looked(Ok(crate::machine::merged(vec![here(), begins])));
+    assert!(early.shows("cannot see laptop") && !early.shows("nobody needs you"), "{}", early.draw());
     d.letters("o");
     (off.may_be_off, off.problem) = (true, MachineLook::of("", "its identity has changed", None).problem);
     off.problem = Some(crate::model::Problem::Barred("its identity has changed".into(), "Find out why: ssh laptop".into()));
