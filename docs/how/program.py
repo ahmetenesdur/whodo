@@ -61,9 +61,10 @@ def still(binary, size, theme, keys=(), options=(), then=None):
         return whodo.screen()
 
 
-def over_work(binary, size, theme):
+def over_work(binary, size, theme, calm=False):
     """whodo in the tmux of somebody who works: its light in the status line, and whodo itself above his work. tmux gets the lines that
-    whodo prints for it; what they start is whodo with its made-up agents."""
+    whodo prints for it; what they start is whodo with its made-up agents. `calm`: nobody needs him, and whodo is not open. One of the
+    made-up agents always needs somebody, so then the line is what whodo says without them."""
     dark = theme[0] != "#ffffff"
     bar, words, quiet, edge = ("#1c2330", "#c9d1d9", "#8b95a6", "#3d444d") if dark else ("#e9edf3", "#24292f", "#59636e", "#c9d1da")
     with tempfile.TemporaryDirectory(prefix="whodo-how-") as home:
@@ -72,7 +73,7 @@ def over_work(binary, size, theme):
         env.update(HOME=home, XDG_STATE_HOME=home + "/state", XDG_CONFIG_HOME=home + "/config", TERM="xterm-256color", COLORTERM="truecolor", WHODO_LANG="en",
                    TZ=zone(CLOCK, 2), PATH=home + os.pathsep + os.environ["PATH"])
         with open(home + "/whodo", "w") as f:
-            f.write('#!/bin/sh\nexec %s --demo "$@"\n' % shlex.quote(os.path.abspath(binary)))
+            f.write("#!/bin/sh\necho '=^.^='\n" if calm else '#!/bin/sh\nexec %s --demo "$@"\n' % shlex.quote(os.path.abspath(binary)))
         os.chmod(home + "/whodo", 0o755)
         with open(home + "/tmux.conf", "w") as f:
             f.write("""set -g default-terminal tmux-256color
@@ -107,9 +108,10 @@ set -g status-right "%H:%M "
                 outer.run("set", "-g", "status", "off")
                 outer.run("set", "-g", "window-style", "bg=%s,fg=%s" % theme[:2])
                 time.sleep(2)
-                outer.press("C-b")
-                outer.press("a")
-                time.sleep(4)
+                if not calm:
+                    outer.press("C-b")
+                    outer.press("a")
+                    time.sleep(4)
                 return outer.run("capture-pane", "-peN").rstrip("\n")  # the status line to its very end
             finally:
                 subprocess.run(outer.tmux + ["kill-server"], stderr=subprocess.DEVNULL)

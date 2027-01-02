@@ -16,8 +16,9 @@ PLAN = {
              (6.6, "m"), (9.0, "Enter"), (10.4, "y"),      # the question of another one is answered
              (12.4, "w"), (16.1, "Escape"), (17.3, "w")],  # before leaving; the user does what the page says, and looks again
     "types": (7.4, "Once."),
-    "words": [(0, "Who is waiting for me?"), (5.2, "One has a question."), (10.4, "Nobody needs me."), (12.4, "Can I go?"),
+    "words": [(0, "Who needs me?"), (5.2, "One has a question."), (10.4, "Nobody needs me."), (12.4, "Can I go?"),
               (16.1, "$ caffeinate -i"), (17.3, "Now I can.")],
+    "note": (2.6, 5.2, "This agent runs in Paseo."),  # or people think that they can allow this in their own terminal
     "width": 838, "strip": 88, "scale": 2,  # as shown on GitHub; the strip is the space above the window; twice as sharp
     "letters": 27, "left": 1, "under": 23,  # size of the words, their distance from the left and from the window
     "cat": {"x": 752, "tail": 1.6, "down": 1.7, "lower": 2.6, "out": 4.2, "up": 5.1,
@@ -76,8 +77,8 @@ def the_words(second, plan):
     return words, cap, down, .12 if left <= .04 + 1e-6 else .4 if left <= .08 + 1e-6 else .75 if left <= .12 + 1e-6 else seen
 
 
-def written(words, cap, down, plan, color):
-    """The words above the window, with the key that was pressed. A command looks like one."""
+def written(words, cap, down, note, plan, color):
+    """The words above the window, with the key that was pressed, and a quiet note behind it. A command looks like one."""
     size = plan["letters"]
     if words.startswith("$ "):
         words = '<span style="font:600 %dpx/%dpx Key;letter-spacing:0"><span style="opacity:.5">$</span> %s</span>' % (round(size * .86), size, words[2:])
@@ -87,6 +88,9 @@ def written(words, cap, down, plan, color):
     key = '<span style="position:absolute;left:100%%;top:%dpx;box-sizing:border-box;width:%dpx;height:%dpx;margin-left:%dpx;border-radius:%dpx;' \
           'font:600 %dpx/%dpx Key;letter-spacing:0;text-align:center;%s">%s</span>' % (
               round(size * .53 - box * .5) + down, box, box, round(size * .5), round(size * .27), round(size * .56), box - 3, look, cap) if cap else ""
+    if note:
+        key += '<span style="position:absolute;left:100%%;margin-left:%dpx;top:0;height:%dpx;font:600 %dpx/%dpx Words;letter-spacing:-.005em;color:%s">%s</span>' % (
+            round(size * .5) + box + 20, size, round(size * .66), size + 2, color["quiet"], note)
     return solid(picture(
         '<style>%s%s</style><div style="position:relative;height:%dpx"><div style="position:absolute;left:%dpx;bottom:%dpx;white-space:nowrap;'
         'height:%dpx;font:600 %dpx/%dpx Words;letter-spacing:-.018em;color:%s">%s%s</div></div>' % (
@@ -126,7 +130,8 @@ def frames(binary, plan, mode, only=None, corner=0):
     out, before = [], None
     for second in only or moments(screens, plan):
         screen = [text for at, text in screens if at <= second + 1e-6][-1]
-        state = (screen, the_cat(second, plan["cat"]), the_words(second, plan))
+        begins, ends, note = plan["note"]
+        state = (screen, the_cat(second, plan["cat"]), the_words(second, plan), note if begins - 1e-6 <= second < ends - 1e-6 else "")
         if state == before:
             continue
         before = state
@@ -136,7 +141,7 @@ def frames(binary, plan, mode, only=None, corner=0):
                               'fill="%s"/></svg>' % (plan["width"], height, corner, COLORS[mode]["page"]), plan["width"], height, x)).copy()
         lay(whole, program, 0, plan["strip"] * x)
         words, cap, down, seen = state[2]
-        lay(whole, written(words, cap, down, plan, COLORS[mode]), 0, (1 - seen) * 5 * x, seen)
+        lay(whole, written(words, cap, down, state[3], plan, COLORS[mode]), 0, (1 - seen) * 5 * x, seen)
         cat.sit(whole, plan["cat"]["x"] * x, plan["strip"] * x + 1, state[1])
         out.append((second, image(whole)))
     return out

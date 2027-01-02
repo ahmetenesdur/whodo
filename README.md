@@ -11,241 +11,35 @@
 <picture>
   <source media="(prefers-reduced-motion: reduce)" srcset="docs/readme/whodo-still.webp">
   <source media="(prefers-color-scheme: light)" srcset="docs/readme/whodo-light.webp">
-  <img src="docs/readme/whodo-dark.webp" width="838" alt="whodo in use, with a black cat on its window. Release notes for 2.4 needs you: it asks for git push origin release/2.4, and its window is lit. Another agent has a question. Six are working, two are waiting, one has finished since you last looked, and one has stopped with a step of its to-do list left.">
+  <img src="docs/readme/whodo-dark.webp" width="838" alt="whodo in use, with a black cat on its window. Release notes for 2.4 needs you: it asks for git push origin release/2.4, and its window is lit. This agent runs in Paseo, so it can be allowed right here. Another agent has a question. Six are working, two are waiting, one has finished since you last looked, and one has stopped with a step of its to-do list left.">
 </picture>
 </p>
 
-All of them on one screen: what each one is doing, what has finished, and whether you can walk away.
+All of them on one screen in your terminal: what each one is doing, what has finished, and whether you can walk away.
 
-whodo finds [Claude Code](https://code.claude.com), [Codex](https://github.com/openai/codex), [OpenCode](https://opencode.ai) 2 and
-[omp](https://omp.sh) in the terminals you already use, Claude Code in the Claude app, Codex in the ChatGPT app, and your agents in
-[Paseo](https://paseo.sh). For macOS and Linux, also on your servers. No hooks, no special launcher, no telemetry. Free and open source.
+Start your agents as always. whodo finds [Claude Code](https://code.claude.com), [Codex](https://github.com/openai/codex),
+[OpenCode 2](https://opencode.ai) and [omp](https://omp.sh) by itself, in your terminals, in [Paseo](https://paseo.sh) and on your servers. No hooks, no
+special launcher, no telemetry. For macOS and Linux, free and open source.
 
 ```sh
 brew install ahmetenesdur/tap/whodo
 whodo --demo
 ```
 
-The demo shows made-up agents and touches none of yours; <kbd>q</kbd> quits. Then run `whodo` to see your own. No Homebrew? [Download it](#install). A plain
-list instead of the screen: [`whodo | cat`](docs/guide.md#without-the-screen).
+The demo shows made-up agents and touches none of yours; <kbd>q</kbd> quits. Then run `whodo` to see your own. No Homebrew? [Download it](#install).
 
-### Who needs you?
-
-The first line tells you. At the bottom are the windows of your agents. A dark one means that whodo knows of nothing its agent needs from you. When nobody
-needs you, only two eyes look out. They belong to Nochka, the cat who keeps watch here. Her name is Russian for "little night". If an agent may be stuck,
-keeps failing or still waits for your answer, she looks out of its window. A ball of yarn in a window means that the agent has stopped before its own
-to-do list was done. [More about the yarn](docs/guide.md#left-unfinished)
-
-<p>
-<picture>
-  <source media="(prefers-color-scheme: light)" srcset="docs/readme/nobody-light.webp">
-  <img src="docs/readme/nobody-dark.webp" width="838" alt="All dark. Nochka checked: nobody needs you. Below: a row of dark windows. In one of them two eyes look out beside a ball of yarn.">
-</picture>
-</p>
-
-A light means that you are needed. When you no longer are, the window is dark again. A `?` means that an agent may need you: it ended with a question, or
-whodo cannot be sure. An agent that ends in the middle of its work has no window any more; whodo tells you by its name.
-
-You can answer OpenCode and your agents in Paseo from whodo. Claude Code, Codex and omp in a terminal or an app it only watches; you answer them there:
-[what works with what](#what-works-with-what).
-
-<p>
-<picture>
-  <source media="(prefers-color-scheme: light)" srcset="docs/readme/needs-you-light.webp">
-  <img src="docs/readme/needs-you-dark.webp" width="838" alt="Release notes for 2.4 needs you. Below: the same row, but the first window is lit, with a black cat in it, another one has a question mark, and the yarn is smaller.">
-</picture>
-</p>
-
-### Can you walk away?
-
-Press <kbd>w</kbd> before you go. whodo names the agents that need you or may stop to ask for a permission, and warns you if nothing keeps the computer
-awake, it runs on battery, or a usage limit is near. It also tells who stops if you close the lid, quit an app or restart.
-
-<p>
-<picture>
-  <source media="(prefers-color-scheme: light)" srcset="docs/readme/away-light.webp">
-  <img src="docs/readme/away-dark.webp" width="838" alt="Not yet: this Mac goes to sleep within 10 min. If you walk away, all 10 agents pause until you are back: nothing keeps this Mac awake, and caffeinate -i in a terminal does. Faster start of the app has stopped, 1 left: Test on Android. No agent waits for you, none is set to ask for permissions, and no usage limit is near. If you close the lid, all 10 pause until you open it. If you quit Paseo and Terminal, 9 of the 10 will stop. If you restart this Mac, all 10 stop, and Crash on rotation works in /tmp, which a restart empties.">
-</picture>
-</p>
-
-An agent at work does not always keep a Mac awake. Codex by itself does not, nor does Claude Code in Paseo. Claude Code in a terminal does, but
-[with a gap every four minutes](https://github.com/anthropics/claude-code/issues/81832) in which the Mac can fall asleep. whodo asks the system what keeps your
-computer awake right now. [How it knows, and what it cannot know](docs/guide.md#before-you-go)
-
-### What is finished?
-
-Press <kbd>o</kbd> after a break. You see which agents have finished since you last looked and what they said at the end, and which have left something
-unfinished. [More about the overview](docs/guide.md#the-overview)
-
-<p>
-<picture>
-  <source media="(prefers-color-scheme: light)" srcset="docs/readme/finished-light.webp">
-  <img src="docs/readme/finished-dark.webp" width="838" alt="Left unfinished 1. 16:45 Faster start of the app, Atlas. 1 left: Test on Android. It starts in 1.7 seconds now. Finished 1. 17:02 Dark mode contrast, Shop: All text now meets the 4.5:1 contrast target. I changed seven colors and left the layout alone.">
-</picture>
-</p>
-
-### What keeps your computer busy?
-
-Press <kbd>s</kbd> to change the order, here by load. An agent's load includes the tests and builds it started. Below the agents you see what else is running.
-
-<p>
-<picture>
-  <source media="(prefers-color-scheme: light)" srcset="docs/readme/busy-light.webp">
-  <img src="docs/readme/busy-dark.webp" width="838" alt="The agents sorted by load, each with what it is doing. Offline checkout, running tests, leads the six that are working with 16%. Other load: macOS file indexing (Spotlight) 9%, Xcode 5%, Docker 1% with 3 containers for 2 agents and 1 other, kernel and small jobs 4%.">
-</picture>
-</p>
-
-### What is still running in Docker?
-
-A container can keep running after the agent that started it is done. Press <kbd>Enter</kbd> on Docker's row to see for whom each one runs, what that agent
-is doing, and which may have been left behind. whodo only looks; it stops none. [How it knows](docs/guide.md#docker)
-
-<p>
-<picture>
-  <source media="(prefers-color-scheme: light)" srcset="docs/readme/docker-light.webp">
-  <img src="docs/readme/docker-dark.webp" width="838" alt="Containers. Offline checkout, running tests: shop-db-1 with postgres:17 and shop-payments-1 with stripe-mock, for 25 min. Dark mode contrast, done 18 min ago: contrast-preview with node:22, still running after 43 min. No known agent, yours or left behind: blog-db-1 with postgres:16, for 3 days. Each with its load and memory.">
-</picture>
-</p>
-
-### Who may be in trouble?
-
-An agent that may be stuck, or two that changed the same file.
-
-<p>
-<picture>
-  <source media="(prefers-color-scheme: light)" srcset="docs/readme/trouble-light.webp">
-  <img src="docs/readme/trouble-dark.webp" width="838" alt="Same file: api.ts, changed by Offline checkout and Search results page. May be stuck 1: 16:55 Invoice PDF export, Ledger. Stopped, no jobs running (25 min).">
-</picture>
-</p>
-
-### What did today cost?
-
-<kbd>o</kbd> also shows what your omp sessions cost today, on a wide screen hour by hour, and how much of your usage limits is used. Costs are estimates at API
-prices; a subscription is billed differently.
-
-<p>
-<picture>
-  <source media="(prefers-color-scheme: light)" srcset="docs/readme/cost-light.webp">
-  <img src="docs/readme/cost-dark.webp" width="838" alt="Cost today $71.10. Five-hour and seven-day limits used: Claude 62% and 81% on one account, 18% and 35% on another; Codex 12% and 24%.">
-</picture>
-</p>
-
-### What about your servers?
-
-The agents on your servers join the same list, and each computer has its own houses in the street.
-
-```sh
-whodo --add-machine me@server.example.com
-```
-
-Use the name or address you type after `ssh`; it has to work without a password. If an agent over there runs in tmux, <kbd>p</kbd> shows it to you right
-here, and when you detach you are back. When a server cannot be seen, its blinds go down. Whoever needed you there stays in the list, and whodo tells you when
-it saw the server last, and how many were at work.
-
-Nothing to install there and no port to open: whodo sends a small helper over your own SSH and runs it only while whodo is open here. It cannot find agents
-inside containers yet. [Servers that may be off, or are only watched, and what a server gets to see](docs/guide.md#servers)
-
-<p>
-<picture>
-  <source media="(prefers-color-scheme: light)" srcset="docs/readme/servers-light.webp">
-  <img src="docs/readme/servers-dark.webp" width="838" alt="Agents from three computers in one list, each with the name of its machine. Below it a street with the houses of each computer: in the first a light is on, with a cat in it, in another is a question mark, and the blinds of old-laptop are down. Below that a line for each: here 34%, studio 58%, frankfurt 9%, each with its memory and disk; old-laptop is not reachable, with the time when it was seen last and two at work then.">
-</picture>
-</p>
-
-### And when you are away from your desk?
-
-Connect to your computer with a terminal app, such as Rex, Paseo or any app for SSH, and run `whodo`. A narrow window has its own view. Tap
-if the app passes taps on; if not, the arrows turn the pages, <kbd>Tab</kbd> goes to the next button and <kbd>Enter</kbd> presses it.
-*Allow or deny* is there for OpenCode and for agents in Paseo.
-[Sizes, long requests and notifications](docs/guide.md#phone)
-
-<p>
-<picture>
-  <source media="(prefers-color-scheme: light)" srcset="docs/readme/phones-light.webp">
-  <img src="docs/readme/phones-dark.webp" width="838" alt="whodo on two phones. On the left Release notes for 2.4 needs you: a cat in a lit window, git push origin release/2.4, and a button, Allow or deny. On the right all is dark, nobody needs you: a window with two eyes and a ball of yarn, one agent left unfinished, nine working, one waiting, and a black cat asleep on top of the phone.">
-</picture>
-</p>
-
-### In tmux
-
-When nobody needs you, a small cat sits in the status line of [tmux](https://github.com/tmux/tmux): `=^.^=`. When an agent does, she opens her eyes, and a light
-goes on with its name. <kbd>Ctrl</kbd> <kbd>b</kbd>, then <kbd>a</kbd> opens whodo on top of your work, and <kbd>p</kbd> there takes you to the agent.
-
-<p>
-<picture>
-  <source media="(prefers-color-scheme: light)" srcset="docs/readme/tmux-light.webp">
-  <img src="docs/readme/tmux-dark.webp" width="838" alt="tmux with somebody's work in it, and whodo open above that in an amber frame: Release notes for 2.4 needs you. In the status line below, a small cat with open eyes says the same on an amber ground.">
-</picture>
-</p>
-
-```sh
-whodo --tmux >> ~/.tmux.conf
-tmux source ~/.tmux.conf
-```
-
-This adds [a few lines](src/watch/tmux.conf) to your settings; what you have in your status line stays. If you keep them in `~/.config/tmux/tmux.conf`, write that name
-instead. The light is for all your agents, also those outside tmux and on your servers. It needs tmux 3.2 or later.
-[What the cat says, and how to change it](docs/guide.md#in-tmux)
-
-### In Paseo and in Tern
-
-Do you already look at [Paseo](https://paseo.sh) or [Tern](https://stencil.so/tern) all day? whodo has a small plugin for each: a light goes on
-when an agent needs you, and one press opens whodo right there. In Paseo the light is for all your agents, in Tern for those outside Tern. The plugins cannot allow, stop or message an agent
-themselves. Both need whodo 1.6.0 or later on that computer. Like every plugin in these apps, they run with your permissions.
-
-<p>
-<picture>
-  <source media="(prefers-color-scheme: light)" srcset="docs/readme/plugins-light.webp">
-  <img src="docs/readme/plugins-dark.webp" width="838" alt="whodo in Paseo: a row in the sidebar says 1 needs you, and beside it whodo is open, with a cat in a lit window and the agent that needs you. whodo in Tern: a card with the agents outside Tern, and a cat in the widget bar that says 1 needs you.">
-</picture>
-</p>
-
-**Paseo**: a row in the sidebar, also on your phone, and notifications. It needs Paseo 0.22.4 or later with plugins turned on.
-
-**The notifications are on from the start,** only for agents outside Paseo: they come when a request still waits for you after 30 seconds, and
-name the session and where it runs. In the plugin's settings you can leave the names out or turn them off.
-
-```sh
-paseo plugin add git:ahmetenesdur/whodo:plugins/paseo
-```
-
-**Tern**: a cat in the widget bar. Rest the pointer on it to see what your agents outside Tern are doing, without leaving the tab you work in.
-
-```sh
-tern plugin install github.com/ahmetenesdur/whodo/plugins/tern
-```
-
-<details>
-<summary>How to use the plugins</summary>
-
-**In Paseo** press the row *whodo* in the sidebar. whodo opens in a place of its own; <kbd>q</kbd> takes you back, and on a computer a second press does too. A press on
-a notification opens it too. Without the plugin you can open a terminal in Paseo and type `whodo`.
-[More about it](plugins/paseo/README.md), [its source](plugins/paseo)
-
-**In Tern** press ⇧⌘P (on Linux Ctrl+Shift+F1) after the installation, type `whodo` and choose **Add whodo to the widget bar**. A click on the
-cat opens whodo.
-[More about it](plugins/tern/README.md), [its source](plugins/tern)
-
-</details>
-
-### Why I made it
-
-I run many projects at once, and I kept losing track of my agents. So I asked one more agent to watch the others, and in one day I asked it
-more than ten times: "What is finished? What is waiting for me?" Now I look at one screen instead of asking. It calls no AI model, so
-looking costs no tokens.
-
-The story in 32 seconds. Turn the sound on:
-
-https://github.com/user-attachments/assets/f733bddc-6116-426e-9be8-606dec5f70a8
+[Servers](#more-than-one-computer) · [Phone](#and-while-you-are-away) · [tmux, Paseo and Tern](#in-tmux-paseo-and-tern) · [Privacy](#privacy-and-safety) · [Questions](#questions) · [Guide](docs/guide.md)
 
 ### What works with what
 
-| | See&nbsp;it | Answer it |
-|---|:---:|---|
-| Claude Code, Codex or omp in a terminal | ✓ | in that terminal; <kbd>p</kbd> tries to go there, on a server if it runs in tmux |
-| OpenCode 2, outside Paseo | ✓ | in whodo: message, stop, allow or deny; you answer its questions in its window |
-| Claude Code in the Claude app, Codex in the ChatGPT app | ✓ | in that app; on a Mac <kbd>p</kbd> brings it to the front |
-| Your agents in Paseo | ✓ | in whodo: message, stop, deny; allow shell commands of Claude Code and omp |
+You see all of them in whodo. Where you answer one depends on where it runs.
+
+| Your agent | Where you answer it |
+|---|---|
+| Claude Code, Codex or omp in a terminal | In that terminal. <kbd>p</kbd> tries to take you there, also into tmux on a server. |
+| OpenCode 2 | In whodo: message, stop, allow or deny. You answer its questions in its window. |
+| Claude Code in the Claude app, Codex in the ChatGPT app | In that app. On a Mac, <kbd>p</kbd> brings it to the front. |
+| Any agent in Paseo | In whodo: message, stop or deny, and allow shell commands of Claude Code and omp. |
 
 <details>
 <summary>What whodo can allow, and what it cannot know for sure</summary>
@@ -264,10 +58,192 @@ https://github.com/user-attachments/assets/f733bddc-6116-426e-9be8-606dec5f70a8
 
 </details>
 
+### Why I made it
+
+I run many projects at once, and I kept losing track of my agents. So I asked one more agent to watch the others, and in one day I asked it
+more than ten times: "What is finished? What is waiting for me?" Now I look at one screen instead of asking. It calls no AI model, so
+looking costs no tokens.
+
+The story in 32 seconds. Turn the sound on:
+
+https://github.com/user-attachments/assets/b351f798-12fb-4e90-9165-2fda666da8f9
+
+### Who needs you?
+
+The first line says it in words. At the bottom every agent has a window, side by side like the houses of a street.
+[All the signs](docs/guide.md#windows-and-terminals)
+
+<p>
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/readme/signs-light.webp">
+  <img src="docs/readme/signs-dark.webp" width="838" alt="Five windows. Lit, with a black cat in it: needs you. The cat beside a question mark: may need you. A ball of yarn: left unfinished. Two eyes in the dark: nobody needs you. All dark: needs nothing.">
+</picture>
+</p>
+
+### Can you walk away?
+
+Press <kbd>w</kbd> before you go. It tells you who would stop while you are away, and why: an agent at work does not always keep a Mac awake.
+[How whodo knows, and what it cannot know](docs/guide.md#before-you-go)
+
+<p>
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/readme/away-light.webp">
+  <img src="docs/readme/away-dark.webp" width="838" alt="Not yet: this Mac goes to sleep within 10 min. If you walk away, all 10 agents pause until you are back: nothing keeps this Mac awake, and caffeinate -i in a terminal does. Faster start of the app has stopped, 1 left: Test on Android. No agent waits for you, none is set to ask for permissions, and no usage limit is near. If you close the lid, all 10 pause until you open it. If you quit Paseo and Terminal, 9 of the 10 will stop. If you restart this Mac, all 10 stop, and Crash on rotation works in /tmp, which a restart empties.">
+</picture>
+</p>
+
+### And while you are away?
+
+Connect to your computer with a terminal app, such as Rex, Paseo or any app for SSH, and run `whodo`. A narrow window has its own view. *Allow or deny* is
+there for OpenCode and for agents in Paseo. [Taps, keys and long requests](docs/guide.md#phone)
+
+<p>
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/readme/phones-light.webp">
+  <img src="docs/readme/phones-dark.webp" width="838" alt="whodo on two phones. On the left Release notes for 2.4 needs you: a cat in a lit window, git push origin release/2.4, and a button, Allow or deny. On the right all is dark, nobody needs you: a window with two eyes and a ball of yarn, one agent left unfinished, nine working, one waiting, and a black cat asleep on top of the phone.">
+</picture>
+</p>
+
+### What did you miss?
+
+Press <kbd>o</kbd> when you are back: who may be stuck, who has left something unfinished, and who has finished, with what each one said at the end. Below that is
+what your omp sessions cost today, at API prices; a subscription is billed differently. [More about the overview](docs/guide.md#the-overview)
+
+<p>
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/readme/missed-light.webp">
+  <img src="docs/readme/missed-dark.webp" width="838" alt="Same file: api.ts, changed by Offline checkout and Search results page. May be stuck 1: Invoice PDF export, stopped, no jobs running for 25 min. Left unfinished 1: Faster start of the app, 1 left: Test on Android. It starts in 1.7 seconds now. Finished 1: Dark mode contrast. All text now meets the 4.5:1 contrast target. Cost today $71.10 in omp, by hour. Five-hour and seven-day limits used: Claude 62% and 81% on one account, 18% and 35% on another; Codex 12% and 24%.">
+</picture>
+</p>
+
+### What keeps your computer busy?
+
+Press <kbd>s</kbd> to sort by load. An agent's load includes the tests and builds it started. Below the agents is what else is running.
+
+<p>
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/readme/load-light.webp">
+  <img src="docs/readme/load-dark.webp" width="838" alt="The six working agents sorted by load: Offline checkout, running tests, leads with 16%. Other load: macOS file indexing (Spotlight) 9%, Xcode 5%, Docker 1% with 3 containers for 2 agents and 1 other, kernel and small jobs 4%.">
+</picture>
+</p>
+
+<details>
+<summary>What is still running in Docker?</summary>
+
+A container can keep running after the agent that started it is done. Press <kbd>Enter</kbd> on Docker's row to see for whom each one runs, what that agent
+is doing, and which may have been left behind. whodo only looks; it stops none. [How it knows](docs/guide.md#docker)
+
+<p>
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/readme/docker-light.webp">
+  <img src="docs/readme/docker-dark.webp" width="838" alt="Containers. Offline checkout, running tests: shop-db-1 with postgres:17 and shop-payments-1 with stripe-mock, for 25 min. Dark mode contrast, done 18 min ago: contrast-preview with node:22, still running after 43 min. No known agent, yours or left behind: blog-db-1 with postgres:16, for 3 days. Each with its load and memory.">
+</picture>
+</p>
+
+</details>
+
+### More than one computer?
+
+The agents on your servers join the same list, and each computer has its own houses in the street. When one cannot be reached, its blinds go down.
+
+```sh
+whodo --add-machine me@server.example.com
+```
+
+<p>
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/readme/street-light.webp">
+  <img src="docs/readme/street-dark.webp" width="838" alt="A street with the houses of four computers: here, where a light is on with a cat in it; studio, where an agent has left something unfinished; frankfurt, with a question mark in a window; and old-laptop, with its blinds down. Below it a line for each: here 34%, studio 58%, frankfurt 9%, each with its memory and disk; old-laptop is not reachable, last seen 16:38, 2 at work then.">
+</picture>
+</p>
+
+<details>
+<summary>What it needs, what it copies there, and how you get to an agent</summary>
+
+Use the name or address you type after `ssh`; it has to work without a password. You install nothing there and open no port: whodo copies a small helper to
+`~/.local/share/whodo` over your own SSH. It runs only while whodo runs here; the cat in tmux and the plugins count, too. `whodo --remove-machine NAME` deletes
+it again.
+
+If an agent over there runs in tmux, <kbd>p</kbd> shows it to you right here, and when you detach you are back. When a server cannot be reached, whoever needed you
+there stays in the list, and whodo tells you when it saw the server last. It cannot find agents inside containers yet.
+[Servers that may be off, or are only watched, and what a server gets to see](docs/guide.md#servers)
+
+</details>
+
+### In tmux, Paseo and Tern
+
+You do not have to keep whodo open. In [tmux](https://github.com/tmux/tmux) a small cat sits in the status line, and opens her eyes when an agent needs you:
+
+<p>
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/readme/tmux-line-light.webp">
+  <img src="docs/readme/tmux-line-dark.webp" width="838" alt="The end of the status line of tmux, twice. First a small cat with closed eyes. Then her eyes are open, on an amber ground: Release notes for 2.4 needs you.">
+</picture>
+</p>
+
+In [Paseo](https://paseo.sh) and [Tern](https://stencil.so/tern) a small plugin turns on a light, and one press opens whodo right there:
+
+<p>
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/readme/lights-light.webp">
+  <img src="docs/readme/lights-dark.webp" width="838" alt="whodo in Paseo: a row in the sidebar says 1 needs you, and beside it whodo is open, with a cat in a lit window and the agent that needs you. whodo in Tern: a card with the agents outside Tern, and a cat in the widget bar that says 1 needs you.">
+</picture>
+</p>
+
+<details>
+<summary>Set it up in tmux</summary>
+
+```sh
+whodo --tmux >> ~/.tmux.conf
+tmux source ~/.tmux.conf
+```
+
+This adds [a few lines](src/watch/tmux.conf) to your settings; what you have in your status line stays. If you keep them in `~/.config/tmux/tmux.conf`, write that
+name instead. It needs tmux 3.2 or later. The light is for all your agents, also those outside tmux and on your servers.
+
+<kbd>Ctrl</kbd> <kbd>b</kbd>, then <kbd>a</kbd> opens whodo on top of your work, and <kbd>p</kbd> there takes you to the agent.
+[How that looks, what the cat says, and how to change it](docs/guide.md#in-tmux)
+
+</details>
+
+<details>
+<summary>Set it up in Paseo</summary>
+
+```sh
+paseo plugin add ahmetenesdur/whodo
+```
+
+It needs Paseo 0.22.4 or later with plugins turned on, and whodo on the computer that Paseo runs on. The light is for all your agents, in Paseo and outside, also on
+your phone. Press the row *whodo* in the sidebar to open it; <kbd>q</kbd> takes you back.
+
+**Its notifications are on from the start,** only for agents outside Paseo: they come when a request still waits for you after 30 seconds, and name the session
+and where it runs. In the plugin's settings you can leave the names out or turn them off.
+
+The plugin cannot allow, stop or message an agent itself. Like every plugin in Paseo, it runs with your permissions.
+[More about it](plugins/paseo/README.md), [its source](plugins/paseo)
+
+</details>
+
+<details>
+<summary>Set it up in Tern</summary>
+
+```sh
+tern plugin install github.com/ahmetenesdur/whodo/plugins/tern
+```
+
+Then press ⇧⌘P (on Linux Ctrl+Shift+F1), type `whodo` and choose **Add whodo to the widget bar**. The light is for your agents outside Tern, for Tern tells you
+about its own. Rest the pointer on the cat to see what they are doing, without leaving the tab you work in; a click opens whodo.
+
+The plugin cannot allow, stop or message an agent itself. Like every plugin in Tern, it runs with your permissions.
+[More about it](plugins/tern/README.md), [its source](plugins/tern)
+
+</details>
+
 ### Install
 
 `brew install ahmetenesdur/tap/whodo` with [Homebrew](https://brew.sh), on macOS 11 or later and on Linux. A session in a terminal shows up after
-its first message. For agents in Paseo, Paseo has to run and `paseo` has to be on your `PATH`.
+its first message. For agents in Paseo, Paseo has to run and `paseo` has to be on your `PATH`. Would you rather have a plain list than a screen?
+[`whodo | cat`](docs/guide.md#without-the-screen)
 
 <details>
 <summary>Without Homebrew</summary>
@@ -352,8 +328,8 @@ whether the app you run whodo in may control Terminal or iTerm2. [Window sizes a
 - **It asks tmux,** where it runs in its status line, which panes are on your screen, so that it does not tell you what you see yourself.
 - **It asks Docker,** if that runs, for its running containers and how busy they are. It starts, stops and changes none. On Linux it first asks `systemctl`
   whether Docker is just being stopped, for then a question would start it again.
-- **It reads** the session logs of omp, Claude Code and Codex, the notes that these programs, OpenCode and Paseo keep about their sessions, the to-do lists
-  of Claude Code, and omp's history of your prompts for a session that has no log yet. It reads the settings of omp, Claude Code and OpenCode for whether
+- **It reads** the session logs of Claude Code, Codex and omp, the notes that these programs, OpenCode and Paseo keep about their sessions, the to-do lists
+  of Claude Code, and omp's history of your prompts for a session that has no log yet. It reads the settings of Claude Code, OpenCode and omp for whether
   an agent may ask for permission, OpenCode's also for whether its windows have tabs, those of Paseo for other accounts and for what its agents do once
   you quit it or restart, and those of Docker for where its engine is.
 - **It reads the system's list of processes,** with their commands, folders, open files and environment, where it looks for a few variables that tell which
@@ -369,7 +345,7 @@ Found a security issue? See [SECURITY.md](SECURITY.md), which also tells how to 
 <summary>How is it different from <code>claude agents</code>?</summary>
 
 That is a list of Claude Code's own sessions, and whodo asks it for them. whodo puts Codex, OpenCode, omp and
-Paseo's agents beside them, from your servers as well, and tells what keeps the computer busy. If you only use Claude Code on one computer, it may be all you need.
+your agents in Paseo beside them, from your servers as well, and tells what keeps the computer busy. If you only use Claude Code on one computer, it may be all you need.
 
 </details>
 
@@ -427,5 +403,7 @@ mistakes in how they showed permission requests; [the release notes](https://git
   <img src="docs/readme/end-dark.webp" width="838" alt="A thread comes in from the left and ends in a neat ball. Beside it sits the black cat.">
 </picture>
 </p>
+
+Nochka, Russian for "little night".
 
 [Guide](docs/guide.md) · [Releases](https://github.com/ahmetenesdur/whodo/releases) · [Security](SECURITY.md) · [Contributing](CONTRIBUTING.md) · [MIT](LICENSE) © Ahmet Enes Dur

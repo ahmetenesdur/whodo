@@ -62,25 +62,48 @@ class Parts:
     def file(self, name):
         return os.path.join(self.out, name + ".webp")
 
-    def bare(self, name, mode, screen, theme, pieces, columns, above=12, below=40, gap=0):
+    def bare(self, name, mode, screen, theme, pieces, columns, side=16, above=12, below=40, gap=0):
         """A part of the page, on the color of the page."""
-        svg, height = part(screen, theme, pieces, columns, PAGE, COLORS[mode]["page"], 16, above, below, gap)
+        svg, height = part(screen, theme, pieces, columns, PAGE, COLORS[mode]["page"], side, above, below, gap)
         return save(picture(svg, PAGE, height, 2), self.file("%s-%s" % (name, mode)))
 
-    # Who needs you? What a small window still shows, all dark and with a light: the first line and the windows
+    # Who needs you? One window for each answer, from loud to quiet, cut out of the street that a small terminal shows
 
-    def windows(self, name, mode, keys, words):
-        screen, theme = self.screen(mode, (110, 38), keys, then=(86, 9))
-        rows = plain(screen)
-        street = [number for number, row in enumerate(rows) if re.search("[▀▄█]", row)]
-        pieces = [(line(rows, words), 1), (street[0], street[-1] - street[0] + 1)]
-        return self.bare(name, mode, screen, theme, pieces, (2, 84), above=16, below=40 if keys == () else 14, gap=18)
+    def signs(self, mode):
+        S = drawing.S
+        read = (*ANSWER, "/", *"faster", "Enter", "Enter", "Escape", "Escape")  # once its details are read, the yarn is gone
+        said = (((), ("needs you",)), (ALLOW, ("may", "need you")), (ANSWER, ("left", "unfinished")), (read, ("nobody", "needs you")), (read, ("needs", "nothing")))
+        cell, step, size = (10, 23), 168, 30  # a cell in shown pixels, as large as in the other parts and without soft edges
+        out, floor = [], 18 + 6 * cell[1]
+        for number, (keys, words) in enumerate(said):
+            screen, theme = self.screen(mode, (110, 38), keys, then=(86, 9))
+            rows = screen.split("\n")
+            street = [i for i, row in enumerate(plain(screen)) if re.search("[▀▄█]", row)]
+            rows = rows[street[0]:street[-1] + 1]
+            left, right = self.window(rows, theme, dark=number == 4)
+            high = len(rows) * cell[1]
+            out.append('<svg x="%d" y="%d" width="%d" height="%d" viewBox="%d %d %d %d" preserveAspectRatio="none">%s</svg>' % (
+                16 + number * step, floor - high, (right - left) * cell[0], high, S.PAD + left * S.W, S.TOP, (right - left) * S.W, len(rows) * S.H,
+                S.frame("\n".join(rows), theme)))
+            out += ['<text x="%d" y="%.1f" font-family="Words" font-size="%d" letter-spacing="-.5" fill="%s">%s</text>' % (
+                16 + number * step, floor + 42 + 33 * i, size, COLORS[mode]["ink"], word) for i, word in enumerate(words)]
+        height = round(floor + 42 + 33 + 20)
+        svg = S.opened(PAGE, height) + "<style>%s</style>" % face("Words", "FamiljenGrotesk-SemiBold.woff2") + filled(PAGE, height, COLORS[mode]["page"])
+        return save(picture(svg + "\n".join(out) + "</svg>", PAGE, height, 2), self.file("signs-" + mode))
 
-    def nobody(self, mode):
-        return self.windows("nobody", mode, ANSWER, "All dark. Nochka checked: nobody needs you.")
-
-    def needs_you(self, mode):
-        return self.windows("needs-you", mode, (), " needs you.")
+    def window(self, rows, theme, dark):
+        """The columns of the one window of a street that says something; `dark`: of one that says nothing."""
+        cells = [list(row) for row in drawing.S.cells("\n".join(rows), theme)]
+        wall = [column for column, cell in enumerate(cells[-1]) if cell[0] != " " or cell[2]]
+        windows, colors = [], lambda a, b: {color.lower() for row in cells for cell in row[a:b] for color in cell[1:3] if color and (cell[0] != " " or color == cell[2])}
+        for column in wall:
+            if windows and windows[-1][1] == column:
+                windows[-1][1] = column + 1
+            else:
+                windows.append([column, column + 1])
+        bright = [drawing.AMBER.lower() in colors(a, b) for a, b in windows]
+        found = [window for window, is_bright in zip(windows, bright) if is_bright != dark]
+        return found[0] if dark else max(found, key=lambda window: window[1] - window[0])
 
     # Before you go: the answer, and the ways to leave
 
@@ -92,39 +115,23 @@ class Parts:
         pieces = [(first, line(rows, "This is what whodo sees", first) - first - 1)]
         return self.bare("away", mode, "\n".join(lines), theme, pieces, (2, CLOSE - 2))
 
-    # The overview: what is finished, who may be in trouble, what today cost
+    # The overview, without those who need you: they are in the other pictures
 
-    def overview(self, mode):
+    def missed(self, mode):
         screen, theme = self.screen(mode, (CLOSE, 50), ("o",))
-        return screen, theme, plain(screen)
+        rows = plain(screen)
+        first = line(rows, "MAY BE STUCK")
+        pieces = [until_blank(rows, line(rows, "Same file")), (first, sum(until_blank(rows, line(rows, "LIMITS"))) - first)]
+        return self.bare("missed", mode, screen, theme, pieces, (2, CLOSE - 2), gap=12)
 
-    def finished(self, mode):
-        screen, theme, rows = self.overview(mode)
-        first = line(rows, "LEFT UNFINISHED")
-        last = line(rows, "COST TODAY", first)
-        while not rows[last - 1].strip():
-            last -= 1
-        return self.bare("finished", mode, screen, theme, [(first, last - first)], (2, CLOSE - 2))
+    # What keeps the computer busy: the list by load, with who works and what else runs
 
-    def trouble(self, mode):
-        screen, theme, rows = self.overview(mode)
-        pieces = [until_blank(rows, line(rows, "Same file")), until_blank(rows, line(rows, "MAY BE STUCK"))]
-        return self.bare("trouble", mode, screen, theme, pieces, (2, CLOSE - 2), gap=12)
-
-    def cost(self, mode):
-        screen, theme, rows = self.overview(mode)
-        first = line(rows, "COST TODAY")
-        return self.bare("cost", mode, screen, theme, [(first, sum(until_blank(rows, line(rows, "LIMITS"))) - first)], (2, CLOSE - 2))
-
-    # The list by load, and the list with the agents of several computers
-
-    def busy(self, mode):
-        size = (100, 50)  # from here on each agent has its small graph, and those are the point
+    def load(self, mode):
+        size = (102, 50)  # from 100 on each agent has its small graph, and those are the point; the last words need two more
         screen, theme = self.screen(mode, size, ("s",))
         rows = plain(screen)
-        first = line(rows, "● WORKING")
-        pieces = [(first, sum(until_blank(rows, line(rows, "OTHER LOAD"))) - first)]
-        return self.bare("busy", mode, screen, theme, pieces, (2, size[0] - 2))
+        pieces = [until_blank(rows, line(rows, words)) for words in ("● WORKING", "OTHER LOAD")]
+        return self.bare("load", mode, screen, theme, pieces, (2, size[0] - 2), gap=18)
 
     # What runs in Docker: all of its page below the title of the containers
 
@@ -135,15 +142,15 @@ class Parts:
         last = line(rows, "No known agent", first)
         return self.bare("docker", mode, screen, theme, [(first, sum(until_blank(rows, last)) - first)], (2, CLOSE - 2))
 
-    def servers(self, mode):
-        screen, theme = self.screen(mode, (CLOSE, 46), (), ("--machines",))
+    # Several computers: the street, where each one has its houses, and how busy they are
+
+    def street(self, mode):
+        screen, theme = self.screen(mode, (CLOSE, 54), (), ("--machines",))  # so high that no row is hidden: that would stand beside the street
         rows = plain(screen)
-        first = line(rows, "Doing")
-        working = until_blank(rows, line(rows, "● WORKING"))
-        street = next(number for number in range(sum(working), len(rows)) if re.search("[▀▄█]", rows[number]))
-        last = next(number for number in range(street, len(rows)) if rows[number].startswith("  omp today"))
-        pieces = [(first, sum(working) - first), (street, last - street + 1)]
-        return self.bare("servers", mode, screen, theme, pieces, (1, CLOSE - 2), gap=16)
+        above = sum(until_blank(rows, line(rows, "● WORKING")))
+        first = next(number for number in range(above, len(rows)) if re.search("[▀▄█]", rows[number]))
+        last = line(rows, "not reachable", first)
+        return self.bare("street", mode, screen, theme, [(first, last - first + 1)], (1, CLOSE - 2), side=14, above=16)
 
     # On the phone
 
@@ -179,19 +186,33 @@ class Parts:
         lay(whole, cat, (PAGE - outside / 2) * 2 + dx, (head + 1) * 2 + dy)
         return save(image(whole), self.file("phones-" + mode))
 
-    # In tmux: the light in the status line, and whodo above the work
+    # In tmux: whodo above the work, for the guide; and only the end of the status line, calm and with a light
 
     def tmux(self, mode):
-        theme = drawing.S.DARK if mode == "dark" else drawing.S.LIGHT
-        size = (122, 36)  # from 120 on the line has room for a name
+        theme, size = self.theme(mode), (122, 36)  # from 120 on the line has room for a name
         return self.bare("tmux", mode, over_work(self.binary, size, theme), theme, [(0, size[1])], (0, size[0]), above=14, below=14)
 
-    # The plugins: cut out of the pictures in the repository
+    def tmux_line(self, mode):
+        S, theme, size, shown = drawing.S, self.theme(mode), (122, 36), 58
+        k, out, y = (PAGE - 32) / (shown * S.W), [], 14
+        for calm in (True, False):
+            last = over_work(self.binary, size, theme, calm).split("\n")[size[1] - 1]
+            out.append('<svg x="16" y="%.2f" width="%d" height="%.2f" viewBox="%d %d %d %d" preserveAspectRatio="none">%s</svg>' % (
+                y, PAGE - 32, S.H * k, S.PAD + (size[0] - shown) * S.W, S.TOP, shown * S.W, S.H, S.frame(last, theme)))
+            y += S.H * k + 16
+        height = round(y + 4)
+        svg = S.opened(PAGE, height) + filled(PAGE, height, COLORS[mode]["page"]) + "\n".join(out) + "</svg>"
+        return save(picture(svg, PAGE, height, 2), self.file("tmux-line-" + mode))
 
-    def plugins(self, mode):
+    def theme(self, mode):
+        return drawing.S.DARK if mode == "dark" else drawing.S.LIGHT
+
+    # In Paseo and in Tern: only the light and who needs you, cut out of the pictures in the repository
+
+    def lights(self, mode):
         ink, rim = COLORS[mode]["ink"], "#0000001f" if mode == "light" else "#ffffff24"
         paseo, tern = (drawing.Image.open(os.path.join(self.repository, "docs", "%s-%s.png" % (app, mode))).convert("RGB") for app in ("paseo", "tern"))
-        panel, button = tern.crop((183, 115, 775, 905)), tern.crop((176, 908, 366, 958))
+        paseo, card, button = paseo.crop((0, 0, 1600, 592)), tern.crop((32, 188, 624, 527)), tern.crop((26, 989, 206, 1037))
 
         def title(x, y, words):
             return '<div style="position:absolute;left:%gpx;top:%gpx;font:600 21px/26px Words;letter-spacing:-.01em;color:%s">%s</div>' % (x, y, ink, words)
@@ -204,16 +225,16 @@ class Parts:
             return ('<div style="position:absolute;left:%.2fpx;top:%.2fpx;width:%.2fpx;height:%.2fpx;border-radius:%dpx;overflow:hidden;box-shadow:0 0 0 1px %s">'
                     '<img src="data:image/png;base64,%s" style="width:100%%;height:100%%;display:block"></div>' % (x, y, width, height, round_, rim, data)), height
 
-        k = (PAGE - 30) / ((paseo.width + panel.width) / 2)
-        right = PAGE - panel.width / 2 * k - 1
+        k = (PAGE - 30) / ((paseo.width + card.width) / 2)
+        right = PAGE - card.width / 2 * k - 1
         first, high = shown(paseo, 1, 40, paseo.width / 2 * k - 1, 14)
-        second, more = shown(panel, right, 40, panel.width / 2 * k, 11)
+        second, more = shown(card, right, 40, card.width / 2 * k, 11)
         third, _ = shown(button, right, 40 + more + 12, button.width / 2 * k, 8)
         height = round(40 + high + 22)
         html = '<style>%s</style><div style="position:relative;width:%dpx;height:%dpx;background:%s">%s</div>' % (
             face("Words", "FamiljenGrotesk-SemiBold.woff2"), PAGE, height, COLORS[mode]["page"],
             title(2, 0, "in Paseo") + title(right + 1, 0, "in Tern") + first + second + third)
-        return save(picture(html, PAGE, height, 2), self.file("plugins-" + mode))
+        return save(picture(html, PAGE, height, 2), self.file("lights-" + mode))
 
 
-NAMES = ("nobody", "needs_you", "away", "finished", "busy", "docker", "trouble", "cost", "servers", "phones", "tmux", "plugins")
+NAMES = ("signs", "away", "phones", "missed", "load", "docker", "street", "tmux_line", "lights", "tmux")

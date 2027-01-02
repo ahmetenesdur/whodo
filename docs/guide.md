@@ -1,6 +1,6 @@
 # More about whodo
 
-The [README](../README.md) tells what whodo is for and how to install it. This is the rest.
+The [README](../README.md) tells you what whodo is for and how to install it. This is the rest.
 
 [Windows and terminals](#windows-and-terminals) · [What whodo knows](#what-whodo-knows) · [Left unfinished](#left-unfinished) · [Docker](#docker) · [Before you go](#before-you-go) · [The overview](#the-overview) · [Servers](#servers) · [Phone](#phone) · [In tmux](#in-tmux) · [Without the screen](#without-the-screen) · [Scripts](#scripts) · [Settings](#settings)
 
@@ -14,7 +14,7 @@ see everyone, as when a server is not reachable; the windows of the agents there
 A ball of yarn lies in the window of an agent that has [left something unfinished](#left-unfinished). When nobody needs you, the cat's eyes are beside the yarn
 of whoever stopped last.
 
-The cat is called Nochka. She blinks at you when you come back after a while and all is well, and when your answer has put out the last light. `c` changes
+The cat is called Nochka, Russian for "little night". She blinks at you when you come back after a while and all is well, and when your answer has put out the last light. `c` changes
 her name, in up to 16 columns: `Ctrl+U` empties the line, `Enter` keeps what is there, and an empty line leaves her without a name.
 
 With at least 140 columns and 20 lines, the details of the selected agent are beside the list. The list itself needs 76 columns by 10 lines, or 32 by 12.
@@ -63,8 +63,8 @@ the whole processor and red from 20%: there it tells you who makes it slow.
 - **A light also goes on** when an agent stopped because a usage limit is reached, credit is missing or a login failed, when a session of omp or Codex was
   opened again after its program had ended in the middle of the work, and for what a subagent asks. A plan that omp shows you, and a tool that a Codex without
   a server may have to ask for, appear with a `?`: their logs do not tell for sure.
-- **An agent that ends in the middle of its work,** because it was killed, crashed or its window was closed, is on no list any more. whodo tells you by its
-  name, in the first line if nobody needs you, until you press a key. It does the same when Paseo is closed while its agents are at work, and for whoever
+- **An agent that ends in the middle of its work,** because it was killed, crashed or its window was closed, is on no list any more. whodo names it, in the
+  first line if nobody needs you, until you press a key. It does the same when Paseo is closed while its agents are at work, and for whoever
   ended on another computer while that was out of reach. An omp that you leave with `/exit` is no such end. An OpenCode goes on in its server, and so does a
   Codex that has one; a chat in an app ends with the app.
 - **A question at the end,** as in *Shall I push it?*, puts a `?` in the agent's window, and the list shows the question under *May need you*. The
@@ -203,7 +203,7 @@ ended with a question, comes first. *Left unfinished* names those that stopped [
 *Finished* names the agents that have finished in that time and still are: one that got new work is at work again, one with a question that you have not
 read stands above, and one that you have closed is gone. With omp you also see what its sessions cost today, and your usage limits.
 
-![The overview: who needs you, who may be stuck, what was left unfinished, what has finished, the cost of each hour, and the limits of each account](overview.png)
+![The overview: who needs you, who may need you, who may be stuck, what was left unfinished, what has finished, the cost of each hour, and the limits of each account](overview.png)
 
 ## Servers
 
@@ -217,7 +217,7 @@ whodo --add-machine me@server.example.com
   `ssh-keygen` unless you have one, then run `ssh-copy-id me@server.example.com` and type the password once more. A server that takes no passwords at all needs your
   public key where you rented it. If your key has a passphrase, add it to your ssh-agent with `ssh-add`. Ports and other options belong in `~/.ssh/config`. Without an
   address, `whodo --add-machine` offers the names that you have there.
-- **The server needs your agents, but not whodo.** whodo copies a small helper (2 MB to send, 4 MB there) to `~/.local/share/whodo`, or `whodo` in its
+- **The server needs your agents, but not whodo.** whodo copies a small helper (about 2 MB to send, 4 to 5 MB there) to `~/.local/share/whodo`, or `whodo` in its
   `XDG_DATA_HOME`. It runs only while whodo is open on your computer; the cat in tmux and the plugins count, too. The helper sends what your agents there do over SSH,
   with their tasks, replies and requests.
 - **Start your agents there in tmux:** `tmux new -s work`, then for example `claude`. They go on when your connection ends, and `p` can show them to you.
@@ -290,7 +290,7 @@ watch-only = yes
   allows.
 - **An agent in a terminal** can be answered from the phone too if it runs in tmux and whodo runs in the same tmux: `p` goes to its tab, and there you type
   as at your desk. Start them with `tmux`, and connect with `tmux attach`. For one on a server it is enough that it runs in tmux there.
-- **Notifications** are off until you press `n`. They tell who needs you, who keeps failing or has ended in the middle of its work, and when memory, disk space
+- **Notifications** are off until you press `n`. They tell you who needs you, who keeps failing or has ended in the middle of its work, and when memory, disk space
   or a usage limit runs out. Who only may need you is not told. They come while whodo is open, on the computer it runs on, but not in the minute after you have
   come to whodo's own window or pressed a key there, if your terminal tells that (tmux does with `focus-events on`). A Linux computer without a desktop rings the
   terminal's bell instead. For your phone there is [the plugin for Paseo](../plugins/paseo/README.md).
@@ -306,6 +306,11 @@ tmux source ~/.tmux.conf
 
 If your settings are in `~/.config/tmux/tmux.conf`, write that name in both lines. The new lines have to come after everything else that sets `status-right`, such as
 a theme. They need tmux 3.2 or later.
+
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="readme/tmux-light.webp">
+  <img src="readme/tmux-dark.webp" alt="tmux with somebody's work in it, and whodo open above that in an amber frame: Release notes for 2.4 needs you. In the status line below, a small cat with open eyes says the same on an amber ground.">
+</picture>
 
 | In the status line | |
 |---|---|

@@ -22,8 +22,8 @@ CHROME = os.environ.get("CHROME", "/Applications/Google Chrome.app/Contents/MacO
 
 AMBER = "#FFC45A"
 COLORS = {  # the words above the moving picture, and its key caps
-    "dark": {"page": "#0d1117", "ink": "#E3E8F4", "line": "#3d444d", "cap": "#151b23", "key": "#c9d1d9"},
-    "light": {"page": "#ffffff", "ink": "#1B2560", "line": "#c9d1da", "cap": "#f6f8fa", "key": "#24292f"},
+    "dark": {"page": "#0d1117", "ink": "#E3E8F4", "quiet": "#8b95a6", "line": "#3d444d", "cap": "#151b23", "key": "#c9d1d9"},
+    "light": {"page": "#ffffff", "ink": "#1B2560", "quiet": "#59636e", "line": "#c9d1da", "cap": "#f6f8fa", "key": "#24292f"},
 }
 S = None  # docs/screenshot.py
 
@@ -92,11 +92,13 @@ def part(screen, theme, pieces, columns, width, ground, side=0, above=0, below=0
     """Some lines of a screen as a drawing as wide as `width`: [(first line, number of lines), ...], columns (from, to)."""
     first, last = columns
     k = (width - 2 * side) / ((last - first) * S.W)
+    near = lambda exact, whole: whole if abs(whole / exact - 1) < .025 else exact
+    wide, high = near(S.W * k, int(S.W * k * 2) / 2), near(S.H * k, round(S.H * k))  # cells of whole pixels: walls and roofs without soft edges
     y, out = above, []
     for line, count in pieces:
-        out.append('<g transform="translate(%.2f %.2f) scale(%.5f)">%s</g>' % (
-            side - (S.PAD + first * S.W) * k, y - S.TOP * k, k, S.frame(screen, theme, line, count, last)))
-        y += count * S.H * k + gap
+        out.append('<g transform="translate(%.2f %.2f) scale(%.5f %.5f)">%s</g>' % (
+            side - (S.PAD + first * S.W) * wide / S.W, y - S.TOP * high / S.H, wide / S.W, high / S.H, S.frame(screen, theme, line, count, last)))
+        y += count * high + gap
     height = round(y - gap + below)
     return S.opened(width, height) + filled(width, height, ground) + "\n".join(out) + "</svg>", height
 

@@ -5,9 +5,13 @@
 
 Needs tmux, Google Chrome (or CHROME=path) and the typeface JetBrains Mono: it is in docs/how/art/fonts, or FONT=folder.
 """
-import base64, html, os, re, subprocess, sys, tempfile, time
+import base64, html, os, re, subprocess, sys, tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, "how"))
+from program import still
+
+WHODO = os.path.join(HERE, "..", "target", "release", "whodo")
 CHROME = os.environ.get("CHROME", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
 FONT = os.environ.get("FONT", os.path.join(HERE, "how", "art", "fonts"))
 WIDE = (142, 48)  # everything whodo has to show: the list, and the selected agent beside it
@@ -136,7 +140,7 @@ def parts(size, columns, pieces):
     for keys, first, count in pieces:
         height = count * H + 40
         out.append('<rect x=".5" y="%.1f" width="%d" height="%d" rx="12" fill="%s" stroke="#fff" stroke-opacity=".16"/><g transform="translate(-4 %d)">%s</g>' % (
-            y + .5, width - 1, height - 1, DARK[0], y + 20 - TOP, frame(play(*size, DARK, keys), DARK, first, count, columns)))
+            y + .5, width - 1, height - 1, DARK[0], y + 20 - TOP, frame(still(WHODO, size, DARK, keys), DARK, first, count, columns)))
         y += height + 14
     return "\n".join([opened(width, y - 14)] + out + ["</svg>"]), width, y - 14
 
@@ -152,27 +156,10 @@ def picture(name, drawing, width, height):
                         "--screenshot=" + os.path.join(HERE, name + ".png"), "file://" + page], check=True, stderr=subprocess.DEVNULL)
 
 
-def play(columns, lines, theme, keys, option=()):
-    """The screen after these keys."""
-    tmux = ["tmux", "-L", "whodo-shot", "-f", "/dev/null"]
-    zone = "X%+d" % (time.gmtime().tm_hour - 17)  # late afternoon, so that the day has something to show
-    subprocess.run(tmux + ["new-session", "-d", "-x", str(columns), "-y", str(lines), "sleep 1; exec env -u NO_COLOR TERM=xterm-256color COLORTERM=truecolor "
-                           "WHODO_LANG=en TZ=%s '%s/../target/release/whodo' --demo %s" % (zone, HERE, " ".join(option))], check=True)
-    try:
-        subprocess.run(tmux + ["set", "-g", "window-style", "bg=%s,fg=%s" % theme[:2]], check=True)  # whodo asks for it
-        time.sleep(3)
-        for key in keys:
-            subprocess.run(tmux + ["send-keys", key], check=True)
-            time.sleep(.8)  # an answer right behind the question does not count
-        return subprocess.run(tmux + ["capture-pane", "-pe"], check=True, stdout=subprocess.PIPE).stdout.decode().rstrip("\n")
-    finally:
-        subprocess.run(tmux + ["kill-server"])
-
-
 def main():
-    for name, ((columns, lines), theme, keys, options) in SHOTS.items():
+    for name, (size, theme, keys, options) in SHOTS.items():
         if not sys.argv[1:] or name in sys.argv[1:]:
-            picture(name, *window(play(columns, lines, theme, keys, options), columns, lines, theme))
+            picture(name, *window(still(WHODO, size, theme, keys, options), *size, theme))
     for name, of in PARTS.items():
         if not sys.argv[1:] or name in sys.argv[1:]:
             picture(name, *parts(*of))
