@@ -34,7 +34,7 @@ LEFT = ("idle", "2 left to do", "Find it · Ask for the key")
 LIST = ("LIST", LEFT, "PLEASE TICK", DONE)
 # Its turn is over, with a question, but it goes on by itself once a command in the background has ended, or a subagent. Nobody
 # has answered then. A server never ends.
-JOB, HELPER = ("waiting", "Waiting for its background job", "Shall I push it?"), ("working", "Waiting for 1 subagent", "Shall I push it?")
+JOB, HELPER = ("waiting", "Waiting for its background job", "Shall I push it?"), ("working", "Its subagent is working", "Shall I push it?")
 # Those of omp that need no permission for what they do.
 FREE = ("PLAN", "JOB", "SERVER")
 # It is not there any more.
@@ -252,6 +252,7 @@ args = {json.dumps(tool["args"])}
         try:
             self.until("whodo", "NEEDS YOU")
             self.say("whodo", f"/{name}")
+            time.sleep(1)  # right behind a line break it would be the next line of a pasted text
             self.press("whodo", "a")
             self.until("whodo", "y yes, allow")  # the y comes once whodo is sure what is asked
             if COMMAND not in self.screen("whodo"):

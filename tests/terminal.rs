@@ -30,7 +30,9 @@ impl Terminal {
         let mut size = libc::winsize { ws_row: 30, ws_col: 100, ws_xpixel: 0, ws_ypixel: 0 };
         // SAFETY: the descriptors are written by the call, and owned by nobody else.
         let (ours, theirs) = unsafe {
-            assert_eq!(libc::openpty(&mut ours, &mut theirs, std::ptr::null_mut(), std::ptr::null_mut(), &mut size), 0);
+            // Linux only reads the size, macOS wants to be able to write it.
+            let size = &raw mut size;
+            assert_eq!(libc::openpty(&mut ours, &mut theirs, std::ptr::null_mut(), std::ptr::null_mut(), size), 0);
             (File::from_raw_fd(ours), OwnedFd::from_raw_fd(theirs))
         };
         let before = modes(theirs.as_raw_fd());
