@@ -9,6 +9,8 @@ use std::time::{Duration, Instant};
 struct Terminal {
     ours: File,
     theirs: OwnedFd,
+    /// How it was before whodo began.
+    before: (u64, u64, u64, u64),
     whodo: Child,
     shown: String,
 }
@@ -31,13 +33,14 @@ impl Terminal {
             assert_eq!(libc::openpty(&mut ours, &mut theirs, std::ptr::null_mut(), std::ptr::null_mut(), &mut size), 0);
             (File::from_raw_fd(ours), OwnedFd::from_raw_fd(theirs))
         };
+        let before = modes(theirs.as_raw_fd());
         let mut whodo = Command::new(env!("CARGO_BIN_EXE_whodo"));
         whodo.args(args).env_clear().env("TERM", "xterm-256color").env("PATH", "/usr/bin:/bin").env("WHODO_LANG", "en");
         whodo.env("HOME", std::env::temp_dir().join("whodo-nobody"));
         let side = || theirs.try_clone().unwrap();
         whodo.stdin(side()).stdout(side()).stderr(side());
         let whodo = whodo.spawn().unwrap();
-        Terminal { ours, theirs, whodo, shown: String::new() }
+        Terminal { ours, theirs, before, whodo, shown: String::new() }
     }
 
     /// Take what it has written. A program cannot even end while nobody does.
@@ -99,12 +102,11 @@ fn a_terminal_that_answers_nothing_waits_for_nothing() {
 fn whoever_ends_it_early_gets_his_terminal_back() {
     for (keys, code) in [("q", 0), ("\x03", 0)] {
         let mut terminal = Terminal::new(&["--demo"]);
-        let before = modes(terminal.theirs.as_raw_fd());
         terminal.shows("\x1b[?1049h");
         terminal.types(keys); // before there is anything else to see
         assert_eq!(terminal.ends(), Some(code), "{keys:?}");
         terminal.shows("\x1b[?1049l");
-        assert_eq!(modes(terminal.theirs.as_raw_fd()), before, "{keys:?}");
+        assert_eq!(modes(terminal.theirs.as_raw_fd()), terminal.before, "{keys:?}");
     }
 }
 

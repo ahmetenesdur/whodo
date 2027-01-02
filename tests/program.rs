@@ -98,7 +98,8 @@ fn a_demo_without_a_terminal_is_a_list() {
     };
     let one = list(&["--demo"]);
     let line = one.lines().find(|line| line.starts_with("NEEDS YOU")).unwrap();
-    assert!(line.contains("  Release notes for 2.4  ") && line.contains("  CPU ") && line.ends_with("$0.84"), "{line}");
+    // The point or the comma is that of the user's region.
+    assert!(line.contains("  Release notes for 2.4  ") && line.contains("  CPU ") && line.replace(',', ".").ends_with("$0.84"), "{line}");
     assert!(one.contains("Note: Tax rules for 2027: Has a question: Should") && one.contains("\nMAY NEED YOU  "), "{one}");
     assert!(list(&["--machines", "--demo"]).contains(" · studio"));
     // Whose agents are missing is told, too.
@@ -161,7 +162,11 @@ fn a_computer_is_taken_out_whoever_listens() {
     drop(child.stdout.take());
     let done = child.wait_with_output().unwrap();
     assert_eq!((done.status.code(), home.0.join("errands").exists()), (Some(0), true));
-    assert!(text(&done.stderr).contains("could not delete its helper") && !text(&done.stderr).contains("rm -rf"), "{}", text(&done.stderr));
+    assert!(
+        text(&done.stderr).contains("could not delete its helper") && text(&done.stderr).contains("-name \"far-*\""),
+        "{}",
+        text(&done.stderr)
+    );
     assert_eq!(fs::read_to_string(&file).unwrap(), "# mine\n[load.x]\nmatch = a\nname = one\n");
     // The name that comes from the section for all.
     home.config("[DEFAULT]\nname = Lab\n[machine.box]\nssh = nobody.invalid\n");

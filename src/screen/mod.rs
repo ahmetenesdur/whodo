@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use indexmap::IndexMap;
+use indexmap::{IndexMap, IndexSet};
 
 use crate::act::Outcome;
 use crate::canvas::{Canvas, Color, Parts, part, wide};
@@ -314,6 +314,34 @@ pub enum Task {
     Looked,
 }
 
+/// An order on its way: when the user confirmed it, whom for, and what is told until it has arrived.
+struct Sent {
+    at: f64,
+    id: String,
+    name: String,
+    text: &'static str,
+}
+
+/// What can be done after an answer: a key, its words, and the agent that it is about.
+struct Next {
+    key: &'static str,
+    text: String,
+    id: String,
+}
+
+impl Next {
+    fn of(key: &'static str, text: impl Into<String>, a: &Agent) -> Next {
+        Next { key, text: text.into(), id: a.id.clone() }
+    }
+}
+
+/// What of whodo itself can be wrong.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Own {
+    Settings,
+    State,
+}
+
 /// What went wrong. It stays until a key was pressed in its sight.
 enum Failure {
     /// What the user confirmed could not be done.
@@ -323,7 +351,7 @@ enum Failure {
     /// So many agents of Paseo, on this computer or another, were at work when it was closed.
     Paseo(Option<String>, usize),
     /// Something about whodo itself. Nothing is lost if it begins anew.
-    Own(String),
+    Own(Own, String),
 }
 
 /// Whether a computer has told so much within a minute that it would only hide what the others tell. All of it is on the screen.
@@ -335,13 +363,13 @@ fn is_noisy(rung: &VecDeque<(f64, String)>, machine: &str) -> bool {
 impl Failure {
     /// Whether it is about agents that are in no list any more.
     fn is_end(&self) -> bool {
-        !matches!(self, Failure::Act(_) | Failure::Own(_))
+        !matches!(self, Failure::Act(_) | Failure::Own(..))
     }
 
     /// The computer that it is about, if it is a single one.
     fn machine(&self) -> Option<String> {
         match self {
-            Failure::Act(_) | Failure::Own(_) => None,
+            Failure::Act(_) | Failure::Own(..) => None,
             Failure::Paseo(machine, _) => machine.clone(),
             Failure::Cut(ends) => ends[0].machine.clone(),
         }
@@ -358,7 +386,7 @@ impl Failure {
         // What the user wrote is nobody else's business, and others may read this, as on a locked screen.
         let named = |cut: &Cut| (if cut.untitled { &cut.project } else { &cut.name }).to_owned() + &place(&cut.machine);
         let (title, text) = match self {
-            Failure::Act(text) | Failure::Own(text) => (text.clone(), String::new()),
+            Failure::Act(text) | Failure::Own(_, text) => (text.clone(), String::new()),
             Failure::Cut(ends) if ends.len() == 1 => (named(&ends[0]), tx("Ended in the middle of its work").into()),
             Failure::Cut(ends) => {
                 (tf!("%d agents ended in the middle of their work", ends.len()), ends.iter().map(named).collect::<Vec<_>>().join(", "))
@@ -397,7 +425,7 @@ impl Failure {
             text
         };
         match self {
-            Failure::Act(text) | Failure::Own(text) => text.clone(),
+            Failure::Act(text) | Failure::Own(_, text) => text.clone(),
             Failure::Cut(ends) if ends.len() == 1 => {
                 let text = |name: &str| tf!("%s ended in the middle of its work", name);
                 text(&named(&ends[0], room - wide(&text(""))))
@@ -615,10 +643,11 @@ pub struct Screen {
     /// the key after that is handled.
     warned: Option<(&'static str, f64)>,
     armed: Option<(&'static str, f64)>,
-    /// What can be done next, told behind that: a key, its words, and the one that has to be selected for it.
-    next: Option<(&'static str, String, Option<String>)>,
-    /// The orders on their way: whom for, in an id and a name, and what is told until they have arrived.
-    sent: Vec<(String, String, &'static str)>,
+    /// What can be done next, told behind that.
+    next: Option<Next>,
+    is_next_shown: bool,
+    /// The orders on their way.
+    sent: Vec<Sent>,
     said_well: bool,
     ask: Option<Ask>,
     /// Permission requests answered here: they are not asked again while Paseo still lists them.
@@ -666,6 +695,10 @@ pub struct Screen {
     looks: u8,
     /// The user is at this window, as far as the terminal tells.
     in_front: bool,
+    /// The terminal shows something else for a while: that of an agent on another computer.
+    pub is_lent: bool,
+    /// Ends that were told on the screen alone, for the user was there.
+    unheard: Vec<words::Notification>,
     pub tasks: Vec<Task>,
 }
 
@@ -715,6 +748,7 @@ impl Screen {
             warned: None,
             armed: None,
             next: None,
+            is_next_shown: false,
             sent: vec![],
             said_well: true,
             ask: None,
@@ -742,6 +776,8 @@ impl Screen {
             met: HashSet::new(),
             looks: 0,
             in_front: false,
+            is_lent: false,
+            unheard: vec![],
             tasks: vec![],
             // Without a last look nobody was away.
             kept: State { last: if opened || kept.last == 0.0 { now } else { kept.last }, ..kept },
@@ -771,7 +807,7 @@ impl Screen {
     pub fn is_idle(&self, stays: impl Fn(&str) -> bool) -> bool {
         let typing = self.typing || self.naming.is_some() || self.ask.is_some();
         let is_gone = |failure: &Failure| {
-            matches!(failure, Failure::Own(_))
+            matches!(failure, Failure::Own(..))
                 || failure.is_end() && failure.machine().is_some_and(|name| name != tx("here") && !stays(&name))
         };
         !typing && self.drafts.is_empty() && self.failures.iter().all(is_gone) && self.tasks.is_empty()
@@ -900,13 +936,24 @@ impl Screen {
 
     /// Whether the user is looking at this window: then he sees for himself what a notification would tell.
     fn is_watched(&self) -> bool {
-        self.in_front && clock::now() - self.kept.last < 60.0
+        self.in_front && !self.is_lent && clock::now() - self.kept.last < 60.0
     }
 
-    /// The user is here, so he knows what stands on the screen now.
-    fn knows_all(&mut self) {
-        if let Some(view) = &self.view {
-            self.urgent.extend(words::news(view).into_iter().map(|(key, _)| key));
+    /// The user is here, so he knows what stands on the page now. `all`: it tells who needs him, and not only about one of them.
+    fn knows(&mut self, all: bool) {
+        let Some(view) = &self.view else { return };
+        let asked = self.ask.as_ref().map(|ask| whose(&ask.agent));
+        let one = asked.or_else(|| self.detail.as_ref().and_then(|open| open.row().agent().map(whose)));
+        let seen = |key: &words::Matter| all || one.as_ref().is_some_and(|(machine, id)| (machine, id) == (&key.0, &key.1));
+        self.urgent.extend(words::news(view).into_iter().map(|(key, _)| key).filter(seen));
+    }
+
+    /// Whether the page tells who needs the user.
+    fn is_about_all(&self) -> bool {
+        match () {
+            () if self.help || self.phone && self.ask.is_some() => false,
+            () if self.leaving || self.summary.is_some() => true,
+            () => self.detail.is_none() && self.folder.is_none() && !self.menu,
         }
     }
 
@@ -984,10 +1031,18 @@ impl Screen {
         let is_away = |cut: &Cut| view.machines.iter().any(|m| m.is_unseen() && Some(&m.name) == cut.machine.as_ref());
         self.cut.retain(is_away);
         self.cut.extend(view.now.cut.iter().cloned());
+        // Whoever pressed no key since he was told that may have left his place.
+        let is_unread = self.kept.alerts && self.failures.iter().any(Failure::is_end);
+        if !is_unread || !self.is_watched() {
+            self.tasks.extend(std::mem::take(&mut self.unheard).into_iter().filter(|_| is_unread).map(Task::Notify));
+        }
         for end in ends {
             let machine = end.machine().unwrap_or_default();
-            if self.kept.alerts && !self.is_watched() && (view.machines.is_empty() || !is_noisy(&self.rung, &machine)) {
-                self.tasks.push(Task::Notify(end.notice()));
+            if self.kept.alerts && (view.machines.is_empty() || !is_noisy(&self.rung, &machine)) {
+                match self.is_watched() {
+                    true => self.unheard.push(end.notice()),
+                    false => self.tasks.push(Task::Notify(end.notice())),
+                }
             }
             self.rung.push_back((clock::mono(), machine));
             self.fail(end);
@@ -1013,12 +1068,13 @@ impl Screen {
     }
 
     /// Tell something about whodo itself, or that what was told of that does not hold any more.
-    pub fn note(&mut self, text: Option<String>) {
-        if matches!(self.failures.front(), Some(Failure::Own(_))) {
+    pub fn note(&mut self, about: Own, text: Option<String>) {
+        let is_it = |failure: &Failure| matches!(failure, Failure::Own(own, _) if *own == about);
+        if self.failures.front().is_some_and(is_it) {
             self.seen = None;
         }
-        self.failures.retain(|failure| !matches!(failure, Failure::Own(_)));
-        self.failures.extend(text.map(Failure::Own));
+        self.failures.retain(|failure| !is_it(failure));
+        self.failures.extend(text.map(|text| Failure::Own(about, text)));
     }
 
     /// An agent that finishes while the screen is open stays in sight for a minute, even if idle ones are hidden.
@@ -1106,9 +1162,16 @@ impl Screen {
         false
     }
 
+    /// Keep what the user has written to an agent, in front of whatever he has written to it since.
+    fn keep(&mut self, a: &Agent, text: Field) {
+        let kept = self.drafts.entry(whose(a)).or_default();
+        *kept = if kept.is_empty() { text } else { Field::from(format!("{} {}", &*text, &**kept).as_str()) };
+    }
+
     /// Whom something was sent to without an answer yet.
-    pub fn unconfirmed(&self) -> Option<&str> {
-        self.sent.first().map(|(_, name, _)| name.as_str())
+    pub fn unconfirmed(&self) -> Option<String> {
+        let names: IndexSet<&str> = self.sent.iter().map(|sent| sent.name.as_str()).collect();
+        (!names.is_empty()).then(|| names.into_iter().collect::<Vec<_>>().join(", "))
     }
 
     /// Select one that is perhaps not among those searched for.
@@ -1123,9 +1186,8 @@ impl Screen {
     /// What was confirmed is done, or could not be done. A failure stays until a key was pressed in its sight.
     pub fn acted(&mut self, ask: Ask, outcome: Outcome) {
         let (name, done) = (&ask.agent.name, outcome == Outcome::Done);
-        if let Some(at) = self.sent.iter().position(|(id, ..)| *id == ask.agent.id) {
-            self.sent.remove(at);
-        }
+        // Another one for the same agent may still be on its way.
+        self.sent.retain(|sent| (sent.at, &sent.id) != (ask.at, &ask.agent.id));
         let text = match ask.kind {
             Kind::Permit if done => (if ask.allow { tx("Allowed: ") } else { tx("Denied: ") }).to_owned() + name,
             Kind::Permit if outcome == Outcome::Unknown && self.phone => {
@@ -1158,17 +1220,18 @@ impl Screen {
             };
         }
         if !done && ask.kind == Kind::Message {
-            self.drafts.insert(whose(&ask.agent), ask.text);
+            self.keep(&ask.agent, ask.text);
         }
         if done {
             self.say(text, true);
             self.next = match ask.kind {
                 // No alone does not tell it what to do instead.
-                Kind::Permit if !ask.allow => Some(("m", tx("tell it why").to_owned(), Some(ask.agent.id.clone()))),
-                Kind::Permit => self.who_asks().map(|a| {
-                    let text = if a.id == ask.agent.id { tx("its next request").into() } else { tf!("next: %s", a.name.as_str()) };
-                    ("a", text, None)
-                }),
+                Kind::Permit if !ask.allow => Some(Next::of("m", tx("tell it why"), &ask.agent)),
+                // The same one may ask for more.
+                Kind::Permit => match self.find(&ask.agent.id).filter(|a| self.can_answer(a)) {
+                    Some(a) => Some(Next::of("a", tx("its next request"), a)),
+                    None => self.who_asks().map(|a| Next::of("a", tf!("next: %s", a.name.as_str()), a)),
+                },
                 _ => None,
             };
         } else {
@@ -1534,6 +1597,7 @@ impl Screen {
             self.touched = None; // its eyes are open again in what is drawn now
         }
         let before = std::mem::take(&mut self.zones);
+        self.is_next_shown = false;
         self.paint(c);
         self.point_out(c);
         c.grid.focus.get_or_insert((0, 2)); // not wherever something has changed last
@@ -1547,7 +1611,7 @@ impl Screen {
         if too_small(h, w) {
             // That the next q loses a message has to be told here, too.
             let warned = self.warned.filter(|(_, at)| clock::mono() - at < 5.0).map(|_| tx("q again loses draft"));
-            if self.ask.is_none() && h > street::LOW && w >= 20 {
+            if self.ask.is_none() && has_street(h, w) {
                 self.only_street(c);
                 if let Some(text) = warned {
                     c.grid.clear_row(0);
@@ -1678,6 +1742,10 @@ impl Screen {
         if self.ask.is_some() {
             return None;
         }
+        // The next key may lose what he has written, so that is told before anything else.
+        if let Some((text, _)) = self.warned.filter(|(_, at)| clock::mono() - at < 5.0) {
+            return Some((behind("!", text, 4, w), Color::Bad));
+        }
         if let Some(failure) = self.failures.front() {
             self.seen.get_or_insert_with(clock::mono);
             let is_list = !self.help && !self.leaving && self.summary.is_none() && self.detail.is_none() && !self.menu;
@@ -1710,7 +1778,7 @@ impl Screen {
 
     /// What was sent and is not confirmed yet. That may take a while, and without this it would look as if nothing had been answered.
     fn on_its_way(&self) -> Option<String> {
-        self.sent.last().filter(|_| self.ask.is_none()).map(|(.., text)| format!("{} {text}", Section::Waiting.mark()))
+        self.sent.last().filter(|_| self.ask.is_none()).map(|sent| format!("{} {}", Section::Waiting.mark(), sent.text))
     }
 
     /// Key hints as (key, what it does), on the last line. When room is short the later ones drop out, but neither the very last
@@ -1727,12 +1795,11 @@ impl Screen {
                 c.grid.clear_row(y);
                 c.put_bold(y, 2, &line, color);
             }
-            let is_told = clock::mono() < self.said_until && self.failures.is_empty() && !self.help;
-            let is_for_him = |whose: &Option<String>| whose.is_none() || *whose == self.selected;
-            let next = self.next.iter().filter(|(.., whose)| is_told && is_for_him(whose));
-            let next: Vec<_> = next.map(|(key, text, _)| (*key, text.clone())).collect();
-            if !next.is_empty() && 2 + last + 3 + width_of_keys(&next) < w - 1 {
-                self.keys_from(c, 2 + last + 3, &next);
+            let is_told = clock::mono() < self.said_until && self.failures.is_empty() && self.warned.is_none() && !self.help;
+            let keys = self.next.as_ref().filter(|next| is_told && self.still_holds(next)).map(|next| vec![(next.key, next.text.clone())]);
+            if let Some(keys) = keys.filter(|keys| 2 + last + 3 + width_of_keys(keys) < w - 1) {
+                self.is_next_shown = true;
+                self.keys_from(c, 2 + last + 3, &keys);
             }
             return;
         }
@@ -1853,6 +1920,18 @@ impl Screen {
     /// Whether it asks for what can be allowed or denied here.
     fn can_answer(&self, a: &Agent) -> bool {
         !a.lost && !a.watch_only && a.takes_orders() && !self.requests(a).is_empty()
+    }
+
+    fn find(&self, id: &str) -> Option<&Agent> {
+        self.view.as_ref()?.now.agents.iter().find(|a| a.id == id)
+    }
+
+    /// Whether the key still does what is told of it.
+    fn still_holds(&self, next: &Next) -> bool {
+        match next.key {
+            "a" => self.find(&next.id).is_some_and(|a| self.can_answer(a)),
+            _ => self.selected.as_ref() == Some(&next.id),
+        }
     }
 
     /// The first in the list that does.
@@ -1984,6 +2063,11 @@ fn go_there(a: &Agent) -> String {
 fn answer_there(a: &Agent, terminal: &str) -> String {
     let app = app_of(a);
     if app.is_empty() { terminal.into() } else { tf!("answer in %s", app) }
+}
+
+/// Whether a window that is too small for anything else has room for the street and who needs the user.
+fn has_street(h: i32, w: i32) -> bool {
+    h > street::LOW && w >= 20
 }
 
 fn too_small(h: i32, w: i32) -> bool {

@@ -1,7 +1,7 @@
 //! ~/.config/whodo/config.ini: other machines, and names for the jobs of the user's own projects.
 
 use std::fs;
-use std::io::{self, ErrorKind, Write};
+use std::io::{self, ErrorKind, Read, Seek, Write};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, OnceLock};
@@ -124,49 +124,71 @@ pub fn change(change: impl Fn(&str) -> Result<String, String>) -> Result<(), Str
     Err(tf!("Nothing was written: something else changes %s all the time", FILE.display().to_string()))
 }
 
-/// Write a file at once: whatever happens, it holds the old text or the new one, and never half of it. False, and nothing is
-/// written, if it holds something else than `old`. A link stays a link, and the rights stay as they are.
+/// A copy of a text beside the file that is to get it: so there is room for it, and it is not lost if the power goes in the middle of
+/// that. It goes with this value.
+struct Copy(PathBuf);
+
+impl Copy {
+    fn of(text: &str, path: &Path) -> io::Result<Copy> {
+        let folder = path.parent().unwrap_or(path);
+        fs::create_dir_all(folder)?;
+        let mut number = 0;
+        loop {
+            let beside = folder.join(format!(".config.ini.{}.{number}", std::process::id()));
+            match fs::File::options().write(true).create_new(true).mode(0o600).open(&beside) {
+                Ok(mut file) => {
+                    let copy = Copy(beside);
+                    file.write_all(text.as_bytes())?;
+                    return file.sync_all().map(|()| copy);
+                }
+                Err(e) if e.kind() == ErrorKind::AlreadyExists && number < 99 => number += 1, // whoever that belongs to
+                Err(e) => return Err(e),
+            }
+        }
+    }
+}
+
+impl Drop for Copy {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
+/// Write a file. False, and nothing is written, if it holds something else than `old` by now. It stays the same file: with its links,
+/// its owner, its rights, and whatever else the user has given it.
 fn replace(path: &Path, old: &str, new: &str) -> io::Result<bool> {
-    let beside = path.parent().unwrap_or(path);
-    let linked = || fs::read_link(path).map_or_else(|_| path.to_owned(), |to| beside.join(to)); // to where nothing is yet
-    let file = fs::canonicalize(path).unwrap_or_else(|_| linked());
-    let folder = file.parent().unwrap_or(&file);
-    fs::create_dir_all(folder)?;
-    let about = fs::metadata(&file).ok();
-    if let Some(about) = &about {
-        // Neither of these would stop a new file in its place.
-        if about.permissions().readonly() {
-            return Err(ErrorKind::PermissionDenied.into());
-        }
-        fs::File::options().write(true).open(&file)?;
-        if about.nlink() > 1 {
-            return Err(io::Error::other(tx("it has more than one name, so please change it yourself")));
-        }
-    }
-    let rights = about.map(|about| about.permissions());
-    let part = folder.join(format!(".config.ini.{}", std::process::id()));
-    let _ = fs::remove_file(&part);
-    let write = || {
-        let mode = if rights.is_some() { 0o600 } else { 0o666 };
-        let mut written = fs::File::options().write(true).create_new(true).mode(mode).open(&part)?;
-        written.write_all(new.as_bytes())?;
-        rights.clone().map_or(Ok(()), |rights| written.set_permissions(rights))?;
-        written.sync_all()?;
-        let is_same = held(&file).is_ok_and(|now| now == old);
-        if is_same { fs::rename(&part, &file).map(|()| true) } else { Ok(false) }
+    let copy = match Copy::of(new, path) {
+        Err(e) if e.kind() == ErrorKind::PermissionDenied => None, // the folder is not his, but the file may be
+        copy => Some(copy?),
     };
-    let written = write();
-    if !matches!(written, Ok(true)) {
-        let _ = fs::remove_file(&part);
+    let mut file = fs::File::options().read(true).write(true).create(true).truncate(false).open(path)?;
+    let _ = file.lock(); // another whodo may be at it
+    let mut now = String::new();
+    file.read_to_string(&mut now)?;
+    // An editor may have put another file in its place.
+    let place = |about: io::Result<fs::Metadata>| about.map(|about| (about.dev(), about.ino()));
+    if now != old || place(fs::metadata(path))? != place(file.metadata())? {
+        return Ok(false);
     }
-    written
+    let mut write = |text: &str| {
+        file.rewind()?;
+        file.write_all(text.as_bytes())?;
+        file.set_len(text.len() as u64)?;
+        file.sync_all()
+    };
+    write(new).map(|()| true).inspect_err(|_| {
+        drop(copy); // its room may be all there is
+        let _ = write(old);
+    })
 }
 
 /// Write a file that is not there, and never over one that somebody else has made a moment ago.
 fn create(path: &Path, text: &str) -> io::Result<()> {
-    path.parent().map_or(Ok(()), fs::create_dir_all)?;
-    let mut new = fs::File::options().write(true).create_new(true).open(path)?;
-    new.write_all(text.as_bytes()).and_then(|()| new.sync_all()).inspect_err(|_| drop(fs::remove_file(path)))
+    if fs::symlink_metadata(path).is_ok() {
+        return Err(ErrorKind::AlreadyExists.into());
+    }
+    let _copy = Copy::of(text, path)?;
+    fs::File::options().write(true).create_new(true).open(path)?.write_all(text.as_bytes())
 }
 
 struct Section {
@@ -378,39 +400,91 @@ mod tests {
         assert_eq!(without(text, "box").as_deref(), Some(rest));
     }
 
+    /// A folder for files that are written, gone once the test has ended.
+    struct Folder(PathBuf);
+
+    impl Folder {
+        fn new(name: &str) -> Folder {
+            crate::lang::set(crate::lang::Lang::En);
+            let folder = std::env::temp_dir().join(format!("whodo-{name}-{}", std::process::id()));
+            fs::create_dir_all(folder.join("deep")).unwrap();
+            Folder(folder)
+        }
+    }
+
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
     #[test]
-    fn a_file_is_replaced_whole_or_not_at_all() {
-        use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
-        let folder = std::env::temp_dir().join(format!("whodo-config-{}", std::process::id()));
-        let (file, link) = (folder.join("deep/real.ini"), folder.join("link.ini"));
-        fs::create_dir_all(&folder).unwrap();
-        symlink("deep/real.ini", &link).unwrap(); // where nothing is yet
+    fn a_file_stays_the_same_file() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let folder = Folder::new("config");
+        let (file, link) = (folder.0.join("deep/real.ini"), folder.0.join("link.ini"));
+        // Two links to where nothing is yet.
+        symlink("between.ini", &link).unwrap();
+        symlink("deep/real.ini", folder.0.join("between.ini")).unwrap();
         let rights = |mode| fs::set_permissions(&file, fs::Permissions::from_mode(mode)).unwrap();
         let holds = |text: &str| fs::read_to_string(&file).unwrap() == text;
-        assert!(replace(&link, "", "one").unwrap() && holds("one"));
+        assert!(replace(&link, "", "one and more").unwrap() && holds("one and more"));
         rights(0o640);
-        assert!(replace(&link, "one", "two").unwrap() && link.is_symlink() && holds("two"));
-        assert_eq!(fs::metadata(&file).unwrap().mode() & 0o777, 0o640);
+        let before = fs::metadata(&file).unwrap();
+        fs::hard_link(&file, folder.0.join("other.ini")).unwrap();
+        assert!(replace(&link, "one and more", "two").unwrap() && holds("two") && link.is_symlink());
+        let after = fs::metadata(&file).unwrap();
+        assert_eq!((after.ino(), after.mode(), after.gid()), (before.ino(), before.mode(), before.gid()));
+        assert_eq!(fs::read_to_string(folder.0.join("other.ini")).unwrap(), "two");
         // Somebody else has saved it meanwhile.
-        assert!(!replace(&link, "one", "three").unwrap() && holds("two"));
-        // Others may write it, but not this user; nothing stops the one who may do everything.
+        assert!(!replace(&link, "one and more", "three").unwrap() && holds("two"));
+        // Nothing stops the one who may do everything.
         // SAFETY: only tells who this is.
         let is_root = unsafe { libc::geteuid() } == 0;
-        for mode in [0o400, 0o464, 0o442].into_iter().take(if is_root { 1 } else { 3 }) {
+        for mode in [0o400, 0o464, 0o442].into_iter().filter(|_| !is_root) {
             rights(mode);
             assert!(replace(&link, "two", "three").is_err() && holds("two"), "{mode:o}");
         }
         rights(0o600);
-        fs::hard_link(&file, folder.join("other.ini")).unwrap();
-        assert!(replace(&link, "two", "three").unwrap_err().to_string().contains("more than one name") && holds("two"));
         // A new one never takes the place of one that is there.
         assert_eq!(create(&file, "four").unwrap_err().kind(), ErrorKind::AlreadyExists);
-        assert!(holds("two") && create(&folder.join("new/a.ini"), "five").is_ok());
-        assert_eq!(fs::read_dir(folder.join("deep")).unwrap().count(), 1); // nothing is left behind
-        assert!(held(&folder).unwrap_err().contains("folder") && held(&folder.join("none")).unwrap().is_empty());
-        fs::write(folder.join("odd"), [0xff, 0xfe]).unwrap();
-        assert!(held(&folder.join("odd")).unwrap_err().contains("UTF-8"));
-        fs::remove_dir_all(folder).unwrap();
+        assert!(holds("two") && create(&folder.0.join("new/a.ini"), "five").is_ok());
+        assert!(held(&folder.0).unwrap_err().contains("folder") && held(&folder.0.join("none")).unwrap().is_empty());
+        fs::write(folder.0.join("odd"), [0xff, 0xfe]).unwrap();
+        assert!(held(&folder.0.join("odd")).unwrap_err().contains("UTF-8"));
+        // No copy is left behind.
+        let names = |folder: PathBuf| fs::read_dir(folder).unwrap().map(|entry| entry.unwrap().file_name()).collect::<Vec<_>>();
+        assert!(names(folder.0.clone()).iter().all(|name| !name.to_string_lossy().starts_with('.')));
+        // And nothing that somebody else has put there is taken away.
+        let taken = folder.0.join(format!(".config.ini.{}.0", std::process::id()));
+        fs::write(&taken, "mine").unwrap();
+        assert!(replace(&link, "two", "three").unwrap() && holds("three") && fs::read_to_string(&taken).unwrap() == "mine");
+    }
+
+    /// Two that change it at the same moment both find their change in it.
+    #[test]
+    fn nobody_writes_over_what_another_one_has_written() {
+        let folder = Folder::new("two");
+        let file = folder.0.join("config.ini");
+        let add = |line: String| {
+            loop {
+                let old = held(&file).unwrap();
+                if replace(&file, &old, &format!("{old}{line}\n")).unwrap() {
+                    return;
+                }
+            }
+        };
+        std::thread::scope(|scope| {
+            for who in 0..4 {
+                let add = &add;
+                scope.spawn(move || (0..25).for_each(|i| add(format!("{who} {i}"))));
+            }
+        });
+        let text = held(&file).unwrap();
+        let mut lines: Vec<&str> = text.lines().collect();
+        lines.sort_unstable();
+        lines.dedup();
+        assert_eq!((lines.len(), text.lines().count()), (100, 100));
     }
 
     #[test]

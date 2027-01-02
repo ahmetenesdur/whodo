@@ -14,7 +14,7 @@ use crate::config::{self, rules};
 use crate::lang::tx;
 use crate::machine::{self, Link, Machine, merged};
 use crate::model::{MachineLook, Problem, Trouble, View};
-use crate::screen::{Arrival, Ask, Choice, EVERY, Flow, Key, PHONE, Screen, Task, Visit};
+use crate::screen::{Arrival, Ask, Choice, EVERY, Flow, Key, Own, PHONE, Screen, Task, Visit};
 use crate::term::{self, Input, Term};
 use crate::{act, clock, run, state, sys, tf};
 
@@ -354,8 +354,9 @@ pub fn events() -> io::Result<Events> {
 /// Listen to the keyboard.
 fn listen(to: mpsc::Sender<Event>) {
     std::thread::spawn(move || {
+        let mut held = VecDeque::new();
         loop {
-            let input = term::read();
+            let input = term::read(&mut held);
             let over = input.is_err(); // the terminal is gone
             if to.send(input.map_or(Event::Signal(libc::SIGHUP), |input| Event::Input(input, clock::mono()))).is_err() || over {
                 return;
@@ -373,6 +374,25 @@ pub enum End {
     Signal(i32),
     /// whodo was opened to lead somewhere, and has; to this pane, if that is in tmux.
     Led(Option<String>),
+}
+
+/// Whether a letter follows before that time: then a line break or a tab was inside a text that a terminal pastes letter by letter. What
+/// comes from elsewhere in between, like a look at the agents, is not the end of that text. All of it is `waiting` then, in its order,
+/// behind whatever has come before the first picture.
+fn goes_on(end: f64, waiting: &mut VecDeque<Event>, from: &mpsc::Receiver<Event>) -> bool {
+    let mut at = 0;
+    loop {
+        if at == waiting.len() {
+            let Ok(next) = from.recv_timeout(Duration::from_secs_f64((end - clock::mono()).max(0.0))) else { return false };
+            waiting.push_back(next);
+        }
+        match &waiting[at] {
+            Event::Input(Input::Key(Key::Look | Key::Away | Key::Resize), _) => {}
+            Event::Input(Input::Key(key), then) => return *then < end && matches!(key, Key::Char(_) | Key::Enter | Key::Next),
+            _ => {}
+        }
+        at += 1;
+    }
 }
 
 /// Show the screen until the user leaves it. `is_popup`: it lies over his work, so it also ends once it has led him somewhere.
@@ -401,6 +421,7 @@ pub fn run(term: &mut Term, screen: &mut Screen, world: &mut impl World, (to, fr
     loop {
         // While the user is at a terminal on another computer, whodo draws nothing, but goes on looking and telling.
         let is_lent = term::is_lent();
+        screen.is_lent = is_lent;
         if anew && acting == 0 && waiting.is_empty() && !is_lent {
             match config::is_changed().then(config::read) {
                 // What one has told that is taken out now, or is to be watched in another way, does not hold that up.
@@ -413,7 +434,7 @@ pub fn run(term: &mut Term, screen: &mut Screen, world: &mut impl World, (to, fr
                     anew = false;
                     // What is wrong comes first: a phone has no room for the whole path.
                     let file = config::FILE.display().to_string();
-                    screen.note(Some(tf!("config.ini has a mistake, so the old settings hold: %s. %s", why, file)));
+                    screen.note(Own::Settings, Some(tf!("config.ini has a mistake, so the old settings hold: %s. %s", why, file)));
                 }
                 None => anew = false,
             }
@@ -461,25 +482,8 @@ pub fn run(term: &mut Term, screen: &mut Screen, world: &mut impl World, (to, fr
                 }
                 if key == Key::Resize {
                     term.forget();
-                } else if matches!(key, Key::Enter | Key::Next) && screen.is_typing() {
-                    // More right behind it: a line break or a tab inside a text that a terminal pastes letter by letter. What
-                    // comes from elsewhere in between, like a look at the agents, is not the end of that text.
-                    let end = at + 0.02;
-                    while let Ok(next) = from.recv_timeout(Duration::from_secs_f64((end - clock::mono()).max(0.0))) {
-                        let typed = match &next {
-                            Event::Input(Input::Key(Key::Look | Key::Away | Key::Resize), _) => None,
-                            Event::Input(Input::Key(typed), then) => Some((typed, *then)),
-                            _ => None,
-                        };
-                        let is_last = typed.is_some();
-                        if typed.is_some_and(|(typed, then)| then < end && matches!(typed, Key::Char(_) | Key::Enter | Key::Next)) {
-                            key = Key::Paste(" ".into());
-                        }
-                        waiting.push_back(next);
-                        if is_last {
-                            break;
-                        }
-                    }
+                } else if matches!(key, Key::Enter | Key::Next) && screen.is_typing() && goes_on(at + 0.02, &mut waiting, &from) {
+                    key = Key::Paste(" ".into());
                 }
                 screen.pressed = Some(at);
                 let flow = screen.press(key, h, w);
@@ -499,11 +503,13 @@ pub fn run(term: &mut Term, screen: &mut Screen, world: &mut impl World, (to, fr
                 screen.acted(*ask, outcome);
             }
             Event::Configured => {
-                screen.note(None); // what was wrong with it may be right now
+                screen.note(Own::Settings, None); // what was wrong with it may be right now
                 anew = true;
             }
-            Event::NotSaved => screen
-                .note(Some(tf!("What you choose here is forgotten once whodo ends: cannot write %s", state::FILE.display().to_string()))),
+            Event::NotSaved => {
+                let text = tf!("What you choose here is forgotten once whodo ends: cannot write %s", state::FILE.display().to_string());
+                screen.note(Own::State, Some(text));
+            }
             Event::Went(pid, there, place, pane) => {
                 screen.went(pid, there, &place);
                 led = (there && wish == Some(pid.to_string())).then_some(pane);
@@ -580,6 +586,31 @@ pub fn run(term: &mut Term, screen: &mut Screen, world: &mut impl World, (to, fr
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A line break in a pasted text sends nothing, whenever that text has come.
+    #[test]
+    fn a_pasted_text_is_one_text() {
+        let now = clock::mono();
+        let key = |key: Key, at: f64| Event::Input(Input::Key(key), now + at);
+        let letter = |at| key(Key::Char('s'), at);
+        // (what waits already, what comes then, whether the text goes on)
+        for (early, late, expected) in [
+            (vec![], vec![letter(0.001)], true),
+            (vec![letter(0.001)], vec![], true),
+            (vec![Event::Look(Latest::default()), key(Key::Look, 0.0), letter(0.001)], vec![letter(0.002)], true),
+            (vec![Event::Look(Latest::default())], vec![key(Key::Away, 0.0), letter(0.001)], true),
+            (vec![], vec![], false),
+            (vec![Event::Look(Latest::default())], vec![key(Key::Esc, 0.001), letter(0.002)], false),
+            (vec![letter(0.5)], vec![], false),
+        ] {
+            let (to, from) = mpsc::channel();
+            let mut waiting = VecDeque::from(early);
+            let count = waiting.len() + late.len();
+            late.into_iter().for_each(|event| to.send(event).unwrap());
+            assert_eq!(goes_on(now + 0.02, &mut waiting, &from), expected);
+            assert_eq!(waiting.len() + from.try_iter().count(), count);
+        }
+    }
 
     #[test]
     fn only_the_latest_visit_opens_anything() {

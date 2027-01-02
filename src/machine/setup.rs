@@ -266,7 +266,9 @@ pub fn remove(name: &str) -> i32 {
         return 1;
     }
     say(format!("✓ {}", tf!("Removed '%s' from %s", name, &place)));
-    if let Some(other) = rules.iter().find(|m| m.name != name && ssh::is_same(&m.ssh, &rule.ssh)) {
+    // Another name for it may have come meanwhile.
+    let left = config::read().map_or_else(|_| rules.clone(), |now| now.machine);
+    if let Some(other) = left.iter().find(|m| m.name != name && ssh::is_same(&m.ssh, &rule.ssh)) {
         say(format!("○ {}", tf!("'%s' is the same computer, so whodo's helper stays there", &other.name)));
         return 0;
     }
@@ -277,7 +279,8 @@ pub fn remove(name: &str) -> i32 {
     } else {
         // Most are taken out because they are gone for good, so that is no failure.
         note(format!("! {}", tx("whodo could not delete its helper there. If that computer is still in use, this does:")));
-        note(format!("  ssh {} 'rm -f ~/.local/share/whodo/far-* ~/.cache/whodo/far-*'", quoted(&rule.ssh)));
+        // In some shells a pattern that fits nothing ends the whole line, so none of them gets to see one.
+        note(format!("  ssh {} 'find ~/.local/share/whodo ~/.cache/whodo -name \"far-*\" -delete'", quoted(&rule.ssh)));
     }
     0
 }

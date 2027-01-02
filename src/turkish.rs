@@ -791,7 +791,6 @@ pub const TURKISH: &[(&str, &str)] = &[
     ("one computer at a time", "bir seferde tek makine"),
     ("Could not write the output: %s", "Çıktı yazılamadı: %s"),
     ("Nothing was written: something else changes %s all the time", "Hiçbir şey yazılmadı: %s sürekli değişiyor"),
-    ("it has more than one name, so please change it yourself", "dosyanın birden çok adı var, lütfen kendin değiştir"),
     ("%s, by %d agents", "%s, %d agent"),
     ("its next request", "sıradaki isteği"),
     ("Agent, by project ▴", "Agent, projeye göre ▴"),

@@ -236,7 +236,7 @@ fn limits_near<'a>(view: &View, all: &[&'a Agent]) -> Vec<Risk<'a>> {
                 return;
             }
             let (note, answer) = if is_over {
-                (Note::of("▲", Color::Bad, limit, what), tf!("You can go, but the %s limit is used up.", name))
+                (Note::of("!", Color::Bad, limit, what), tf!("You can go, but the %s limit is used up.", name))
             } else {
                 (Note::of("!", Color::Wait, limit, what), tf!("You can go, but the %s limit is near.", name))
             };
@@ -297,7 +297,7 @@ fn risks<'a>(view: &View, all: &[&'a Agent], at_work: &[&'a Agent]) -> Vec<Risk<
         let what = left.map_or(percent(full as f64), |left| tf!("%s, for about %s", percent(full as f64), lasted(60 * left)));
         risks.push(if left.map_or(full < 20, |left| left < LONG) {
             let answer = (tf!("Not yet: the battery of %s will not last.", in_words), Color::Bad);
-            Risk { answer, note: note("▲", Color::Bad, runs, what), stop: who, limit: false }
+            Risk { answer, note: note("!", Color::Bad, runs, what), stop: who, limit: false }
         } else {
             let answer = (tf!("You can go, but %s runs on battery.", in_words), Color::Wait);
             Risk { answer, note: note("!", Color::Wait, runs, what), stop: vec![], limit: false }
@@ -522,7 +522,7 @@ impl Screen {
                 window: &PROMPT,
                 title: tx("IF THE SSH CONNECTION ENDS").into(),
                 outcome: (outcome(false, connected.len(), 0, goes_on(&connected), crew.all.len()), Color::Bad),
-                notes: vec![Note::of("▲", Color::Bad, names(of(&connected), 60), tx("would go on in tmux"))],
+                notes: vec![Note::of("!", Color::Bad, names(of(&connected), 60), tx("would go on in tmux"))],
                 aside: false,
             });
         }
@@ -565,7 +565,7 @@ impl Screen {
             }
         }
         for sleep in &crew.sleeps {
-            let (mark, color) = if sleep.is_sure() { ("▲", Color::Bad) } else { ("?", Color::Wait) };
+            let (mark, color) = if sleep.is_sure() { ("!", Color::Bad) } else { ("?", Color::Wait) };
             let why = if sleep.connected { tf!("may lose the SSH connection: %s", sleep.why()) } else { sleep.why() };
             match sleep.stop.len() < crew.all.len() || sleep.connected {
                 true => add(mark, color, names(of(&sleep.stop), 60), why),
@@ -669,7 +669,7 @@ fn quit(here: &[&Agent], ends: &[&Agent], crew: &Crew, goes_on: &dyn Fn(&[&Agent
     };
     let mut notes: Vec<Note> = vec![];
     if apps.len() > 1 || ending.len() < here.len() && !ending.is_empty() {
-        notes.extend(apps.iter().map(|(app, some)| Note::of("▲", Color::Wait, *app, names(of(some), 60))));
+        notes.extend(apps.iter().map(|(app, some)| Note::of("!", Color::Wait, *app, names(of(some), 60))));
     }
     if !unknown.is_empty() {
         notes.push(Note::of("?", Color::Wait, names(of(&unknown), 60), tx("whodo cannot tell")));
@@ -701,7 +701,7 @@ fn restart(view: &View, here: &[&Agent], ends: &[&Agent], crew: &Crew, goes_on: 
     let lost: Vec<&Agent> = here.iter().copied().filter(|a| a.in_tmp).collect();
     if !lost.is_empty() {
         let what = if lost.len() == 1 { tx("works in /tmp, which a restart empties") } else { tx("work in /tmp, which a restart empties") };
-        notes.push(Note::of("▲", Color::Bad, names(of(&lost), 60), what));
+        notes.push(Note::of("!", Color::Bad, names(of(&lost), 60), what));
     }
     notes.extend(may_lose(ends));
     if here.iter().any(|a| !a.alone) {

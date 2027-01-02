@@ -632,8 +632,11 @@ fn notices(view: &View) -> Vec<Notice> {
         .map(|a| tell(true, a, if a.question.is_empty() { a.doing.clone() } else { format!("{}: {}", a.doing, a.question) }))
         .collect();
     out.extend(agents().filter(|a| a.failing).map(|a| tell(true, a, tx("Failing repeatedly").into())));
-    let asks = |a: &crate::model::Agent| format!("{}: {}", tx("Has a question"), if a.asks.is_empty() { &a.question } else { &a.asks });
-    out.extend(agents().filter(|a| may_need(a)).map(|a| tell(false, a, asks(a).trim_end_matches(": ").into())));
+    let asks = |a: &crate::model::Agent| match [&a.asks, &a.question].into_iter().find(|text| !text.is_empty()) {
+        Some(text) => format!("{}: {text}", tx("Has a question")),
+        None => tx("May need you").into(), // nobody knows
+    };
+    out.extend(agents().filter(|a| may_need(a)).map(|a| tell(false, a, asks(a))));
     out.extend(alarms(view));
     let loads = agents().map(|a| (a.cpu, a.name.clone() + &a.at_machine()));
     let loads = loads.chain(view.now.others.iter().map(|o| (o.cpu, o.name.clone() + &o.at_machine())));
@@ -721,9 +724,10 @@ pub fn no_agents() -> &'static str {
     )
 }
 
-/// Whether one may need the user: it ended with a question that nobody has read, or nobody can tell for sure.
+/// Whether one may need the user: it ended with a question that nobody has read, even if a job of its own goes on, or nobody can tell
+/// for sure.
 fn may_need(a: &Agent) -> bool {
-    crate::screen::Screen::may_need(a) || a.group == Group::Idle && !a.asks.is_empty() && a.is_unseen() && a.asked_ago() < 3600
+    crate::screen::Screen::may_need(a) || a.group != Group::Needs && !a.asks.is_empty() && a.is_unseen() && a.asked_ago() < 3600
 }
 
 /// The list for a pipe, one line per agent.
@@ -774,6 +778,29 @@ mod tests {
     use crate::logs::Kind;
     use crate::logs::tests::{event, message, read, said, started, task};
     use serde_json::{Value, json};
+
+    /// Whoever reads the list hears of every question, and of none that is not known to be one.
+    #[test]
+    fn the_plain_list_names_who_may_need_the_user() {
+        crate::lang::set(crate::lang::Lang::En);
+        let mut view = crate::demo::view(false, &Default::default());
+        let at = view.now.agents.iter().position(|a| !a.asks.is_empty()).unwrap();
+        for (group, doing) in
+            [(Group::Idle, "Done"), (Group::Waiting, "Waiting for its background job"), (Group::Working, "Its subagent is working")]
+        {
+            (view.now.agents[at].group, view.now.agents[at].doing) = (group, doing.into());
+            let text = plain(&view);
+            assert!(
+                text.contains("\nNote: Tax rules for 2027: Has a question: Should a split") && text.contains("\nMAY NEED YOU  "),
+                "{text}"
+            );
+        }
+        let a = &mut view.now.agents[at];
+        a.asks.clear();
+        (a.group, a.doing) = (Group::Waiting, tx("State unknown").into());
+        let text = plain(&view);
+        assert!(text.contains("\nNote: Tax rules for 2027: May need you\n") && !text.contains("Has a question"), "{text}");
+    }
 
     fn state(records: &[Value], change: impl FnOnce(&mut Facts)) -> (Group, String, bool) {
         crate::lang::set(crate::lang::Lang::En);

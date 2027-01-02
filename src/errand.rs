@@ -132,7 +132,7 @@ pub fn errand<'a>(args: &[&'a str]) -> Result<Errand<'a>, String> {
         (["--add-machine"], ["", ..]) => {
             return Err(tx("the address is missing, as in: whodo --add-machine me@server").into());
         }
-        (["--add-machine"], [first, second]) if !is_clear && second.contains('@') && !first.contains('@') => {
+        (["--add-machine"], [first, second]) if !is_clear && is_address(second) && !first.contains('@') => {
             return Err(tx("the address comes first, as in: whodo --add-machine me@server NAME").into());
         }
         (["--add-machine"], [address]) => Errand::Add(address, ""),
@@ -144,6 +144,11 @@ pub fn errand<'a>(args: &[&'a str]) -> Result<Errand<'a>, String> {
         (_, [.., word]) => return Err(tf!("unknown argument: %s", *word)),
         _ => return Err(tf!("unknown argument: %s", args.join(" "))),
     })
+}
+
+/// Whether it can hardly be anything else. A name may have an `@` in it, too.
+fn is_address(word: &str) -> bool {
+    word.contains('@') && !word.contains(char::is_whitespace)
 }
 
 /// The option that somebody has most likely meant, if there is a single one.
@@ -227,6 +232,7 @@ mod tests {
             assert_eq!(of(line), Ok(Errand::Add("me@box", "Lab@work")), "{line}");
         }
         assert_eq!(of("--add-machine=box Lab@work"), Ok(Errand::Add("box", "Lab@work")));
+        assert_eq!(errand(&["--add-machine", "box", "Lab @ Work"]), Ok(Errand::Add("box", "Lab @ Work")));
         // Saying twice what is only on or off is no mistake.
         assert_eq!(of("--demo --json --demo"), Ok(Errand::Json { demo: true }));
     }

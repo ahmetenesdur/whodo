@@ -1096,6 +1096,49 @@ fn nobody_is_told_what_he_sees_himself() {
     }
 }
 
+/// Only what stands on the page in sight is known to the user.
+#[test]
+fn who_is_on_another_page_is_told_once_he_is_gone() {
+    // (the size, the page that is open when somebody begins to ask, whether it says so)
+    let pages = [(FULL, "", true), (FULL, "\n", false), (FULL, "?", false), (FULL, "o", true), (FULL, "w", true), ((36, 44), "", true)];
+    for (size, keys, says) in pages.into_iter().chain([((36, 44), "\n", false), ((36, 44), ",", false), ((9, 60), "", true)]) {
+        let mut d = Desk::new();
+        d.screen.kept.alerts = true;
+        (d.screen.selected, d.size) = (Some("c".into()), size);
+        d.look();
+        d.keys([Key::Look]);
+        d.letters(keys);
+        d.agents[1].group = Group::Needs;
+        d.look();
+        assert!(d.told().is_empty());
+        d.keys([Key::Wheel(1), Key::Away]);
+        d.look();
+        assert_eq!(d.told().len(), usize::from(!says), "{size:?} {keys:?}");
+    }
+    // That one is gone is told on every page. Only whoever presses no key may not have read it.
+    for (key, count) in [(Some(Key::Down), 0), (Some(Key::Away), 0), (None, 1)] {
+        let mut d = Desk::new();
+        d.screen.kept.alerts = true;
+        d.keys([Key::Look]);
+        d.now.cut = vec![cut("Fix the cart")];
+        d.look();
+        assert!(d.told().is_empty());
+        d.read();
+        d.keys(key.clone());
+        d.screen.kept.last -= 90.0;
+        d.look();
+        d.look();
+        assert_eq!(d.told().len(), count, "{key:?}");
+    }
+    // While the terminal shows another computer nobody sees anything of this.
+    let mut d = Desk::new();
+    (d.screen.kept.alerts, d.screen.in_front, d.screen.is_lent) = (true, true, true);
+    d.look();
+    d.agents[1].group = Group::Needs;
+    d.look();
+    assert_eq!(d.told().len(), 1);
+}
+
 #[test]
 fn a_computer_that_never_stops_hides_nobody() {
     let mut d = Desk::new();
@@ -3515,7 +3558,7 @@ fn whether_the_user_can_go() {
         // That is no setting, but whoever leaves should know it.
         (&|d| (d.agents[1].alone, d.agents[1].tool) = (true, "opencode".into()), &["– OpenCode may ask before it reads a .env file"]),
         // It sleeps for sure, once somebody is done, or once another program lets it.
-        (&sleeps(&[0, 1]), &["Not yet:", "goes to sleep within 10 min.", "All 2 pause until you are back.", "▲ nothing keeps"]),
+        (&sleeps(&[0, 1]), &["Not yet:", "goes to sleep within 10 min.", "All 2 pause until you are back.", "! nothing keeps"]),
         (&sleeps(&[1]), &["You can go, but Agent b may stop.", "goes to sleep once Agent a is done"]),
         (
             &|d| {
@@ -3573,7 +3616,7 @@ fn whether_the_user_can_go() {
         ),
         (
             &|d| d.now.limits = vec![limit("Claude", "", 100.0)],
-            &["You can go, but the Claude 5 h limit is used up.", "▲ Claude 5 h limit used up, next reset in 1 h", "Of 2 agents, none"],
+            &["You can go, but the Claude 5 h limit is used up.", "! Claude 5 h limit used up, next reset in 1 h", "Of 2 agents, none"],
         ),
         (
             &|d| d.now.limits = vec![limit("Claude", "", 20.0), limit("Codex", "", 100.0)],
@@ -3597,7 +3640,7 @@ fn whether_the_user_can_go() {
             &[
                 "You can go, but Agent a may stop.",
                 "? Agent a may lose the SSH connection: whodo cannot tell whether the computer you connect from goes to sleep",
-                "IF THE SSH CONNECTION ENDS 1 will stop, 1 will keep working. ▲ Agent a would go on in tmux",
+                "IF THE SSH CONNECTION ENDS 1 will stop, 1 will keep working. ! Agent a would go on in tmux",
             ],
         ),
     ];
@@ -3717,7 +3760,7 @@ fn leaving_agents_on_several_computers() {
     );
     let page = see(&mut d, Awake::No, "");
     assert!(
-        page.starts_with("Not yet: studio goes to sleep within 15 min.") && page.contains("▲ Agent b nothing keeps studio awake"),
+        page.starts_with("Not yet: studio goes to sleep within 15 min.") && page.contains("! Agent b nothing keeps studio awake"),
         "{page}"
     );
     // What was started from here over SSH is lost when this computer sleeps, also if nothing else runs here.
@@ -3783,12 +3826,12 @@ fn what_ends_with_an_app_and_with_a_restart() {
         ([Some("Paseo"), Some("Paseo")], &["IF YOU QUIT PASEO All 2 stop. With Paseo's setting"][..]),
         (
             [Some("Paseo"), Some("Terminal")],
-            &["IF YOU QUIT PASEO AND TERMINAL All 2 stop. ▲ Paseo Agent a ▲ Terminal Agent b With Paseo's"],
+            &["IF YOU QUIT PASEO AND TERMINAL All 2 stop. ! Paseo Agent a ! Terminal Agent b With Paseo's"],
         ),
-        ([Some(""), Some("Terminal")], &["IF YOU QUIT TERMINAL 1 will stop, 1 will keep working. ▲ Terminal Agent b In a terminal,"]),
+        ([Some(""), Some("Terminal")], &["IF YOU QUIT TERMINAL 1 will stop, 1 will keep working. ! Terminal Agent b In a terminal,"]),
         ([Some(""), Some("")], &["IF YOU CLOSE THEIR WINDOWS That stops nobody. They run without a window."]),
         // Where one of them runs is not known, so nobody can tell that it goes on.
-        ([None, Some("Terminal")], &["IF YOU QUIT TERMINAL 1 will stop, 1 may stop. ▲ Terminal Agent b ? Agent a whodo cannot tell"]),
+        ([None, Some("Terminal")], &["IF YOU QUIT TERMINAL 1 will stop, 1 may stop. ! Terminal Agent b ? Agent a whodo cannot tell"]),
     ] {
         let page = page(ends, &|d| (d.agents[0].alone, d.agents[1].alone) = (ends[0] != Some("Paseo"), ends[1] != Some("Paseo")));
         assert!(says.iter().all(|words| page.contains(words)), "{ends:?} {page}");
@@ -3800,13 +3843,13 @@ fn what_ends_with_an_app_and_with_a_restart() {
         let more = Agent { ends_with: Some("kitty".into()), ..agent("d", "working") };
         d.agents.push(more);
     });
-    assert!(three.contains("IF YOU QUIT THEIR APPS All 3 stop. ▲ Ghostty Agent a ▲ Terminal Agent b ▲ kitty Agent d"), "{three}");
+    assert!(three.contains("IF YOU QUIT THEIR APPS All 3 stop. ! Ghostty Agent a ! Terminal Agent b ! kitty Agent d"), "{three}");
 
     // A restart ends all that runs here, and with it the work in /tmp.
     let some = [Some("Paseo"), Some("Terminal")];
     let restart = page(some, &|d| (d.agents[0].in_tmp, d.agents[1].alone) = (true, true));
     let told = [
-        "All 2 stop. ▲ Agent a works in /tmp, which a restart empties",
+        "All 2 stop. ! Agent a works in /tmp, which a restart empties",
         "Those in Paseo go on after your message",
         "Those in a terminal can be opened again: codex resume",
     ];
@@ -3864,7 +3907,7 @@ fn which_account_has_room() {
     // Each of them has used up another window: on average there is half of both left.
     let none = page("omp", &[account("a", [100.0, 20.0]), account("b", [0.0, 100.0])]);
     assert!(none.starts_with("You can go, but the Claude limit is used up."), "{none}");
-    assert!(none.contains("Of 2 agents, none") && none.contains("▲ Claude limit used up, next reset in 5 h"), "{none}");
+    assert!(none.contains("Of 2 agents, none") && none.contains("! Claude limit used up, next reset in 5 h"), "{none}");
     let one = page("omp", &[account("a", [100.0, 20.0]), account("b", [0.0, 90.0])]);
     assert!(one.starts_with("You can go. Leave the lid open.") && one.contains("1 of 2 Claude accounts used up"), "{one}");
 
@@ -3889,9 +3932,9 @@ fn which_account_has_room() {
     let (full, free) = ([account("a", [100.0, 20.0])], [account("b", [10.0, 10.0])]);
     let page = far(&full, &free);
     assert!(page.starts_with("You can go, but the Claude 5 h limit is used up."), "{page}");
-    assert!(page.contains("▲ Claude 5 h limit · here used up") && page.contains("Of 2 agents, 1 will keep"), "{page}");
+    assert!(page.contains("! Claude 5 h limit · here used up") && page.contains("Of 2 agents, 1 will keep"), "{page}");
     let page = far(&full, &full);
-    assert!(page.contains("▲ Claude 5 h limit · here, studio used up") && page.matches("used up,").count() == 1, "{page}");
+    assert!(page.contains("! Claude 5 h limit · here, studio used up") && page.matches("used up,").count() == 1, "{page}");
     // What nobody on its own computer knows is no comfort, but what others know is still a warning.
     let page = far(&free, &[]);
     assert!(page.contains("– usage limits are not known") && !page.contains("no usage limit is near"), "{page}");
@@ -4342,7 +4385,7 @@ fn what_is_on_its_way_is_told_until_it_has_arrived() {
         assert!(size == FULL || d.shows("Your answer is on its way") && !d.shows("Answer in Paseo"), "{}", d.draw());
         d.letters("a");
         assert!(d.screen.ask.is_none() && d.shows("Your answer is on its way"), "{}", d.draw());
-        assert_eq!(d.screen.unconfirmed(), Some("Agent b"));
+        assert_eq!(d.screen.unconfirmed().as_deref(), Some("Agent b"));
         d.screen.acted(*ask, Outcome::Done);
         assert!(!d.shows("Sending…") && d.shows("✓ Allowed: Agent b") && d.screen.unconfirmed().is_none());
     }
@@ -4391,6 +4434,57 @@ fn after_an_answer_the_next_step_is_named() {
     let Some(Task::Act(ask, _)) = d.screen.tasks.pop() else { panic!() };
     d.screen.acted(*ask, Outcome::Done);
     assert!(d.shows("✓ Allowed: Agent b   a its next request"), "{}", d.draw());
+    // And so it is, whoever stands before it in the list.
+    let wants =
+        |id: &str| Request { id: id.into(), tool: "bash".into(), text: "ls".into(), complete: true, checking: false, input: "".into() };
+    (d.agents[0].group, d.agents[0].requests) = (Group::Needs, vec![wants("x")]);
+    for (size, by_taps) in [(FULL, false), ((40, 60), true)] {
+        d.size = size;
+        d.asks(&["git push", "git push --tags"]);
+        d.screen.answered.clear();
+        if by_taps {
+            d.letters("o");
+            d.screen.before = None;
+            d.tap("Agent b"); // its details, by way of the overview
+        } else {
+            d.screen.select("b".into());
+            d.letters("\n");
+        }
+        d.letters("a");
+        d.later();
+        d.letters("y");
+        let Some(Task::Act(ask, _)) = d.screen.tasks.pop() else { panic!() };
+        d.screen.acted(*ask, Outcome::Done);
+        d.look();
+        assert!(d.shows(if by_taps { "✓ Allowed: Agent b" } else { "✓ Allowed: Agent b   a its next request" }), "{}", d.draw());
+        if by_taps {
+            d.tap("Allow or deny")
+        } else {
+            d.letters("a")
+        }
+        assert_eq!(d.screen.ask.as_ref().map(|ask| ask.agent.id.as_str()), Some("b"), "{size:?}");
+        d.keys([Key::Esc, Key::Esc, Key::Esc]);
+    }
+}
+
+/// Another one may be selected than the one whose button stands in front.
+#[test]
+fn a_button_names_only_a_key_that_does_the_same() {
+    let wants =
+        |id: &str| Request { id: id.into(), tool: "bash".into(), text: "ls".into(), complete: true, checking: false, input: "".into() };
+    let mut d = Desk::new();
+    d.size = (36, 60);
+    for at in [0, 1] {
+        (d.agents[at].group, d.agents[at].requests) = (Group::Needs, vec![wants("x")]);
+    }
+    d.look();
+    for (selected, is_named) in [("a", true), ("b", false), ("c", true)] {
+        d.screen.selected = Some(selected.into());
+        assert_eq!(d.shows("a  Allow or deny"), is_named, "{selected} {}", d.draw());
+        let before = d.screen.ask.take().is_some();
+        d.letters("a");
+        assert!(!before && (d.screen.ask.take().unwrap().agent.id == "a") == is_named, "{selected}");
+    }
 }
 
 /// One that has stopped with something left: the third is idle, and has done two of three steps.
@@ -4640,6 +4734,43 @@ fn a_kept_message_can_be_thrown_away_on_a_phone() {
     assert!(d.shows("hello there"));
     d.tap("Clear");
     assert!(d.screen.ask.as_ref().unwrap().text.is_empty() && !d.shows("Clear") && d.shows("Type your message"), "{}", d.draw());
+    // Whoever touches what he has written does not throw it away.
+    for h in 12..20 {
+        let mut d = phone((h, 44), "git push");
+        d.letters("mhello there, this is a message that goes on in the next line and there again");
+        let page = d.draw();
+        for (y, line) in page.lines().enumerate().filter(|(_, line)| line.contains("hello") || line.contains("goes on")) {
+            d.keys([Key::Tap(cells(line) as i32 - 2, y as i32)]);
+            assert!(!d.screen.ask.as_ref().unwrap().text.is_empty(), "{h}\n{page}");
+        }
+    }
+}
+
+/// Two may be on their way to the same agent, and the later one can arrive first.
+#[test]
+fn what_has_arrived_is_what_was_sent() {
+    let mut d = Desk::new();
+    let send = |d: &mut Desk, keys: &str| {
+        d.letters(keys);
+        d.later();
+        d.letters("y");
+        let Some(Task::Act(ask, _)) = d.screen.tasks.pop() else { panic!("{}", d.draw()) };
+        *ask
+    };
+    let message = send(&mut d, "mhello\n");
+    let stop = send(&mut d, "x");
+    assert!(d.shows("◐ Stopping…"));
+    d.screen.acted(stop, Outcome::Done);
+    d.screen.said_until = 0.0;
+    assert!(d.shows("◐ Sending…") && d.screen.unconfirmed().is_some(), "{}", d.draw());
+    // What he has written meanwhile stays, too, if it comes back.
+    d.letters("mand more");
+    d.keys([Key::Esc]);
+    d.screen.acted(message, Outcome::Failed);
+    assert!(d.screen.unconfirmed().is_none() && d.shows("Message not sent"));
+    d.read();
+    d.letters("jkm");
+    assert!(d.shows("hello and more"), "{}", d.draw());
 }
 
 #[test]
@@ -4671,15 +4802,36 @@ fn whoever_has_no_agent_yet_can_look_around() {
 #[test]
 fn a_mistake_in_the_settings_is_told_until_it_is_right() {
     let mut d = Desk::new();
-    d.screen.note(Some("line 3: what is that".into()));
+    d.screen.note(Own::Settings, Some("line 3: what is that".into()));
     assert!(d.shows("! line 3: what is that"));
-    d.screen.note(Some("line 4: and that".into())); // another change, still wrong
+    d.screen.note(Own::Settings, Some("line 4: and that".into())); // another change, still wrong
     assert!(d.shows("! line 4") && !d.shows("line 3") && d.screen.is_idle(|_| true)); // nothing is lost if whodo begins anew
-    d.screen.note(None);
+    d.screen.note(Own::Settings, None);
     assert!(!d.shows("line 4") && d.screen.seen.is_none());
     d.screen.fail(Failure::Act("It failed".into()));
-    d.screen.note(None);
+    d.screen.note(Own::Settings, None);
     assert!(d.shows("! It failed"));
+    // That nothing can be written down holds on, whatever the settings say.
+    let mut d = Desk::new();
+    d.screen.note(Own::State, Some("cannot write".into()));
+    d.screen.note(Own::Settings, Some("line 3".into()));
+    d.screen.note(Own::Settings, None);
+    assert!(d.shows("! cannot write"));
+}
+
+/// The language was changed on a phone, and whodo begins anew: until there is something to see, its keys are those of that page.
+#[test]
+fn whoever_has_just_changed_the_language_can_leave() {
+    for error in [None, Some(Trouble::Broken)] {
+        let mut d = Desk::new();
+        (d.size, d.screen.view, d.screen.error) = ((36, 44), None, error);
+        d.screen.spoke(true);
+        assert_eq!((d.shows("Quit"), d.screen.press(Key::Char('q'), 36, 44)), (true, Flow::Quit), "{}", d.draw());
+    }
+    let mut d = Desk::new();
+    d.size = (20, 40);
+    d.screen.spoke(true);
+    assert!(d.screen.menu && d.draw().lines().any(|line| line.starts_with("▌   Language")), "{}", d.draw());
 }
 
 /// On a phone an agent can move away from under the eyes, and the next key would be for one that is not in sight.
@@ -4766,6 +4918,12 @@ fn a_warning_holds_for_the_same_key_right_after_it() {
     assert_eq!(press(&mut d, 'q'), Flow::Quit);
     let mut d = kept(FULL);
     assert!(press(&mut d, 'l') == Flow::GoOn && press(&mut d, 'l') == Flow::Speak(Lang::Tr));
+    // Something has failed meanwhile: that can wait, for the next key loses a text.
+    let mut d = kept(FULL);
+    d.screen.fail(Failure::Act("Message not sent".into()));
+    d.screen.fail(Failure::Act("It failed".into()));
+    assert!(d.shows("Message not sent") && !d.screen.may_leave() && d.shows("Once more to quit") && !d.shows("not sent"), "{}", d.draw());
+    assert!(d.screen.may_leave());
     // What is typed after it is a new message, and Ctrl+C asks again.
     d.letters("qm123");
     assert!(!d.screen.may_leave() && d.shows("Once more to quit") && d.screen.may_leave());
@@ -4920,6 +5078,15 @@ fn a_name_takes_as_many_letters_as_have_room_and_loses_none() {
     assert!(d.shows("Enter save   Esc"));
     d.keys([Key::DeleteBefore]);
     assert!(d.shows("Enter save: no name"), "{}", d.draw());
+    // A word can be deleted from its front.
+    d.screen.kept.cat = Some("Miss Kitty".into());
+    d.keys([Key::Esc]);
+    d.letters("c");
+    d.keys([Key::Home]);
+    d.keys(std::iter::repeat_n(Key::Delete, 4));
+    assert_eq!(d.screen.naming.as_deref(), Some(" Kitty"));
+    d.keys([Key::Enter]);
+    assert_eq!(d.screen.kept.cat.as_deref(), Some("Kitty"));
 }
 
 /// A word that only the project or a tool has would leave the user wondering why he sees that row.

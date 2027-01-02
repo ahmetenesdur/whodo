@@ -1,5 +1,6 @@
 //! The terminal: entering and leaving the full screen, drawing what changed, and reading keys.
 
+use std::collections::VecDeque;
 use std::env;
 use std::io::{self, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -481,8 +482,8 @@ pub enum Input {
     Suspend,
 }
 
-/// Wait for the next key.
-pub fn read() -> io::Result<Input> {
+/// Wait for the next key. `held`: what was read already, but not used.
+pub fn read(held: &mut VecDeque<Event>) -> io::Result<Input> {
     loop {
         let mut loan = loan();
         while loan.lent {
@@ -492,11 +493,17 @@ pub fn read() -> io::Result<Input> {
         }
         loan.still = false;
         drop(loan);
-        let event = event::read()?;
-        let input = if letter(&event) == Some((']', true)) && ASKED.swap(false, Ordering::AcqRel) {
+        let event = held.pop_front().map_or_else(event::read, Ok)?;
+        let input = if letter(&event) == Some((']', true)) && ASKED.load(Ordering::Acquire) {
             // The parts of an answer may come one after another over a slow line.
             let next = || (!is_lent() && event::poll(Duration::from_millis(500)).ok()?).then(event::read)?.ok();
-            light(&told(std::iter::from_fn(next))).map(Input::Light)
+            match told(held, next) {
+                Some(reply) => {
+                    ASKED.store(false, Ordering::Release);
+                    light(&reply).map(Input::Light)
+                }
+                None => input_of(event),
+            }
         } else {
             input_of(event)
         };
@@ -506,10 +513,30 @@ pub fn read() -> io::Result<Input> {
     }
 }
 
-/// The rest of `ESC ] 11 ; rgb:ffff/ffff/ffff ESC \`, which crossterm takes for keys: Alt+], letters, and Alt+\ or Ctrl+G.
-fn told(events: impl Iterator<Item = Event>) -> String {
-    let keys = events.filter(|event| matches!(event, Event::Key(_))); // a new size shows at the next look at it
-    keys.map_while(|event| letter(&event).filter(|(_, special)| !special)).map(|(c, _)| c).collect()
+/// The rest of `ESC ] 11 ; rgb:ffff/ffff/ffff ESC \`, which crossterm takes for keys: Alt+], letters, and Alt+\ or Ctrl+G. None if it
+/// is something else: somebody may have pressed Alt+] and go on typing. Whatever is no part of it is `held`, in its order.
+fn told(held: &mut VecDeque<Event>, mut next: impl FnMut() -> Option<Event>) -> Option<String> {
+    const START: &str = "11;";
+    let (mut said, mut letters, mut others) = (String::new(), vec![], vec![]);
+    let is_answer = loop {
+        let has_begun = said.starts_with(START);
+        let Some(event) = held.pop_front().or_else(&mut next) else { break has_begun };
+        match letter(&event) {
+            _ if !matches!(event, Event::Key(_)) => others.push(event), // the window comes to the front meanwhile
+            Some((c, false)) if said.len() < 100 && (has_begun || START[said.len()..].starts_with(c)) => {
+                said.push(c);
+                letters.push(event);
+            }
+            Some(('\\' | 'g', true)) if has_begun => break true,
+            _ => {
+                others.push(event);
+                break has_begun;
+            }
+        }
+    };
+    let rest = if is_answer { others } else { [letters, others].concat() };
+    rest.into_iter().rev().for_each(|event| held.push_front(event));
+    is_answer.then_some(said)
 }
 
 /// The letter of a key, and whether Alt or Ctrl was pressed with it.
@@ -660,15 +687,24 @@ mod tests {
         for wrong in ["", "rgb:", "rgb:1/2", "rgb:x/y/z"] {
             assert_eq!(light(wrong), None);
         }
-        // It comes as keys, up to Alt+\ or Ctrl+G, and what follows is for whodo.
+        // It comes as keys, up to Alt+\ or Ctrl+G, and everything else is for whodo.
+        let press = |c, with| Event::Key(crossterm::event::KeyEvent::new(KeyCode::Char(c), with));
+        let keys = |text: &str| text.chars().map(|c| press(c, KeyModifiers::NONE)).collect::<Vec<Event>>();
+        let (answer, turn) = ("11;rgb:ffff/ffff/ffff", Event::FocusLost);
         for (last, with) in [('\\', KeyModifiers::ALT), ('g', KeyModifiers::CONTROL)] {
-            let press = |c, with| Event::Key(crossterm::event::KeyEvent::new(KeyCode::Char(c), with));
-            let mut events: Vec<Event> = "11;rgb:ffff/ffff/ffff".chars().map(|c| press(c, KeyModifiers::NONE)).collect();
-            events.insert(9, Event::Resize(80, 24));
+            let mut events = keys(answer);
+            events.insert(9, turn.clone());
             events.extend([press(last, with), press('y', KeyModifiers::NONE)]);
-            let mut events = events.into_iter();
-            assert_eq!(light(&told(events.by_ref())), Some(true));
-            assert_eq!(events.count(), 1);
+            let (mut held, mut events) = (VecDeque::new(), events.into_iter());
+            assert_eq!(light(&told(&mut held, || events.next()).unwrap()), Some(true));
+            assert_eq!((held.make_contiguous() as &[Event], events.count()), (std::slice::from_ref(&turn), 1));
+        }
+        // Somebody has pressed Alt+] himself.
+        for typed in ["hello", "1", "11", "12;rgb"] {
+            let (mut held, mut events) = (VecDeque::new(), keys(typed).into_iter());
+            assert_eq!(told(&mut held, || events.next()), None, "{typed}");
+            held.extend(events);
+            assert_eq!(held, keys(typed), "{typed}");
         }
     }
 

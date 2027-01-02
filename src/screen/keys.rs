@@ -1,11 +1,11 @@
 //! What the keys do. Nothing here sends anything: a confirmed action becomes a `Task`.
 
-use super::{Agent, Ask, Choice, Field, Flow, Group, Hit, Key, Kind, Row, Screen, Task, Visit, app_of, whose};
+use super::{Agent, Ask, Choice, Field, Flow, Group, Hit, Key, Kind, Row, Screen, Sent, Task, Visit, app_of, whose};
 use std::sync::Arc;
 
 use crate::canvas::{Canvas, Color};
 use crate::lang::{Lang, lang, tx};
-use crate::state::{SORTS, name_in};
+use crate::state::{LONGEST, SORTS, name_in};
 use crate::{clock, tf};
 
 /// How far a key moves the selection or scrolls: a line or, with `false`, ten and more.
@@ -31,6 +31,10 @@ impl Screen {
     pub fn press(&mut self, key: Key, h: i32, w: i32) -> Flow {
         if super::too_small(h, w) {
             // Hardly anything is shown, so nothing may happen unseen.
+            if key == Key::Away && self.is_watched() {
+                self.knows(super::has_street(h, w) && self.ask.is_none());
+                self.unheard.clear();
+            }
             self.in_front = key == Key::Look || self.in_front && key != Key::Away;
             if matches!(key, Key::Resize | Key::Away) {
                 return Flow::GoOn;
@@ -40,6 +44,7 @@ impl Screen {
             if key == Key::Look {
                 return Flow::GoOn;
             }
+            self.knows(super::has_street(h, w) && self.ask.is_none());
             self.has_seen(clock::mono());
             self.armed = self.warned.take();
             let goes = matches!(key, Key::Char('q' | 'Q')) && self.may_leave();
@@ -59,7 +64,8 @@ impl Screen {
             }
             Key::Away => {
                 if self.is_watched() {
-                    self.knows_all();
+                    self.knows(self.is_about_all());
+                    self.unheard.clear();
                 }
                 self.in_front = false;
                 return Flow::GoOn;
@@ -99,7 +105,7 @@ impl Screen {
         };
         let at = self.pressed.take().unwrap_or_else(clock::mono);
         let before = (self.shown_page(), self.said_until);
-        self.knows_all();
+        self.knows(self.is_about_all());
         self.armed = self.warned.take();
         let flow = self.pressed_at(key, at, h);
         self.armed = None; // after any other key he is warned again
@@ -118,9 +124,12 @@ impl Screen {
     fn pressed_at(&mut self, key: Key, at: f64, h: i32) -> Flow {
         self.welcome = false;
         self.look_up();
-        // `a next: …` leads on from the details of the one that was answered.
-        if key == Key::Char('a') && self.next.as_ref().is_some_and(|(next, ..)| *next == "a") && at < self.said_until {
-            self.leave_details();
+        // `a next: …` leads to the one that it names, whoever is selected or open.
+        let next = self.next.take_if(|next| self.is_next_shown && key == Key::Char('a') && next.key == "a");
+        if let Some(next) = next {
+            (self.leaving, self.summary, self.detail, self.from, self.scroll) = (false, None, None, None, 0);
+            self.below.clear();
+            self.select(next.id);
         }
         // What was told goes with the next key, unless that was on its way already. On a phone it lies over the page.
         if !self.has_seen(at) && (self.phone || at - self.said_at > 1.0) {
@@ -142,7 +151,7 @@ impl Screen {
             // Where nothing is typed it is no key.
         } else if key == Key::Opened {
             // The tap has done it all.
-        } else if self.menu && !self.help && !self.leaving {
+        } else if self.menu && !self.help && !self.leaving && self.view.is_some() {
             return self.choose(key, h);
         } else {
             return self.command(key, h);
@@ -300,13 +309,13 @@ impl Screen {
             (Key::Char('a' | 'A'), _) => {
                 // The first line says who needs the user, so this leads there, whatever is open or selected.
                 // The overview and the page before you go are about everybody, whoever is selected or open below them.
-                let is_about_all = self.leaving || self.summary.is_some();
-                if is_about_all {
+                let is_of_all = self.leaving || self.summary.is_some();
+                if is_of_all {
                     (self.leaving, self.summary, self.detail, self.from, self.scroll) = (false, None, None, None, 0);
                     self.below.clear();
                 }
                 let can = |row: Row| row.agent().is_some_and(|a| self.can_answer(a));
-                let is_chosen = !is_about_all && (self.detail.is_some() || self.with_selected(can).unwrap_or(false));
+                let is_chosen = !is_of_all && (self.detail.is_some() || self.with_selected(can).unwrap_or(false));
                 if let Some(first) = self.who_asks().filter(|_| !is_chosen).map(|a| a.id.clone()) {
                     self.select(first);
                 }
@@ -567,7 +576,9 @@ impl Screen {
         for key in &keys {
             let mut new = name.clone();
             new.press(key);
-            if name_in(&new) != *new {
+            // A space in front is there only while the word before it is being deleted.
+            let is_shorter = new.len() <= name.len();
+            if !is_shorter && (name_in(&new) != *new || super::wide(&new) > LONGEST as i32) {
                 break;
             }
             name = new;
@@ -601,7 +612,7 @@ impl Screen {
     }
 
     /// Something about the selected row.
-    fn with_selected<T>(&self, tell: impl FnOnce(Row) -> T) -> Option<T> {
+    pub(super) fn with_selected<T>(&self, tell: impl FnOnce(Row) -> T) -> Option<T> {
         if let Some(open) = &self.detail {
             return Some(tell(open.row()));
         }
@@ -753,7 +764,7 @@ impl Screen {
                 Kind::Stop => tx("Canceled. The agent was not stopped"),
             };
             if ask.kind == Kind::Message && is_own {
-                self.drafts.insert(whose(&ask.agent), ask.text);
+                self.keep(&ask.agent, ask.text);
             }
             return self.say(text, true);
         }
@@ -821,7 +832,8 @@ impl Screen {
         }
         let text = if ask.kind == Kind::Stop { tx("Stopping…") } else { tx("Sending…") };
         // The name may stand in the terminal once whodo is closed, where others can read it.
-        self.sent.push((ask.agent.id.clone(), crate::words::plainly(ask.agent.title()) + &ask.agent.at_machine(), text));
+        let name = crate::words::plainly(ask.agent.title()) + &ask.agent.at_machine();
+        self.sent.push(Sent { at: ask.at, id: ask.agent.id.clone(), name, text });
         self.tasks.push(Task::Act(Box::new(ask), command));
     }
 }

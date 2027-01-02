@@ -172,25 +172,26 @@ fn show(mut world: impl World, kept: state::State, is_popup: bool, list: &str) -
     }
     let end = app::run(&mut term, &mut screen, &mut world, events, is_popup);
     drop(term);
-    if let Some(name) = screen.unconfirmed() {
+    let unconfirmed = screen.unconfirmed();
+    if let Some(names) = &unconfirmed {
         // It goes its way without whodo, and nobody else would tell that its end is not known.
-        note(format!("whodo: {}", tf!("No confirmation yet from %s. Look there before you answer or write again", name)));
+        note(format!("whodo: {}", tf!("No confirmation yet from %s. Look there before you answer or write again", names)));
     }
     world.leave(screen.last(), screen.closed());
     match end {
         Ok(End::Flow(flow @ (Flow::Speak(_) | Flow::Again | Flow::Demo))) => {
             // Every text was chosen at the start, and so were the machines: the program starts itself again.
-            let mut me = run::again();
-            me.args(std::env::args_os().skip(1));
+            let (mut me, args) = (run::again(), std::env::args_os().skip(1));
             match flow {
-                Flow::Demo => me.arg("--demo").env_remove(SPOKE),
-                Flow::Speak(lang) => me.env("WHODO_LANG", lang.code()).env(SPOKE, "1").env_remove(run::AGAIN),
-                _ => me.env(run::AGAIN, "1").env_remove(SPOKE),
+                Flow::Demo => me.arg("--demo").args(is_popup.then_some("--popup")).env_remove(SPOKE),
+                Flow::Speak(lang) => me.args(args).env("WHODO_LANG", lang.code()).env(SPOKE, "1").env_remove(run::AGAIN),
+                _ => me.args(args).env(run::AGAIN, "1").env_remove(SPOKE),
             };
             note(format!("whodo: {}", me.exec()));
             1
         }
-        Ok(End::Flow(_)) => 0,
+        // tmux takes the window away at once if all is well, and nobody could read what was told above.
+        Ok(End::Flow(_)) => i32::from(is_popup && unconfirmed.is_some()),
         Ok(End::Led(pane)) => {
             pane.iter().for_each(|pane| act::step_aside(pane));
             0

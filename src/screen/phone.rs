@@ -411,7 +411,7 @@ impl Screen {
         }
         match self.main_action(a) {
             Some((key, text)) => {
-                let shown = self.key_on(&key);
+                let shown = if self.leads_to(&key, a) { self.key_on(&key) } else { String::new() };
                 let hit = Hit::On(a.id.clone(), key);
                 lines.extend(button(2, w - 4, &shown, &text, Look::Filled).map(|parts| line(Some(hit.clone()), parts)));
             }
@@ -600,6 +600,15 @@ impl Screen {
     /// What a button says of the key that does the same: nothing to whoever taps, and not while that key is a letter of a text.
     fn key_on(&self, key: &Key) -> String {
         if self.by_keys && !self.typing { name_of(key) } else { String::new() }
+    }
+
+    /// Whether a key in the list is about this agent, as its button is. Another one may be selected.
+    fn leads_to(&self, key: &Key, a: &Agent) -> bool {
+        let selected = self.with_selected(|row| row.agent().map(|a| (a.id.clone(), self.can_answer(a)))).flatten();
+        match selected {
+            Some((id, can)) if can || *key != Key::Char('a') => id == a.id,
+            _ => *key == Key::Char('a') && self.who_asks().is_some_and(|first| first.id == a.id),
+        }
     }
 
     /// What a tap on an agent's one button does, and its words.
@@ -930,7 +939,7 @@ impl Screen {
             c.put(0, w - 3 - wide(clear), " ", Color::Plain);
             c.put_bold(0, w - 2 - wide(clear), clear, Color::Head);
         }
-        let mut y = 1;
+        let (mut y, mut text_at) = (1, 0);
         c.grid.focus = Some((y, 2));
         c.put_bold(y, 2, &shorten(&ask.agent.name, (w - 4) as usize), Color::Plain);
         y += 1;
@@ -995,6 +1004,7 @@ impl Screen {
                 }
             }
             Kind::Message => {
+                text_at = y;
                 let end = bottom - 1 - if ask.sure { gap(bottom - y) } else { 0 };
                 let (text, cursor, hidden) = ask.message((end - y).max(1), w);
                 let shade = if ask.text.is_empty() { Color::Dim } else { Color::Plain }; // only offered
@@ -1019,8 +1029,10 @@ impl Screen {
             }
         }
         self.buttons(c, bottom, rows, buttons);
-        // Behind the buttons for whoever goes from one to the next with Tab.
-        self.zones.extend(clear.into_iter().flat_map(|clear| (0..3).map(move |y| (y, w - 6 - wide(clear), w, Hit::Key(Key::Clear)))));
+        // Behind the buttons for whoever goes from one to the next with Tab. It is no place to touch the text.
+        let lines = 0..text_at.min(3);
+        self.zones
+            .extend(clear.into_iter().flat_map(|clear| lines.clone().map(move |y| (y, w - 6 - wide(clear), w, Hit::Key(Key::Clear)))));
         self.ask = Some(ask);
     }
 
