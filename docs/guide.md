@@ -340,7 +340,7 @@ a theme. They need tmux 3.2 or later.
 ## Without the screen
 
 `whodo | cat` prints a list instead: first what is urgent and what else is worth a word, then a line for each agent of this computer, with its group, project,
-name, what it is doing, its share of the processor, its memory and its cost. Nothing in it moves, and no sign in it needs a color. Where a terminal cannot move
+name, what it is doing, its share of the processor, its memory and, if that is known, its cost. Nothing in it moves, and no sign in it needs a color. Where a terminal cannot move
 its cursor (`TERM=dumb`), plain `whodo` prints the same.
 
 On the screen nothing is told by color alone: each group has its mark and its name, and `NO_COLOR=1` turns all colors off. Only the cat's blink moves by itself.
@@ -358,7 +358,8 @@ whodo --json | jq -r '.agents[] | select(.group == "needs") | .name'
 | Field | |
 |---|---|
 | `at` | when that was, in seconds since 1970; `time` is the same as a clock on the wall shows it |
-| `cpu`, `mem_free`, `disk_free`, `disk_total` | in percent of the whole computer, and in GB |
+| `cpu`, `mem_free` | how busy the computer is and how much of its memory is free, in percent |
+| `disk_free`, `disk_total` | in GB |
 | `off` | empty, or why agents in Paseo are missing: `closed`, `missing`, `broken` |
 | `mute` | programs that run, but do not tell about their agents; not there if there are none |
 | `agents[].group` | `needs`, `working`, `waiting` or `idle` |
@@ -366,19 +367,22 @@ whodo --json | jq -r '.agents[] | select(.group == "needs") | .name'
 | `agents[].requests` | the permissions that it asks for; `complete` tells whether `text` is surely all of it |
 | `agents[].plan` | how far its to-do list is: done, all, the step in work; or `null` |
 | `agents[].unfinished` | the first twelve steps of what it has left undone |
-| `agents[].quiet` | seconds since it did something last; `ended` is that moment in UTC, if it is known |
+| `agents[].quiet` | seconds since it did something last, and 0 if nobody knows that |
+| `agents[].ended` | that moment in the words of its program, usually in UTC, or `null` |
 | `agents[].cpu`, `.mem`, `.usd` | its share of the computer with all that it has started, GB, and its cost in dollars, or `null` if that is not known |
 | `others` | what else keeps the computer busy |
 
-It has your tasks, prompts, commands and the agents' replies in full, so look at it before you share it. New fields may come at any time; these keep their names.
+It can have your tasks, prompts, commands and the agents' replies in it, long ones shortened, so look at it before you share it. New fields may come at any
+time; these keep their names.
 
-**Exit status:** 0 if all is well, 1 if something failed or cannot be seen, as with `--machines` when one does not answer, and 2 if whodo cannot tell what you
-want or there is a mistake in its settings. What is wrong goes to the standard error, so a pipe gets nothing but the answer.
+**Exit status:** 0 if all is well, 1 if something failed, and 2 if whodo cannot tell what you want or there is a mistake in its settings. Why stands in the
+standard error, so a pipe gets nothing but the answer. `whodo --machines` prints how each computer is, and ends with 1 if one cannot be seen that is not
+marked with `may-be-off`.
 
 For a plugin or a status bar of your own, `whodo --watch` prints a line of JSON when something changes on your machines: who needs
 you (`needs`), who may (`maybe`, also one that ended with a question since you last looked at whodo), what the others are doing in a few fixed words, who has
 finished and which of them since then (`fresh`), how much one has left of its to-do list (`left`), and how busy each computer is. Of those that have
-finished it names at least the last 40 and counts the others (`older`). No list has more than about 200 entries. While somebody needs you it prints a line every few seconds, otherwise about one a
+finished it names the last 40, or fewer while very many are at work, and counts the others (`older`). No list has more than about 200 entries. While somebody needs you it prints a line every few seconds, otherwise about one a
 minute. The lines have titles, projects and the names of busy programs, but no commands, questions or replies, and not what is left on a list. It ends when
 whoever started it closes the pipe to its input.
 
