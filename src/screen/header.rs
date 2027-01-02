@@ -231,27 +231,36 @@ pub(super) fn status_lines(view: &View, w: i32, most: i32) -> Vec<Parts> {
         let sum = || sum_of(view).into_iter();
         let mut lines = if most > 1 { machine_lines(view, x, end, most - 1) } else { machines(view, x, end, 1) };
         let at = lines.last().filter(|_| most == 1).map_or(x, |line| width_of(line) + 3);
-        let more = if most > 1 { sum().chain(limits(view, end - x)).collect() } else { limits(view, end - at) };
-        let more = flow(more, at, end, 3).into_iter().next().unwrap_or_default();
+        let before = if most > 1 { sum().collect() } else { vec![] };
+        let more = with_name(before, limits(view, end - at), vec![], (at, end), 1).pop().unwrap_or_default();
         match lines.last_mut().filter(|_| most == 1) {
             Some(line) => line.extend(more),
             None => lines.push(more),
         }
         return lines;
     }
-    let limits = limits(view, end - x);
-    // What the numbers of the subscriptions are is worth a word if there is room, and how much room the disk has matters least.
-    let lines = |is_named: bool, has_disk: bool| {
-        let mut limits = limits.clone();
-        if let Some(first) = limits.first_mut().filter(|_| is_named) {
-            let name = tx("Limits");
-            *first = [vec![part(0, name, Color::Dim)], moved(std::mem::take(first), wide(name) + 2)].concat();
-        }
-        flow(figures(s).into_iter().chain(limits).chain(has_disk.then(|| disk(s))).collect(), x, end, 3)
+    with_name(figures(s), limits(view, end - x), vec![disk(s)], (x, end), most)
+}
+
+/// These pieces in `most` lines at most, in columns x to `end`: the limits with a word on what their numbers are, and `more` behind
+/// them. Both only where nothing else has to go for that, and no line more is needed.
+fn with_name(before: Vec<Parts>, limits: Vec<Parts>, more: Vec<Parts>, (x, end): (i32, i32), most: i32) -> Vec<Parts> {
+    let name = tx("Limits");
+    let named = || {
+        let first = limits.first().map(|first| [vec![part(0, name, Color::Dim)], moved(first.clone(), wide(name) + 2)].concat());
+        first.into_iter().chain(limits.iter().skip(1).cloned()).collect::<Vec<_>>()
     };
-    let least = lines(false, false);
-    let more = [(true, true), (true, false), (false, true)].into_iter().map(|(name, disk)| lines(name, disk));
-    more.into_iter().find(|lines| lines.len() == least.len()).unwrap_or(least).into_iter().take(most as usize).collect()
+    let lines = |limits: Vec<Parts>, more: Vec<Parts>| {
+        let all = before.iter().cloned().chain(limits).chain(more).collect();
+        flow(all, x, end, 3).into_iter().take(most.max(0) as usize).collect::<Vec<_>>()
+    };
+    let count = |lines: &[Parts]| lines.iter().map(Vec::len).sum::<usize>();
+    let least = lines(limits.clone(), vec![]);
+    let (word, behind) = (usize::from(!limits.is_empty()), count(&more));
+    let ways = [(named(), more.clone(), word + behind), (named(), vec![], word), (limits.clone(), more, behind)];
+    let mut ways = ways.into_iter().map(|(limits, more, added)| (lines(limits, more), added));
+    let fits = |(lines, added): &(Vec<Parts>, usize)| lines.len() == least.len() && count(lines) == count(&least) + added;
+    ways.find(fits).map_or(least, |(lines, _)| lines)
 }
 
 /// The lines at the bottom of a window of `w` columns and `h` lines where the computers have theirs already, below their houses: the
@@ -264,7 +273,7 @@ pub(super) fn below_signs(view: &View, mut signs: Vec<Parts>, w: i32, h: i32) ->
             signs.extend((h >= 40).then(Vec::new));
             signs.extend(machine_lines(view, x, end, h / 4 - 1));
         }
-        signs.extend(flow(sum_of(view).into_iter().chain(limits(view, end - x)).collect(), x, end, 3).into_iter().next());
+        signs.extend(with_name(sum_of(view).into_iter().collect(), limits(view, end - x), vec![], (x, end), 1));
         return signs;
     }
     // In a low window they stand beside the names, or cost a line if there is one to spare.
@@ -272,7 +281,7 @@ pub(super) fn below_signs(view: &View, mut signs: Vec<Parts>, w: i32, h: i32) ->
     let beside = flow(limits(view, end - at), at, end, 3);
     match signs.last_mut().filter(|_| beside.len() == 1) {
         Some(line) => line.extend(beside.into_iter().flatten()),
-        None if h >= 30 => signs.extend(flow(limits(view, end - x), x, end, 3).into_iter().next()),
+        None if h >= 30 => signs.extend(with_name(vec![], limits(view, end - x), vec![], (x, end), 1)),
         None => {}
     }
     signs
@@ -561,7 +570,8 @@ fn agents_share(s: &Snapshot) -> String {
 pub(super) fn limit_lines(view: &View, w: i32) -> Vec<Parts> {
     let phone = w < PHONE;
     // The columns get closer where there are many of them.
-    let (first, column) = if phone { (9, 13) } else { (26, ((w - 28) / kinds_of_limits(view).max(1)).clamp(14, 18)) };
+    let kinds = kinds_of_limits(view).max(1);
+    let (first, column) = if phone { (9, ((w - 10) / kinds).clamp(11, 13)) } else { (26, ((w - 28) / kinds).clamp(14, 18)) };
     let mut lines = vec![];
     for p in &view.now.limits {
         let kinds = together(p);

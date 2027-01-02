@@ -511,7 +511,7 @@ fn step_lines(a: &Agent, w: i32) -> Vec<Parts> {
         if w < PHONE {
             lines.push(vec![time, part(9, what.0.as_str(), color)]);
             if !what.1.is_empty() {
-                lines.push(vec![part(9, what.1.as_str(), Color::Dim)]);
+                lines.push(vec![part(9, clip_path(&what.1, (w - 11) as usize), Color::Dim)]);
             }
         } else {
             let detail = clip_path(&what.1, (w - 43).max(8) as usize);

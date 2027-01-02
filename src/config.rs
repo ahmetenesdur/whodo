@@ -2,7 +2,7 @@
 
 use std::fs;
 use std::io::{self, ErrorKind, Write};
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, OnceLock};
 use std::time::SystemTime;
@@ -103,46 +103,76 @@ fn held(path: &Path) -> Result<String, String> {
     })
 }
 
-/// What the user's file would hold after a change. `change` gets what it holds now, for that may be newer than what this program
-/// knows, and can refuse; whodo never writes what it could not read.
-pub fn changed_by(change: impl FnOnce(&str) -> Result<String, String>) -> Result<String, String> {
-    let new = change(&held(&FILE)?)?;
-    parse(&new, Rules::default()).map(|_| new)
+/// What the user's file holds, and what it would hold after a change. `change` gets what is there now, for that may be newer than
+/// what this program knows, and can refuse; whodo never writes what it could not read.
+pub fn changed_by(change: impl Fn(&str) -> Result<String, String>) -> Result<(String, String), String> {
+    let old = held(&FILE)?;
+    let new = change(&old)?;
+    parse(&new, Rules::default()).map(|_| (old, new))
 }
 
-/// The same, and write it.
-pub fn change(change: impl FnOnce(&str) -> Result<String, String>) -> Result<(), String> {
-    let new = changed_by(change)?;
-    replace(&FILE, &new).map_err(|e| tf!("Could not write %s: %s", FILE.display().to_string(), reason(&e)))
+/// The same, and write it. If somebody else saves the file meanwhile, the change is made to what he has written.
+pub fn change(change: impl Fn(&str) -> Result<String, String>) -> Result<(), String> {
+    for _ in 0..9 {
+        let (old, new) = changed_by(&change)?;
+        match replace(&FILE, &old, &new) {
+            Ok(true) => return Ok(()),
+            Ok(false) => {}
+            Err(e) => return Err(tf!("Could not write %s: %s", FILE.display().to_string(), reason(&e))),
+        }
+    }
+    Err(tf!("Nothing was written: something else changes %s all the time", FILE.display().to_string()))
 }
 
-/// Write a file at once: whatever happens, it holds the old text or the new one, and never half of it. A link stays a link, and
-/// the rights stay as they are.
-fn replace(path: &Path, text: &str) -> io::Result<()> {
+/// Write a file at once: whatever happens, it holds the old text or the new one, and never half of it. False, and nothing is
+/// written, if it holds something else than `old`. A link stays a link, and the rights stay as they are.
+fn replace(path: &Path, old: &str, new: &str) -> io::Result<bool> {
     let beside = path.parent().unwrap_or(path);
     let linked = || fs::read_link(path).map_or_else(|_| path.to_owned(), |to| beside.join(to)); // to where nothing is yet
     let file = fs::canonicalize(path).unwrap_or_else(|_| linked());
     let folder = file.parent().unwrap_or(&file);
     fs::create_dir_all(folder)?;
-    let rights = fs::metadata(&file).ok().map(|about| about.permissions());
-    if rights.as_ref().is_some_and(|rights| rights.readonly()) {
-        return Err(ErrorKind::PermissionDenied.into()); // it would not stop a new file in its place
+    let about = fs::metadata(&file).ok();
+    if let Some(about) = &about {
+        // Neither of these would stop a new file in its place.
+        if about.permissions().readonly() {
+            return Err(ErrorKind::PermissionDenied.into());
+        }
+        fs::File::options().write(true).open(&file)?;
+        if about.nlink() > 1 {
+            return Err(io::Error::other(tx("it has more than one name, so please change it yourself")));
+        }
     }
+    let rights = about.map(|about| about.permissions());
     let part = folder.join(format!(".config.ini.{}", std::process::id()));
     let _ = fs::remove_file(&part);
     let write = || {
         let mode = if rights.is_some() { 0o600 } else { 0o666 };
-        let mut new = fs::File::options().write(true).create_new(true).mode(mode).open(&part)?;
-        new.write_all(text.as_bytes())?;
-        rights.clone().map_or(Ok(()), |rights| new.set_permissions(rights))?;
-        new.sync_all()?;
-        fs::rename(&part, &file)
+        let mut written = fs::File::options().write(true).create_new(true).mode(mode).open(&part)?;
+        written.write_all(new.as_bytes())?;
+        rights.clone().map_or(Ok(()), |rights| written.set_permissions(rights))?;
+        written.sync_all()?;
+        let is_same = held(&file).is_ok_and(|now| now == old);
+        if is_same { fs::rename(&part, &file).map(|()| true) } else { Ok(false) }
     };
-    write().inspect_err(|_| drop(fs::remove_file(&part)))
+    let written = write();
+    if !matches!(written, Ok(true)) {
+        let _ = fs::remove_file(&part);
+    }
+    written
+}
+
+/// Write a file that is not there, and never over one that somebody else has made a moment ago.
+fn create(path: &Path, text: &str) -> io::Result<()> {
+    path.parent().map_or(Ok(()), fs::create_dir_all)?;
+    let mut new = fs::File::options().write(true).create_new(true).open(path)?;
+    new.write_all(text.as_bytes()).and_then(|()| new.sync_all()).inspect_err(|_| drop(fs::remove_file(path)))
 }
 
 struct Section {
     title: String,
+    /// The line that it begins with, from 0.
+    line: usize,
     values: Vec<(String, String)>,
 }
 
@@ -167,7 +197,7 @@ fn sections(text: &str) -> Result<Vec<Section>, String> {
             if found.iter().any(|s| s.title == title) {
                 return Err(tf!("line %d: '%s' appears twice", i + 1, words));
             }
-            found.push(Section { title: title.into(), values: vec![] });
+            found.push(Section { title: title.into(), line: i, values: vec![] });
             indent = None;
             continue;
         }
@@ -197,7 +227,7 @@ fn completed(mut found: Vec<Section>) -> Vec<Section> {
 
 /// Add what a configuration says to these rules. A mistake is told with its place.
 pub fn parse(text: &str, mut rules: Rules) -> Result<Rules, String> {
-    for Section { title, values } in completed(sections(text)?) {
+    for Section { title, values, .. } in completed(sections(text)?) {
         let (kind, label) = title.split_once('.').unwrap_or((&title, ""));
         let Some((_, keys)) = KEYS.iter().find(|(name, _)| *name == kind && !label.is_empty()) else {
             return Err(tf!("[%s]: use [load.NAME], [wait.NAME] or [machine.NAME]", &title));
@@ -256,15 +286,11 @@ pub fn without(text: &str, machine: &str) -> Option<String> {
         let own = section.values.iter().find(|(key, value)| key == "name" && !value.trim().is_empty());
         Some(own.map_or(label, |(_, value)| value.trim()).to_owned())
     };
-    let found = completed(sections(text).ok()?);
-    let title = &found.iter().find(|section| name_of(section).as_deref() == Some(machine))?.title;
+    let all = sections(text).ok()?;
+    let begins: Vec<usize> = all.iter().map(|section| section.line).collect();
+    let start = completed(all).iter().find(|section| name_of(section).as_deref() == Some(machine))?.line;
     let lines: Vec<&str> = text.split_inclusive('\n').collect();
-    let is_title = |line: &str| line.trim_start_matches('\u{feff}').trim().starts_with('[');
-    let is_it = |line: &str| {
-        line.trim_start_matches('\u{feff}').trim().strip_prefix('[').is_some_and(|rest| rest.starts_with(&format!("{title}]")))
-    };
-    let start = lines.iter().position(|line| is_it(line))?;
-    let mut end = lines[start + 1..].iter().position(|line| is_title(line)).map_or(lines.len(), |at| start + 1 + at);
+    let mut end = begins.into_iter().find(|line| *line > start).unwrap_or(lines.len());
     if end < lines.len() {
         while end > start + 1 && lines[end - 1].trim().starts_with('#') {
             end -= 1;
@@ -283,19 +309,17 @@ pub fn reason(e: &io::Error) -> String {
 /// `whodo --init-config`; returns the exit code.
 pub fn write_example() -> i32 {
     let place = FILE.display().to_string();
-    let why = match fs::symlink_metadata(&*FILE) {
-        Ok(_) if FILE.is_dir() => tx("It is a folder. Move it away, then run: whodo --init-config").to_owned(),
-        Ok(_) => {
+    let why = match create(&FILE, EXAMPLE) {
+        Ok(()) => {
+            say(tf!("Written: %s", place));
+            return 0;
+        }
+        Err(_) if FILE.is_dir() => tx("It is a folder. Move it away, then run: whodo --init-config").to_owned(),
+        Err(e) if e.kind() == ErrorKind::AlreadyExists => {
             say(tf!("Already exists, not changed: %s", place) + ". " + tx("What it can have in it:") + "\n\n" + EXAMPLE.trim_end());
             return 0;
         }
-        Err(_) => match replace(&FILE, EXAMPLE) {
-            Ok(()) => {
-                say(tf!("Written: %s", place));
-                return 0;
-            }
-            Err(e) => reason(&e),
-        },
+        Err(e) => reason(&e),
     };
     note(format!("whodo: {}", tf!("Could not write %s: %s", place, why)));
     1
@@ -348,6 +372,10 @@ mod tests {
         let text = "[DEFAULT]\nname = Lab\n[machine.box]\nssh = a\n";
         assert_eq!(without(text, "Lab").as_deref(), Some("[DEFAULT]\nname = Lab\n"));
         assert_eq!(without(text, "box"), None);
+        // What only looks like a section belongs to the value above it.
+        let text = "[load.a]\nname = A\nmatch = x\n  [machine.box]\n  y\n[DEFAULT]\n[machine.box]\nssh = a\n  [z]\n[load.b]\nname = B\nmatch = z\n";
+        let rest = "[load.a]\nname = A\nmatch = x\n  [machine.box]\n  y\n[DEFAULT]\n[load.b]\nname = B\nmatch = z\n";
+        assert_eq!(without(text, "box").as_deref(), Some(rest));
     }
 
     #[test]
@@ -357,13 +385,27 @@ mod tests {
         let (file, link) = (folder.join("deep/real.ini"), folder.join("link.ini"));
         fs::create_dir_all(&folder).unwrap();
         symlink("deep/real.ini", &link).unwrap(); // where nothing is yet
-        replace(&link, "one").unwrap();
-        fs::set_permissions(&file, fs::Permissions::from_mode(0o640)).unwrap();
-        replace(&link, "two").unwrap();
-        assert!(link.is_symlink() && fs::read_to_string(&file).unwrap() == "two");
+        let rights = |mode| fs::set_permissions(&file, fs::Permissions::from_mode(mode)).unwrap();
+        let holds = |text: &str| fs::read_to_string(&file).unwrap() == text;
+        assert!(replace(&link, "", "one").unwrap() && holds("one"));
+        rights(0o640);
+        assert!(replace(&link, "one", "two").unwrap() && link.is_symlink() && holds("two"));
         assert_eq!(fs::metadata(&file).unwrap().mode() & 0o777, 0o640);
-        fs::set_permissions(&file, fs::Permissions::from_mode(0o400)).unwrap();
-        assert!(replace(&link, "three").is_err() && fs::read_to_string(&file).unwrap() == "two");
+        // Somebody else has saved it meanwhile.
+        assert!(!replace(&link, "one", "three").unwrap() && holds("two"));
+        // Others may write it, but not this user; nothing stops the one who may do everything.
+        // SAFETY: only tells who this is.
+        let is_root = unsafe { libc::geteuid() } == 0;
+        for mode in [0o400, 0o464, 0o442].into_iter().take(if is_root { 1 } else { 3 }) {
+            rights(mode);
+            assert!(replace(&link, "two", "three").is_err() && holds("two"), "{mode:o}");
+        }
+        rights(0o600);
+        fs::hard_link(&file, folder.join("other.ini")).unwrap();
+        assert!(replace(&link, "two", "three").unwrap_err().to_string().contains("more than one name") && holds("two"));
+        // A new one never takes the place of one that is there.
+        assert_eq!(create(&file, "four").unwrap_err().kind(), ErrorKind::AlreadyExists);
+        assert!(holds("two") && create(&folder.join("new/a.ini"), "five").is_ok());
         assert_eq!(fs::read_dir(folder.join("deep")).unwrap().count(), 1); // nothing is left behind
         assert!(held(&folder).unwrap_err().contains("folder") && held(&folder.join("none")).unwrap().is_empty());
         fs::write(folder.join("odd"), [0xff, 0xfe]).unwrap();

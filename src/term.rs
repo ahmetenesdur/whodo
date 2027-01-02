@@ -523,6 +523,7 @@ fn input_of(event: Event) -> Option<Input> {
     let key = match event {
         Event::Resize(..) => Key::Resize,
         Event::FocusGained => Key::Look,
+        Event::FocusLost => Key::Away,
         Event::Paste(text) => Key::Paste(text),
         Event::Mouse(mouse) => match mouse.kind {
             MouseEventKind::Down(MouseButton::Left) => Key::Tap(mouse.column as i32, mouse.row as i32),
@@ -688,6 +689,8 @@ mod tests {
         assert!(matches!(press(KeyCode::Char('b'), KeyModifiers::ALT), Some(Input::Key(Key::WordLeft))));
         assert!(matches!(press(KeyCode::Char('X'), KeyModifiers::SHIFT), Some(Input::Key(Key::Char('X')))));
         assert!(matches!(press(KeyCode::Char('c'), KeyModifiers::CONTROL), Some(Input::Quit)));
+        let is = |event, expected| matches!(input_of(event), Some(Input::Key(key)) if key == expected);
+        assert!(is(Event::FocusGained, Key::Look) && is(Event::FocusLost, Key::Away));
     }
 
     #[test]

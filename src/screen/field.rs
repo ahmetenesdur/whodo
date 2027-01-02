@@ -100,12 +100,12 @@ impl Field {
     }
 
     /// Draw it behind a label, in one line that ends before column `end`; returns where it ends. What stands around the cursor is in
-    /// sight. `hint`: what can be typed there.
-    pub fn draw(&self, c: &mut Canvas, y: i32, x: i32, label: &str, hint: &str, end: i32) -> i32 {
+    /// sight. `hints`: what can be typed there, the longest that fits.
+    pub fn draw(&self, c: &mut Canvas, y: i32, x: i32, label: &str, hints: &[&str], end: i32) -> i32 {
         c.put_bold(y, x, label, Color::Head);
         let x = x + wide(label) + 1;
         let room = (end - x - 1).max(1);
-        if self.is_empty() && wide(hint) < room {
+        if let Some(hint) = hints.iter().find(|hint| self.is_empty() && wide(hint) <= room) {
             c.put(y, x + 1, hint, Color::Dim);
             c.cursor(y, x);
             return x + 1 + wide(hint);
@@ -178,7 +178,7 @@ mod tests {
         let mut draw = |keys: &[Key]| {
             keys.iter().for_each(|key| field.press(key));
             let mut c = Canvas::new(1, 30);
-            let end = field.draw(&mut c, 0, 2, "Find:", "a name", 20);
+            let end = field.draw(&mut c, 0, 2, "Find:", &["a name or something longer", "a name"], 20);
             (c.grid.text(0).trim_end().to_owned(), c.grid.cursor, end)
         };
         assert_eq!(draw(&[]), ("  Find: pqrstuvwxyz".into(), Some((0, 19)), 19));

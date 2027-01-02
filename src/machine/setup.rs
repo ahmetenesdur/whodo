@@ -241,9 +241,7 @@ pub fn list() -> i32 {
             text += &format!(" · {}", tx("watch only"));
         }
         let gap = " ".repeat((room - wide(&rule.name)) as usize);
-        if !say(format!("{mark} {}{gap}  {text}", rule.name)) {
-            break; // nobody reads the rest
-        }
+        say(format!("{mark} {}{gap}  {text}", rule.name));
     }
     i32::from(!is_well)
 }

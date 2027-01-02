@@ -101,8 +101,15 @@ fn a_demo_without_a_terminal_is_a_list() {
     assert!(line.contains("  Release notes for 2.4  ") && line.contains("  CPU ") && line.ends_with("$0.84"), "{line}");
     assert!(one.contains("Note: Tax rules for 2027: Has a question: Should") && one.contains("\nMAY NEED YOU  "), "{one}");
     assert!(list(&["--machines", "--demo"]).contains(" · studio"));
-    // On top of something else there is no place for a list.
-    assert!(text(&home.run(&["--popup", "--demo"]).stderr).contains("not a terminal"));
+    // Whose agents are missing is told, too.
+    assert!(list(&["--machines", "--demo"]).contains("\nNote: old-laptop: not reachable"), "{}", list(&["--machines", "--demo"]));
+    // On top of something else there is no place for a list. What would print one shows the same agents.
+    for (args, other) in
+        [(&["--popup", "--demo"][..], "whodo --demo | cat"), (&["--popup", "--demo", "--machines"], "whodo --demo --machines | cat")]
+    {
+        let said = text(&home.run(args).stderr);
+        assert!(said.contains("not a terminal") && said.contains(&format!("For a plain list: {other}\n")), "{said}");
+    }
     let at = serde_json::from_str::<serde_json::Value>(&list(&["--demo", "--json"])).unwrap()["at"].as_i64().unwrap();
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64;
     assert!((now - at).abs() < 60, "{at} {now}");
@@ -126,9 +133,14 @@ fn a_slip_of_the_finger_changes_nothing() {
     let file = home.config("[machine.--help]\nssh = nobody.invalid\n");
     let before = fs::read_to_string(&file).unwrap();
     assert!(text(&home.run(&["--remove-machine", "--help"]).stdout).contains("--add-machine"));
-    for args in
-        [&["--remove-machine", "--dry-run"][..], &["--remove-machine"], &["--remove-machine", "nobody"], &["--add-machine", "x", "--yes"]]
-    {
+    for args in [
+        &["--remove-machine", "--dry-run"][..],
+        &["--remove-machine"],
+        &["--remove-machine", "nobody"],
+        &["--add-machine", "x", "--yes"],
+        &["--help=", "--remove-machine"],
+        &["--remove-machine", "nobody", "--remove-machine"],
+    ] {
         assert_eq!(home.run(args).status.code(), Some(2), "{args:?}");
     }
     assert_eq!(fs::read_to_string(&file).unwrap(), before);
@@ -182,6 +194,22 @@ fn a_disk_without_room_costs_no_settings() {
             "--init-config" => assert_eq!(left.len(), 0, "{left:?}"),
             _ => assert_eq!((fs::read_to_string(&file).unwrap().as_str(), left.len()), (LAB, 1)),
         }
+    }
+}
+
+/// Half an answer must not pass for a whole one.
+#[test]
+fn an_answer_that_cannot_be_written_is_a_failure() {
+    let home = Home::new("short");
+    for args in ["--help", "--demo --json", "--demo", "--machines", "--tmux"] {
+        let script = format!("trap '' XFSZ; ulimit -f 0; exec \"$WHODO\" {args} > answer");
+        let mut shell = Command::new("/bin/sh");
+        shell.args(["-c", &script]).current_dir(&home.0).stdin(Stdio::null()).stderr(Stdio::piped()).env_clear();
+        shell.env("HOME", &home.0).env("WHODO_LANG", "en").env("PATH", "/usr/bin:/bin").env("WHODO", env!("CARGO_BIN_EXE_whodo"));
+        let done = shell.output().unwrap();
+        let said = text(&done.stderr);
+        assert!(done.status.code() == Some(1) && said.contains("Could not write the output: File too large"), "{args} {said}");
+        assert_eq!(said.lines().count(), 1, "{said}");
     }
 }
 

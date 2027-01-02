@@ -1,7 +1,5 @@
 //! What whodo is asked to do on the command line.
 
-use std::collections::BTreeSet;
-
 use crate::lang::tx;
 use crate::tf;
 
@@ -53,8 +51,11 @@ const OPTIONS: [&str; 12] = [
     "--watch",
 ];
 
+/// Those with a computer behind them, its address or its name.
+const ABOUT_ONE: [&str; 2] = ["--add-machine", "--remove-machine"];
+
 /// What these words ask for, or what is wrong with them. Nothing that looks like an option is ever a name or an address, unless it
-/// stands behind `--`: a slip of the finger must not change anything.
+/// stands behind `--`, and nothing that stands before the option it would belong to: a slip of the finger must not change anything.
 pub fn errand<'a>(args: &[&'a str]) -> Result<Errand<'a>, String> {
     match args[..] {
         ["--far"] => return Ok(Errand::Far),
@@ -64,31 +65,53 @@ pub fn errand<'a>(args: &[&'a str]) -> Result<Errand<'a>, String> {
         _ => {}
     }
     let end = args.iter().position(|arg| *arg == "--").unwrap_or(args.len());
-    let (mut options, mut words) = (BTreeSet::new(), vec![]);
+    let (mut options, mut words, mut early) = (vec![], vec![], None);
+    let mut is_clear = end < args.len(); // which word is which
     for arg in &args[..end] {
-        match arg.split_once('=') {
-            Some((option @ ("--add-machine" | "--remove-machine"), word)) => {
-                options.insert(option);
-                words.push(word);
-            }
-            _ if arg.len() > 1 && arg.starts_with('-') => drop(options.insert(match *arg {
-                "-h" => "--help",
-                "-V" => "--version",
-                option => option,
-            })),
-            _ => words.push(*arg),
+        let (option, word) = match arg.split_once('=') {
+            Some((option, word)) if ABOUT_ONE.contains(&option) => (option, Some(word)),
+            _ => (*arg, None),
+        };
+        if option.len() < 2 || !option.starts_with('-') {
+            words.push(option);
+            continue;
         }
+        if ABOUT_ONE.contains(&option) {
+            early = early.or(words.first().copied());
+        }
+        options.push(match option {
+            "-h" => "--help",
+            "-V" => "--version",
+            option => option,
+        });
+        is_clear |= word.is_some();
+        words.extend(word);
     }
     words.extend(args[end..].iter().skip(1));
     // Whoever asks for help wants nothing else to happen, whatever stands beside it.
-    if options.contains("--help") {
+    if options.contains(&"--help") {
         return Ok(Errand::Help);
     }
     if let Some(unknown) = options.iter().find(|option| !OPTIONS.contains(option)) {
         let meant = nearest(unknown).map_or(String::new(), |known| tf!(". Did you mean %s?", known));
         return Err(tf!("unknown option: %s", *unknown) + &meant);
     }
-    let options: Vec<&str> = options.into_iter().collect();
+    let count = options.iter().filter(|option| ABOUT_ONE.contains(option)).count();
+    options.sort_unstable();
+    options.dedup();
+    let fits = match options[..] {
+        [] | [_] | ["--demo", "--json" | "--line" | "--machines" | "--popup"] => true,
+        _ => options == ["--demo", "--machines", "--popup"],
+    };
+    if !fits {
+        return Err(tf!("these do not go together: %s", options.join(" ")));
+    }
+    if count > 1 {
+        return Err(tx("one computer at a time").into());
+    }
+    if let Some(word) = early {
+        return Err(tf!("unknown argument: %s", word));
+    }
     Ok(match (&options[..], &words[..]) {
         ([], []) => Errand::Screen { popup: false },
         (["--popup"], []) => Errand::Screen { popup: true },
@@ -106,16 +129,18 @@ pub fn errand<'a>(args: &[&'a str]) -> Result<Errand<'a>, String> {
         (["--init-config"], []) => Errand::Example,
         (["--version"], []) => Errand::Version,
         (["--add-machine"], []) => Errand::Offer,
-        (["--add-machine"], [_, name]) if name.contains('@') => {
+        (["--add-machine"], ["", ..]) => {
+            return Err(tx("the address is missing, as in: whodo --add-machine me@server").into());
+        }
+        (["--add-machine"], [first, second]) if !is_clear && second.contains('@') && !first.contains('@') => {
             return Err(tx("the address comes first, as in: whodo --add-machine me@server NAME").into());
         }
         (["--add-machine"], [address]) => Errand::Add(address, ""),
         (["--add-machine"], [address, name]) => Errand::Add(address, name),
-        (["--remove-machine"], []) => {
+        (["--remove-machine"], [] | [""]) => {
             return Err(tx("the name is missing, as in: whodo --remove-machine server").into());
         }
         (["--remove-machine"], [name]) => Errand::Remove(name),
-        ([_, _, ..], []) => return Err(tf!("these do not go together: %s", options.join(" "))),
         (_, [.., word]) => return Err(tf!("unknown argument: %s", *word)),
         _ => return Err(tf!("unknown argument: %s", args.join(" "))),
     })
@@ -176,6 +201,34 @@ mod tests {
         assert!(of("--add-machine box me@box").unwrap_err().contains("address comes first"));
         assert!(of("--remove-machine").unwrap_err().contains("the name is missing"));
         assert!(of("--remove-machine a b").unwrap_err().contains("unknown argument: b"));
+    }
+
+    #[test]
+    fn what_stands_elsewhere_is_no_computer() {
+        for (line, why) in [
+            ("help --remove-machine", "unknown argument: help"),
+            ("version --remove-machine", "unknown argument: version"),
+            ("spare --add-machine=box", "unknown argument: spare"),
+            ("--remove-machine box --remove-machine", "one computer at a time"),
+            ("--remove-machine=box --remove-machine=other", "one computer at a time"),
+            ("--add-machine=box --add-machine=other", "one computer at a time"),
+            ("--add-machine box --remove-machine box", "these do not go together: --add-machine --remove-machine"),
+            ("--json --remove-machine box", "these do not go together: --json --remove-machine"),
+            ("--add-machine=box --json", "these do not go together: --add-machine --json"),
+            ("--add-machine=", "the address is missing"),
+            ("--add-machine= box", "the address is missing"),
+            ("--remove-machine=", "the name is missing"),
+        ] {
+            let said = of(line).unwrap_err();
+            assert!(said.contains(why), "{line}: {said}");
+        }
+        // A name can hold what an address has, where it is clear which is which.
+        for line in ["--add-machine me@box Lab@work", "--add-machine=me@box Lab@work", "--add-machine -- me@box Lab@work"] {
+            assert_eq!(of(line), Ok(Errand::Add("me@box", "Lab@work")), "{line}");
+        }
+        assert_eq!(of("--add-machine=box Lab@work"), Ok(Errand::Add("box", "Lab@work")));
+        // Saying twice what is only on or off is no mistake.
+        assert_eq!(of("--demo --json --demo"), Ok(Errand::Json { demo: true }));
     }
 
     #[test]

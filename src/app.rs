@@ -411,11 +411,9 @@ pub fn run(term: &mut Term, screen: &mut Screen, world: &mut impl World, (to, fr
                 // With a mistake in it, or as it was before, whodo goes on.
                 Some(Err(why)) => {
                     anew = false;
-                    screen.note(Some(tf!(
-                        "The new settings do not hold, for there is a mistake in %s: %s",
-                        config::FILE.display().to_string(),
-                        why
-                    )));
+                    // What is wrong comes first: a phone has no room for the whole path.
+                    let file = config::FILE.display().to_string();
+                    screen.note(Some(tf!("config.ini has a mistake, so the old settings hold: %s. %s", why, file)));
                 }
                 None => anew = false,
             }
@@ -457,7 +455,7 @@ pub fn run(term: &mut Term, screen: &mut Screen, world: &mut impl World, (to, fr
             Event::Input(Input::Key(mut key), at) => {
                 if matches!(key, Key::Look | Key::Resize) {
                     term.doubt();
-                } else {
+                } else if key != Key::Away {
                     (wish, led) = (None, None);
                     on_the_way.give_up(); // unless that key wants it again
                 }
@@ -469,7 +467,7 @@ pub fn run(term: &mut Term, screen: &mut Screen, world: &mut impl World, (to, fr
                     let end = at + 0.02;
                     while let Ok(next) = from.recv_timeout(Duration::from_secs_f64((end - clock::mono()).max(0.0))) {
                         let typed = match &next {
-                            Event::Input(Input::Key(Key::Look | Key::Resize), _) => None,
+                            Event::Input(Input::Key(Key::Look | Key::Away | Key::Resize), _) => None,
                             Event::Input(Input::Key(typed), then) => Some((typed, *then)),
                             _ => None,
                         };
@@ -505,7 +503,7 @@ pub fn run(term: &mut Term, screen: &mut Screen, world: &mut impl World, (to, fr
                 anew = true;
             }
             Event::NotSaved => screen
-                .note(Some(tf!("Cannot write %s: what you choose here is forgotten once whodo ends", state::FILE.display().to_string()))),
+                .note(Some(tf!("What you choose here is forgotten once whodo ends: cannot write %s", state::FILE.display().to_string()))),
             Event::Went(pid, there, place, pane) => {
                 screen.went(pid, there, &place);
                 led = (there && wish == Some(pid.to_string())).then_some(pane);

@@ -5,10 +5,10 @@ use super::header::Signs;
 use super::street::{self, Street};
 use super::{Group, Key, Row, SPLIT, Screen, Section, TALL, header, lately, left_of, wrapped};
 use crate::canvas::{Canvas, Color, Parts, Style, heading, load, part, wide};
-use crate::lang::{ago, gigabytes, money, tx};
+use crate::lang::{ago, capital, gigabytes, money, tx};
 use crate::model::{Agent, View};
-use crate::text::{clip, first, fold, shorten};
-use crate::words::{alarms, job_goes_on, split_time};
+use crate::text::{clip, first, fold, shorten, visible};
+use crate::words::{alarms, briefly, job_goes_on, split_time};
 use crate::{clock, tf};
 
 /// How wide the list is in a window of `w` columns with the details beside it.
@@ -102,8 +102,15 @@ impl Table {
     }
 
     fn titles(&self, c: &mut Canvas, y: i32, sort: usize) {
-        // By name they stand only within their project.
-        c.put(y, 4, if sort == 0 && !self.projects { "Agent ▴" } else { "Agent" }, Color::Dim);
+        // By name they stand only within their project, which may have no column here.
+        let by_project = tx("Agent, by project ▴");
+        let agent = match () {
+            () if sort != 0 || self.project_w > 0 => "Agent",
+            () if !self.projects => "Agent ▴",
+            () if wide(by_project) <= self.name_w + 1 => by_project,
+            () => "Agent",
+        };
+        c.put(y, 4, agent, Color::Dim);
         if self.project_w > 0 {
             c.put(y, self.project(), if sort == 0 { tx("Project ▴") } else { tx("Project") }, Color::Dim);
         }
@@ -247,11 +254,12 @@ impl Screen {
         } else {
             self.top.max(at + more + spare - room + 1).min(at - spare).min(count - room).max(0)
         };
-        // It never begins with an empty line, nor with the last row of a group whose title is gone.
+        // The title of a group stays in the first line while its rows go. Below it stands neither the rest of a question whose row is
+        // gone, nor the end of the group.
         let is_blank = |line: &Line| matches!(line, Line::Parts(parts) if parts.is_empty());
-        let ends = |top: usize| !matches!(lines[top], Line::Parts(_)) && lines.get(top + 1).is_some_and(is_blank);
-        let begins = |top: usize| is_blank(&lines[top]) || ends(top);
-        while self.top > 0 && self.top + 1 < at && begins(self.top as usize) {
+        let is_rest = |line: &Line| is_blank(line) || matches!(line, Line::More(..));
+        let begins_badly = |top: usize| is_blank(&lines[top]) || !is_title(&lines[top]) && lines.get(top + 1).is_some_and(is_rest);
+        while self.top > 0 && self.top + 1 < at && begins_badly(self.top as usize) {
             self.top += 1;
         }
         // The windows stand below, and what is written over them counts more.
@@ -270,11 +278,15 @@ impl Screen {
             end -= 1;
         }
         let after = lines[end..].iter().filter(|line| is_row(line)).count() as i32;
-        // The title of a group stays, in the place of the row that went last.
         let top = self.top as usize;
         let stays = if at > self.top && !matches!(lines[top], Line::Parts(_)) { lines[..top].iter().rposition(is_title) } else { None };
         let before = lines[..top + usize::from(stays.is_some())].iter().filter(|line| is_row(line)).count() as i32;
-        self.page_of = (lines[top..end].iter().filter(|line| is_row(line)).count() as i32 - 1).max(1);
+        let id_of = |line: &Line| match line {
+            Line::Row(row, _) => Some(row.id().to_owned()),
+            _ => None,
+        };
+        let mut in_sight = lines[top + usize::from(stays.is_some())..end].iter().filter_map(id_of);
+        self.edges = in_sight.next().map(|first| (first.clone(), in_sight.next_back().unwrap_or(first)));
         for (i, line) in lines.iter().enumerate().take(end).skip(top) {
             match stays.filter(|_| i == top).map_or(line, |title| &lines[title]) {
                 Line::Parts(parts) => c.parts(y, parts),
@@ -323,23 +335,27 @@ impl Screen {
         }
         let agent = chosen.and_then(Row::agent);
         let typed = match &self.naming {
-            Some(name) => Some((name, tx("The cat's name:"), "", vec![("Enter", tx("save (empty: no name)").to_owned())])),
+            Some(name) => {
+                let save = if name.is_empty() { tx("save: no name") } else { tx("save") };
+                Some((name, tx("The cat's name:"), vec![], vec![("", super::used(name)), ("Enter", save.to_owned())]))
+            }
             None if self.typing => {
                 let (found, all) = (shown.len() + others.len(), view.now.agents.len() + view.now.others.len());
                 let keys = vec![("", tf!("found: %d / %d", found, all)), ("Enter", tx("done").into())];
-                Some((&self.query, tx("Search:"), tx("name, project, machine, activity or tool"), keys))
+                let hints = vec![tx("name, project, machine, activity or tool"), tx("name, project, activity")];
+                Some((&self.query, tx("Search:"), hints, keys))
             }
             None => None,
         };
-        if let Some((text, label, hint, mut keys)) = typed {
+        if let Some((text, label, hints, mut keys)) = typed {
             keys.push(("Esc", tx("cancel").into()));
             let room = super::width_of_keys(&keys);
-            let x = text.draw(c, h - 1, 2, label, hint, w - 2 - room - 3);
+            let x = text.draw(c, h - 1, 2, label, &hints, w - 2 - room - 3);
             return self.keys_from(c, x + 3, &keys);
         }
         let mut keys = vec![];
         if !self.query.is_empty() {
-            keys.push(("Esc", tf!("clear search (%s)", shorten(&self.query, 20).as_ref())));
+            keys.push(("Esc", tf!("clear search (%s)", shorten(&visible(&self.query), 20).as_ref())));
         }
         if chosen.is_some() {
             keys.push(("Enter", tx("details").into()));
@@ -350,7 +366,7 @@ impl Screen {
         keys.extend(is_ill.then(overview));
         keys.extend(self.agent_keys(agent));
         if !keys.iter().any(|(key, _)| *key == "a") && self.who_asks().is_some() {
-            keys.insert(0, ("a", tx("allow or deny").into()));
+            keys.insert(usize::from(!self.query.is_empty()), ("a", tx("allow or deny").into()));
         }
         // One in a terminal can only be answered there; for others that is one way of several.
         let (only, other) =
@@ -376,10 +392,10 @@ impl Screen {
             c.put_bold(y, 2, "!", color);
             c.draw(y, 4, &note.what, Style { bold: true, ..Style::default() }, Some(w - 48));
             let x = 6 + wide(&note.what).min(w - 48);
-            c.put(y, x, &note.text, color);
-            if i == limit - 1 && notes.len() > limit {
-                c.put(y, x + wide(&note.text) + 2, &tf!("and %d more", notes.len() - limit), Color::Dim);
-            }
+            let more = if i == limit - 1 && notes.len() > limit { tf!("and %d more", notes.len() - limit) } else { String::new() };
+            let text = note.in_columns(w - 2 - x - if more.is_empty() { 0 } else { wide(&more) + 2 });
+            c.put(y, x, text, color);
+            c.put(y, x + wide(text) + 2, &more, Color::Dim);
             y += 1;
         }
         if self.welcome && !view.now.agents.is_empty() {
@@ -422,11 +438,9 @@ impl Screen {
         let (mut x, room) = (2, end - 2 - if ended.is_empty() { 0 } else { wide(&ended) + 5 });
         if let Some(note) = notes.first() {
             let more = if notes.len() > 1 { format!(" +{}", notes.len() - 1) } else { String::new() };
-            let text = format!("{}  {}", note.what, note.text);
-            let text = crate::text::clip(
-                if x + 2 + wide(&note.what) + 8 > room { &note.what } else { &text },
-                (room - 4 - wide(&more)).max(1) as usize,
-            );
+            let most = room - 4 - wide(&more);
+            let text = format!("{}  {}", note.what, note.in_columns(most - wide(&note.what) - 2));
+            let text = crate::text::clip(if x + 2 + wide(&note.what) + 8 > room { &note.what } else { &text }, most.max(1) as usize);
             c.put_bold(y, x, "!", Color::Wait);
             let text = text.into_owned() + &more;
             c.put(y, x + 2, &text, Color::Wait);
@@ -491,6 +505,9 @@ impl Screen {
             // The heading says already that it needs the user; what for matters more.
             let text =
                 if a.group == Group::Needs && wide(&text) > room && !a.question.is_empty() && !apart { a.question.clone() } else { text };
+            // Nor is a sentence cut of which the title says half.
+            let is_state = text == self.doing(a).0;
+            let text = if is_state && wide(&text) > room { capital(briefly(&text)) } else { text };
             let color = match a.group {
                 _ if a.lost => Color::Dim, // without a connection it is only what the agent did last
                 Group::Needs => Color::Bad,
@@ -504,8 +521,15 @@ impl Screen {
                 since += if since.is_empty() { "" } else { "  " };
                 since += &format!("{done}/{all}");
             }
-            if !since.is_empty() && wide(&text) + 2 + wide(&since) <= room {
-                c.put(y, t.doing() + wide(&text) + 2, &since, Color::Dim);
+            let mut used = wide(&text) + 2;
+            // Why it was found may stand in a column that has no room here, or in none at all.
+            let seen = [a.name.as_str(), row.machine(), &text, if t.project_w > 0 { &a.project } else { "" }];
+            if let Some(why) = self.why_found(a, &seen).filter(|why| used + wide(why) <= room) {
+                self.marked(c, y, t.doing() + used, &why, dim, room - used);
+                used += wide(&why) + 2;
+            }
+            if !since.is_empty() && used + wide(&since) <= room {
+                c.put(y, t.doing() + used, &since, Color::Dim);
             }
             if t.cost {
                 c.put_right(y, t.w - 2, &if a.priced { money(a.usd) } else { "–".into() }, Color::Dim);

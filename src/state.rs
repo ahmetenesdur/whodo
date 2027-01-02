@@ -16,7 +16,7 @@ pub const SORTS: usize = 4;
 /// How many endings are remembered.
 const READ: usize = 200;
 /// How many columns a name for the cat can have, so that it fits into a sentence.
-const LONGEST: usize = 16;
+pub const LONGEST: usize = 16;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct State {

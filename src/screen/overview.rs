@@ -240,7 +240,7 @@ impl Screen {
                 keys.extend([answer(tx("y"), settled, yes), ("Esc", tx("cancel").into())]);
             }
             _ if ask.text.is_empty() && ask.offer.is_some() => {
-                keys.extend([("Enter", tx("send this").into()), ("→", tx("change it").into()), ("Esc", tx("cancel").into())]);
+                keys.extend([("Enter", tx("use this").into()), ("→", tx("change it").into()), ("Esc", tx("cancel").into())]);
                 keys.push(("", tx("or type your own").into()));
             }
             _ if ask.text.trim().is_empty() => keys.extend([("", tx("Type your message").into()), ("Esc", tx("cancel").into())]),
@@ -378,14 +378,13 @@ fn cost_lines(view: &View, w: i32) -> Vec<Parts> {
 }
 
 /// (key or word, what it does); a word alone is a title. The keys come first: whoever asks for help wants to go on. `taps`: on a
-/// phone that passes them on.
+/// phone that passes them on they come last.
 fn help(taps: bool) -> Vec<(&'static str, &'static str)> {
     let touch = [
         (tx("TAPS"), ""),
         (tx("An agent"), tx("Opens its details, with a button for what you can do")),
         (tx("A group"), tx("Shows everyone in it")),
         (tx("The cat"), tx("Tells you who it is")),
-        ("", ""),
     ];
     let keys = [
         (tx("NAVIGATION"), ""),
@@ -430,7 +429,6 @@ fn help(taps: bool) -> Vec<(&'static str, &'static str)> {
         ("c", tx("Rename the cat, or leave it without a name. At first it is Nochka.")),
         ("Ctrl+Z", tx("Back to the shell for a while; fg brings whodo back")),
         ("Ctrl+C", tx("Quit from anywhere")),
-        ("", ""),
     ];
     let words = [
         (tx("WINDOWS"), ""),
@@ -500,5 +498,9 @@ fn help(taps: bool) -> Vec<(&'static str, &'static str)> {
             ),
         ),
     ];
-    touch.into_iter().filter(|_| taps).chain(keys).chain(words).collect()
+    let gap = [("", "")];
+    if taps {
+        return touch.into_iter().chain(gap).chain(words).chain(gap).chain(keys).collect();
+    }
+    keys.into_iter().chain(gap).chain(words).collect()
 }

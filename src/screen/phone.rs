@@ -6,7 +6,8 @@ use super::{Field, Folder, Group, Hit, Key, Kind, Row, Screen, Section, TALL, he
 use crate::canvas::{Canvas, Color, Parts, bold, heading, load, part, wide};
 use crate::lang::{ago, capital, gigabytes, money, percent, tx};
 use crate::model::{Agent, Off, View};
-use crate::text::{clip, shorten};
+use crate::state::name_in;
+use crate::text::{clip, shorten, visible};
 use crate::tf;
 use crate::words::{alarms, briefly, out_of_sight, program, split_time};
 
@@ -105,6 +106,7 @@ fn button(x: i32, w: i32, key: &str, text: &str, look: Look) -> [Parts; 3] {
 /// The bar of a page below another one: back on the left, the one main action on the right.
 struct Bar {
     back: String,
+    to: Hit,
     others: Vec<(Key, String)>,
     main: Option<(Key, String)>,
 }
@@ -115,7 +117,7 @@ impl Screen {
     pub(super) fn phone_view(&mut self, c: &mut Canvas, view: &View) {
         let (h, w) = (c.grid.h, c.grid.w);
         let start = self.phone_title(c, view);
-        let bottom = if self.typing { h - 4 } else { h - 3 };
+        let bottom = if self.typing || self.folder.is_some() { h - 4 } else { h - 3 };
         let lines = match self.folder {
             Some(folder) => self.folder_lines(view, folder, w),
             None => self.home_lines(view, w, bottom - start),
@@ -125,7 +127,7 @@ impl Screen {
             return self.search_bar(c, view);
         }
         if self.folder.is_some() {
-            return self.bar(c, Bar { back: tx("AGENTS").into(), others: vec![], main: None }, left);
+            return self.bar(c, Bar { back: tx("AGENTS").into(), to: Hit::Back, others: vec![], main: None }, left);
         }
         self.tabs(c, view, 0, left);
     }
@@ -159,7 +161,10 @@ impl Screen {
 
     /// Draw what fits of a page between two lines; returns how many lines follow.
     fn scrolled(&mut self, c: &mut Canvas, lines: Vec<Line>, start: i32, bottom: i32) -> i32 {
-        let (room, count) = ((bottom - start).max(1), lines.len() as i32);
+        // The news stand in front of its last lines. What is selected is above them, for the next key is about that.
+        let news = self.news_lines(c.grid.h, c.grid.w);
+        self.show |= news > 0 && (self.moved || self.menu) && !self.rolled;
+        let (room, count) = ((bottom - news - start).max(1), lines.len() as i32);
         if std::mem::take(&mut self.show) {
             // A key moved the selection: it has to be in sight.
             let mine = || lines.iter().enumerate().filter(|(_, line)| line.lit).map(|(i, _)| i as i32);
@@ -186,14 +191,16 @@ impl Screen {
     pub(super) fn home_lines(&self, view: &View, w: i32, room: i32) -> Vec<Line> {
         let shown = self.agents(view);
         let mut lines: Vec<Line> = vec![];
-        let warn = |lines: &mut Vec<Line>, what: &str, text: &str, color, most| {
-            let text = wrapped(4, &format!("{what}: {text}"), most, w);
+        let warn = |lines: &mut Vec<Line>, what: &str, text: &str, brief: &str, color, most| {
+            let whole = wrapped(4, &format!("{what}: {text}"), most + 1, w);
+            let fits = whole.len() <= most || brief.is_empty();
+            let text = wrapped(4, &format!("{what}: {}", if fits { text } else { brief }), most, w);
             lines.extend(text.into_iter().enumerate().map(|(i, text)| {
                 line(Some(Hit::Key(Key::Char('o'))), vec![bold(2, if i == 0 { "!" } else { "" }, color), part(4, text, color)])
             }));
         };
         for note in alarms(view).iter().filter(|note| note.urgent).take(1) {
-            warn(&mut lines, &note.what, &note.text, Color::Bad, 2);
+            warn(&mut lines, &note.what, &note.text, &note.brief, Color::Bad, 2);
             lines.push(Line::default());
         }
         lines.extend(self.searched_for(w));
@@ -227,15 +234,15 @@ impl Screen {
         }
         // Each of them in two lines, or in one.
         let mut notes: Vec<[Vec<Line>; 2]> = vec![];
-        let mut tell = |what: &str, text: &str| {
+        let mut tell = |what: &str, text: &str, brief: &str| {
             let mut note = [vec![], vec![]];
-            note.iter_mut().zip([2, 1]).for_each(|(lines, most)| warn(lines, what, text, Color::Wait, most));
+            note.iter_mut().zip([2, 1]).for_each(|(lines, most)| warn(lines, what, text, brief, Color::Wait, most));
             notes.push(note);
         };
-        alarms(view).iter().filter(|note| !note.urgent).take(2).for_each(|note| tell(&note.what, &note.text));
+        alarms(view).iter().filter(|note| !note.urgent).take(2).for_each(|note| tell(&note.what, &note.text, &note.brief));
         // The one that the title names is known.
         let ill = view.machines.iter().filter(|m| m.is_ill());
-        ill.take(2).filter(|m| ill_one(view, w).is_none_or(|(one, _)| one != m.name)).for_each(|m| tell(&m.name, &out_of_sight(m)));
+        ill.take(2).filter(|m| ill_one(view, w).is_none_or(|(one, _)| one != m.name)).for_each(|m| tell(&m.name, &out_of_sight(m), ""));
         if let Some(ended) = self.absent().map(|since| self.ended(view, since).len()).filter(|ended| *ended > 0) {
             let parts = vec![bold(2, "✓", Color::Ok), part(4, tf!("%d finished", ended), Color::Plain)];
             notes.push([vec![line(Some(Hit::Key(Key::Char('o'))), parts)], vec![]]);
@@ -409,6 +416,7 @@ impl Screen {
                 lines.extend(button(2, w - 4, &shown, &text, Look::Filled).map(|parts| line(Some(hit.clone()), parts)));
             }
             None if a.lost => lines.push(line(None, vec![part(2, tx("No connection to its machine"), Color::Wait)])),
+            None if !a.requests.is_empty() => lines.push(line(None, vec![part(2, tx("Your answer is on its way"), Color::Plain)])),
             None if a.alone => {
                 let text = capital(&super::answer_there(a, tx("Answer in its terminal")));
                 lines.push(line(None, vec![part(2, text, Color::Dim)]));
@@ -534,7 +542,8 @@ impl Screen {
         };
         // The name gets what it needs, but leaves some words for the state.
         let room = w - 8;
-        let name_w = wide(&a.name).min((room - wide(&says)).max(room * 11 / 20));
+        let least = if a.stuck { 9 } else { 11 }; // of 20 columns: since when it is stuck counts more
+        let name_w = wide(&a.name).min((room - wide(&says)).max(room * least / 20));
         let name = shorten(&a.name, name_w.max(1) as usize);
         let says = clip(&says, (room - wide(&name)).max(1) as usize).into_owned();
         let name = part(4, name, if self.section(a) == Section::Idle && !open { Color::Dim } else { Color::Plain });
@@ -574,7 +583,8 @@ impl Screen {
             lines.push(line(hit, vec![]));
         }
         if lines.len() == above {
-            let text = if above == 0 { tx("Nobody is here now.").to_owned() } else { tf!("Nothing matches “%s”.", &*self.query) };
+            let text =
+                if above == 0 { tx("Nobody is here now.").to_owned() } else { tf!("Nothing matches “%s”.", visible(&self.query)) };
             lines.extend(text_lines(2, wrapped(2, &text, 3, w), Color::Dim).map(|parts| line(None, parts)));
         }
         if folder == Folder::Section(Section::Idle) {
@@ -587,9 +597,9 @@ impl Screen {
 
     // ---- what stands at the bottom
 
-    /// What a button says of the key that does the same: nothing to whoever taps.
+    /// What a button says of the key that does the same: nothing to whoever taps, and not while that key is a letter of a text.
     fn key_on(&self, key: &Key) -> String {
-        if self.by_keys { name_of(key) } else { String::new() }
+        if self.by_keys && !self.typing { name_of(key) } else { String::new() }
     }
 
     /// What a tap on an agent's one button does, and its words.
@@ -653,8 +663,9 @@ impl Screen {
                 c.put_bold(y + 1, at, text, Color::Head);
             } else {
                 c.put(y + 1, at, text, Color::Plain);
-                let zone = |line| (line, x, x + third, Hit::Tab(i));
-                self.zones.extend([zone(y), zone(y + 1), zone(y + 2)]);
+                // The last line is theirs, too, unless it names the keys.
+                let lines = y..h - i32::from(self.by_keys);
+                self.zones.extend(lines.map(|line| (line, x, x + third, Hit::Tab(i))));
             }
             if let Some((sign, color)) = news.filter(|_| i == 1 && active != 1) {
                 // In a very narrow window it would stand closer to the next word.
@@ -699,7 +710,8 @@ impl Screen {
         let others: i32 = bar.others.iter().map(|(key, text)| room_of(key, text)).sum();
         if let Some((key, text)) = bar.main {
             let text = words(is_short, &key, &text);
-            let width = (room_of(&key, &text) + i32::from(by_keys)).max(12).min(w - 14 - others);
+            // It gets its margins before the way back gets its long name.
+            let width = (room_of(&key, &text) + i32::from(by_keys)).max(12).min(w - 12 - others);
             for (i, parts) in button(end - width, width, &key_on(&key), &text, Look::Filled).iter().enumerate() {
                 c.parts(y + i as i32, parts);
                 self.zones.push((y + i as i32, end - width - 1, w, Hit::Key(key.clone())));
@@ -717,33 +729,34 @@ impl Screen {
         let back = if wide(&bar.back) <= room { bar.back } else { capital(tx("back")) };
         c.put_bold(y + 1, 2, "‹", Color::Head);
         c.put(y + 1, 4, &clip(&back, room.max(1) as usize), Color::Head);
-        self.zones.extend((y..h).map(|line| (line, 0, end - 1, Hit::Key(Key::Esc))));
+        self.zones.extend((y..h).map(|line| (line, 0, end - 1, bar.to.clone())));
     }
 
     fn search_bar(&mut self, c: &mut Canvas, view: &View) {
         let found = if self.query.is_empty() { String::new() } else { tf!("%d found", self.rows_here(view).len()) };
-        self.typing_bar(c, tx("Search:"), &self.query.clone(), tx("Name, project, activity"), &found);
+        self.typing_bar(c, tx("Search:"), &self.query.clone(), &[tx("name, project, activity")], &found);
     }
 
     /// What the list is searched for, and how to end that.
     fn searched_for(&self, w: i32) -> Vec<Line> {
-        if self.query.is_empty() {
-            return vec![];
+        if self.query.is_empty() || self.typing {
+            return vec![]; // while it is typed it stands below
         }
         let (label, clear) = (tx("Search:"), tx("Clear"));
-        let query = clip(&self.query, (w - 9 - wide(label) - wide(clear)).max(4) as usize);
+        let query = visible(&self.query);
+        let query = clip(&query, (w - 9 - wide(label) - wide(clear)).max(4) as usize);
         let parts = vec![part(2, format!("{label} {query}"), Color::Head), bold(w - 2 - wide(clear), clear, Color::Head)];
         vec![line(Some(Hit::Key(Key::Esc)), parts), line(Some(Hit::Key(Key::Esc)), vec![])] // two lines for a finger
     }
 
     /// What is typed, and beside it what else there is to say, above the buttons that end it.
-    fn typing_bar(&mut self, c: &mut Canvas, label: &str, text: &Field, hint: &str, beside: &str) {
+    fn typing_bar(&mut self, c: &mut Canvas, label: &str, text: &Field, hints: &[&str], beside: &str) {
         let y = c.grid.h - 4;
         let main = Some((Key::Enter, tx("Done").to_owned()));
-        self.bar(c, Bar { back: tx("Cancel").into(), others: vec![], main }, 0);
+        self.bar(c, Bar { back: tx("Cancel").into(), to: Hit::Key(Key::Esc), others: vec![], main }, 0);
         c.grid.clear_row(y);
         c.put_right(y, c.grid.w - 2, beside, Color::Dim);
-        text.draw(c, y, 2, label, hint, c.grid.w - 4 - wide(beside));
+        text.draw(c, y, 2, label, hints, c.grid.w - 4 - wide(beside));
     }
 
     /// A page of text: details, the overview or the help. `links`: lines that lead to an agent.
@@ -781,7 +794,7 @@ impl Screen {
             Some(Folder::Others) => tx("OTHER LOAD").to_owned(),
             None => tx("AGENTS").to_owned(),
         };
-        let mut bar = Bar { back, others: vec![], main: None };
+        let mut bar = Bar { back, to: Hit::Key(Key::Esc), others: vec![], main: None };
         if let Some(a) = open.as_ref().and_then(|open| open.row().agent()) {
             let keys = self.agent_keys(Some(a));
             let has = |key: &str| keys.iter().any(|(known, _)| *known == key);
@@ -813,15 +826,17 @@ impl Screen {
     pub(super) fn choices(&self) -> Vec<(Key, &'static str, &str, &'static str)> {
         let on = |yes: bool| if yes { tx("on") } else { tx("off") };
         let cat = if self.cat().is_empty() { tx("none") } else { self.cat() };
-        let idle = if self.kept.idle { tx("The older ones are shown, too") } else { tx("Only the latest are shown now") };
+        let idle = if self.kept.idle { tx("Older ones are shown, too") } else { tx("Only the latest are shown") };
+        let is_alone = self.view.as_ref().is_none_or(|view| view.machines.is_empty());
+        let ways = if is_alone { tx("By name, load or cost") } else { tx("Name, load, cost, machine") };
         vec![
             (Key::Char('/'), tx("Search"), "", tx("Name, project, activity")),
             (Key::Char('w'), tx("Before you go"), "", tx("What may stop your agents")),
-            (Key::Char('s'), tx("Sort by"), self.sorted(), tx("By name, load or cost")),
+            (Key::Char('s'), tx("Sort by"), self.sorted(), ways),
             (Key::Char('i'), tx("All idle agents"), on(self.kept.idle), idle),
-            (Key::Char('n'), tx("Notifications"), on(self.kept.alerts), tx("On the computer whodo runs on")),
+            (Key::Char('n'), tx("Notifications"), on(self.kept.alerts), tx("Where whodo runs")),
             (Key::Char('l'), tx("Language"), tx("English"), tx("Switch to Turkish / Türkçe")),
-            (Key::Char('c'), tx("The cat's name"), cat, tx("The black cat in the windows")),
+            (Key::Char('c'), tx("The cat's name"), cat, tx("The cat in the windows")),
             (Key::Char('?'), tx("Help"), "", tx("What everything means")),
             (Key::Char('q'), tx("Quit"), "", tx("Your agents keep working")),
         ]
@@ -845,9 +860,10 @@ impl Screen {
         self.scroll = std::mem::replace(&mut self.top, kept);
         match self.naming.clone() {
             Some(name) => {
-                let (label, hint) = (tx("The cat's name:"), tx("empty: no name"));
-                let fits = wide(label) + 18 + wide(hint) + 6 <= w;
-                self.typing_bar(c, label, &name, "", if fits { hint } else { "" });
+                // In a narrow window the name needs the room, unless there is nothing more to type.
+                let (label, used) = (tx("The cat's name:"), super::used(&name));
+                let has_room = wide(label) + 18 + wide(&used) + 6 <= w || name_in(&format!("{}x", &*name)) == *name;
+                self.typing_bar(c, label, &name, &[tx("no name")], if has_room { &used } else { "" });
             }
             None => self.tabs(c, view, 2, left),
         }
@@ -911,7 +927,8 @@ impl Screen {
         c.parts(0, &heading(title, color, ask.place.trim_start_matches(" · "), w));
         let clear = (ask.kind == Kind::Message && !ask.sure && !ask.text.is_empty()).then(|| tx("Clear"));
         if let Some(clear) = clear {
-            c.put_right(0, w - 2, &format!(" {clear}"), Color::Plain);
+            c.put(0, w - 3 - wide(clear), " ", Color::Plain);
+            c.put_bold(0, w - 2 - wide(clear), clear, Color::Head);
         }
         let mut y = 1;
         c.grid.focus = Some((y, 2));

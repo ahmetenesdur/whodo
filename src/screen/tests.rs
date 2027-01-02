@@ -481,9 +481,12 @@ fn who_just_finished_stays_in_sight() {
     let mut d = Desk::new();
     let ids = |d: &Desk| {
         let view = d.screen.view.clone().unwrap();
-        d.screen.agents(&view).iter().map(|a| a.id.clone()).collect::<String>()
+        d.screen.agents(&view).iter().map(|a| a.id.as_str()).filter(|id| "abc".contains(id)).collect::<String>()
     };
     (d.screen.kept.idle, d.screen.selected) = (false, Some("a".into()));
+    assert_eq!(ids(&d), "abc"); // whoever has few agents sees them
+    d.agents.extend((0..5).map(|i| agent(&i.to_string(), "working")));
+    d.look();
     assert_eq!(ids(&d), "ab"); // c was idle all along
     d.agents[1].group = Group::Idle;
     d.look();
@@ -1072,6 +1075,22 @@ fn nobody_is_told_what_he_sees_himself() {
         assert_eq!(d.told().len(), if is_told { 2 } else { 0 }, "{key:?} {ago}");
         // What was not told because he saw it is no news once he is gone.
         d.keys([Key::Away]);
+        d.look();
+        assert!(d.told().is_empty());
+    }
+    // (what he does within a minute of its coming, whether he is told after that)
+    for (key, is_told) in [(None, true), (Some(Key::Down), false), (Some(Key::Away), false), (Some(Key::Resize), true)] {
+        let mut d = Desk::new();
+        d.screen.kept.alerts = true;
+        d.look();
+        d.keys([Key::Look]);
+        d.agents[1].group = Group::Needs;
+        d.look();
+        assert!(d.told().is_empty());
+        d.keys(key.clone());
+        d.screen.kept.last -= 90.0; // he has left his place, maybe without a word
+        d.look();
+        assert_eq!(d.told().len(), usize::from(is_told), "{key:?}");
         d.look();
         assert!(d.told().is_empty());
     }
@@ -2253,8 +2272,8 @@ fn whoever_may_need_the_user_has_a_window_first() {
 /// Agent 7 of nine, in a terminal, has stopped twenty minutes ago with two things left on its list.
 fn with_yarn(size: (i32, i32)) -> Desk {
     let mut d = Desk::new();
-    (d.size, d.screen.kept.idle) = (size, false);
-    // Too long ago for an idle one to be listed, if everything was done.
+    (d.size, d.screen.kept.idle, d.screen.moved, d.screen.selected) = (size, false, false, None);
+    // Too long ago for an idle one to be news, if everything was done.
     d.agents = (0..9).map(|i| Agent { quiet: 90_000, ..agent(&format!("{i}"), "idle") }).collect();
     stops_early(&mut d.agents[7], 1200, &["Ask for the key", "Push it"]);
     d.look();
@@ -4258,10 +4277,13 @@ fn the_search_finds_what_runs_in_docker() {
 /// The first line says who needs the user, so one key leads there, whatever is open or selected.
 #[test]
 fn one_key_leads_to_who_asks() {
-    for keys in ["", "o", "w", "/Agent c\n", "\nw", "\no", "a"] {
+    for (at, keys) in ["", "o", "w", "/Agent c\n", "\nw", "\no", "a", "", "a", "o", "w"].into_iter().enumerate() {
         let mut d = Desk::new();
         d.agents[1].group = Group::Needs;
         d.asks(&["git push"]);
+        if at >= 7 {
+            d.agents[2].asks = "Which color?".into(); // a question is not answered with a yes: the button says what it is for
+        }
         (d.screen.selected, d.screen.moved) = (Some("c".into()), true);
         d.look();
         if keys != "a" {
@@ -4283,6 +4305,20 @@ fn one_key_leads_to_who_asks() {
     (d.screen.selected, d.screen.moved) = (Some("c".into()), true);
     d.letters("\na");
     assert!(d.screen.ask.is_none() && d.shows("It is not asking for permission"), "{}", d.draw());
+    // The overview names the first one, whoever is selected behind it.
+    let mut d = Desk::new();
+    for at in [0, 1] {
+        d.agents[at].group = Group::Needs;
+        d.agents[at].requests =
+            vec![Request { id: "r".into(), tool: "bash".into(), text: "ls".into(), complete: true, checking: false, input: "".into() }];
+    }
+    d.look();
+    for (keys, expected) in [("", "b"), ("o", "a"), ("w", "a")] {
+        (d.screen.selected, d.screen.moved, d.screen.ask) = (Some("b".into()), true, None);
+        d.letters(keys);
+        d.letters("a");
+        assert_eq!(d.screen.ask.as_ref().map(|ask| ask.agent.id.as_str()), Some(expected), "{keys}");
+    }
 }
 
 /// Paseo may take half a minute, and until then the list goes on saying that the agent waits.
@@ -4302,6 +4338,8 @@ fn what_is_on_its_way_is_told_until_it_has_arrived() {
             assert!(d.shows("◐ Sending…"), "{size:?} {}", d.draw());
         }
         assert!(size != FULL || d.shows("Enter details"), "{}", d.draw()); // and what can be done meanwhile
+        // On a phone that stands where the button was, and not that Paseo is the place for it.
+        assert!(size == FULL || d.shows("Your answer is on its way") && !d.shows("Answer in Paseo"), "{}", d.draw());
         d.letters("a");
         assert!(d.screen.ask.is_none() && d.shows("Your answer is on its way"), "{}", d.draw());
         assert_eq!(d.screen.unconfirmed(), Some("Agent b"));
@@ -4339,6 +4377,20 @@ fn after_an_answer_the_next_step_is_named() {
     assert!(d.shows("✓ Denied: Agent b   m tell it why"), "{}", d.draw());
     d.letters("m");
     assert!(d.screen.ask.as_ref().is_some_and(|ask| ask.agent.id == "b" && ask.kind == Kind::Message));
+    // That is said only as long as m means the one that was denied.
+    let mut d = asked(false);
+    d.keys([Key::Down]);
+    assert!(d.screen.selected.as_deref() != Some("b") && d.shows("✓ Denied: Agent b") && !d.shows("tell it why"), "{}", d.draw());
+    // The same one can ask for the next thing at once.
+    let mut d = Desk::new();
+    d.agents[1].group = Group::Needs;
+    d.asks(&["git push", "git push --tags"]);
+    d.letters("a");
+    d.later();
+    d.letters("y");
+    let Some(Task::Act(ask, _)) = d.screen.tasks.pop() else { panic!() };
+    d.screen.acted(*ask, Outcome::Done);
+    assert!(d.shows("✓ Allowed: Agent b   a its next request"), "{}", d.draw());
 }
 
 /// One that has stopped with something left: the third is idle, and has done two of three steps.
@@ -4357,7 +4409,7 @@ fn a_message_for_what_is_left_is_there_already() {
     for (keys, sent) in [("m\n", text), ("mhello\n", "hello"), ("m \n", ""), ("m", "")] {
         let mut d = stopped(FULL);
         d.letters("m");
-        assert!(d.shows(text) && d.shows("Enter send this   → change it"), "{}", d.draw());
+        assert!(d.shows(text) && d.shows("Enter use this   → change it"), "{}", d.draw());
         d.letters(&keys[1..]);
         if sent.is_empty() {
             assert!(!d.screen.ask.as_ref().unwrap().sure, "{keys:?}");
@@ -4373,10 +4425,15 @@ fn a_message_for_what_is_left_is_there_already() {
     d.keys([Key::Right]);
     d.letters("!\n");
     assert!(d.shows(&format!("{text}!")) && d.shows("Send this message?"));
-    let mut d = stopped(FULL);
-    d.letters("m");
-    d.keys([Key::Esc]);
-    assert!(d.screen.drafts.is_empty() && d.shows("Canceled. Nothing was sent"));
+    // Given up again it is no text of his own, however far he was with it.
+    for keys in [&[Key::Esc][..], &[Key::Enter, Key::Esc], &[Key::Right, Key::Esc], &[Key::Char('!'), Key::Esc]] {
+        let mut d = stopped(FULL);
+        d.letters("m");
+        d.keys(keys.to_vec());
+        let is_own = keys[0] == Key::Char('!');
+        assert_eq!((d.screen.drafts.is_empty(), d.screen.may_leave()), (!is_own, !is_own), "{keys:?}");
+        assert!(d.shows(if is_own { "Once more to quit" } else { "Canceled. Nothing was sent" }), "{keys:?} {}", d.draw());
+    }
     // Three taps and no keyboard.
     let mut d = stopped((36, 44));
     d.letters("m");
@@ -4386,6 +4443,12 @@ fn a_message_for_what_is_left_is_there_already() {
     d.later();
     d.tap("Send");
     assert_eq!(d.sent().len(), 1);
+    // One that has asked something is not told to go on as if it had not.
+    let mut d = stopped(FULL);
+    d.agents[2].asks = "Shall I use the new one?".into();
+    d.look();
+    d.letters("m");
+    assert!(d.screen.ask.as_ref().unwrap().offer.is_none() && d.shows("Type your message"), "{}", d.draw());
     // Nobody is told to go on with nothing.
     let mut d = Desk::new();
     d.letters("m\n");
@@ -4660,4 +4723,324 @@ fn a_path_keeps_its_end() {
         assert_eq!(clip_path(text, room), expected);
         assert!(cells(&clip_path(text, room)) <= room);
     }
+}
+
+/// The title of its group says already that it waits.
+#[test]
+fn what_an_agent_waits_for_is_whole() {
+    let mut d = Desk::new();
+    (d.agents[1].group, d.agents[1].doing) = (Group::Waiting, "Waiting for its background job".into());
+    for a in &mut d.agents {
+        (a.machine, a.name) = (Some("studio".into()), format!("{} with a name that is a good deal longer than most", a.name));
+    }
+    for (size, expected) in [((40, 200), "  Waiting for its background job "), ((40, 140), "  Background job  ")] {
+        d.size = size;
+        let machines = ["here", "studio"].map(|name| MachineLook::of(name, "", Some(Snapshot::default().into()))).into();
+        d.screen.looked(Ok(View { now: Snapshot { agents: d.agents.clone(), ..Snapshot::default() }, machines }));
+        assert!(d.shows(expected), "{}", d.draw());
+    }
+}
+
+/// What loses a message has to be pressed twice, with nothing in between, and has to be in sight when it is told.
+#[test]
+fn a_warning_holds_for_the_same_key_right_after_it() {
+    let kept = |size| {
+        let mut d = Desk::new();
+        d.agents[1].group = Group::Needs;
+        d.asks(&["git push"]);
+        d.size = size;
+        d.letters("mdraft");
+        d.keys([Key::Esc]);
+        d
+    };
+    let press = |d: &mut Desk, c: char| {
+        let flow = d.screen.press(Key::Char(c), d.size.0, d.size.1);
+        d.draw();
+        flow
+    };
+    let mut d = kept(FULL);
+    for (key, flow) in [('q', Flow::GoOn), ('l', Flow::GoOn), ('q', Flow::GoOn), ('o', Flow::GoOn), ('q', Flow::GoOn), ('q', Flow::GoOn)] {
+        assert_eq!(press(&mut d, key), flow, "{key}"); // the second last one only closes the overview
+    }
+    d.keys([Key::Look, Key::Resize]); // these are no keys
+    assert_eq!(press(&mut d, 'q'), Flow::Quit);
+    let mut d = kept(FULL);
+    assert!(press(&mut d, 'l') == Flow::GoOn && press(&mut d, 'l') == Flow::Speak(Lang::Tr));
+    // What is typed after it is a new message, and Ctrl+C asks again.
+    d.letters("qm123");
+    assert!(!d.screen.may_leave() && d.shows("Once more to quit") && d.screen.may_leave());
+    // Wherever the user is, he reads it before it counts.
+    for size in [(24, 80), FULL, (36, 44), (12, 32)] {
+        for keys in ["", "a", "x", "m", "mmore", "/", "/b", "c", "?", "o", "w", "\n", "\n?", ","] {
+            let mut d = kept(size);
+            d.letters(keys);
+            assert!(!d.screen.may_leave(), "{size:?} {keys:?}");
+            let flat = d.draw().split_whitespace().collect::<Vec<_>>().join(" ");
+            assert!(flat.contains("Your unsent message would be lost. Once more to quit"), "{size:?} {keys:?} {}", d.draw());
+            assert!(d.screen.may_leave(), "{size:?} {keys:?}");
+        }
+    }
+    // Also where there is hardly any room.
+    for (size, text) in [((4, 20), "q again loses draft"), ((3, 20), "q again loses draft"), ((2, 10), "20×4")] {
+        let mut d = kept(FULL);
+        d.letters("mmore");
+        d.size = size;
+        assert!(press(&mut d, 'q') == Flow::GoOn && d.shows(text), "{size:?} {}", d.draw());
+        assert!(press(&mut d, 'x') == Flow::GoOn && press(&mut d, 'q') == Flow::GoOn, "{size:?}");
+        assert_eq!(press(&mut d, 'q'), Flow::Quit, "{size:?}");
+    }
+}
+
+/// Page by page every row is seen, and nothing that an agent asks stands there without its name.
+#[test]
+fn no_page_leaves_a_row_out() {
+    let mut d = Desk::new();
+    let groups = [
+        (1, Group::Needs, "working"),
+        (3, Group::Idle, "asks"),
+        (12, Group::Working, ""),
+        (1, Group::Waiting, ""),
+        (3, Group::Idle, "left"),
+    ];
+    let groups = groups.into_iter().chain([(9, Group::Idle, "")]);
+    d.agents = groups
+        .flat_map(|(count, group, kind)| (0..count).map(move |_| (group, kind)))
+        .enumerate()
+        .map(|(i, (group, kind))| Agent {
+            group,
+            name: format!("Row {i:02}"),
+            asks: if kind == "asks" { "Shall I ask a question that is longer than any line has room for? ".repeat(2) } else { "".into() },
+            plan: (kind == "left").then(|| (1, 2, String::new())),
+            unfinished: if kind == "left" { vec!["something that is long enough for a second line, or nearly so".into()] } else { vec![] },
+            quiet: 60,
+            ..agent(&format!("r{i:02}"), "idle")
+        })
+        .collect();
+    let all: std::collections::BTreeSet<String> = d.agents.iter().map(|a| a.name.clone()).collect();
+    for size in (10..40).step_by(3).flat_map(|h| [(h, 76), (h, 150)]) {
+        for (first, key) in [(Key::Home, Key::PageDown), (Key::End, Key::PageUp)] {
+            d.size = size;
+            d.look();
+            d.keys([first]);
+            let mut seen = std::collections::BTreeSet::new();
+            for _ in 0..all.len() {
+                let page = d.draw();
+                let lines: Vec<String> = page.lines().map(|line| line.chars().skip(4).collect()).collect();
+                seen.extend(lines.iter().filter(|line| line.starts_with("Row ")).map(|line| line[..6].to_owned()));
+                if let Some(at) = lines.iter().position(|line| line.contains('↑') && line.contains("──")) {
+                    assert!(lines[at + 1].starts_with("Row "), "{size:?} {key:?}\n{page}");
+                }
+                assert!(page.lines().any(|line| line.starts_with(" ▌  Row ")), "{size:?} {key:?}\n{page}");
+                d.keys([key.clone()]);
+            }
+            assert_eq!(seen, all, "{size:?} {key:?}");
+        }
+    }
+}
+
+/// What is told lies over the last lines of a phone. The next key is about the selected one, so that is never below it.
+#[test]
+fn news_hide_nobody_who_is_selected() {
+    for size in [(12, 32), (16, 40), (24, 60)] {
+        let mut d = phone(size, "git push");
+        let lit = |d: &mut Desk| d.draw().lines().any(|line| line.starts_with('▌'));
+        for _ in 0..d.agents.len() {
+            d.keys([Key::Down]);
+            d.screen.say("Something that takes more than one line of a narrow window to be said whole", false);
+            assert!(lit(&mut d) && d.shows("! Something"), "{size:?} {}", d.draw());
+            d.keys([Key::Enter, Key::Esc]);
+            assert!(lit(&mut d), "{size:?} {}", d.draw());
+        }
+        // Nor is the row that he has just tapped and is to tap again.
+        d.letters("mdraft");
+        d.keys([Key::Esc]);
+        d.letters(",");
+        d.keys(std::iter::repeat_n(Key::Wheel(1), 20));
+        for flow in [Flow::GoOn, Flow::Quit] {
+            d.screen.before = None;
+            let page = d.draw();
+            let y = page
+                .lines()
+                .position(|line| line.trim_start_matches('▌').trim_start().starts_with("Quit"))
+                .unwrap_or_else(|| panic!("{page}"));
+            assert_eq!(d.screen.press(Key::Tap(6, y as i32), size.0, size.1), flow, "{size:?} {page}");
+        }
+    }
+}
+
+#[test]
+fn what_a_narrow_window_says_of_keys_is_no_tab() {
+    let mut d = phone((24, 60), "git push");
+    d.keys([Key::Down]);
+    d.tap("? all keys");
+    assert!(d.screen.help, "{}", d.draw());
+    d.keys([Key::Esc, Key::Down]);
+    let page = d.draw();
+    let x = page.lines().last().unwrap().find("q quit").unwrap() as i32;
+    assert_eq!(d.screen.press(Key::Tap(cells(&page.lines().last().unwrap()[..x as usize]) as i32, 23), 24, 60), Flow::Quit);
+    // For a finger the whole height is the tab.
+    let mut d = phone((24, 60), "git push");
+    d.draw();
+    d.keys([Key::Tap(50, 23)]);
+    assert!(d.screen.menu);
+}
+
+#[test]
+fn back_leads_out_of_a_group_and_clear_ends_the_search() {
+    let searched = || {
+        let mut d = phone((24, 60), "git push");
+        d.tap("WORKING");
+        d.letters("/agent w\n");
+        d.screen.before = None;
+        assert!(d.screen.folder.is_some() && d.shows("Search: agent w") && d.shows("Clear"), "{}", d.draw());
+        d
+    };
+    let mut d = searched();
+    d.tap("‹ AGENTS");
+    assert!(d.screen.folder.is_none() && &*d.screen.query == "agent w", "{}", d.draw());
+    let mut d = searched();
+    d.tap("Clear");
+    assert!(d.screen.folder.is_some() && d.screen.query.is_empty(), "{}", d.draw());
+}
+
+#[test]
+fn a_name_takes_as_many_letters_as_have_room_and_loses_none() {
+    for (before, pasted, expected) in
+        [("1234567890123456", "ABC", "1234567890123456"), ("abcdefghijklmno", "123", "1abcdefghijklmno"), ("Lu", "na\nMia", "na MiaLu")]
+    {
+        let mut d = Desk::new();
+        d.screen.kept.cat = Some(before.into());
+        d.letters("c");
+        d.keys([Key::Home, Key::Paste(pasted.into())]);
+        assert_eq!(d.screen.naming.as_deref(), Some(expected));
+        assert!(d.shows(&format!("{} / 16", expected.len())), "{}", d.draw());
+    }
+    let mut d = Desk::new();
+    d.letters("c");
+    assert!(d.shows("Enter save   Esc"));
+    d.keys([Key::DeleteBefore]);
+    assert!(d.shows("Enter save: no name"), "{}", d.draw());
+}
+
+/// A word that only the project or a tool has would leave the user wondering why he sees that row.
+#[test]
+fn a_row_says_why_it_was_found() {
+    let mut d = Desk::new();
+    (d.agents[1].project, d.agents[2].tools) = ("Shop front".into(), vec!["Browser".into()]);
+    for (size, query, why, is_said) in [
+        ((24, 80), "shop", "Shop front", true),
+        (FULL, "shop", "Shop front", false),
+        (FULL, "brow", "Browser", true),
+        (FULL, "agent", "Browser", false),
+    ] {
+        d.size = size;
+        d.look();
+        d.letters(&format!("/{query}\n"));
+        let row = d.draw().lines().find(|line| line.contains(if why == "Browser" { "Agent c" } else { "Agent b" })).unwrap().to_owned();
+        let doing = d.draw().lines().find_map(|line| line.find("Doing")).unwrap();
+        assert_eq!(row[doing..].contains(why), is_said, "{size:?} {query}\n{}", d.draw());
+        d.keys([Key::Esc]);
+    }
+}
+
+/// A word on what the numbers are is never worth one of the numbers.
+#[test]
+fn more_room_never_shows_less() {
+    for lang in [Lang::En, Lang::Tr] {
+        crate::lang::set(lang);
+        for machines in [false, true] {
+            let view = crate::demo::view(machines, &Default::default());
+            for most in [1, 3] {
+                let count = |w| {
+                    super::header::status_lines(&view, w, most).concat().iter().map(|part| part.text.matches('%').count()).sum::<usize>()
+                };
+                let counts: Vec<usize> = (76..200).map(count).collect();
+                assert!(counts.is_sorted(), "{machines} {most} {counts:?}");
+            }
+        }
+        let view = crate::demo::view(false, &Default::default());
+        let fits = |parts: Parts| parts.iter().all(|part| part.x + wide(&part.text) <= 32);
+        assert!(super::header::limit_lines(&view, 32).into_iter().skip(2).all(fits));
+    }
+    crate::lang::set(Lang::En);
+}
+
+#[test]
+fn a_note_is_shorter_where_it_would_be_cut() {
+    let mut d = Desk::new();
+    d.now.shared = vec![("src/api.ts".into(), vec!["A name that takes some room".into(), "Another one of that kind".into()])];
+    for (size, text) in [
+        (FULL, "api.ts, changed by A name that takes some room and Another one"),
+        ((24, 80), "Same file  api.ts, by 2 agents"),
+        ((36, 44), "Same file: api.ts, by 2 agents"),
+    ] {
+        d.size = size;
+        d.look();
+        assert!(d.shows(text), "{size:?} {}", d.draw());
+    }
+}
+
+#[test]
+fn no_word_touches_the_edge_of_its_button() {
+    for lang in [Lang::En, Lang::Tr] {
+        for w in 32..76 {
+            let mut d = phone((16, w), "git push");
+            crate::lang::set(lang);
+            d.tap(tx("Allow or deny"));
+            d.keys([Key::Esc]); // from the question to the list
+            d.screen.select("b".into());
+            d.letters("\n");
+            for by_keys in [false, true] {
+                d.screen.by_keys = by_keys;
+                let page = d.draw();
+                let line = page.lines().nth(14).unwrap_or_else(|| panic!("{page}"));
+                let word = [tx("Allow or deny"), tx("Review")].into_iter().find(|word| line.contains(word)).unwrap();
+                let (before, behind) = line.split_once(word).unwrap();
+                assert!(before.ends_with(' ') && before.contains('‹') && behind.chars().all(|c| c == ' '), "{w} {by_keys}\n{page}");
+                let grid = d.grid();
+                let filled = grid.row(14).iter().filter(|cell| cell.style.color == Color::Button).count() as i32;
+                assert!(filled >= wide(word) + 2, "{w} {by_keys} {filled}\n{page}");
+            }
+        }
+    }
+    crate::lang::set(Lang::En);
+}
+
+#[test]
+fn a_mark_covers_no_name() {
+    let mut d = phone((36, 44), "git push");
+    d.letters("mhello");
+    while !matches!(d.screen.finger, Some((Hit::Key(Key::Clear), _))) {
+        d.keys([Key::Next]);
+    }
+    assert_eq!(d.draw().matches('▌').count(), 1, "{}", d.draw());
+}
+
+/// With taps what things mean comes before the keys that nobody has there.
+#[test]
+fn the_help_of_a_phone_begins_with_what_it_has() {
+    let order = |d: &mut Desk| {
+        d.letters("?");
+        let mut text = String::new();
+        for _ in 0..60 {
+            text += &d.draw();
+            d.keys([Key::PageDown]);
+        }
+        [tx("TAPS"), tx("WINDOWS"), tx("NAVIGATION")].map(|title| text.find(&format!("{title} ─")))
+    };
+    let mut d = phone((36, 44), "git push");
+    d.screen.typing = true; // letters that are no keys
+    d.keys([Key::Esc]);
+    (d.screen.by_keys, d.screen.help) = (false, true);
+    d.screen.typing = false;
+    let mut pages = String::new();
+    for _ in 0..40 {
+        pages += &d.draw();
+        d.keys([Key::Wheel(8)]);
+    }
+    let at = |title: &str| pages.find(title).unwrap_or_else(|| panic!("no {title}"));
+    assert!(at("TAPS ─") < at("WINDOWS ─") && at("WINDOWS ─") < at("NAVIGATION ─"));
+    let mut d = Desk::new();
+    let [taps, words, keys] = order(&mut d);
+    assert!(taps.is_none() && keys < words);
 }

@@ -148,6 +148,8 @@ enum Hit {
     /// A button of an agent, whichever is selected.
     On(String, Key),
     Folder(Folder),
+    /// Out of it again.
+    Back,
     /// One of the three places at the bottom of a phone.
     Tab(usize),
     /// A row of its page More.
@@ -561,8 +563,8 @@ pub struct Screen {
     /// The selected row's number, for when it disappears.
     place: usize,
     top: i32,
-    /// How many rows a page of the list has.
-    page_of: i32,
+    /// The first and the last row of the list in sight: where the page before and the next one begin.
+    edges: Option<(String, String)>,
     /// The loads that the list is sorted by, and when they were taken last.
     loads: HashMap<String, f64>,
     weighed: f64,
@@ -609,10 +611,12 @@ pub struct Screen {
     said: String,
     said_at: f64,
     said_until: f64,
-    /// When he was told last that leaving loses a message.
-    warned: f64,
-    /// What can be done next, told behind that: a key and its words.
-    next: Option<(&'static str, String)>,
+    /// Of what he was warned before a message is lost, and when: the same again right after that does it. `armed`: the same, while
+    /// the key after that is handled.
+    warned: Option<(&'static str, f64)>,
+    armed: Option<(&'static str, f64)>,
+    /// What can be done next, told behind that: a key, its words, and the one that has to be selected for it.
+    next: Option<(&'static str, String, Option<String>)>,
     /// The orders on their way: whom for, in an id and a name, and what is told until they have arrived.
     sent: Vec<(String, String, &'static str)>,
     said_well: bool,
@@ -677,7 +681,7 @@ impl Screen {
             moved: false,
             place: 0,
             top: 0,
-            page_of: 10,
+            edges: None,
             loads: HashMap::new(),
             weighed: clock::mono(),
             began: clock::mono(),
@@ -708,7 +712,8 @@ impl Screen {
             said: String::new(),
             said_at: 0.0,
             said_until: 0.0,
-            warned: f64::NEG_INFINITY,
+            warned: None,
+            armed: None,
             next: None,
             sent: vec![],
             said_well: true,
@@ -827,7 +832,10 @@ impl Screen {
         let mut fresh: Vec<(&String, &words::Notification)> =
             now.iter().filter(|(key, _)| is_new(key)).map(|(key, told)| (&key.0, told)).collect();
         let mut held: HashSet<words::Matter> = HashSet::new();
-        if self.kept.alerts && self.looks >= 2 && !self.is_watched() {
+        if self.is_watched() && self.looks >= 2 {
+            // He sees it for himself. If he presses no key and does not turn away, he may have left his place.
+            held.extend(now.iter().filter(|(key, _)| is_new(key)).map(|(key, _)| key.clone()));
+        } else if self.kept.alerts && self.looks >= 2 {
             // What one computer is too loud for now is told later, if it still holds then, and not while nobody can know that.
             let is_loud = |machine: &String| {
                 let is_lost = view.machines.iter().any(|m| m.name == *machine && m.is_unseen());
@@ -893,6 +901,13 @@ impl Screen {
     /// Whether the user is looking at this window: then he sees for himself what a notification would tell.
     fn is_watched(&self) -> bool {
         self.in_front && clock::now() - self.kept.last < 60.0
+    }
+
+    /// The user is here, so he knows what stands on the screen now.
+    fn knows_all(&mut self) {
+        if let Some(view) = &self.view {
+            self.urgent.extend(words::news(view).into_iter().map(|(key, _)| key));
+        }
     }
 
     /// Take the loads that the list is sorted by. They change at every look, and rows that trade places all the time can neither be
@@ -1080,11 +1095,14 @@ impl Screen {
             self.answer(Key::Esc, clock::mono()); // it is kept as a draft
         }
         let now = clock::mono();
-        let is_told = now - std::mem::replace(&mut self.warned, now) < 5.0;
-        if self.drafts.is_empty() || is_told {
+        let told = self.warned.take().or(self.armed.take());
+        if self.drafts.is_empty() || told.is_some_and(|(text, at)| text == warning && now - at < 5.0) {
             return true;
         }
+        // Nothing may stand where it is told.
+        (self.ask, self.naming, self.typing) = (None, None, false);
         self.say(warning, false);
+        self.warned = Some((warning, now));
         false
     }
 
@@ -1146,8 +1164,11 @@ impl Screen {
             self.say(text, true);
             self.next = match ask.kind {
                 // No alone does not tell it what to do instead.
-                Kind::Permit if !ask.allow && self.selected.as_ref() == Some(&ask.agent.id) => Some(("m", tx("tell it why").to_owned())),
-                Kind::Permit => self.who_asks().map(|a| ("a", tf!("next: %s", a.name.as_str()))),
+                Kind::Permit if !ask.allow => Some(("m", tx("tell it why").to_owned(), Some(ask.agent.id.clone()))),
+                Kind::Permit => self.who_asks().map(|a| {
+                    let text = if a.id == ask.agent.id { tx("its next request").into() } else { tf!("next: %s", a.name.as_str()) };
+                    ("a", text, None)
+                }),
                 _ => None,
             };
         } else {
@@ -1282,10 +1303,14 @@ impl Screen {
     fn found<'a>(&self, view: &'a View, query: &str) -> Vec<&'a Agent> {
         let now = clock::mono();
         let last = |a: &Agent| (a.ended.is_none(), a.quiet); // those that ended at an unknown time come last
-        // The latest results nobody looked at are shown too: they wait for the user, if not urgently.
-        let mut results: Vec<&Agent> = view.now.agents.iter().filter(|a| a.group == Group::Idle && (a.new || a.alone)).collect();
-        results.sort_by_key(|a| last(a));
-        let results: HashSet<&str> = results.iter().take(5).map(|a| a.id.as_str()).collect();
+        // The latest results nobody looked at are shown too: they wait for the user, if not urgently. And a list that would be short
+        // without them has the latest of all.
+        const FEW: usize = 5;
+        let waits = |a: &Agent| a.new || a.alone;
+        let (mut idle, busy): (Vec<&Agent>, Vec<&Agent>) = view.now.agents.iter().partition(|a| a.group == Group::Idle);
+        idle.sort_by_key(|a| (!waits(a), last(a)));
+        let count = idle.iter().filter(|a| waits(a)).count().min(FEW).max(FEW.saturating_sub(busy.len()));
+        let results: HashSet<&str> = idle.iter().take(count).map(|a| a.id.as_str()).collect();
         // An idle agent that still loads the machine is never hidden, and none disappears while it is looked at.
         let shown = |a: &&Agent| {
             a.group != Group::Idle
@@ -1302,8 +1327,8 @@ impl Screen {
             let program = words::program(&a.tool);
             let stuck = if a.stuck { tx("may be stuck") } else { "" };
             let yarn = if self.section(a) == Section::Unfinished { tx("Left unfinished") } else { "" };
-            let known = [a.name.as_str(), &a.project, &a.doing, self.doing(a).0, &a.id, &program, stuck, yarn]; // the id has the machine
-            speaks_of(query, known.into_iter().chain(a.tools.iter().map(String::as_str)).chain(in_containers(&a.containers)))
+            let known = [a.name.as_str(), &a.doing, self.doing(a).0, &a.id, stuck, yarn]; // the id has the machine
+            speaks_of(query, known.into_iter().chain(unseen(a, &program)))
         };
         let found = view.now.agents.iter().filter(shown).filter(matches);
         let mut found: Vec<(Section, &Agent)> = found.map(|a| (self.section(a), a)).collect();
@@ -1321,6 +1346,13 @@ impl Screen {
             section.cmp(other).then(a.lost.cmp(&b.lost)).then(order).then_with(|| a.id.cmp(&b.id))
         });
         found.into_iter().map(|(_, a)| a).collect()
+    }
+
+    /// What an agent was found by, if that does not stand in its row. `seen`: what does.
+    fn why_found(&self, a: &Agent, seen: &[&str]) -> Option<String> {
+        let (query, seen) = (fold(&self.query), fold(&seen.join("\n")));
+        let word = query.split_whitespace().find(|word| !seen.contains(word))?;
+        unseen(a, &words::program(&a.tool)).find(|text| fold(text).contains(word)).map(str::to_owned)
     }
 
     /// What the list is sorted by; with one computer that is none to sort by.
@@ -1513,16 +1545,25 @@ impl Screen {
     fn paint(&mut self, c: &mut Canvas) {
         let (h, w) = (c.grid.h, c.grid.w);
         if too_small(h, w) {
+            // That the next q loses a message has to be told here, too.
+            let warned = self.warned.filter(|(_, at)| clock::mono() - at < 5.0).map(|_| tx("q again loses draft"));
             if self.ask.is_none() && h > street::LOW && w >= 20 {
-                return self.only_street(c);
+                self.only_street(c);
+                if let Some(text) = warned {
+                    c.grid.clear_row(0);
+                    c.put_bold(0, 0, text, Color::Bad);
+                }
+                return;
             }
             let least = match () {
                 () if self.ask.is_none() => "20×4",
                 () if w >= PHONE => "76×10",
                 () => "32×12",
             };
-            // What helps comes first: there may be room for one line.
-            let lines = [tf!("Needs %s", least), tx("q quits").into(), tf!("Too small: %d×%d", w, h)];
+            // What helps comes first, as far as it has room: there may be one line, and a few columns.
+            let fits = |texts: &[String]| texts.iter().find(|text| wide(text) <= w).cloned().unwrap_or_else(|| "q".into());
+            let first = warned.map_or_else(|| tf!("Needs %s", least), str::to_owned);
+            let lines = [fits(&[first, least.into()]), fits(&[tx("q quits").into()]), tf!("Too small: %d×%d", w, h)];
             return (0..).zip(&lines).for_each(|(y, line)| c.put(y, 0, line, Color::Plain));
         }
         if let Some(ask) = self.ask.as_mut().filter(|ask| ask.size != (h, w)) {
@@ -1613,9 +1654,9 @@ impl Screen {
             Some(Trouble::Missing) => {
                 let what = tx("Nothing to watch yet: Claude Code, Codex, OpenCode, omp and Paseo were not found here.");
                 let how = if keys {
-                    tx("Install one, then press r. To look around first, with made-up agents, press d.")
+                    tx("Install one, and whodo finds it by itself. To look around first, with made-up agents, press d.")
                 } else {
-                    tx("Install one, then try again. To look around first, there are made-up agents.")
+                    tx("Install one, and whodo finds it by itself. To look around first, there are made-up agents.")
                 };
                 (format!("{what} {how}"), Color::Plain)
             }
@@ -1662,6 +1703,11 @@ impl Screen {
         None
     }
 
+    /// How many lines of a phone that takes, above the bar.
+    fn news_lines(&mut self, h: i32, w: i32) -> i32 {
+        self.told(h, w).map_or(i32::from(self.on_its_way().is_some()), |(lines, _)| lines.len() as i32)
+    }
+
     /// What was sent and is not confirmed yet. That may take a while, and without this it would look as if nothing had been answered.
     fn on_its_way(&self) -> Option<String> {
         self.sent.last().filter(|_| self.ask.is_none()).map(|(.., text)| format!("{} {text}", Section::Waiting.mark()))
@@ -1682,7 +1728,9 @@ impl Screen {
                 c.put_bold(y, 2, &line, color);
             }
             let is_told = clock::mono() < self.said_until && self.failures.is_empty() && !self.help;
-            let next: Vec<_> = self.next.iter().filter(|_| is_told).cloned().collect();
+            let is_for_him = |whose: &Option<String>| whose.is_none() || *whose == self.selected;
+            let next = self.next.iter().filter(|(.., whose)| is_told && is_for_him(whose));
+            let next: Vec<_> = next.map(|(key, text, _)| (*key, text.clone())).collect();
             if !next.is_empty() && 2 + last + 3 + width_of_keys(&next) < w - 1 {
                 self.keys_from(c, 2 + last + 3, &next);
             }
@@ -1862,7 +1910,7 @@ impl Screen {
             if !self.others(view).is_empty() {
                 return None;
             }
-            let query: &str = &self.query;
+            let query = crate::text::visible(&self.query);
             let phone = self.phone;
             return Some(if phone {
                 tf!("Nothing matches “%s”.", query)
@@ -1892,6 +1940,16 @@ fn speaks_of<'a>(query: &str, about: impl Iterator<Item = &'a str>) -> bool {
         let about = fold(&about.collect::<Vec<_>>().join(" "));
         fold(query).split_whitespace().all(|word| about.contains(word))
     }
+}
+
+/// What an agent is found by that may not stand in its row: the project, the program, the tools and the containers.
+fn unseen<'a>(a: &'a Agent, program: &'a str) -> impl Iterator<Item = &'a str> {
+    [a.project.as_str(), program].into_iter().chain(a.tools.iter().map(String::as_str)).chain(in_containers(&a.containers))
+}
+
+/// How much of the room for the cat's name is taken.
+fn used(name: &str) -> String {
+    format!("{} / {}", wide(name), crate::state::LONGEST)
 }
 
 /// By which words containers are found.

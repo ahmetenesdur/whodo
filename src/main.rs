@@ -7,7 +7,7 @@ use whodo::collector::Collector;
 use whodo::errand::{Errand, errand};
 use whodo::lang::{self, Lang, tx};
 use whodo::model::{Trouble, View};
-use whodo::out::{note, say};
+use whodo::out::{self, note, say};
 use whodo::screen::{Flow, PHONE, Screen};
 use whodo::term::{self, Colors, Term};
 use whodo::{act, config, demo, far, machine, run, state, tf, watch, words};
@@ -19,22 +19,25 @@ fn main() {
     }
     let args: Vec<String> = std::env::args_os().skip(1).map(|arg| arg.to_string_lossy().into_owned()).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    exit(match errand(&args) {
+    exit(out::ended(match errand(&args) {
         Ok(errand) => carry_out(errand),
         Err(why) => {
             note(format!("whodo: {why}\n{}", tx("For help: whodo --help")));
             2
         }
-    })
+    }))
 }
 
 fn carry_out(errand: Errand) -> i32 {
     match errand {
         Errand::Screen { popup } => configured(|| match popup || has_screen() {
-            true => show(Computers::default(), state::load(), popup),
+            true => show(Computers::default(), state::load(), popup, "whodo"),
             false => print(false),
         }),
-        Errand::Demo { popup, machines } if popup || has_screen() => show(demo::Demo::new(machines), demo::state(), popup),
+        Errand::Demo { popup, machines } if popup || has_screen() => {
+            let list = if machines { "whodo --demo --machines" } else { "whodo --demo" };
+            show(demo::Demo::new(machines), demo::state(), popup, list)
+        }
         Errand::Demo { machines, .. } => {
             say(words::plain(&demo::view(machines, &Default::default())));
             0
@@ -132,11 +135,12 @@ fn print(json: bool) -> i32 {
 /// Set where whodo began anew because the user pressed the key for another language, maybe by mistake.
 const SPOKE: &str = "WHODO_SPOKE";
 
-/// The screen. `is_popup`: in a window that lies over the user's work until he knows enough, or is where he wants to be.
-fn show(mut world: impl World, kept: state::State, is_popup: bool) -> i32 {
+/// The screen. `is_popup`: in a window that lies over the user's work until he knows enough, or is where he wants to be. `list`:
+/// what prints the same as a list.
+fn show(mut world: impl World, kept: state::State, is_popup: bool, list: &str) -> i32 {
     let failed = |why: &str| {
         let term = std::env::var("TERM").unwrap_or_default();
-        note(format!("whodo: {}", tf!("Cannot open the screen (TERM=%s): %s. For a plain list: whodo | cat", term, why)));
+        note(format!("whodo: {}", tf!("Cannot open the screen (TERM=%s): %s. For a plain list: %s | cat", term, why, list)));
         1
     };
     if !std::io::stdout().is_terminal() || !std::io::stdin().is_terminal() {

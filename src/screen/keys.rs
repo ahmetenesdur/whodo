@@ -32,14 +32,19 @@ impl Screen {
         if super::too_small(h, w) {
             // Hardly anything is shown, so nothing may happen unseen.
             self.in_front = key == Key::Look || self.in_front && key != Key::Away;
-            if !matches!(key, Key::Resize | Key::Away) {
-                self.look_up();
+            if matches!(key, Key::Resize | Key::Away) {
+                return Flow::GoOn;
             }
+            self.look_up();
             // Turning to the window is no answer to what it says.
-            if !matches!(key, Key::Resize | Key::Look | Key::Away) {
-                self.has_seen(clock::mono());
+            if key == Key::Look {
+                return Flow::GoOn;
             }
-            return if matches!(key, Key::Char('q' | 'Q')) { Flow::Quit } else { Flow::GoOn };
+            self.has_seen(clock::mono());
+            self.armed = self.warned.take();
+            let goes = matches!(key, Key::Char('q' | 'Q')) && self.may_leave();
+            self.armed = None;
+            return if goes { Flow::Quit } else { Flow::GoOn };
         }
         self.phone = w < super::PHONE;
         // What is typed into a field tells nothing: a phone has letters, too.
@@ -53,6 +58,9 @@ impl Screen {
                 return Flow::GoOn;
             }
             Key::Away => {
+                if self.is_watched() {
+                    self.knows_all();
+                }
                 self.in_front = false;
                 return Flow::GoOn;
             }
@@ -91,7 +99,10 @@ impl Screen {
         };
         let at = self.pressed.take().unwrap_or_else(clock::mono);
         let before = (self.shown_page(), self.said_until);
+        self.knows_all();
+        self.armed = self.warned.take();
         let flow = self.pressed_at(key, at, h);
+        self.armed = None; // after any other key he is warned again
         // What was done on another page is told there.
         if self.shown_page() != before.0 && self.said_until == before.1 && self.ask.is_none() {
             self.said_until = 0.0;
@@ -108,7 +119,7 @@ impl Screen {
         self.welcome = false;
         self.look_up();
         // `a next: …` leads on from the details of the one that was answered.
-        if key == Key::Char('a') && self.next.as_ref().is_some_and(|(next, _)| *next == "a") && at < self.said_until {
+        if key == Key::Char('a') && self.next.as_ref().is_some_and(|(next, ..)| *next == "a") && at < self.said_until {
             self.leave_details();
         }
         // What was told goes with the next key, unless that was on its way already. On a phone it lies over the page.
@@ -186,7 +197,7 @@ impl Screen {
                 Hit::Row(_) => self.summary.is_none(),
                 // To read on, to take news away, and what is on the page beside.
                 Hit::Key(key) => matches!(key, Key::PageDown | Key::Home | Key::Opened | Key::Char('o')),
-                Hit::On(..) | Hit::Folder(_) => false,
+                Hit::On(..) | Hit::Folder(_) | Hit::Back => false,
             };
             if !reached && !places.contains(&hit) {
                 places.push(hit);
@@ -213,6 +224,10 @@ impl Screen {
     pub(super) fn point_out(&mut self, c: &mut Canvas) {
         let Some((finger, since)) = self.finger.take() else { return };
         let lines: Vec<(i32, i32)> = self.zones.iter().filter(|(.., hit)| *hit == finger).map(|(y, from, ..)| (*y, *from)).collect();
+        // What stands in the line of a title is one line high, whatever a finger may hit below it.
+        let sign = |y: i32, x: i32| c.grid.row(y).get(x as usize).map_or(' ', |cell| cell.sign[0]);
+        let in_title = lines.first().is_some_and(|(y, from)| sign(*y, *from) == '─');
+        let lines = if in_title { lines[..1].to_vec() } else { lines };
         // In front of a button that begins where it can be hit.
         let free = lines.iter().all(|(y, from)| c.grid.row(*y).get(*from as usize).is_some_and(|cell| cell.sign[0] == ' '));
         for (y, from) in &lines {
@@ -284,13 +299,14 @@ impl Screen {
             _ if self.view.is_none() => {}
             (Key::Char('a' | 'A'), _) => {
                 // The first line says who needs the user, so this leads there, whatever is open or selected.
-                if self.leaving || self.summary.is_some() {
-                    // These pages are about everybody, whoever's details are open below them.
+                // The overview and the page before you go are about everybody, whoever is selected or open below them.
+                let is_about_all = self.leaving || self.summary.is_some();
+                if is_about_all {
                     (self.leaving, self.summary, self.detail, self.from, self.scroll) = (false, None, None, None, 0);
                     self.below.clear();
                 }
-                let asks = |a: &Agent| self.can_answer(a) || Self::asks_more(a);
-                let is_chosen = self.detail.is_some() || self.with_selected(|row| row.agent().is_some_and(asks)).unwrap_or(false);
+                let can = |row: Row| row.agent().is_some_and(|a| self.can_answer(a));
+                let is_chosen = !is_about_all && (self.detail.is_some() || self.with_selected(can).unwrap_or(false));
                 if let Some(first) = self.who_asks().filter(|_| !is_chosen).map(|a| a.id.clone()) {
                     self.select(first);
                 }
@@ -321,7 +337,8 @@ impl Screen {
                 () if !self.query.is_empty() => self.query.clear(),
                 () => drop(self.leave_folder()),
             },
-            (_, Some((step, line))) => self.move_by(if line || step.abs() > 10 { step } else { step.signum() * self.page_of }),
+            (Key::PageUp | Key::PageDown | Key::Char(' '), _) if !self.phone => self.turn_page(key != Key::PageUp),
+            (_, Some((step, _))) => self.move_by(step),
             _ if self.detail.is_some() => {}
             (Key::Char(','), _) if self.phone => (self.menu, self.choice, self.scroll) = (true, Some(0), 0),
             (Key::Char('/'), _) => {
@@ -358,6 +375,7 @@ impl Screen {
     pub(super) fn leave_details(&mut self) -> bool {
         let left = self.detail.take().is_some();
         if left {
+            self.show = true; // once it was read it may stand elsewhere
             let from = self.from.take();
             (self.summary, self.scroll) = (from.map(|(since, _)| since), from.map_or(0, |(_, scroll)| scroll));
         }
@@ -474,6 +492,11 @@ impl Screen {
                 (self.selected, self.moved, self.typing) = (Some(id), true, false);
                 Some(key)
             }
+            Hit::Back => {
+                self.typing = false;
+                self.leave_folder();
+                Some(Key::Opened)
+            }
             Hit::Folder(folder) => {
                 (self.folder, self.moved, self.top, self.typing) = (Some(folder), false, 0, false);
                 Some(Key::Opened)
@@ -486,7 +509,7 @@ impl Screen {
                 Some(if place == 1 { Key::Char('o') } else { Key::Opened })
             }
             Hit::Choice(at) => {
-                self.choice = Some(at);
+                (self.choice, self.rolled) = (Some(at), false);
                 Some(Key::Enter)
             }
         }
@@ -523,7 +546,7 @@ impl Screen {
 
     /// A key while the cat gets a name.
     fn type_name(&mut self, key: Key) {
-        let Some(name) = self.naming.take() else { return };
+        let Some(mut name) = self.naming.take() else { return };
         match key {
             Key::Esc => return,
             Key::Enter => {
@@ -536,17 +559,32 @@ impl Screen {
             }
             _ => {}
         }
-        let mut new = name.clone();
-        new.press(&key);
-        let fits = name_in(&new);
-        // A letter that has no room is not typed; of a pasted text as much as has.
-        self.naming = Some(if fits == *new {
-            new
-        } else if matches!(key, Key::Paste(_)) {
-            Field::from(fits.as_str())
-        } else {
-            name
-        });
+        // A letter that has no room is not typed, and of a pasted text as many are as have.
+        let keys = match key {
+            Key::Paste(text) => text.trim().chars().map(|c| Key::Char(if c.is_whitespace() { ' ' } else { c })).collect(),
+            key => vec![key],
+        };
+        for key in &keys {
+            let mut new = name.clone();
+            new.press(key);
+            if name_in(&new) != *new {
+                break;
+            }
+            name = new;
+        }
+        self.naming = Some(name);
+    }
+
+    /// To the last row in sight, which is one of the first then, or the other way round: so no row is passed over.
+    fn turn_page(&mut self, on: bool) {
+        let edge = self.edges.as_ref().map(|(first, last)| if on { last } else { first });
+        match edge.filter(|edge| Some(*edge) != self.selected.as_ref()).cloned() {
+            Some(edge) => {
+                (self.selected, self.moved) = (Some(edge), true);
+                self.top = if on { i32::MAX / 2 } else { 0 };
+            }
+            None => self.move_by(if on { 1 } else { -1 }),
+        }
     }
 
     fn move_by(&mut self, step: i32) {
@@ -633,9 +671,9 @@ impl Screen {
         {
             text = draft; // it lives in the question now
         }
-        // To one that has stopped too early nearly everybody writes the same.
-        let has_left = kind == Kind::Message && agent.group == Group::Idle && agent.left() > 0;
-        let offer = has_left.then(|| go_on(&agent));
+        // To one that has stopped too early nearly everybody writes the same, unless it has asked something or a job starts it again.
+        let has_left = agent.group == Group::Idle && agent.left() > 0 && agent.asks.is_empty() && !crate::words::job_goes_on(&agent);
+        let offer = (kind == Kind::Message && has_left).then(|| go_on(&agent));
         self.ask = Some(Ask {
             kind,
             agent,
@@ -706,13 +744,15 @@ impl Screen {
         let (yes, no) = (is(&key, tx("y")), is(&key, tx("n")));
         // q leads back from everything, but it is a letter of a message.
         if key == Key::Esc || settled && is(&key, "q") && (ask.sure || ask.kind != Kind::Message) {
+            // What was only offered is there again the next time, and nothing of his own is lost.
+            let is_own = !ask.text.trim().is_empty() && ask.offer.as_deref() != Some(&*ask.text);
             let text = match ask.kind {
-                Kind::Message if !ask.text.trim().is_empty() => tx("Not sent. Your text is kept"),
+                Kind::Message if is_own => tx("Not sent. Your text is kept"),
                 Kind::Message => tx("Canceled. Nothing was sent"),
                 Kind::Permit => tx("No decision made. The agent is still waiting"),
                 Kind::Stop => tx("Canceled. The agent was not stopped"),
             };
-            if ask.kind == Kind::Message && !ask.text.trim().is_empty() {
+            if ask.kind == Kind::Message && is_own {
                 self.drafts.insert(whose(&ask.agent), ask.text);
             }
             return self.say(text, true);
@@ -790,6 +830,10 @@ impl Screen {
     /// Tell which language it is now, and how to go back. On a phone the page stays open where that was chosen.
     pub fn spoke(&mut self, phone: bool) {
         self.menu = phone;
+        if phone {
+            let at = self.choices().iter().position(|(key, ..)| *key == Key::Char('l'));
+            (self.choice, self.show) = (at, true);
+        }
         let text = match (lang(), phone) {
             (Lang::Tr, true) => "Türkçe. English: Dil",
             (Lang::En, true) => "English. Türkçe: Language",

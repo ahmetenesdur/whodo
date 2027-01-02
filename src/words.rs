@@ -538,17 +538,30 @@ pub fn split_time(text: &str) -> (&str, &str) {
 pub fn briefly(text: &str) -> &str {
     let (before, after) = match lang() {
         Lang::En => (&["Waiting for its ", "Waiting for ", "Its "][..], &[" are working", " is working", " is running"][..]),
-        Lang::Tr => (&[][..], &[" bekliyor", " çalışıyor", " sürüyor"][..]),
+        Lang::Tr => (&[][..], &[" bekleniyor", " bekliyor", " çalışıyor", " sürüyor"][..]),
     };
     let text = before.iter().find_map(|sign| text.strip_prefix(sign)).unwrap_or(text);
     after.iter().find_map(|sign| text.strip_suffix(sign)).unwrap_or(text)
 }
 
-/// Something the user should know: is it urgent, who or what, and what about it.
+/// Something the user should know: is it urgent, who or what, and what about it. `brief`: the same where there is less room.
+#[derive(Default)]
 pub struct Notice {
     pub urgent: bool,
     pub what: String,
     pub text: String,
+    pub brief: String,
+}
+
+impl Notice {
+    /// What about it, in so many columns if it can be said in them.
+    pub fn in_columns(&self, room: i32) -> &str {
+        if self.brief.is_empty() || cells(&self.text) as i32 <= room { &self.text } else { &self.brief }
+    }
+}
+
+fn notice(urgent: bool, what: String, text: String) -> Notice {
+    Notice { urgent, what, text, ..Notice::default() }
 }
 
 /// What the computers are short of: the notice, which computer as `at_machine` names it, and whether it is room on the disk or
@@ -556,8 +569,7 @@ pub struct Notice {
 pub fn short_of(view: &View) -> Vec<(Notice, String, bool)> {
     let mut out = vec![];
     for (s, place) in view.computers() {
-        let mut tell =
-            |disk, what: &str, text| out.push((Notice { urgent: true, what: what.to_owned() + &place, text }, place.clone(), disk));
+        let mut tell = |disk, what: &str, text| out.push((notice(true, what.to_owned() + &place, text), place.clone(), disk));
         if s.mem_free.is_some_and(|free| free < 15) {
             tell(false, tx("Memory is low"), tx("Close an app or stop an agent").into());
         }
@@ -571,23 +583,24 @@ pub fn short_of(view: &View) -> Vec<(Notice, String, bool)> {
 /// The notices that are about no single agent, so no row of the list tells them.
 pub fn alarms(view: &View) -> Vec<Notice> {
     let mut out: Vec<Notice> = short_of(view).into_iter().map(|(notice, ..)| notice).collect();
-    let mut tell = |urgent, what: String, text: String| out.push(Notice { urgent, what, text });
     for p in &view.now.limits {
         for t in together(p).iter().filter(|t| t.used >= 90.0) {
             let tier = if t.tier.is_empty() { String::new() } else { format!(" {}", titled(&t.tier)) };
             let left = if t.resets != 0.0 { lasted(((t.resets - clock::now()) as i64).max(60)) } else { "?".into() };
-            tell(
+            out.push(notice(
                 true,
                 tf!("%s limit nearly reached", format!("{}{tier} {}", p.name, span(t.key))),
                 tf!("%s used, next reset in %s", percent(t.used), left),
-            );
+            ));
         }
     }
     for (s, place) in view.computers() {
         if let Some((path, names)) = s.shared.first() {
             // Each agent's details have all of its own.
             let more = if s.shared.len() > 1 { tf!(", +%d more", s.shared.len() - 1) } else { String::new() };
-            tell(false, tx("Same file").to_owned() + &place, tf!("%s, changed by %s", base_name(path), names.join(tx(" and "))) + &more);
+            let text = tf!("%s, changed by %s", base_name(path), names.join(tx(" and "))) + &more;
+            let brief = tf!("%s, by %d agents", base_name(path), names.len()) + &more;
+            out.push(Notice { brief, ..notice(false, tx("Same file").to_owned() + &place, text) });
         }
         for name in &s.mute {
             let help = match name.as_str() {
@@ -597,12 +610,14 @@ pub fn alarms(view: &View) -> Vec<Notice> {
                 "macOS" | "Linux" => tx("whodo cannot see which programs run here"),
                 _ => tx("Updating it may help"),
             };
-            tell(false, tf!("%s does not tell its state", name) + &place, help.into());
+            out.push(notice(false, tf!("%s does not tell its state", name) + &place, help.into()));
         }
         match s.off {
             Off::No => {}
-            Off::Broken => tell(false, tx("Paseo is not responding").to_owned() + &place, tx("This list may be out of date").into()),
-            _ => tell(false, tx("Paseo is not running").to_owned() + &place, tx("Only agents outside Paseo are listed").into()),
+            Off::Broken => {
+                out.push(notice(false, tx("Paseo is not responding").to_owned() + &place, tx("This list may be out of date").into()))
+            }
+            _ => out.push(notice(false, tx("Paseo is not running").to_owned() + &place, tx("Only agents outside Paseo are listed").into())),
         }
     }
     out
@@ -611,7 +626,7 @@ pub fn alarms(view: &View) -> Vec<Notice> {
 /// Everything worth a word, most urgent first.
 fn notices(view: &View) -> Vec<Notice> {
     let agents = || view.now.agents.iter();
-    let tell = |urgent, a: &crate::model::Agent, text| Notice { urgent, what: a.name.clone() + &a.at_machine(), text };
+    let tell = |urgent, a: &crate::model::Agent, text| notice(urgent, a.name.clone() + &a.at_machine(), text);
     let mut out: Vec<Notice> = agents()
         .filter(|a| a.group == Group::Needs)
         .map(|a| tell(true, a, if a.question.is_empty() { a.doing.clone() } else { format!("{}: {}", a.doing, a.question) }))
@@ -626,7 +641,7 @@ fn notices(view: &View) -> Vec<Notice> {
     if let Some((cpu, what)) = loads.reduce(|top, next| if next.0 > top.0 { next } else { top })
         && cpu >= 20.0
     {
-        out.push(Notice { urgent: false, what, text: tf!("Highest load: %.0f%%", cpu) });
+        out.push(notice(false, what, tf!("Highest load: %.0f%%", cpu)));
     }
     out.extend(agents().filter(|a| a.stuck).map(|a| tell(false, a, tf!("Silent for %s, may be stuck", lasted(a.quiet)))));
     out
@@ -713,8 +728,12 @@ fn may_need(a: &Agent) -> bool {
 
 /// The list for a pipe, one line per agent.
 pub fn plain(view: &View) -> String {
+    let mut notes = notices(view);
+    // Whose agents are missing here.
+    let unseen = view.machines.iter().filter(|m| m.is_unseen());
+    notes.extend(unseen.map(|m| notice(false, m.name.clone(), out_of_sight(m))));
     let mut lines: Vec<String> =
-        notices(view).iter().map(|n| format!("{}: {}: {}", if n.urgent { tx("URGENT") } else { tx("Note") }, n.what, n.text)).collect();
+        notes.iter().map(|n| format!("{}: {}: {}", if n.urgent { tx("URGENT") } else { tx("Note") }, n.what, n.text)).collect();
     let label_of = |a: &Agent| match a.group {
         Group::Needs => tx("NEEDS YOU"),
         _ if may_need(a) => tx("MAY NEED YOU"),
