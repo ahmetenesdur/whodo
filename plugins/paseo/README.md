@@ -1,18 +1,18 @@
 # whodo for Paseo
 
-**A light goes on when an agent needs you, also one outside Paseo.** One press opens [whodo](https://github.com/ahmetenesdur/whodo), and
-you see who it is and what for: Claude Code, Codex, OpenCode and omp in Paseo, in any terminal and on your servers.
+**A light goes on when one of your AI coding agents needs you, in Paseo or in a terminal.** One press opens
+[whodo](https://github.com/ahmetenesdur/whodo), and you see who it is and what for: Claude Code, Codex, OpenCode 2 and omp, on this computer and on your
+servers.
 
 ![Paseo with whodo open in it. The row in the sidebar has a lit window with a cat and says 1 needs you](assets/2.webp)
 
 ## Install
 
-You need whodo 1.6.0 or later on the computer that runs Paseo (macOS or Linux), 1.11.0 for OpenCode in a terminal, and Paseo 0.22.4 or later with plugins
-turned on:
+You need whodo 1.6.0 or later on the computer that runs Paseo (macOS or Linux), and Paseo 0.22.4 or later with plugins turned on:
 
 ```sh
 brew install ahmetenesdur/tap/whodo
-paseo plugin add git:ahmetenesdur/whodo:plugins/paseo
+paseo plugin add ahmetenesdur/whodo
 ```
 
 Paseo then asks once in each app, on the computer and on the phone, whether to allow the plugin.

@@ -1,10 +1,11 @@
 # whodo for Tern
 
-See what your agents outside Tern are doing, who is finished and who needs you, without leaving the tab you work in.
+The cat in the widget bar lights up when one of your AI coding agents outside Tern needs you. Rest the pointer on it to see who it is, what the others are
+doing and who has finished, without leaving the tab you work in.
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="../../docs/tern-light.png">
-  <img src="../../docs/tern-dark.png" alt="Tern's widget bar with an amber cat and the words 1 needs you. The card above it shows five small windows, one with a cat in the light, and below them: Release notes for 2.4, Claude Code in Paseo asks for permission, 4 min; Invoice PDF export finished 14 min ago; three agents working, each with what it does; this computer is 64% busy, and Offline checkout uses 41%.">
+  <img src="../../docs/tern-dark.png" alt="Tern's widget bar with an amber cat and the words 1 needs you. The card above it shows seven small windows, one with a cat in the light, and below them: Release notes for 2.4, Claude Code in Paseo asks for permission, 1 min; Tax rules for 2027, Claude Code in Paseo ended with a question, 4 min; Faster start of the app stopped 35 min ago, 1 left to do; two agents working, each with what it does; and more: 1 finished, 1 working.">
 </picture>
 
 Tern tells you about the agents in its own tabs. This plugin adds the others to its widget bar: in Paseo, Terminal, iTerm2, Rex or
@@ -12,7 +13,7 @@ tmux, and on your servers.
 
 ## Install
 
-You need [whodo](https://github.com/ahmetenesdur/whodo) 1.6 or later, on macOS or Linux:
+You need [whodo](https://github.com/ahmetenesdur/whodo) 1.6 or later, on macOS or Linux. This page describes 1.15; older versions tell less.
 
 ```sh
 brew install ahmetenesdur/tap/whodo
@@ -29,8 +30,8 @@ Next to the cat is the first of these that is true:
 | | |
 |---|---|
 | **2 need you** | they ask for permission, wait for your answer or stopped with an error; only this is amber |
-| 1 may need you | it ended with a question that you have not read (with whodo 1.12 or later), it may be stuck, or whodo cannot be sure, as with a Codex that runs without its app server |
-| 1 left unfinished | it has stopped with something left on its own to-do list since you last looked at whodo (with whodo 1.13 or later) |
+| 1 may need you | it ended with a question that you have not read, it may be stuck, or whodo cannot be sure, as with a Codex that runs without its app server |
+| 1 left unfinished | it has stopped with something left on its own to-do list since you last looked at whodo |
 | 2 finished | since you last looked at whodo, in Tern or anywhere else |
 | 3 working | |
 | only the cat | no agent is working outside Tern |
