@@ -259,7 +259,10 @@ fn with_name(before: Vec<Parts>, limits: Vec<Parts>, more: Vec<Parts>, (x, end):
     let (word, behind) = (usize::from(!limits.is_empty()), count(&more));
     let ways = [(named(), more.clone(), word + behind), (named(), vec![], word), (limits.clone(), more, behind)];
     let mut ways = ways.into_iter().map(|(limits, more, added)| (lines(limits, more), added));
-    let fits = |(lines, added): &(Vec<Parts>, usize)| lines.len() == least.len() && count(lines) == count(&least) + added;
+    // A piece that is too wide for any line has one all the same.
+    let is_whole = |lines: &[Parts]| lines.iter().all(|line| width_of(line) <= end);
+    let fits =
+        |(lines, added): &(Vec<Parts>, usize)| lines.len() == least.len() && count(lines) == count(&least) + added && is_whole(lines);
     ways.find(fits).map_or(least, |(lines, _)| lines)
 }
 
