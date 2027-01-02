@@ -104,7 +104,10 @@ pub fn add(address: &str, name: &str) -> i32 {
         }
         // It was let in a moment ago, when it could ask the user something.
         (_, Some(Problem::Barred(what, _))) if what == tx("refused the login") => {
-            return failed(tx("SSH asks for something each time, like the passphrase of your key. Add the key to your ssh-agent: ssh-add"));
+            return failed(&tf!(
+                "SSH asks for something each time. If that is the server's password: ssh-copy-id %s. If it is the passphrase of your key: ssh-add",
+                quoted(address)
+            ));
         }
         (_, None | Some(Problem::Connecting)) => return failed(tx("it took too long to answer")),
         (_, Some(problem)) => return failed(&problem.text()),

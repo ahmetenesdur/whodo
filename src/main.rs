@@ -122,9 +122,9 @@ fn print(json: bool) -> i32 {
                     tx("Nothing to watch yet: Claude Code, Codex, OpenCode, omp and Paseo were not found here."),
                     tx("Try it with made-up agents: whodo --demo"),
                 ),
-                Trouble::Broken => (tx("Paseo is not responding."), ""),
+                Trouble::Broken => (tx("Paseo is not responding."), tx("See what it says: paseo ls")),
             };
-            note(format!("{}. {how}", what.trim_end_matches('.')).trim_end());
+            note(format!("{}. {how}", what.trim_end_matches('.')));
             return 1;
         }
     };

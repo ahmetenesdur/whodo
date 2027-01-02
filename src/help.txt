@@ -18,6 +18,8 @@ This computer:
                         it also closes once p has taken you to an agent
   --tmux                print what to add to ~/.tmux.conf: then its status line
                         says who needs you, and its prefix and a open whodo
+  --line                that line alone, for a place of your own in it, as
+                        #(whodo --line)
   --watch               for plugins: print as lines of JSON what your agents do,
                         who has finished, who needs you, and how busy your
                         computers are

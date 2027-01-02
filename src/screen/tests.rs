@@ -5083,15 +5083,18 @@ fn news_hide_nobody_who_is_selected() {
         d.keys([Key::Esc]);
         d.letters(",");
         d.keys(std::iter::repeat_n(Key::Wheel(1), 20));
-        for flow in [Flow::GoOn, Flow::Quit] {
+        let press = |d: &mut Desk, at: Option<i32>| {
             d.screen.before = None;
             let page = d.draw();
-            let y = page
-                .lines()
-                .position(|line| line.trim_start_matches('▌').trim_start().starts_with("Quit"))
-                .unwrap_or_else(|| panic!("{page}"));
-            assert_eq!(d.screen.press(Key::Tap(6, y as i32), size.0, size.1), flow, "{size:?} {page}");
-        }
+            let is_quit = |line: &str| line.trim_start_matches('▌').trim_start().starts_with("Quit");
+            let y = at.unwrap_or_else(|| page.lines().position(is_quit).unwrap_or_else(|| panic!("{page}")) as i32);
+            (d.screen.press(Key::Tap(6, y), size.0, size.1), y)
+        };
+        let (flow, y) = press(&mut d, None);
+        assert_eq!((flow, press(&mut d, None).0), (Flow::GoOn, Flow::Quit), "{size:?} {}", d.draw());
+        // Or the finger stays where it was, though the warning lies there now.
+        d.screen.warned = None;
+        assert_eq!([Some(y); 2].map(|at| press(&mut d, at).0), [Flow::GoOn, Flow::Quit], "{size:?} {}", d.draw());
     }
 }
 
@@ -5188,7 +5191,9 @@ fn more_room_never_shows_less() {
             let view = crate::demo::view(machines, &Default::default());
             for most in [1, 3] {
                 let count = |w| {
-                    super::header::status_lines(&view, w, most).concat().iter().map(|part| part.text.matches('%').count()).sum::<usize>()
+                    let lines = super::header::status_lines(&view, w, most).concat();
+                    assert!(lines.iter().all(|part| part.x + wide(&part.text) < w), "cut at {w}");
+                    lines.iter().map(|part| part.text.matches('%').count()).sum::<usize>()
                 };
                 let counts: Vec<usize> = (76..200).map(count).collect();
                 assert!(counts.is_sorted(), "{machines} {most} {counts:?}");
@@ -5236,6 +5241,26 @@ fn no_word_touches_the_edge_of_its_button() {
                 let grid = d.grid();
                 let filled = grid.row(14).iter().filter(|cell| cell.style.color == Color::Button).count() as i32;
                 assert!(filled >= wide(word) + 2, "{w} {by_keys} {filled}\n{page}");
+            }
+        }
+    }
+    crate::lang::set(Lang::En);
+}
+
+#[test]
+fn the_way_to_an_agent_is_a_whole_word_on_every_phone() {
+    for lang in [Lang::En, Lang::Tr] {
+        crate::lang::set(lang);
+        for w in 32..76 {
+            let mut d = Desk::new();
+            d.size = (16, w);
+            d.screen.looked(Ok(crate::demo::view(false, &Default::default())));
+            d.letters("/tax\n\n");
+            for by_keys in [false, true] {
+                d.screen.by_keys = by_keys;
+                let page = d.draw();
+                let bar = page.lines().nth(14).unwrap().trim_end();
+                assert!([tx("Open"), tx("Answer in Paseo")].iter().any(|word| bar.ends_with(word)), "{w} {by_keys}\n{page}");
             }
         }
     }

@@ -571,7 +571,12 @@ pub(super) fn limit_lines(view: &View, w: i32) -> Vec<Parts> {
     let phone = w < PHONE;
     // The columns get closer where there are many of them.
     let kinds = kinds_of_limits(view).max(1);
-    let (first, column) = if phone { (9, ((w - 10) / kinds).clamp(11, 13)) } else { (26, ((w - 28) / kinds).clamp(14, 18)) };
+    let (first, column) = match () {
+        () if !phone => (26, ((w - 28) / kinds).clamp(14, 18)),
+        () if w < 35 => (8, 11),
+        () => (9, ((w - 10) / kinds).clamp(11, 13)),
+    };
+    let apart = if column > 11 { 6 } else { 5 };
     let mut lines = vec![];
     for p in &view.now.limits {
         let kinds = together(p);
@@ -598,7 +603,7 @@ pub(super) fn limit_lines(view: &View, w: i32) -> Vec<Parts> {
                 let number = percent(v.used);
                 parts.push(bold(x + 4 - wide(&number), number, alarm(v.used, 70.0, 90.0, Color::Plain)));
                 if v.resets != 0.0 && v.used != 0.0 {
-                    parts.push(part(x + 6, lasted(((v.resets - clock::now()) as i64).max(60)), Color::Dim));
+                    parts.push(part(x + apart, lasted(((v.resets - clock::now()) as i64).max(60)), Color::Dim));
                 }
             }
             lines.push(parts);

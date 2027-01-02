@@ -1674,7 +1674,8 @@ impl Screen {
                 () => "32×12",
             };
             // What helps comes first, as far as it has room: there may be one line, and a few columns.
-            let fits = |texts: &[String]| texts.iter().find(|text| wide(text) <= w).cloned().unwrap_or_else(|| "q".into());
+            // The last column stays free.
+            let fits = |texts: &[String]| texts.iter().find(|text| wide(text) < w).cloned().unwrap_or_else(|| "q".into());
             let first = warned.map_or_else(|| tf!("Needs %s", least), str::to_owned);
             let lines = [fits(&[first, least.into()]), fits(&[tx("q quits").into()]), tf!("Too small: %d×%d", w, h)];
             return (0..).zip(&lines).for_each(|(y, line)| c.put(y, 0, line, Color::Plain));

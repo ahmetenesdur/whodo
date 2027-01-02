@@ -629,7 +629,10 @@ impl Screen {
         for (i, text) in lines.iter().enumerate() {
             c.grid.clear_row(top + i as i32);
             c.put_bold(top + i as i32, 2, text, color);
-            self.zones.push((top + i as i32, 0, c.grid.w, Hit::Key(Key::Opened))); // a tap takes it away
+            // A tap takes it away. But a warning may have come to lie on the row under More that is to be pressed once more.
+            let warns = |at: &usize| matches!(self.choices().get(*at), Some((Key::Char('q' | 'l'), ..)));
+            let again = self.choice.filter(|at| self.menu && self.warning().is_some() && warns(at));
+            self.zones.push((top + i as i32, 0, c.grid.w, again.map_or(Hit::Key(Key::Opened), Hit::Choice)));
         }
     }
 
@@ -705,7 +708,14 @@ impl Screen {
         Self::rule(c, y - 1, left);
         let mut end = w - 2;
         // For whoever goes by keys they stand there, too, rather with shorter words than without them.
-        let words = |is_short: bool, key: &Key, text: &str| if is_short && *key == Key::Char('a') { tx("Review") } else { text }.to_owned();
+        let words = |is_short: bool, key: &Key, text: &str| {
+            let word = match key {
+                Key::Char('a') if is_short => tx("Review"),
+                Key::Char('p') if is_short => tx("Open"),
+                _ => text,
+            };
+            word.to_owned()
+        };
         let width_of = |by_keys: bool, key: &Key, text: &str| wide(text) + 4 + if by_keys { wide(&name_of(key)) + 1 } else { 0 };
         let all = |by_keys: bool, is_short: bool| {
             let main = bar.main.as_ref().map_or(0, |(key, text)| width_of(by_keys, key, &words(is_short, key, text)) + i32::from(by_keys));
