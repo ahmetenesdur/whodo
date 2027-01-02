@@ -26,7 +26,8 @@ brew install ahmetenesdur/tap/whodo
 whodo --demo
 ```
 
-The demo shows made-up agents and touches none of yours; <kbd>q</kbd> quits. Then run `whodo` to see your own. No Homebrew? [Download it](#install).
+The demo shows made-up agents and touches none of yours; <kbd>q</kbd> quits. Then run `whodo` to see your own. No Homebrew? [Download it](#install). A plain
+list instead of the screen: [`whodo | cat`](docs/guide.md#without-the-screen).
 
 ### Who needs you?
 
@@ -63,7 +64,7 @@ awake, it runs on battery, or a usage limit is near. It also tells who stops if 
 <p>
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/readme/away-light.webp">
-  <img src="docs/readme/away-dark.webp" width="838" alt="Not yet: this Mac goes to sleep within 10 min. If you walk away, all 10 agents pause until you are back: nothing keeps this Mac awake, and caffeinate -i in a terminal does. Faster start of the app has stopped, 1 left: Test on Android. No agent waits for you, none is set to ask for permissions, and no usage limit is near. If you close the lid, all 10 pause until you open it. If you quit Paseo and Terminal, 9 of 10 will stop. If you restart this Mac, all 10 stop, and Crash on rotation works in /tmp, which a restart empties.">
+  <img src="docs/readme/away-dark.webp" width="838" alt="Not yet: this Mac goes to sleep within 10 min. If you walk away, all 10 agents pause until you are back: nothing keeps this Mac awake, and caffeinate -i in a terminal does. Faster start of the app has stopped, 1 left: Test on Android. No agent waits for you, none is set to ask for permissions, and no usage limit is near. If you close the lid, all 10 pause until you open it. If you quit Paseo and Terminal, 9 of the 10 will stop. If you restart this Mac, all 10 stop, and Crash on rotation works in /tmp, which a restart empties.">
 </picture>
 </p>
 
@@ -113,7 +114,7 @@ An agent that may be stuck, or two that changed the same file.
 <p>
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/readme/trouble-light.webp">
-  <img src="docs/readme/trouble-dark.webp" width="838" alt="Same file: api.ts, changed by Offline checkout and Search results page. May be stuck 1: 16:55 Invoice PDF export, Ledger. Turn ended, no jobs running (25 min).">
+  <img src="docs/readme/trouble-dark.webp" width="838" alt="Same file: api.ts, changed by Offline checkout and Search results page. May be stuck 1: 16:55 Invoice PDF export, Ledger. Stopped, no jobs running (25 min).">
 </picture>
 </p>
 
@@ -275,10 +276,12 @@ Download it into a folder on your `PATH`:
 
 ```sh
 file="whodo-$(uname -s)-$(uname -m).tar.gz"
-curl -fsSLO "https://github.com/ahmetenesdur/whodo/releases/latest/download/$file" && mkdir -p ~/.local/bin && tar -xzf "$file" -C ~/.local/bin whodo
+curl -fsSLO "https://github.com/ahmetenesdur/whodo/releases/latest/download/$file"
+mkdir -p ~/.local/bin && tar -xzf "$file" -C ~/.local/bin whodo
 ```
 
-GitHub builds the downloads and signs a record of that. [SECURITY.md](SECURITY.md) tells how to check a download before you unpack it.
+GitHub builds the downloads and signs a record of that. To check yours, run `gh attestation verify "$file" -R ahmetenesdur/whodo` before the last line;
+[SECURITY.md](SECURITY.md) tells how to do it without `gh`.
 
 If your shell cannot find `whodo`, add `export PATH="$HOME/.local/bin:$PATH"` to `~/.zshrc` or `~/.bashrc`.
 
@@ -309,7 +312,7 @@ in `~/.local/share/whodo` there, and until whodo 1.14 it was in `~/.cache/whodo`
 | Key | |
 |---|---|
 | <kbd>↑</kbd> <kbd>↓</kbd> <kbd>Enter</kbd> | select an agent, open its details: its task, its latest reply and its last steps |
-| <kbd>a</kbd> | allow or deny what it asks for (OpenCode, and in Paseo) |
+| <kbd>a</kbd> | allow or deny what it asks for, or else what the first one that needs you asks for (OpenCode, and in Paseo) |
 | <kbd>m</kbd> <kbd>x</kbd> | message it, stop it (OpenCode, and in Paseo) |
 | <kbd>p</kbd> | go to its terminal, also in tmux on a server, or open it in the Paseo app; if it cannot, it tells you where to look |
 | <kbd>o</kbd> | overview: what happened, today's cost and your usage limits |
@@ -401,7 +404,7 @@ is listed until you have looked at its result, for three days at most. OpenCode 
 [which of its sessions are listed](docs/guide.md#what-whodo-knows)
 
 **It says "may be stuck," but the agent is waiting for something real.** whodo saw no running job. If your project has a command that
-waits for its turn, give it a name in the [configuration](docs/guide.md#scripts-and-settings).
+waits for its turn, give it a name in the [configuration](docs/guide.md#settings).
 
 **Something looks wrong after an update of an agent.** whodo also reads files that these programs keep for themselves, and their format can
 change. A [weekly check](.github/workflows/programs.yml) runs it with the latest Claude Code, Codex, OpenCode, omp and Paseo, but

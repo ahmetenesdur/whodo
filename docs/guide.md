@@ -2,7 +2,7 @@
 
 The [README](../README.md) tells what whodo is for and how to install it. This is the rest.
 
-[Windows and terminals](#windows-and-terminals) · [What whodo knows](#what-whodo-knows) · [Left unfinished](#left-unfinished) · [Docker](#docker) · [Before you go](#before-you-go) · [The overview](#the-overview) · [Servers](#servers) · [Phone](#phone) · [In tmux](#in-tmux) · [Scripts and settings](#scripts-and-settings)
+[Windows and terminals](#windows-and-terminals) · [What whodo knows](#what-whodo-knows) · [Left unfinished](#left-unfinished) · [Docker](#docker) · [Before you go](#before-you-go) · [The overview](#the-overview) · [Servers](#servers) · [Phone](#phone) · [In tmux](#in-tmux) · [Without the screen](#without-the-screen) · [Scripts](#scripts) · [Settings](#settings)
 
 ## Windows and terminals
 
@@ -14,13 +14,17 @@ see everyone, as when a server is not reachable; the windows of the agents there
 A ball of yarn lies in the window of an agent that has [left something unfinished](#left-unfinished). When nobody needs you, the cat's eyes are beside the yarn
 of whoever stopped last.
 
-The cat is called Nochka. When you come back after a while and all is well, she blinks. `c` changes her name, in up to 16 columns: `Ctrl+U` empties the
-line, `Enter` keeps what is there, and an empty line leaves her without a name.
+The cat is called Nochka. She blinks at you when you come back after a while and all is well, and when your answer has put out the last light. `c` changes
+her name, in up to 16 columns: `Ctrl+U` empties the line, `Enter` keeps what is there, and an empty line leaves her without a name.
 
 With at least 140 columns and 20 lines, the details of the selected agent are beside the list. The list itself needs 76 columns by 10 lines, or 32 by 12.
 A smaller pane, down to 20 columns by 4 lines, shows who needs you and what for, and the windows where they fit, for a corner of your screen. No key works
 there but `q`. In a window below 76 columns or 18 lines you can also tap or click; in a larger one the mouse is left to your terminal, so that you can select
-text with it.
+text with it. To select text in a small one, hold `Shift` while you drag; in iTerm2 that is `Option`, and in Terminal `Fn`.
+
+While you write a message, a search or a name, the keys are those of a shell: the arrows, `Home` and `End` or `Ctrl+A` and `Ctrl+E` move the cursor, `Ctrl+W`
+deletes the word before it, `Ctrl+U` and `Ctrl+K` everything before or behind it. `Esc` keeps a message that you have begun for later, until you quit whodo or
+send it. `Ctrl+Z` takes you back to your shell for a while, and `fg` back to whodo.
 
 `p` tries to go to the tab in tmux, Terminal, iTerm2, [Rex](https://superlogical.com/rex) and [Tern](https://stencil.so/tern). On a Mac it brings other
 terminal apps to the front. If you run whodo itself over SSH, `p` works inside tmux, and in Rex with Remote Control on.
@@ -31,6 +35,10 @@ many need you, in every terminal, and has a `?` while whodo does not know everyt
 
 whodo is in English or Turkish. It follows your system until you press `l`, and `WHODO_LANG=en` or `tr` counts more than both. Its colors follow the
 background of your terminal, dark or light, if the terminal tells it. `NO_COLOR=1` turns them off.
+
+`s` sorts the list: by project and name, by load, by cost or, with several computers, by machine. Loads change all the time, so the rows follow them only about
+twice a minute, and never while you move among them. An agent's load is green as long as its computer has enough left. On a busy one it turns amber from 8% of
+the whole processor and red from 20%: there it tells you who makes it slow.
 
 ## What whodo knows
 
@@ -71,7 +79,7 @@ background of your terminal, dark or light, if the terminal tells it. `NO_COLOR=
 - **Claude Code goes on by itself, too,** when a command ends that it has left in the background. Nobody can tell whether it waits for that one, as for tests,
   or not, as for a server. So whodo says what its own window says: in a terminal that it is done, in Paseo that it waits for a job. If it has left a subagent
   at work, it waits for that one. What it has asked you is shown in every case.
-- **"Turn ended, no jobs running"** means that Paseo still lists the agent as running, while its log says that its turn is over and nothing that it has started
+- **"Stopped, no jobs running"** means that Paseo still lists the agent as running, while its log says that its turn is over and nothing that it has started
   is at work. After five minutes it counts as one that may be stuck, as does one whose model has said nothing for ten minutes.
 - **Which program an agent is** stands in its details (`Enter`) below the name. Agents that are marked as background in Paseo, or whose
   workspace is, are left out of its own list and of this one; `paseo ls --background` names them.
@@ -98,7 +106,9 @@ background of your terminal, dark or light, if the terminal tells it. `NO_COLOR=
 
 Some agents keep a to-do list while they work; the table below says which. When one stops before everything on it is done, a ball of yarn lies in its window,
 and it stands under *Left unfinished* with what is left. Its details (`Enter`) list the first twelve steps. It asks you nothing, but usually goes on only after
-a message. If it says `2 left, a job is still running`, the end of that job may start it again. If it has ended with a question, you see the question instead.
+a message. That one is there already: after `m` you read *Go on with what is left*, with the steps, and `Enter` and `y` send it. Whatever you type takes its
+place, and in a terminal you have to write it yourself. If it says `2 left, a job is still running`, the end of that job may start it again. If it has ended
+with a question, you see the question instead.
 
 The yarn is news, and goes once you know: when you have opened the agent's details or the overview (`o`), when `p` has brought you to its terminal, when you
 have looked at it in Paseo or OpenCode, or after an hour, not counting the time you were away. For that hour it stays in the list, with what is left, and `w`
@@ -273,13 +283,14 @@ watch-only = yes
 - **Tap** a group to open it, an agent for its details, or the bar at the bottom. This needs an app that passes taps on.
 - **Without taps,** as in Paseo's app on a phone, `←` and `→` turn the pages, `Tab` goes to the next button and `Enter` presses it. An amber mark stands in
   front of that button. `↑` and `↓` choose an agent or scroll, `Esc` goes back. In Paseo whodo then leaves out what would open on the computer.
-- **Any window of 32 to 75 columns** and at least 12 lines gets this view, also a narrow pane on your computer.
+- **Any window of 32 to 75 columns** and at least 12 lines gets this view, also a narrow pane on your computer. As soon as you press a key there, each button
+  names its own.
 - **A long request** has to be scrolled to its end before you can allow it, and the place you tap to read on is never the button that
   allows.
 - **An agent in a terminal** can be answered from the phone too if it runs in tmux and whodo runs in the same tmux: `p` goes to its tab, and there you type
   as at your desk. Start them with `tmux`, and connect with `tmux attach`. For one on a server it is enough that it runs in tmux there.
-- **Notifications** are off until you press `n`. They come while whodo is open, on the computer it runs on. A Linux computer without a desktop
-  rings the terminal's bell instead. For your phone there is [the plugin for Paseo](../plugins/paseo/README.md).
+- **Notifications** are off until you press `n`. They come while whodo is open, on the computer it runs on, but not while you are at whodo's own window, if
+  your terminal tells that (tmux does with `focus-events on`). A Linux computer without a desktop rings the terminal's bell instead. For your phone there is [the plugin for Paseo](../plugins/paseo/README.md).
 
 ## In tmux
 
@@ -326,24 +337,59 @@ a theme. They need tmux 3.2 or later.
   tmux set -gu status-right \; set -gu status-right-length \; unbind a \; source ~/.tmux.conf
   ```
 
-## Scripts and settings
+## Without the screen
+
+`whodo | cat` prints a list instead: first what is urgent and what else is worth a word, then a line for each agent of this computer, with its group, project,
+name, what it is doing, its share of the processor, its memory and its cost. Nothing in it moves, and no sign in it needs a color. Where a terminal cannot move
+its cursor (`TERM=dumb`), plain `whodo` prints the same.
+
+On the screen nothing is told by color alone: each group has its mark and its name, and `NO_COLOR=1` turns all colors off. Only the cat's blink moves by itself.
+The cursor of your terminal is always where you are, at the letter you type or at the row or button you have chosen, so that a magnifier can follow it. whodo
+has not been tried with a screen reader yet. If you use one, [tell me](https://github.com/ahmetenesdur/whodo/issues) what you hear.
+
+## Scripts
 
 ```sh
 whodo --json | jq -r '.agents[] | select(.group == "needs") | .name'
 ```
 
+`whodo --json` prints one look at this computer. Its words are always English. What you will need most:
+
+| Field | |
+|---|---|
+| `at` | when that was, in seconds since 1970; `time` is the same as a clock on the wall shows it |
+| `cpu`, `mem_free`, `disk_free`, `disk_total` | in percent of the whole computer, and in GB |
+| `off` | empty, or why agents in Paseo are missing: `closed`, `missing`, `broken` |
+| `mute` | programs that run, but do not tell about their agents; not there if there are none |
+| `agents[].group` | `needs`, `working`, `waiting` or `idle` |
+| `agents[].doing`, `.question`, `.asks` | what it is doing, what it needs you for, and the question that it has ended with |
+| `agents[].requests` | the permissions that it asks for; `complete` tells whether `text` is surely all of it |
+| `agents[].plan` | how far its to-do list is: done, all, the step in work; or `null` |
+| `agents[].unfinished` | the first twelve steps of what it has left undone |
+| `agents[].quiet` | seconds since it did something last; `ended` is that moment in UTC, if it is known |
+| `agents[].cpu`, `.mem`, `.usd` | its share of the computer with all that it has started, GB, and its cost in dollars, or `null` if that is not known |
+| `others` | what else keeps the computer busy |
+
+It has your tasks, prompts, commands and the agents' replies in full, so look at it before you share it. New fields may come at any time; these keep their names.
+
+**Exit status:** 0 if all is well, 1 if something failed or cannot be seen, as with `--machines` when one does not answer, and 2 if whodo cannot tell what you
+want or there is a mistake in its settings. What is wrong goes to the standard error, so a pipe gets nothing but the answer.
+
 For a plugin or a status bar of your own, `whodo --watch` prints a line of JSON when something changes on your machines: who needs
 you (`needs`), who may (`maybe`, also one that ended with a question since you last looked at whodo), what the others are doing in a few fixed words, who has
 finished and which of them since then (`fresh`), how much one has left of its to-do list (`left`), and how busy each computer is. Of those that have
-finished it names at least the last 40 and counts the others (`older`). While somebody needs you it prints a line every few seconds, otherwise about one a
+finished it names at least the last 40 and counts the others (`older`). No list has more than about 200 entries. While somebody needs you it prints a line every few seconds, otherwise about one a
 minute. The lines have titles, projects and the names of busy programs, but no commands, questions or replies, and not what is left on a list. It ends when
 whoever started it closes the pipe to its input.
 
-`whodo --json` tells more about each agent of this computer: also its task and its last reply, how far its to-do list is (`plan`: done, all, the step in work)
-and the first twelve steps of what it has left unfinished (`unfinished`).
+## Settings
 
-`whodo --init-config` writes a commented example, or only shows it if you have a configuration file already. Use it to name the jobs of your own
-projects. A whodo that is open notices when the file changes, and begins anew. Run `whodo --help` for all other options.
+`whodo --init-config` writes a commented example to `~/.config/whodo/config.ini`, or only shows it if you have that file already. Use it to name the jobs of
+your own projects and to say more about [your servers](#servers). A whodo that is open notices when the file changes, and begins anew; if there is a mistake in
+it, whodo says where and goes on with the settings it had.
+
+What you choose on the screen is in `~/.local/state/whodo/state.json`: the sort order, the language, whether notifications are on and older idle agents are
+shown, when you looked last, the cat's name, and what you have read, as numbers and with no word of it. `XDG_CONFIG_HOME` and `XDG_STATE_HOME` move the two files.
 
 whodo looks every few seconds, less often if a look takes long. On the author's Mac, with an M-series processor and dozens of agents, whodo itself takes about 1 % of
 one processor core and 50 MB of memory. The programs that it asks, mostly `claude agents`, take about 4 % more.
